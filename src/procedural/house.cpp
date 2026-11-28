@@ -105,42 +105,146 @@ void appendBox(fuhgl::render::MeshData& dst, const fuhgl::math::Vec3& half,
     appendTransformed(dst, b, fuhgl::math::translate({pos.x, 0.f, pos.z}));
 }
 
+/// @brief Quad a,b,c,d wound so its normal points along `outward` (flips when needed).
+void addQuadOut(fuhgl::render::MeshData& md, const fuhgl::math::Vec3& a, const fuhgl::math::Vec3& b,
+                const fuhgl::math::Vec3& c, const fuhgl::math::Vec3& d,
+                const fuhgl::math::Vec3& outward, const fuhgl::math::Vec3& col) {
+    if (fuhgl::math::dot(fuhgl::math::cross(b - a, d - a), outward) < 0.f)
+        addQuad(md, d, c, b, a, col);
+    else
+        addQuad(md, a, b, c, d, col);
+}
+
+/// @brief Triangle a,b,c wound so its normal points along `outward`.
+void addTriOut(fuhgl::render::MeshData& md, const fuhgl::math::Vec3& a, const fuhgl::math::Vec3& b,
+               const fuhgl::math::Vec3& c, const fuhgl::math::Vec3& outward,
+               const fuhgl::math::Vec3& col) {
+    if (fuhgl::math::dot(fuhgl::math::cross(b - a, c - a), outward) < 0.f)
+        addTri(md, a, c, b, col);
+    else
+        addTri(md, a, b, c, col);
+}
+
 // --- roof solids (base at y = 0, caller shifts onto the walls) ---------------------------
+// The main roofs come with a real build-up: `trim` (when given) receives the eave fascia
+// boards, the verge (rake) boards and the soffit (underside of the overhang), so the roof
+// reads as a slab with thickness instead of a paper-thin prism; `walls` (when given) receives
+// the gable / lean-to end walls at the WALL plane (they are masonry/boards, textured like the
+// facade — not roof tiles), and the lean-to front strip that closes the gap between the wall
+// top and the raised low eave.
+
+void roofSlabUnder(fuhgl::render::MeshData* trim, const fuhgl::math::Vec3& a, const fuhgl::math::Vec3& b,
+                   const fuhgl::math::Vec3& c, const fuhgl::math::Vec3& d, float th,
+                   const fuhgl::math::Vec3& col) {
+    if (!trim) return;
+    const fuhgl::math::Vec3 dn{0.f, -th, 0.f};
+    const fuhgl::math::Vec3 n = fuhgl::math::normalize(fuhgl::math::cross(b - a, d - a));
+    addQuadOut(*trim, a + dn, b + dn, c + dn, d + dn, -n, col); // soffit, facing down/out
+}
+
+void roofEdgeBoard(fuhgl::render::MeshData* trim, const fuhgl::math::Vec3& p0, const fuhgl::math::Vec3& p1,
+                   const fuhgl::math::Vec3& outward, float th, const fuhgl::math::Vec3& col) {
+    if (!trim) return;
+    const fuhgl::math::Vec3 dn{0.f, -th, 0.f};
+    addQuadOut(*trim, p0 + dn, p1 + dn, p1, p0, outward, col);
+}
 
 fuhgl::render::MeshData gableRoof(float w, float d, float h, const fuhgl::math::Vec3& col,
-                                   float overhang = 0.14f) {
+                                   float overhang = 0.14f, fuhgl::render::MeshData* trim = nullptr,
+                                   fuhgl::render::MeshData* walls = nullptr,
+                                   const fuhgl::math::Vec3& trimCol = {0.3f, 0.2f, 0.12f},
+                                   const fuhgl::math::Vec3& wallCol = {0.8f, 0.8f, 0.8f}) {
     const float hw = w * 0.5f + overhang, hd = d * 0.5f + overhang;
+    const float th = 0.16f; // roof build-up (rafters + battens + covering)
     fuhgl::render::MeshData md;
     addQuad(md, {-hw, 0.f, hd}, {hw, 0.f, hd}, {hw, h, 0.f}, {-hw, h, 0.f}, col);   // south slope
     addQuad(md, {hw, 0.f, -hd}, {-hw, 0.f, -hd}, {-hw, h, 0.f}, {hw, h, 0.f}, col);  // north slope
-    addTri(md, {hw, 0.f, hd}, {hw, 0.f, -hd}, {hw, h, 0.f}, col);                    // east gable
-    addTri(md, {-hw, 0.f, -hd}, {-hw, 0.f, hd}, {-hw, h, 0.f}, col);                 // west gable
+    if (!walls) {
+        addTri(md, {hw, 0.f, hd}, {hw, 0.f, -hd}, {hw, h, 0.f}, col);                    // east gable
+        addTri(md, {-hw, 0.f, -hd}, {-hw, 0.f, hd}, {-hw, h, 0.f}, col);                 // west gable
+    } else {
+        // gable walls at the wall plane: rectangle up to the soffit at the eave + triangle
+        const float x = w * 0.5f, z = d * 0.5f;
+        const float ye = h * overhang / hd - th, top = h - th;
+        for (int s = -1; s <= 1; s += 2) {
+            const fuhgl::math::Vec3 out{static_cast<float>(s), 0.f, 0.f};
+            if (ye > 0.01f)
+                addQuadOut(*walls, {s * x, 0.f, -z}, {s * x, 0.f, z}, {s * x, ye, z}, {s * x, ye, -z}, out, wallCol);
+            const float yb = std::max(0.f, ye);
+            addTriOut(*walls, {s * x, yb, -z}, {s * x, yb, z}, {s * x, top, 0.f}, out, wallCol);
+        }
+    }
+    roofSlabUnder(trim, {-hw, 0.f, hd}, {hw, 0.f, hd}, {hw, h, 0.f}, {-hw, h, 0.f}, th, trimCol);
+    roofSlabUnder(trim, {hw, 0.f, -hd}, {-hw, 0.f, -hd}, {-hw, h, 0.f}, {hw, h, 0.f}, th, trimCol);
+    roofEdgeBoard(trim, {-hw, 0.f, hd}, {hw, 0.f, hd}, {0.f, 0.f, 1.f}, th, trimCol);    // eave fascia
+    roofEdgeBoard(trim, {hw, 0.f, -hd}, {-hw, 0.f, -hd}, {0.f, 0.f, -1.f}, th, trimCol);
+    for (int s = -1; s <= 1; s += 2) { // verge boards along both rakes of each gable
+        const fuhgl::math::Vec3 out{static_cast<float>(s), 0.f, 0.f};
+        roofEdgeBoard(trim, {s * hw, 0.f, hd}, {s * hw, h, 0.f}, out, th, trimCol);
+        roofEdgeBoard(trim, {s * hw, h, 0.f}, {s * hw, 0.f, -hd}, out, th, trimCol);
+    }
     return md;
 }
 
 fuhgl::render::MeshData shedRoof(float w, float d, float h, const fuhgl::math::Vec3& col,
-                                  float overhang = 0.14f) {
+                                  float overhang = 0.14f, fuhgl::render::MeshData* trim = nullptr,
+                                  fuhgl::render::MeshData* walls = nullptr,
+                                  const fuhgl::math::Vec3& trimCol = {0.3f, 0.2f, 0.12f},
+                                  const fuhgl::math::Vec3& wallCol = {0.8f, 0.8f, 0.8f}) {
     const float hw = w * 0.5f + overhang, hd = d * 0.5f + overhang;
     const float yLow = h * 0.45f;
+    const float th = 0.16f;
     const fuhgl::math::Vec3 A{-hw, yLow, hd}, B{hw, yLow, hd}, C{hw, h, -hd}, D{-hw, h, -hd};
     const fuhgl::math::Vec3 E{hw, yLow, -hd}, F{-hw, yLow, -hd};
     fuhgl::render::MeshData md;
     addQuad(md, A, B, C, D, col); // slope
-    addQuad(md, F, D, C, E, col); // vertical back
-    addTri(md, B, E, C, col);     // east end
-    addTri(md, A, D, F, col);     // west end
+    if (!walls) {
+        addQuad(md, F, D, C, E, col); // vertical back
+        addTri(md, B, E, C, col);     // east end
+        addTri(md, A, D, F, col);     // west end
+    } else {
+        // the masonry under the slope at the wall planes: front strip, back wall, two trapezoid ends
+        const float x = w * 0.5f, z = d * 0.5f;
+        const auto yAt = [&](float zz) { return yLow + (h - yLow) * (hd - zz) / (2.f * hd) - th; };
+        const float yf = yAt(z), yb = yAt(-z);
+        addQuadOut(*walls, {-x, 0.f, z}, {x, 0.f, z}, {x, yf, z}, {-x, yf, z}, {0.f, 0.f, 1.f}, wallCol);
+        addQuadOut(*walls, {x, 0.f, -z}, {-x, 0.f, -z}, {-x, yb, -z}, {x, yb, -z}, {0.f, 0.f, -1.f}, wallCol);
+        for (int s = -1; s <= 1; s += 2)
+            addQuadOut(*walls, {s * x, 0.f, -z}, {s * x, 0.f, z}, {s * x, yf, z}, {s * x, yb, -z},
+                       {static_cast<float>(s), 0.f, 0.f}, wallCol);
+        roofEdgeBoard(trim, {-hw, h, -hd}, {hw, h, -hd}, {0.f, 0.f, -1.f}, th, trimCol);
+        roofEdgeBoard(trim, A, B, {0.f, 0.f, 1.f}, th, trimCol);
+        roofEdgeBoard(trim, {hw, yLow, hd}, {hw, h, -hd}, {1.f, 0.f, 0.f}, th, trimCol);
+        roofEdgeBoard(trim, {-hw, h, -hd}, {-hw, yLow, hd}, {-1.f, 0.f, 0.f}, th, trimCol);
+        roofSlabUnder(trim, A, B, C, D, th, trimCol);
+    }
     return md;
 }
 
 fuhgl::render::MeshData hippedRoof(float w, float d, float h, const fuhgl::math::Vec3& col,
-                                    float overhang = 0.14f) {
+                                    float overhang = 0.14f, fuhgl::render::MeshData* trim = nullptr,
+                                    const fuhgl::math::Vec3& trimCol = {0.3f, 0.2f, 0.12f}) {
     const float hw = w * 0.5f + overhang, hd = d * 0.5f + overhang;
     const float rh = std::max(0.f, hw - h); // ridge half-length (hip run ~ h horizontally)
+    const float th = 0.16f;
     fuhgl::render::MeshData md;
     addQuad(md, {-hw, 0.f, hd}, {hw, 0.f, hd}, {rh, h, 0.f}, {-rh, h, 0.f}, col);  // south slope
     addQuad(md, {hw, 0.f, -hd}, {-hw, 0.f, -hd}, {-rh, h, 0.f}, {rh, h, 0.f}, col); // north slope
     addTri(md, {hw, 0.f, hd}, {hw, 0.f, -hd}, {rh, h, 0.f}, col);                  // east hip
     addTri(md, {-hw, 0.f, -hd}, {-hw, 0.f, hd}, {-rh, h, 0.f}, col);               // west hip
+    if (trim) {
+        // soffit (flat underside of the overhang ring) + fascia on all four eaves
+        const float x = w * 0.5f, z = d * 0.5f;
+        const fuhgl::math::Vec3 dn{0.f, -1.f, 0.f};
+        addQuadOut(*trim, {-hw, -th, z}, {hw, -th, z}, {hw, -th, hd}, {-hw, -th, hd}, dn, trimCol);
+        addQuadOut(*trim, {-hw, -th, -hd}, {hw, -th, -hd}, {hw, -th, -z}, {-hw, -th, -z}, dn, trimCol);
+        addQuadOut(*trim, {x, -th, -z}, {hw, -th, -z}, {hw, -th, z}, {x, -th, z}, dn, trimCol);
+        addQuadOut(*trim, {-hw, -th, -z}, {-x, -th, -z}, {-x, -th, z}, {-hw, -th, z}, dn, trimCol);
+        roofEdgeBoard(trim, {-hw, 0.f, hd}, {hw, 0.f, hd}, {0.f, 0.f, 1.f}, th, trimCol);
+        roofEdgeBoard(trim, {hw, 0.f, -hd}, {-hw, 0.f, -hd}, {0.f, 0.f, -1.f}, th, trimCol);
+        roofEdgeBoard(trim, {hw, 0.f, hd}, {hw, 0.f, -hd}, {1.f, 0.f, 0.f}, th, trimCol);
+        roofEdgeBoard(trim, {-hw, 0.f, -hd}, {-hw, 0.f, hd}, {-1.f, 0.f, 0.f}, th, trimCol);
+    }
     return md;
 }
 
@@ -266,27 +370,35 @@ void applyMaterialPalette(Palette& pal, FacadeMaterial mat, const BuildingContex
         pal.wall = pal.wall * (1.f - 0.28f) + fuhgl::math::Vec3{0.28f, 0.28f, 0.28f};
 }
 
+// --- surfaces: metric planar UVs + texture tints ---------------------------------------------
+
+/// @brief Planar UV projection per vertex in METERS / tile: u along the face (horizontal tangent
+/// t = up x n, so the texture is never mirrored seen from outside), v up the face / up the
+/// roof slope (b = n x t). Every wall piece (sill, lintel, segment between two windows) thereby
+/// shows the same brick/plank size and the POM height field is continuous across the pieces.
+void metricUV(fuhgl::render::MeshData& md, fuhgl::math::Vec2 tile) {
+    const fuhgl::math::Vec3 up{0.f, 1.f, 0.f};
+    for (std::size_t i = 0; i < md.vertexCount(); ++i) {
+        float* v = &md.vertices[i * 11];
+        const fuhgl::math::Vec3 pos{v[0], v[1], v[2]};
+        const fuhgl::math::Vec3 n{v[3], v[4], v[5]};
+        fuhgl::math::Vec3 t = fuhgl::math::cross(up, n);
+        if (fuhgl::math::length(t) < 0.2f) t = {1.f, 0.f, 0.f}; // horizontal face: plan view
+        t = fuhgl::math::normalize(t);
+        const fuhgl::math::Vec3 b = fuhgl::math::normalize(fuhgl::math::cross(n, t));
+        v[9] = fuhgl::math::dot(pos, t) / tile.x;
+        v[10] = fuhgl::math::dot(pos, b) / tile.y;
+    }
+}
+
+void setColor(fuhgl::render::MeshData& md, const fuhgl::math::Vec3& c) {
+    for (std::size_t i = 0; i < md.vertexCount(); ++i) {
+        float* v = &md.vertices[i * 11];
+        v[6] = c.x; v[7] = c.y; v[8] = c.z;
+    }
+}
+
 // --- controlled imperfection: outward-oriented primitives, chamfered box, vertex warp ----
-
-/// @brief Quad a,b,c,d wound so its normal points along `outward` (flips when needed).
-void addQuadOut(fuhgl::render::MeshData& md, const fuhgl::math::Vec3& a, const fuhgl::math::Vec3& b,
-                const fuhgl::math::Vec3& c, const fuhgl::math::Vec3& d,
-                const fuhgl::math::Vec3& outward, const fuhgl::math::Vec3& col) {
-    if (fuhgl::math::dot(fuhgl::math::cross(b - a, d - a), outward) < 0.f)
-        addQuad(md, d, c, b, a, col);
-    else
-        addQuad(md, a, b, c, d, col);
-}
-
-/// @brief Triangle a,b,c wound so its normal points along `outward`.
-void addTriOut(fuhgl::render::MeshData& md, const fuhgl::math::Vec3& a, const fuhgl::math::Vec3& b,
-               const fuhgl::math::Vec3& c, const fuhgl::math::Vec3& outward,
-               const fuhgl::math::Vec3& col) {
-    if (fuhgl::math::dot(fuhgl::math::cross(b - a, c - a), outward) < 0.f)
-        addTri(md, a, c, b, col);
-    else
-        addTri(md, a, b, c, col);
-}
 
 /// @brief Box with all 12 edges chamfered by `b` (6 inset faces + 12 edge quads + 8 corner
 /// tris) — no razor-sharp 90° edges, so specular highlights break up realistically.
@@ -1116,17 +1228,37 @@ void furnishRoom(fuhgl::render::MeshData& interior, const Floorplan& plan, int r
 } // namespace
 
 FacadeMaterial HouseGenerator::resolveFacadeMaterial(const BuildingContext& ctx, unsigned seed) {
+    // "build with what is around" + "fit the place": the climate of the site matters as much as
+    // the biome. A warm, humid, green ("paradise") site gets light timber / painted plaster
+    // houses — never massive stone; stone is the material of cold, rocky, alpine sites.
+    Rng rng(seed ^ 0x3A7Eu);
+    const float roll = rng.nextf();
+    const bool paradise = ctx.temperature > 0.6f && ctx.humidity > 0.5f;
+    const bool cold = ctx.temperature < 0.35f;
     LocalMaterial m = ctx.localMaterial;
     if (m == LocalMaterial::Auto) {
         if (ctx.density > 0.85f && ctx.wealth > 0.6f) {
             m = LocalMaterial::Concrete; // metropole: concrete/steel/glass, not local stone
+        } else if (paradise) {
+            m = roll < 0.7f ? LocalMaterial::Wood : LocalMaterial::Auto; // Auto -> painted plaster below
+            if (m == LocalMaterial::Auto) return FacadeMaterial::Plaster;
         } else {
             switch (ctx.biome) { // worldgen Biome cast
-                case 2: m = LocalMaterial::Adobe; break;            // desert
-                case 4: case 5: case 6: m = LocalMaterial::Wood; break; // forest/jungle/taiga
-                case 7: case 8: case 9: m = LocalMaterial::Stone; break; // tundra/rock/snow
-                default: m = LocalMaterial::Brick; break;            // shore/grassland: clay
+                case 2: m = LocalMaterial::Adobe; break;                       // desert: earth
+                case 5: m = LocalMaterial::Wood; break;                        // jungle: timber
+                case 4: m = roll < 0.65f ? LocalMaterial::Wood : LocalMaterial::Auto; break; // forest
+                case 6: m = roll < 0.8f ? LocalMaterial::Wood : LocalMaterial::Stone; break; // taiga
+                case 7: case 8: case 9: m = LocalMaterial::Stone; break;       // tundra/rock/snow
+                case 1:                                                        // shore
+                    m = ctx.temperature > 0.5f ? (roll < 0.55f ? LocalMaterial::Wood : LocalMaterial::Auto)
+                                               : (roll < 0.6f ? LocalMaterial::Brick : LocalMaterial::Auto);
+                    break;
+                default: // grassland / unknown: clay country -> brick or plaster, some timber
+                    m = roll < 0.45f ? LocalMaterial::Brick : roll < 0.85f ? LocalMaterial::Auto : LocalMaterial::Wood;
+                    if (cold && m == LocalMaterial::Auto) m = LocalMaterial::Stone;
+                    break;
             }
+            if (m == LocalMaterial::Auto) return FacadeMaterial::Plaster;
         }
     }
     switch (m) {
@@ -1135,10 +1267,28 @@ FacadeMaterial HouseGenerator::resolveFacadeMaterial(const BuildingContext& ctx,
         case LocalMaterial::Adobe: return FacadeMaterial::Adobe;
         case LocalMaterial::Concrete: return FacadeMaterial::Concrete;
         case LocalMaterial::Brick: return FacadeMaterial::Brick;
-        default: {
-            Rng rng(seed);
-            return static_cast<FacadeMaterial>(rng.next() % 3u); // no biome: brick/plaster/stone
-        }
+        default: return FacadeMaterial::Plaster;
+    }
+}
+
+RoofMaterial HouseGenerator::resolveRoofMaterial(FacadeMaterial facade, RoofType roof,
+                                                 const BuildingContext& ctx, unsigned seed) {
+    if (roof == RoofType::Flat) return RoofMaterial::Membrane;
+    Rng rng(seed ^ 0x500Fu);
+    const float roll = rng.nextf();
+    const bool paradise = ctx.temperature > 0.6f && ctx.humidity > 0.5f;
+    if (paradise && (facade == FacadeMaterial::Wood || facade == FacadeMaterial::Plaster) && roll < 0.6f)
+        return RoofMaterial::Thatch;                       // palm/reed thatch in the tropics
+    if (ctx.wealth < 0.25f && roll < 0.35f) return RoofMaterial::Metal; // cheap corrugated sheet
+    switch (facade) {
+        case FacadeMaterial::Wood: return ctx.temperature < 0.4f && roll < 0.4f ? RoofMaterial::Metal
+                                                                                : RoofMaterial::WoodShingles;
+        case FacadeMaterial::Stone: return RoofMaterial::Slate;
+        case FacadeMaterial::Concrete: return RoofMaterial::Metal;
+        case FacadeMaterial::Plaster: return ctx.temperature < 0.4f ? RoofMaterial::Slate : RoofMaterial::ClayTiles;
+        case FacadeMaterial::Adobe:
+        case FacadeMaterial::Brick:
+        default: return RoofMaterial::ClayTiles;
     }
 }
 
@@ -1147,7 +1297,10 @@ HouseGenerator::Params HouseGenerator::randomParams(HouseStyle style, float cell
     Params p;
     p.style = style;
     p.seed = seed;
-    p.facade = static_cast<FacadeMaterial>(rng.next() % 3u); // brick / plaster / stone
+    {
+        const FacadeMaterial pick[3] = {FacadeMaterial::Brick, FacadeMaterial::Plaster, FacadeMaterial::Wood};
+        p.facade = pick[rng.next() % 3u]; // brick / plaster / timber (stone only where the site says so)
+    }
     const float foot = cellSize * 0.62f;
     p.width = foot * rng.range(0.75f, 1.0f);
     p.depth = foot * rng.range(0.75f, 1.0f);
@@ -1187,6 +1340,28 @@ HouseGenerator::Params HouseGenerator::randomParams(HouseStyle style, float cell
     return p;
 }
 
+namespace {
+/// @brief Final surface pass of a house: roof covering from facade + climate, metric UVs on
+/// walls (facade tile) and roof (covering tile), and the vertex colors turned into texture
+/// tints — paint color on plaster/adobe (neutral textures), a subtle per-house variation on
+/// brick/stone/wood/concrete (the texture carries the color).
+void finishSurfaces(HouseMesh& hm, FacadeMaterial facade, const Palette& pal, const HouseGenerator::Params& p) {
+    hm.spec.roofMaterial = HouseGenerator::resolveRoofMaterial(facade, hm.spec.roofType, p.context, p.seed);
+    metricUV(hm.walls, facadeTileMeters(facade));
+    metricUV(hm.roof, roofTileMeters(hm.spec.roofMaterial));
+    Rng rng(p.seed ^ 0x7177u);
+    const float var = 0.9f + 0.16f * rng.nextf();
+    if (facade == FacadeMaterial::Plaster || facade == FacadeMaterial::Adobe) {
+        // paint: the palette color, lifted towards white (plaster texture is light neutral)
+        setColor(hm.walls, (pal.wall * 0.75f + fuhgl::math::Vec3{0.25f, 0.25f, 0.25f}) * (0.97f + 0.06f * rng.nextf()));
+    } else {
+        const fuhgl::math::Vec3 warm{1.f, 0.97f + 0.03f * rng.nextf(), 0.93f + 0.05f * rng.nextf()};
+        setColor(hm.walls, warm * var);
+    }
+    setColor(hm.roof, fuhgl::math::Vec3{1.f, 1.f, 1.f} * (0.88f + 0.2f * rng.nextf()));
+}
+} // namespace
+
 HouseMesh HouseGenerator::generate(const Params& p) const {
     Rng rng(p.seed);
     HouseMesh hm;
@@ -1200,8 +1375,13 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
     // environment/socio-economy rules: context wins over an explicit facade when it carries
     // a resource/biome hint (localMaterial != Auto or biome >= 0)
     const Derived der = derive(p.context, p.seed);
-    const FacadeMaterial facade =
+    FacadeMaterial facade =
         (p.context.localMaterial != LocalMaterial::Auto || p.context.biome >= 0) ? der.facade : p.facade;
+    // statics: timber cladding / earth plaster only up to 3 storeys — taller buildings are
+    // masonry or concrete (no wooden 12-storey towers)
+    if (p.floors >= 4 && (facade == FacadeMaterial::Wood || facade == FacadeMaterial::Adobe))
+        facade = p.style == HouseStyle::Highrise || p.context.wealth > 0.6f ? FacadeMaterial::Concrete
+                                                                            : FacadeMaterial::Plaster;
     hm.spec.facade = facade;
     hm.spec.windowScale = der.windowScale;
     hm.spec.roofOverhang = der.overhang;
@@ -1209,10 +1389,10 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
     Palette pal = pal0;
     applyMaterialPalette(pal, facade, p.context);
     const float irr = p.wallIrregularity * der.irregularMul;
-    // interior mode (Village/Town): real 2D floorplan -> wall shell with true openings + interior
-    // mesh; Highrise keeps the window-grid facade (interior ignored)
-    const bool interior =
-        p.interior && p.style != HouseStyle::Highrise && p.width >= 3.2f && p.depth >= 3.2f;
+    // real rooms for every style (Village, Town, Highrise): 2D floorplan -> wall shell with true
+    // openings + interior mesh; only footprints too small for a room (< 2.6 m) fall back to a
+    // closed box with facade windows
+    const bool interior = p.interior && p.width >= 2.6f && p.depth >= 2.6f;
     hm.spec.hasInterior = interior;
     hm.spec.wallThickness = p.wallThickness;
     const float t = p.wallThickness;
@@ -1242,14 +1422,8 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
         // the shell must stay watertight -> the jitter goes to the interior mesh (applied below)
         hm.spec.wallIrregular = true;
     }
-    // facade material detail: stone gets relief courses (brick relies on the app-side POM set)
-    if (facade == FacadeMaterial::Stone) {
-        const fuhgl::math::Vec3 stoneDark = pal.wall * 0.82f;
-        for (float y = 0.35f; y < wallH; y += 0.55f)
-            for (int s = -1; s <= 1; s += 2) // front + back
-                appendBox(hm.details, {w * 0.5f + 0.014f, 0.07f, 0.014f},
-                          {0.f, y, s * (d * 0.5f + 0.014f)}, stoneDark);
-    }
+    // facade material detail lives in the texture set now (metric UVs + POM): no relief
+    // boxes stuck onto the wall (they made stone houses look clunky)
     // massive protruding plinth (Sockel) around the whole base in the local soil/stone color —
     // carries the walls and levels small terrain unevenness
     {
@@ -1277,10 +1451,67 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
         hm.spec.hasLintels = true;
     }
 
+    // the real-rooms pipeline (every style: Village, Town and Highrise): 2D BSP floorplan ->
+    // wall shell with true openings -> FuhGLCore CSG slabs (stair hole), frames, door leaves,
+    // furniture
+    auto emitInterior = [&](bool shuttersArg, float wsArg, bool balconyArg, float bxArg) {
+            // --- interior pipeline (steps 1-5): 2D floorplan -> shell with real openings -> props ---
+            PlanBuild pb =
+                buildPlan(w, d, t, p.floorHeight, p.floors, der.shopFront, balconyArg, bxArg, wsArg, rng);
+            hm.floorplan = pb.plan;
+            hm.spec.roomCount = static_cast<int>(pb.plan.rooms.size());
+            hm.spec.doorCount = static_cast<int>(pb.plan.doors.size());
+            hm.spec.windowCount = static_cast<int>(pb.plan.windows.size());
+            const fuhgl::math::Vec3 colIn{0.93f, 0.90f, 0.84f}; // interior plaster
+            const fuhgl::math::Vec3 colReveal = pal.wall * 0.72f;
+            const float ix0 = -w * 0.5f + t, ix1 = w * 0.5f - t;
+            const float iz0 = -d * 0.5f + t, iz1 = d * 0.5f - t;
+            for (int f = 0; f < p.floors; ++f)
+                for (const FpWall& wl : pb.walls)
+                    emitWallShell(hm.walls, hm.interior, wl, t, f * p.floorHeight, (f + 1) * p.floorHeight,
+                                  f, ix0, ix1, iz0, iz1, pal.wall, colIn, colReveal);
+            if (irr > 0.f) // jitter goes to the interior mesh — the shell stays watertight
+                for (std::size_t i = 0; i < hm.interior.vertexCount(); ++i) {
+                    float* v = &hm.interior.vertices[i * 11];
+                    v[0] += (rng.nextf() - 0.5f) * 2.f * irr;
+                    v[2] += (rng.nextf() - 0.5f) * 2.f * irr;
+                }
+            // floor slabs with the stairwell hole + ceiling (FuhGLCore CSG difference)
+            emitSlabs(hm.interior, pb, w, d, t, p.floorHeight, p.floors, wallH,
+                      {0.62f, 0.62f, 0.64f}, {0.55f, 0.42f, 0.30f});
+            if (pb.plan.stairRoom >= 0) {
+                const PlanRoom& sr = pb.plan.rooms[pb.plan.stairRoom];
+                for (int f = 0; f < p.floors; ++f)
+                    emitStairs(hm.interior, sr, f * p.floorHeight, p.floorHeight, {0.60f, 0.60f, 0.62f});
+            }
+            // props in the openings: CSG frames + hinged door leaves + glass panes
+            const fuhgl::math::Vec3 frameCol =
+                facade == FacadeMaterial::Wood ? pal.beam : fuhgl::math::Vec3{0.88f, 0.87f, 0.84f};
+            const fuhgl::math::Vec3 shutterCol = pal.beam * 1.15f + fuhgl::math::Vec3{0.1f, 0.12f, 0.1f};
+            for (const PlanDoor& dr : pb.plan.doors)
+                emitDoorProps(hm.details, hm.doors, dr, t, p.floorHeight, frameCol, pal.door, rng);
+            for (const PlanWindow& win : pb.plan.windows)
+                emitWindowProps(hm.details, hm.glass, win, t, p.floorHeight, shuttersArg, wsArg, frameCol,
+                                pal.wall * 0.9f, shutterCol, pal.window);
+            hm.spec.hasLintels = true; // the wall lintel segments above every opening
+            // furniture: CSG sub-meshes instanced at wall anchors per room
+            const FurnSet fs = makeFurniture();
+            // (highrise: lobby + first floor only — the upper storeys are seen through glass from
+            // afar, furnishing 16 floors would multiply the mesh for nothing)
+            const int furnFloors = p.style == HouseStyle::Highrise ? std::min(2, p.floors) : p.floors;
+            for (int f = 0; f < furnFloors; ++f)
+                for (int ri = 0; ri < static_cast<int>(pb.plan.rooms.size()); ++ri)
+                    if (pb.plan.rooms[ri].type != RoomType::Stairwell)
+                        furnishRoom(hm.interior, pb.plan, ri, f * p.floorHeight, fs, rng, hm.spec.furniture);
+    };
+
     if (p.style == HouseStyle::Highrise) {
-        // window grid on front + back, optional setback, flat roof
+        // real storeys: floorplan + openings + slabs on every floor (the facade rhythm comes
+        // from the plan's windows); setback + flat roof below
+        if (interior) emitInterior(false, std::max(1.f, der.windowScale), false, 0.f);
+        // legacy window grid only for houses too small for a floorplan
         const int cols = std::max(2, static_cast<int>(w / 1.1f));
-        const int rows = std::max(2, p.floors);
+        const int rows = interior ? 0 : std::max(2, p.floors);
         for (int r = 0; r < rows; ++r)
             for (int c = 0; c < cols; ++c) {
                 const float x = (static_cast<float>(c) - (cols - 1) * 0.5f) * (w / cols) * 0.8f;
@@ -1306,6 +1537,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
         if (rng.nextf() < 0.5f) { // rooftop box (elevator shaft)
             appendBox(hm.details, {0.5f, 0.7f, 0.5f}, {w * 0.25f, top + 0.7f, -d * 0.2f}, pal.wall);
         }
+        finishSurfaces(hm, facade, pal, p);
         return hm;
     }
 
@@ -1322,51 +1554,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
     }
 
     if (interior) {
-        // --- interior pipeline (steps 1-5): 2D floorplan -> shell with real openings -> props ---
-        PlanBuild pb =
-            buildPlan(w, d, t, p.floorHeight, p.floors, der.shopFront, balcony, bx, ws, rng);
-        hm.floorplan = pb.plan;
-        hm.spec.roomCount = static_cast<int>(pb.plan.rooms.size());
-        hm.spec.doorCount = static_cast<int>(pb.plan.doors.size());
-        hm.spec.windowCount = static_cast<int>(pb.plan.windows.size());
-        const fuhgl::math::Vec3 colIn{0.93f, 0.90f, 0.84f}; // interior plaster
-        const fuhgl::math::Vec3 colReveal = pal.wall * 0.72f;
-        const float ix0 = -w * 0.5f + t, ix1 = w * 0.5f - t;
-        const float iz0 = -d * 0.5f + t, iz1 = d * 0.5f - t;
-        for (int f = 0; f < p.floors; ++f)
-            for (const FpWall& wl : pb.walls)
-                emitWallShell(hm.walls, hm.interior, wl, t, f * p.floorHeight, (f + 1) * p.floorHeight,
-                              f, ix0, ix1, iz0, iz1, pal.wall, colIn, colReveal);
-        if (irr > 0.f) // jitter goes to the interior mesh — the shell stays watertight
-            for (std::size_t i = 0; i < hm.interior.vertexCount(); ++i) {
-                float* v = &hm.interior.vertices[i * 11];
-                v[0] += (rng.nextf() - 0.5f) * 2.f * irr;
-                v[2] += (rng.nextf() - 0.5f) * 2.f * irr;
-            }
-        // floor slabs with the stairwell hole + ceiling (FuhGLCore CSG difference)
-        emitSlabs(hm.interior, pb, w, d, t, p.floorHeight, p.floors, wallH,
-                  {0.62f, 0.62f, 0.64f}, {0.55f, 0.42f, 0.30f});
-        if (pb.plan.stairRoom >= 0) {
-            const PlanRoom& sr = pb.plan.rooms[pb.plan.stairRoom];
-            for (int f = 0; f < p.floors; ++f)
-                emitStairs(hm.interior, sr, f * p.floorHeight, p.floorHeight, {0.60f, 0.60f, 0.62f});
-        }
-        // props in the openings: CSG frames + hinged door leaves + glass panes
-        const fuhgl::math::Vec3 frameCol =
-            facade == FacadeMaterial::Wood ? pal.beam : fuhgl::math::Vec3{0.88f, 0.87f, 0.84f};
-        const fuhgl::math::Vec3 shutterCol = pal.beam * 1.15f + fuhgl::math::Vec3{0.1f, 0.12f, 0.1f};
-        for (const PlanDoor& dr : pb.plan.doors)
-            emitDoorProps(hm.details, hm.doors, dr, t, p.floorHeight, frameCol, pal.door, rng);
-        for (const PlanWindow& win : pb.plan.windows)
-            emitWindowProps(hm.details, hm.glass, win, t, p.floorHeight, shutters, ws, frameCol,
-                            pal.wall * 0.9f, shutterCol, pal.window);
-        hm.spec.hasLintels = true; // the wall lintel segments above every opening
-        // furniture: CSG sub-meshes instanced at wall anchors per room
-        const FurnSet fs = makeFurniture();
-        for (int f = 0; f < p.floors; ++f)
-            for (int ri = 0; ri < static_cast<int>(pb.plan.rooms.size()); ++ri)
-                if (pb.plan.rooms[ri].type != RoomType::Stairwell)
-                    furnishRoom(hm.interior, pb.plan, ri, f * p.floorHeight, fs, rng, hm.spec.furniture);
+        emitInterior(shutters, ws, balcony, bx);
     } else {
         // --- windows per floor, front + back: frame in details, glass pane in hm.glass,
         //     optional shutters (Fensterläden) flanking each window. Window size follows the
@@ -1438,9 +1626,16 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
     // --- roof: arid climate -> flat roof with parapet (rooftop terrace); much rain/snow ->
     //     only steep gable/hipped (sheds water); otherwise gable / lean-to / hipped ---
     const float roofRoll = rng.nextf();
+    // tropical thatch wants a steep pitch + deep eaves (sun + monsoon rain)
+    const bool paradise = p.context.temperature > 0.6f && p.context.humidity > 0.5f;
     float roofH = std::max(1.1f, wallH * (p.style == HouseStyle::Village ? 0.5f : 0.38f)) *
-                  der.roofPitchMul;
-    const float oh = der.overhang;
+                  der.roofPitchMul * (paradise ? 1.25f : 1.f);
+    const float oh = std::max(der.overhang, paradise ? 0.55f : (facade == FacadeMaterial::Wood ? 0.35f : 0.22f));
+    hm.spec.roofOverhang = oh;
+    // eave fascia / verge boards / soffit: dark timber on wood houses, painted boards otherwise
+    const fuhgl::math::Vec3 trimCol = facade == FacadeMaterial::Wood || paradise
+                                          ? pal.beam * 1.2f
+                                          : fuhgl::math::Vec3{0.86f, 0.84f, 0.79f};
     hm.spec.roofHeight = roofH;
     if (der.forceFlat) {
         hm.roof = flatRoof(w, d, 0.25f, pal.roof, oh);
@@ -1455,17 +1650,30 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
         appendBox(hm.roof, {0.05f, ph * 0.5f, hd}, {hw - 0.05f, wallH + ph * 0.5f, 0.f}, pc);
         appendBox(hm.roof, {0.05f, ph * 0.5f, hd}, {-hw + 0.05f, wallH + ph * 0.5f, 0.f}, pc);
     } else if (roofRoll < 0.45f || (der.roofPitchMul > 1.2f && roofRoll < 0.75f)) {
-        hm.roof = gableRoof(w, d, roofH, pal.roof, oh);
+        fuhgl::render::MeshData trim, ends;
+        hm.roof = gableRoof(w, d, roofH, pal.roof, oh, &trim, &ends, trimCol, pal.wall);
         hm.spec.roofType = RoofType::Gable;
         shiftY(hm.roof, wallH);
+        shiftY(trim, wallH);
+        shiftY(ends, wallH);
+        appendTransformed(hm.details, trim, fuhgl::math::translate({0.f, 0.f, 0.f}));
+        appendTransformed(hm.walls, ends, fuhgl::math::translate({0.f, 0.f, 0.f}));
     } else if (roofRoll < 0.7f && der.roofPitchMul <= 1.2f) {
-        hm.roof = shedRoof(w, d, roofH, pal.roof, oh);
+        fuhgl::render::MeshData trim, ends;
+        hm.roof = shedRoof(w, d, roofH, pal.roof, oh, &trim, &ends, trimCol, pal.wall);
         hm.spec.roofType = RoofType::Shed;
         shiftY(hm.roof, wallH);
+        shiftY(trim, wallH);
+        shiftY(ends, wallH);
+        appendTransformed(hm.details, trim, fuhgl::math::translate({0.f, 0.f, 0.f}));
+        appendTransformed(hm.walls, ends, fuhgl::math::translate({0.f, 0.f, 0.f}));
     } else {
-        hm.roof = hippedRoof(w, d, roofH, pal.roof, oh);
+        fuhgl::render::MeshData trim;
+        hm.roof = hippedRoof(w, d, roofH, pal.roof, oh, &trim, trimCol);
         hm.spec.roofType = RoofType::Hipped;
         shiftY(hm.roof, wallH);
+        shiftY(trim, wallH);
+        appendTransformed(hm.details, trim, fuhgl::math::translate({0.f, 0.f, 0.f}));
     }
     // controlled imperfection on the roof: sagging ridge (gravity) + uneven slopes
     if (hm.spec.roofType != RoofType::Flat && p.warpAmount > 0.f) {
@@ -1646,18 +1854,39 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
             fuhgl::math::translate({w * 0.28f, wallH + roofH * 0.5f, -d * 0.22f}) *
             fuhgl::math::rotateZ(tilt));
     }
-    if ((p.style == HouseStyle::Village || facade == FacadeMaterial::Wood) &&
-        rng.nextf() < (facade == FacadeMaterial::Wood ? 0.9f : 0.5f)) {
-        // Fachwerk: dark timber posts + bands + diagonal braces on the front facade
-        // (almost always for wood construction)
+    if (p.style == HouseStyle::Village && facade == FacadeMaterial::Plaster && !paradise &&
+        rng.nextf() < 0.45f) {
+        // Fachwerk: dark timber sill/storey beams + corner posts on a plastered facade (no
+        // free braces — they would cross the real window openings; board-clad wood houses get
+        // corner boards / log ends instead)
         hm.spec.timberFrame = true;
         const float zf = d * 0.5f + 0.015f;
         for (int f = 0; f <= p.floors; ++f)
             appendBox(hm.details, {w * 0.5f + 0.02f, 0.07f, 0.02f}, {0.f, f * p.floorHeight, zf}, pal.beam);
-        for (int s = -1; s <= 1; s += 1)
-            appendBox(hm.details, {0.07f, wallH * 0.5f, 0.02f}, {s * w * 0.5f, wallH * 0.5f, zf}, pal.beam);
-        appendBox(hm.details, {0.05f, wallH * 0.35f, 0.02f}, {-w * 0.18f, wallH * 0.5f, zf}, pal.beam);
-        appendBox(hm.details, {0.05f, wallH * 0.35f, 0.02f}, {w * 0.18f, wallH * 0.5f, zf}, pal.beam);
+        for (int s2 = -1; s2 <= 1; s2 += 2)
+            appendBox(hm.details, {0.07f, wallH * 0.5f, 0.02f}, {s2 * w * 0.5f, wallH * 0.5f, zf}, pal.beam);
+    }
+    if (facade == FacadeMaterial::Wood) {
+        // timber house: cold sites -> log construction (Blockbau) with crossed log ends at the
+        // corners; mild/warm sites -> board cladding with corner boards
+        const fuhgl::math::Vec3 logCol = pal.beam * 1.5f + fuhgl::math::Vec3{0.05f, 0.03f, 0.01f};
+        if (p.context.temperature < 0.45f) {
+            hm.spec.logCorners = true;
+            for (float y = 0.12f; y < wallH - 0.05f; y += 0.3f)
+                for (int sx = -1; sx <= 1; sx += 2)
+                    for (int sz = -1; sz <= 1; sz += 2) {
+                        const bool alongX = static_cast<int>(y / 0.3f) % 2 == 0;
+                        appendBox(hm.details,
+                                  alongX ? fuhgl::math::Vec3{0.17f, 0.12f, 0.11f} : fuhgl::math::Vec3{0.11f, 0.12f, 0.17f},
+                                  {sx * (w * 0.5f + (alongX ? 0.06f : 0.f)), y, sz * (d * 0.5f + (alongX ? 0.f : 0.06f))},
+                                  logCol);
+                    }
+        } else {
+            for (int sx = -1; sx <= 1; sx += 2)
+                for (int sz = -1; sz <= 1; sz += 2)
+                    appendBox(hm.details, {0.07f, wallH * 0.5f, 0.07f},
+                              {sx * (w * 0.5f + 0.01f), wallH * 0.5f, sz * (d * 0.5f + 0.01f)}, logCol * 0.8f);
+        }
     }
 
     // --- garden fence (low density / detached house): posts + rails around the front yard ---
@@ -1806,20 +2035,44 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
         shiftY(hm.glass, lift);
         shiftY(hm.interior, lift);
         shiftY(hm.doors, lift);
-        const fuhgl::math::Vec3 stoneCol = p.context.soilColor * 0.8f + fuhgl::math::Vec3{0.05f, 0.05f, 0.05f};
-        fuhgl::render::MeshData found =
-            fuhgl::render::shapes::boxData({w * 0.5f + 0.1f, foundH * 0.5f, d * 0.5f + 0.1f}, stoneCol);
-        shiftY(found, foundH * 0.5f);
-        appendTransformed(hm.walls, found, fuhgl::math::translate({0.f, 0.f, 0.f}));
-        const fuhgl::math::Vec3 postCol = pal.beam * 0.8f;
-        for (int sx = -1; sx <= 1; sx += 2)
-            for (int sz = -1; sz <= 1; sz += 2)
-                appendBox(hm.details, {0.12f, (lift - foundH) * 0.5f, 0.12f},
-                          {sx * (w * 0.5f - 0.18f), foundH + (lift - foundH) * 0.5f,
-                           sz * (d * 0.5f - 0.18f)}, postCol);
+        const bool timberStilts = paradise || facade == FacadeMaterial::Wood || p.context.temperature > 0.55f;
+        const fuhgl::math::Vec3 postCol = pal.beam * 0.9f;
+        if (timberStilts) {
+            // pile dwelling: a grid of timber piles carrying a plank deck that runs round the
+            // house (veranda) + steps down to the ground — no stone block in the tropics
+            const int nx = std::max(2, static_cast<int>(w / 1.6f) + 1), nz = std::max(2, static_cast<int>(d / 1.6f) + 1);
+            for (int ix = 0; ix < nx; ++ix)
+                for (int iz = 0; iz < nz; ++iz) {
+                    const float px = -w * 0.5f - 0.3f + (w + 0.6f) * ix / (nx - 1);
+                    const float pz = -d * 0.5f - 0.3f + (d + 0.6f) * iz / (nz - 1);
+                    appendBox(hm.details, {0.09f, lift * 0.5f + 0.05f, 0.09f}, {px, lift * 0.5f - 0.05f, pz}, postCol);
+                }
+            appendBox(hm.details, {w * 0.5f + 0.75f, 0.06f, d * 0.5f + 0.75f}, {0.f, lift - 0.06f, 0.f},
+                      pal.beam * 1.35f + fuhgl::math::Vec3{0.06f, 0.04f, 0.02f});
+            for (int k = 0; k < 4; ++k) // steps in front of the door
+                appendBox(hm.details, {0.5f, 0.04f, 0.16f},
+                          {0.f, lift * (1.f - (k + 1) / 5.f), d * 0.5f + 0.75f + 0.3f * (k + 0.5f)},
+                          pal.beam * 1.3f);
+            // deck railing
+            for (int s2 = -1; s2 <= 1; s2 += 2)
+                appendBox(hm.details, {0.03f, 0.03f, d * 0.5f + 0.75f}, {s2 * (w * 0.5f + 0.72f), lift + 0.85f, 0.f}, postCol);
+            appendBox(hm.details, {w * 0.5f + 0.75f, 0.03f, 0.03f}, {0.f, lift + 0.85f, -d * 0.5f - 0.72f}, postCol);
+        } else {
+            const fuhgl::math::Vec3 stoneCol = p.context.soilColor * 0.8f + fuhgl::math::Vec3{0.05f, 0.05f, 0.05f};
+            fuhgl::render::MeshData found =
+                fuhgl::render::shapes::boxData({w * 0.5f + 0.1f, foundH * 0.5f, d * 0.5f + 0.1f}, stoneCol);
+            shiftY(found, foundH * 0.5f);
+            appendTransformed(hm.details, found, fuhgl::math::translate({0.f, 0.f, 0.f}));
+            for (int sx = -1; sx <= 1; sx += 2)
+                for (int sz = -1; sz <= 1; sz += 2)
+                    appendBox(hm.details, {0.12f, (lift - foundH) * 0.5f, 0.12f},
+                              {sx * (w * 0.5f - 0.18f), foundH + (lift - foundH) * 0.5f,
+                               sz * (d * 0.5f - 0.18f)}, postCol);
+        }
         hm.spec.onStilts = true;
         hm.spec.stiltHeight = lift;
     }
+    finishSurfaces(hm, facade, pal, p);
     return hm;
 }
 

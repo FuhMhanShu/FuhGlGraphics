@@ -41,6 +41,7 @@
 // Exit code 2 when no headless GL context is available.
 
 #include <fuhglgraphics/graphics.hpp>
+#include <fuhglgraphics/procedural/building_materials.hpp>
 #include <fuhglgraphics/procedural/citygen.hpp>
 #include <fuhglgraphics/procedural/plant.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
@@ -405,19 +406,6 @@ fuhgl::render::MeshData terrainMeshData(const fuhglgraphics::procedural::CityWor
     return terrainMeshDataRaw(w.heightmap, w.gridW, w.gridH, w.sizeX, w.sizeZ, w.heightScale);
 }
 
-// brick pattern: running bond, mortar grooves; returns height in [0,1] (bricks high, mortar low)
-float brickInfo(int x, int y, int size, float& rowH) {
-    const float bx = static_cast<float>(x) / size * 8.f;   // 8 bricks per tile
-    const float by = static_cast<float>(y) / size * 4.f;   // 4 rows per tile
-    const int row = static_cast<int>(by);
-    const float fy = by - row;
-    const float offset = (row % 2) * 0.5f;
-    const float fx = bx - offset - std::floor(bx - offset);
-    const float mortar = 0.06f;
-    rowH = (fx < mortar || fy < mortar) ? 0.f : 1.f;
-    return rowH;
-}
-
 // normal map from a height function (wrap-around sampling), generic helper for the
 // procedural road/facade height maps below
 fuhgl::Texture makeNormalFromHeight(int size, const std::function<float(int, int)>& hFn) {
@@ -435,33 +423,8 @@ fuhgl::Texture makeNormalFromHeight(int size, const std::function<float(int, int
     });
 }
 
-fuhgl::Texture makeBrickAlbedo(int size) {
-    return makeTex(size, 11u, [&](int x, int y, float n, unsigned char* o) {
-        float h;
-        brickInfo(x, y, size, h);
-        const float brickTone = 0.55f + 0.25f * n;
-        if (h < 0.5f) { o[0] = 168; o[1] = 160; o[2] = 152; } // mortar
-        else { o[0] = static_cast<unsigned char>(150 * brickTone + 60); o[1] = static_cast<unsigned char>(70 * brickTone + 30); o[2] = static_cast<unsigned char>(55 * brickTone + 25); }
-        o[3] = 255;
-    });
-}
 
-fuhgl::Texture makeBrickHeight(int size) {
-    return makeTex(size, 23u, [&](int x, int y, float, unsigned char* o) {
-        float h;
-        brickInfo(x, y, size, h);
-        const unsigned char hv = static_cast<unsigned char>(h * 255.f);
-        o[0] = hv; o[1] = hv; o[2] = hv; o[3] = 255;
-    });
-}
 
-fuhgl::Texture makeBrickNormal(int size) {
-    return makeNormalFromHeight(size, [&](int x, int y) {
-        float hv;
-        brickInfo(x, y, size, hv);
-        return hv;
-    });
-}
 
 // one procedural road surface set: albedo + height + normal (POM for the structured surfaces).
 // The generator already gave the street slabs world-space uv (uvScale per surface), so the
@@ -575,62 +538,8 @@ RoadTexSet makeRoadTexSet(fuhglgraphics::procedural::RoadSurface surf, int size)
     return t;
 }
 
-// one procedural facade set per HouseSpec.facade (0 Backstein, 1 Rauhputz, 2 Stein)
-struct FacadeTexSet {
-    fuhgl::Texture albedo, height, normal;
-};
 
-FacadeTexSet makePlasterTexSet(int size) {
-    // Rauhputz: light warm plaster with fine grain (low height amplitude, no POM relief)
-    FacadeTexSet t;
-    std::vector<float> h(static_cast<std::size_t>(size) * size);
-    for (int y = 0; y < size; ++y)
-        for (int x = 0; x < size; ++x)
-            h[static_cast<std::size_t>(y) * size + x] =
-                0.5f + 0.28f * ((hashPx(x, y, 909u) & 0xffu) / 255.f);
-    t.albedo = makeTex(size, 31u, [&](int x, int y, float n, unsigned char* o) {
-        const float v = 0.86f + 0.10f * n;
-        o[0] = static_cast<unsigned char>(206 * v); o[1] = static_cast<unsigned char>(198 * v);
-        o[2] = static_cast<unsigned char>(180 * v); o[3] = 255;
-    });
-    t.height = makeTex(size, 32u, [&](int x, int y, float, unsigned char* o) {
-        const unsigned char v = static_cast<unsigned char>(h[static_cast<std::size_t>(y) * size + x] * 255.f);
-        o[0] = v; o[1] = v; o[2] = v; o[3] = 255;
-    });
-    t.normal = makeNormalFromHeight(size, [&](int x, int y) {
-        return h[static_cast<std::size_t>(y) * size + x];
-    });
-    return t;
-}
 
-FacadeTexSet makeStoneTexSet(int size) {
-    // Stein: gray ashlar blocks (running bond, wide mortar) with real relief for POM
-    FacadeTexSet t;
-    std::vector<float> h(static_cast<std::size_t>(size) * size);
-    for (int y = 0; y < size; ++y)
-        for (int x = 0; x < size; ++x)
-            brickInfo(x, y, size, h[static_cast<std::size_t>(y) * size + x]);
-    t.albedo = makeTex(size, 41u, [&](int x, int y, float n, unsigned char* o) {
-        float hv;
-        brickInfo(x, y, size, hv);
-        if (hv < 0.5f) { o[0] = 62; o[1] = 60; o[2] = 57; } // mortar
-        else {
-            const float tone = 0.8f + 0.35f * n;
-            const unsigned char v = static_cast<unsigned char>(128 * tone + 22);
-            o[0] = v; o[1] = static_cast<unsigned char>(v * 0.985f);
-            o[2] = static_cast<unsigned char>(v * 0.94f);
-        }
-        o[3] = 255;
-    });
-    t.height = makeTex(size, 42u, [&](int x, int y, float, unsigned char* o) {
-        const unsigned char v = static_cast<unsigned char>(h[static_cast<std::size_t>(y) * size + x] * 255.f);
-        o[0] = v; o[1] = v; o[2] = v; o[3] = 255;
-    });
-    t.normal = makeNormalFromHeight(size, [&](int x, int y) {
-        return h[static_cast<std::size_t>(y) * size + x];
-    });
-    return t;
-}
 
 // MeshEntry material for the roads mesh of a generated world: surface texture set (+POM for
 // structured surfaces) and, when wetRoads, a dark reflective material (IBL + SSR reflections)
@@ -651,22 +560,6 @@ void setupRoadEntry(fuhglgraphics::scene::MeshEntry& e, const fuhgl::Texture& al
     e.materialId = 3;
 }
 
-// facade material (HouseSpec.facade cast: 0 brick, 1 plaster, 2 stone, 3 wood, 4 adobe,
-// 5 concrete) -> POM texture set + albedo tint. The context-driven new materials reuse the
-// closest set with a tint: wood = plaster + warm tint (the timber frame itself is geometry in
-// the details mesh), adobe = plaster + sand tint, concrete = stone + light grey.
-const FacadeTexSet* facadeSet(int facade, const FacadeTexSet& plaster, const FacadeTexSet& stone,
-                              fuhgl::math::Vec3& tint) {
-    tint = {1.f, 1.f, 1.f};
-    switch (facade) {
-        case 1: return &plaster;
-        case 2: return &stone;
-        case 3: tint = {0.72f, 0.58f, 0.42f}; return &plaster; // wood
-        case 4: tint = {1.12f, 0.95f, 0.68f}; return &plaster; // adobe
-        case 5: tint = {0.95f, 0.97f, 1.0f};  return &stone;   // concrete
-        default: return nullptr;                               // brick POM set
-    }
-}
 
 // G31 weathering (moss / soil splash / rain streaks) for building material IDs 5..8, plus the
 // G38 bridge waterline (wet algae band just above `waterLevelWorld` on bridge material ID 10)
@@ -691,20 +584,6 @@ void setupGlassEntry(fuhglgraphics::scene::MeshEntry& e) {
     e.materialId = 9;
 }
 
-fuhgl::Texture makeShingleTex(int size) {
-    return makeTex(size, 53u, [&](int x, int y, float n, unsigned char* o) {
-        const float sx = static_cast<float>(x) / size * 12.f;
-        const float sy = static_cast<float>(y) / size * 8.f;
-        const int row = static_cast<int>(sy);
-        const float fx = sx - (row % 2) * 0.5f - std::floor(sx - (row % 2) * 0.5f);
-        const float fy = sy - row;
-        const bool gap = fx < 0.08f || fy < 0.18f;
-        const float tone = 0.5f + 0.3f * n;
-        if (gap) { o[0] = 40; o[1] = 22; o[2] = 18; }
-        else { o[0] = static_cast<unsigned char>(110 * tone); o[1] = static_cast<unsigned char>(38 * tone); o[2] = static_cast<unsigned char>(30 * tone); }
-        o[3] = 255;
-    });
-}
 
 void addSunAndSky(fuhglgraphics::scene::Scene& scene, fuhgl::FirstPersonCamera& cam,
                   const fuhgl::math::Vec3& sunDir) {
@@ -724,6 +603,96 @@ void addSunAndSky(fuhglgraphics::scene::Scene& scene, fuhgl::FirstPersonCamera& 
     scene.root().effects.params.shadowRadius = 160.f;
     scene.root().effects.params.shadowZNear = 1.f;
     scene.root().effects.params.shadowZFar = 600.f;
+}
+
+
+// --- house materials: one procedural texture set per facade material and per roof covering
+//     (procedural/building_materials.hpp). The HouseGenerator writes METRIC UVs (facade /
+//     roof tile meters), so a brick is 25 x 7.5 cm on every wall piece and POM sees one
+//     continuous height field (height convention: 1 = surface).
+struct HouseTex {
+    struct Set {
+        fuhgl::Texture albedo, height, normal;
+        float pom = 0.02f, rough = 0.85f;
+    };
+    Set facade[6];
+    Set roof[6];
+};
+
+fuhgl::Texture makeRepeatTex(int size, const std::vector<unsigned char>& rgba) {
+    fuhgl::Texture t = makeTexFromRGBA(size, size, rgba);
+    t.bind();
+    t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_S, fuhgl::gl::GL_REPEAT);
+    t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_T, fuhgl::gl::GL_REPEAT);
+    return t;
+}
+
+// albedo texels are authored in sRGB: upload as GL_SRGB8_ALPHA8 so the G-buffer samples linear
+// color (an RGBA8 upload would light the sRGB values as linear -> pale, washed-out materials)
+fuhgl::Texture makeSrgbRepeatTex(int size, const std::vector<unsigned char>& rgba) {
+    constexpr fuhgl::gl::GLenum kSrgb8Alpha8 = 0x8C43; // GL_SRGB8_ALPHA8
+    fuhgl::Texture t(fuhgl::Texture::Target::Tex2D);
+    t.bind();
+    t.setImage2D(0, kSrgb8Alpha8, size, size, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, rgba.data());
+    t.generateMipmap();
+    t.setParameteri(fuhgl::gl::GL_TEXTURE_MIN_FILTER, fuhgl::gl::GL_LINEAR_MIPMAP_LINEAR);
+    t.setParameteri(fuhgl::gl::GL_TEXTURE_MAG_FILTER, fuhgl::gl::GL_LINEAR);
+    t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_S, fuhgl::gl::GL_REPEAT);
+    t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_T, fuhgl::gl::GL_REPEAT);
+    return t;
+}
+
+void fillSet(HouseTex::Set& set, const fuhglgraphics::procedural::MaterialTextureSet& ms) {
+    set.albedo = makeSrgbRepeatTex(ms.size, ms.albedo);
+    set.height = makeRepeatTex(ms.size, ms.height);
+    set.normal = makeRepeatTex(ms.size, ms.normal);
+    set.pom = ms.parallaxScale;
+    set.rough = ms.roughness;
+}
+
+void makeHouseTex(HouseTex& t, int size) {
+    namespace pr = fuhglgraphics::procedural;
+    for (int i = 0; i < 6; ++i) {
+        fillSet(t.facade[i], pr::makeFacadeTextures(static_cast<pr::FacadeMaterial>(i), size));
+        fillSet(t.roof[i], pr::makeRoofTextures(static_cast<pr::RoofMaterial>(i), size));
+    }
+}
+
+void setupTexturedEntry(fuhglgraphics::scene::MeshEntry& e, const HouseTex::Set& set, std::uint32_t mid) {
+    e.albedo = {1.f, 1.f, 1.f};
+    e.albedoTexture = &set.albedo;
+    e.normalMap = &set.normal;
+    e.heightMap = &set.height; // POM
+    e.parallaxScale = set.pom;
+    e.parallaxLayers = 24;
+    e.roughness = set.rough;
+    e.castShadow = true;
+    e.materialId = mid;
+}
+
+// one house = walls (facade set + POM) + glass + details + interior + doors + roof (covering set)
+void attachHouseParts(fuhglgraphics::scene::MeshComponent& mc, MeshArena& arena, const HouseTex& tex,
+                      const fuhgl::render::MeshData& walls, const fuhgl::render::MeshData& glass,
+                      const fuhgl::render::MeshData& details, const fuhgl::render::MeshData& interior,
+                      const fuhgl::render::MeshData& doors, const fuhgl::render::MeshData& roof,
+                      int facade, int roofMaterial) {
+    using fuhglgraphics::scene::MeshEntry;
+    facade = std::min(5, std::max(0, facade));
+    roofMaterial = std::min(5, std::max(0, roofMaterial));
+    setupTexturedEntry(mc.addMesh(arena.add(walls)), tex.facade[facade], 5);
+    if (glass.vertexCount() > 0) setupGlassEntry(mc.addMesh(arena.add(glass)));
+    const auto plain = [&](const fuhgl::render::MeshData& md, float a, float rough) {
+        if (md.vertexCount() == 0) return;
+        MeshEntry& e = mc.addMesh(arena.add(md));
+        e.albedo = {a, a, a};
+        e.roughness = rough;
+        e.castShadow = true;
+        e.materialId = 8;
+    };
+    plain(details, 1.15f, 0.6f);
+    plain(interior, 1.1f, 0.9f);
+    plain(doors, 1.2f, 0.5f);
+    if (roof.vertexCount() > 0) setupTexturedEntry(mc.addMesh(arena.add(roof)), tex.roof[roofMaterial], 6);
 }
 
 } // namespace
@@ -766,17 +735,14 @@ int main(int argc, char** argv) {
     renderer.skyTop = skyTop;
     renderer.skyBottom = skyHorizon;
 
-    const fuhgl::Texture brickAlbedo = makeBrickAlbedo(256);
-    const fuhgl::Texture brickNormal = makeBrickNormal(256);
-    const fuhgl::Texture brickHeight = makeBrickHeight(256);
-    const fuhgl::Texture shingle = makeShingleTex(256);
-    const FacadeTexSet plasterTex = makePlasterTexSet(256);
-    const FacadeTexSet stoneTex = makeStoneTexSet(256);
+    HouseTex houseTex; // facade + roof material sets (POM), shared by every house below
+    makeHouseTex(houseTex, 256);
 
     fuhgl::FirstPersonCamera cam;
     const bool doLandscape = args.mode == "both" || args.mode == "landscape";
     const bool doCity = args.mode == "both" || args.mode == "city";
     const bool doPipeline = args.mode == "pipeline";
+    const bool doHouses = args.mode == "houses"; // HouseGenerator material/climate showcase
     // world (alias: panorama): the composed Mode::World — one generateWorld() call
     const bool doWorld = args.mode == "both" || args.mode == "world" || args.mode == "panorama";
     const bool doTropical = args.mode == "tropical";
@@ -1111,51 +1077,7 @@ int main(int argc, char** argv) {
             n.rotation = fuhgl::math::fromAxisAngle(b.rotY, {0.f, 1.f, 0.f});
             n.scale = {b.scale, b.scale, b.scale};
             scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
-            fuhgl::math::Vec3 facTint;
-            const FacadeTexSet* ft = facadeSet(b.facade, plasterTex, stoneTex, facTint);
-            scene::MeshEntry& walls = mc.addMesh(arena.add(b.mesh));
-            walls.albedo = facTint;
-            walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-            walls.normalMap = ft ? &ft->normal : &brickNormal;
-            walls.heightMap = ft ? &ft->height : &brickHeight;
-            walls.parallaxScale = 0.05f;
-            walls.parallaxLayers = 24;
-            walls.roughness = 0.85f;
-            walls.castShadow = true;
-            walls.materialId = 5;
-            if (b.glassMesh.vertexCount() > 0) {
-                scene::MeshEntry& gl = mc.addMesh(arena.add(b.glassMesh));
-                setupGlassEntry(gl);
-            }
-            if (b.detailMesh.vertexCount() > 0) {
-                scene::MeshEntry& det = mc.addMesh(arena.add(b.detailMesh));
-                det.albedo = {1.4f, 1.4f, 1.4f};
-                det.roughness = 0.4f;
-                det.castShadow = true;
-                det.materialId = 8;
-            }
-            if (b.interiorMesh.vertexCount() > 0) { // rooms behind the real wall openings
-                scene::MeshEntry& im = mc.addMesh(arena.add(b.interiorMesh));
-                im.albedo = {1.2f, 1.2f, 1.2f};
-                im.roughness = 0.9f;
-                im.castShadow = true;
-                im.materialId = 8;
-            }
-            if (b.doorMesh.vertexCount() > 0) { // hinged door leaves
-                scene::MeshEntry& dm = mc.addMesh(arena.add(b.doorMesh));
-                dm.albedo = {1.3f, 1.3f, 1.3f};
-                dm.roughness = 0.5f;
-                dm.castShadow = true;
-                dm.materialId = 8;
-            }
-            if (b.roofMesh.vertexCount() > 0) {
-                scene::MeshEntry& roof = mc.addMesh(arena.add(b.roofMesh));
-                roof.albedoTexture = &shingle;
-                roof.albedo = {1.6f, 1.6f, 1.6f};
-                roof.roughness = 0.7f;
-                roof.castShadow = true;
-                roof.materialId = 6;
-            }
+            attachHouseParts(mc, arena, houseTex, b.mesh, b.glassMesh, b.detailMesh, b.interiorMesh, b.doorMesh, b.roofMesh, b.facade, b.roofMaterial);
         }
         // warm sun in the south (behind the shore camera) so the seen slopes are lit
         addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{0.30f, 0.50f, 0.85f}));
@@ -1437,52 +1359,7 @@ int main(int argc, char** argv) {
                 n.translation = {hx, plateauY, hz};
                 n.rotation = fuhgl::math::fromAxisAngle(nextr() * 2.f * fuhgl::math::kPi, {0.f, 1.f, 0.f});
                 scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
-                fuhgl::math::Vec3 facTint;
-                const FacadeTexSet* ft =
-                    facadeSet(static_cast<int>(hm.spec.facade), plasterTex, stoneTex, facTint);
-                scene::MeshEntry& walls = mc.addMesh(arena.add(hm.walls));
-                walls.albedo = facTint;
-                walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-                walls.normalMap = ft ? &ft->normal : &brickNormal;
-                walls.heightMap = ft ? &ft->height : &brickHeight; // POM parallax on the facade
-                walls.parallaxScale = 0.05f;
-                walls.parallaxLayers = 24;
-                walls.roughness = 0.85f;
-                walls.castShadow = true;
-                walls.materialId = 5;
-                if (hm.glass.vertexCount() > 0) {
-                    scene::MeshEntry& gl = mc.addMesh(arena.add(hm.glass));
-                    setupGlassEntry(gl);
-                }
-                if (hm.details.vertexCount() > 0) {
-                    scene::MeshEntry& det = mc.addMesh(arena.add(hm.details));
-                    det.albedo = {1.4f, 1.4f, 1.4f};
-                    det.roughness = 0.4f;
-                    det.castShadow = true;
-                    det.materialId = 8;
-                }
-                if (hm.interior.vertexCount() > 0) { // rooms behind the real wall openings
-                    scene::MeshEntry& im = mc.addMesh(arena.add(hm.interior));
-                    im.albedo = {1.2f, 1.2f, 1.2f};
-                    im.roughness = 0.9f;
-                    im.castShadow = true;
-                    im.materialId = 8;
-                }
-                if (hm.doors.vertexCount() > 0) { // hinged door leaves
-                    scene::MeshEntry& dm = mc.addMesh(arena.add(hm.doors));
-                    dm.albedo = {1.3f, 1.3f, 1.3f};
-                    dm.roughness = 0.5f;
-                    dm.castShadow = true;
-                    dm.materialId = 8;
-                }
-                if (hm.roof.vertexCount() > 0) {
-                    scene::MeshEntry& roof = mc.addMesh(arena.add(hm.roof));
-                    roof.albedoTexture = &shingle;
-                    roof.albedo = {1.6f, 1.6f, 1.6f};
-                    roof.roughness = 0.7f;
-                    roof.castShadow = true;
-                    roof.materialId = 6;
-                }
+                attachHouseParts(mc, arena, houseTex, hm.walls, hm.glass, hm.details, hm.interior, hm.doors, hm.roof, static_cast<int>(hm.spec.facade), static_cast<int>(hm.spec.roofMaterial));
                 ++houseCount;
             }
         // a ring of trees around the village clearing
@@ -1777,53 +1654,7 @@ int main(int argc, char** argv) {
             n.translation = {x, y, z};
             n.rotation = fuhgl::math::fromAxisAngle(rotY, {0.f, 1.f, 0.f});
             scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
-            fuhgl::math::Vec3 facTint;
-            const FacadeTexSet* ft =
-                facadeSet(static_cast<int>(hm.spec.facade), plasterTex, stoneTex, facTint);
-            scene::MeshEntry& walls = mc.addMesh(arena.add(hm.walls));
-            walls.albedo = facTint;
-            walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-            walls.normalMap = ft ? &ft->normal : &brickNormal;
-            walls.heightMap = ft ? &ft->height : &brickHeight; // POM parallax on the facade
-            walls.parallaxScale = 0.05f;
-            walls.parallaxLayers = 24;
-            walls.roughness = 0.85f;
-            walls.castShadow = true;
-            walls.materialId = 5;
-            if (hm.glass.vertexCount() > 0) {
-                scene::MeshEntry& gl = mc.addMesh(arena.add(hm.glass));
-                setupGlassEntry(gl);
-                gl.emissive = {1.6f, 0.9f, 0.4f}; // warm lamplight in the windows at dusk
-            }
-            if (hm.details.vertexCount() > 0) {
-                scene::MeshEntry& det = mc.addMesh(arena.add(hm.details));
-                det.albedo = {1.4f, 1.4f, 1.4f};
-                det.roughness = 0.4f;
-                det.castShadow = true;
-                det.materialId = 8;
-            }
-            if (hm.interior.vertexCount() > 0) { // rooms behind the real wall openings
-                scene::MeshEntry& im = mc.addMesh(arena.add(hm.interior));
-                im.albedo = {1.2f, 1.2f, 1.2f};
-                im.roughness = 0.9f;
-                im.castShadow = true;
-                im.materialId = 8;
-            }
-            if (hm.doors.vertexCount() > 0) { // hinged door leaves
-                scene::MeshEntry& dm = mc.addMesh(arena.add(hm.doors));
-                dm.albedo = {1.3f, 1.3f, 1.3f};
-                dm.roughness = 0.5f;
-                dm.castShadow = true;
-                dm.materialId = 8;
-            }
-            if (hm.roof.vertexCount() > 0) {
-                scene::MeshEntry& roof = mc.addMesh(arena.add(hm.roof));
-                roof.albedoTexture = &shingle;
-                roof.albedo = {1.6f, 1.6f, 1.6f};
-                roof.roughness = 0.7f;
-                roof.castShadow = true;
-                roof.materialId = 6;
-            }
+            attachHouseParts(mc, arena, houseTex, hm.walls, hm.glass, hm.details, hm.interior, hm.doors, hm.roof, static_cast<int>(hm.spec.facade), static_cast<int>(hm.spec.roofMaterial));
         };
         // houses only on the sea side of the village center (gx >= 0), so none stands
         // between the beach camera and the village
@@ -2087,38 +1918,7 @@ int main(int argc, char** argv) {
             n.rotation = fuhgl::math::fromAxisAngle(b.rotY, {0.f, 1.f, 0.f});
             n.scale = {b.scale, b.scale, b.scale};
             scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
-            fuhgl::math::Vec3 facTint;
-            const FacadeTexSet* ft = facadeSet(b.facade, plasterTex, stoneTex, facTint);
-            scene::MeshEntry& walls = mc.addMesh(arena.add(b.mesh));
-            walls.albedo = facTint;
-            walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-            walls.normalMap = ft ? &ft->normal : &brickNormal;
-            walls.heightMap = ft ? &ft->height : &brickHeight;
-            walls.parallaxScale = 0.05f;
-            walls.parallaxLayers = 24;
-            walls.roughness = 0.85f;
-            walls.castShadow = true;
-            walls.materialId = 5;
-            if (b.glassMesh.vertexCount() > 0) setupGlassEntry(mc.addMesh(arena.add(b.glassMesh)));
-            const auto addPart = [&](const fuhgl::render::MeshData& md, float a, float rough) {
-                if (md.vertexCount() == 0) return;
-                scene::MeshEntry& e = mc.addMesh(arena.add(md));
-                e.albedo = {a, a, a};
-                e.roughness = rough;
-                e.castShadow = true;
-                e.materialId = 8;
-            };
-            addPart(b.detailMesh, 1.4f, 0.4f);
-            addPart(b.interiorMesh, 1.2f, 0.9f);
-            addPart(b.doorMesh, 1.3f, 0.5f);
-            if (b.roofMesh.vertexCount() > 0) {
-                scene::MeshEntry& roof = mc.addMesh(arena.add(b.roofMesh));
-                roof.albedoTexture = &shingle;
-                roof.albedo = {1.6f, 1.6f, 1.6f};
-                roof.roughness = 0.7f;
-                roof.castShadow = true;
-                roof.materialId = 6;
-            }
+            attachHouseParts(mc, arena, houseTex, b.mesh, b.glassMesh, b.detailMesh, b.interiorMesh, b.doorMesh, b.roofMesh, b.facade, b.roofMaterial);
         };
         addPlaced(scene.root(), "tree", world.trees, {1.f, 1.f, 1.f}, 30);
         addPlaced(scene.root(), "bush", world.bushes, {1.f, 1.f, 1.f}, 31);
@@ -2240,6 +2040,84 @@ int main(int argc, char** argv) {
         }
     }
 
+    // --- houses: HouseGenerator showcase — one house per climate/material context on a lawn:
+    //     temperate brick, painted plaster town house, alpine stone, cold log cabin (Blockbau),
+    //     tropical pile dwelling with thatch ("paradise": timber, never stone), desert adobe.
+    //     Metric facade/roof UVs + one POM texture set per material.
+    if (doHouses) {
+        struct Site { const char* name; procedural::BuildingContext ctx; procedural::HouseStyle style; float w, d; int floors; };
+        auto ctxOf = [](float temp, float hum, int biome, float water, float wealth, float density,
+                        procedural::LocalMaterial mat = procedural::LocalMaterial::Auto) {
+            procedural::BuildingContext c;
+            c.localMaterial = mat;
+            c.temperature = temp; c.humidity = hum; c.precipitation = hum * 0.9f; c.biome = biome;
+            c.waterProximity = water; c.wealth = wealth; c.density = density;
+            return c;
+        };
+        const Site sites[] = {
+            {"brick", ctxOf(0.5f, 0.45f, 3, 0.f, 0.55f, 0.3f, procedural::LocalMaterial::Brick), procedural::HouseStyle::Village, 7.f, 6.f, 2},
+            {"plaster", ctxOf(0.55f, 0.4f, -1, 0.f, 0.75f, 0.5f), procedural::HouseStyle::Town, 7.f, 6.5f, 3},
+            {"stone", ctxOf(0.25f, 0.45f, 8, 0.f, 0.5f, 0.3f, procedural::LocalMaterial::Stone), procedural::HouseStyle::Village, 7.f, 6.f, 2},
+            {"logcabin", ctxOf(0.3f, 0.55f, 6, 0.f, 0.45f, 0.2f, procedural::LocalMaterial::Wood), procedural::HouseStyle::Village, 6.5f, 5.5f, 1},
+            {"tropical", ctxOf(0.85f, 0.8f, 5, 0.8f, 0.5f, 0.2f, procedural::LocalMaterial::Wood), procedural::HouseStyle::Village, 6.5f, 5.5f, 1},
+            {"adobe", ctxOf(0.9f, 0.12f, 2, 0.f, 0.5f, 0.3f, procedural::LocalMaterial::Adobe), procedural::HouseStyle::Village, 7.f, 6.f, 2},
+        };
+        scene::Scene scene;
+        MeshArena arena;
+        addMeshNode(scene, arena, "lawn",
+                    [] { auto md = fuhgl::render::shapes::boxData({60.f, 0.05f, 30.f}, {0.30f, 0.45f, 0.20f}); return md; }(),
+                    {1.f, 1.f, 1.f}, 1.f, 2, false);
+        procedural::HouseGenerator gen;
+        const int n = static_cast<int>(sizeof(sites) / sizeof(sites[0]));
+        fuhgl::math::Vec3 brickFront{0.f, 0.f, 0.f};
+        for (int i = 0; i < n; ++i) {
+            const unsigned hs = args.seed * 31u + static_cast<unsigned>(i) * 977u;
+            auto hp = procedural::HouseGenerator::randomParams(sites[i].style, 9.f, hs, sites[i].ctx);
+            hp.seed = hs;
+            hp.width = sites[i].w;
+            hp.depth = sites[i].d;
+            hp.floors = sites[i].floors;
+            if (sites[i].ctx.biome < 0) hp.facade = procedural::FacadeMaterial::Plaster; // no site hint: explicit
+            const procedural::HouseMesh hm = gen.generate(hp);
+            std::fprintf(stderr,
+                         "worldgen_screenshot: house %-9s facade %d roof %d (type %d) rooms %d windows %d doors %d "
+                         "furniture %d stilts %d logs %d\n",
+                         sites[i].name, static_cast<int>(hm.spec.facade), static_cast<int>(hm.spec.roofMaterial),
+                         static_cast<int>(hm.spec.roofType), hm.spec.roomCount, hm.spec.windowCount,
+                         hm.spec.doorCount, hm.spec.furniture, hm.spec.onStilts ? 1 : 0, hm.spec.logCorners ? 1 : 0);
+            scene::Node& node = scene.root().createChild(std::string("house_") + sites[i].name);
+            const float x = (i - (n - 1) * 0.5f) * 11.f;
+            node.translation = {x, 0.05f, 0.f};
+            if (i == 0) brickFront = {x, 2.f, sites[i].d * 0.5f};
+            attachHouseParts(node.attach<scene::MeshComponent>(), arena, houseTex, hm.walls, hm.glass, hm.details,
+                             hm.interior, hm.doors, hm.roof, static_cast<int>(hm.spec.facade),
+                             static_cast<int>(hm.spec.roofMaterial));
+        }
+        addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{0.45f, 0.6f, 0.65f}));
+        scene.root().effects.enable(render::Effect::Ssr);
+        enableWeathering(scene, 0.05f, 0.5f, {0.36f, 0.29f, 0.21f}, 0.f);
+        auto shoot = [&](const std::string& suffix) {
+            const std::string path = args.prefix + suffix;
+            if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, path, nullptr, &env)) {
+                std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", path.c_str());
+                return false;
+            }
+            std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", path.c_str());
+            return true;
+        };
+        cam.position = {0.f, 13.f, 30.f};
+        aimAt(cam, {0.f, 3.f, 0.f});
+        if (!shoot("_houses.png")) return 1;
+        // grazing close-up of the brick facade: POM relief (bricks stand out, mortar recessed)
+        cam.position = {brickFront.x + 4.5f, 1.7f, brickFront.z + 3.2f};
+        aimAt(cam, {brickFront.x - 1.f, 2.2f, brickFront.z});
+        if (!shoot("_house_facade.png")) return 1;
+        // the tropical pile dwelling + log cabin
+        cam.position = {(3 - (n - 1) * 0.5f) * 11.f + 5.5f, 4.5f, 14.f};
+        aimAt(cam, {(3 - (n - 1) * 0.5f) * 11.f + 5.5f, 2.6f, 0.f});
+        if (!shoot("_house_timber.png")) return 1;
+    }
+
     // --- city: generateWorld(City) -> WFC layout, roads, district plates, houses, parks ---
     if (doCity) {
         procedural::WorldGenParams p;
@@ -2295,51 +2173,7 @@ int main(int argc, char** argv) {
             n.rotation = fuhgl::math::fromAxisAngle(b.rotY, {0.f, 1.f, 0.f});
             n.scale = {b.scale, b.scale, b.scale};
             scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
-            fuhgl::math::Vec3 facTint;
-            const FacadeTexSet* ft = facadeSet(b.facade, plasterTex, stoneTex, facTint);
-            scene::MeshEntry& walls = mc.addMesh(arena.add(b.mesh));
-            walls.albedo = facTint;
-            walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-            walls.normalMap = ft ? &ft->normal : &brickNormal;
-            walls.heightMap = ft ? &ft->height : &brickHeight; // POM parallax on the facade
-            walls.parallaxScale = 0.05f;
-            walls.parallaxLayers = 24;
-            walls.roughness = 0.85f;
-            walls.castShadow = true;
-            walls.materialId = 5;
-            if (b.glassMesh.vertexCount() > 0) { // reflective window glass
-                scene::MeshEntry& gl = mc.addMesh(arena.add(b.glassMesh));
-                setupGlassEntry(gl);
-            }
-            if (b.detailMesh.vertexCount() > 0) { // door/windows/chimney/bay: plain vertex colors
-                scene::MeshEntry& det = mc.addMesh(arena.add(b.detailMesh));
-                det.albedo = {1.4f, 1.4f, 1.4f};
-                det.roughness = 0.4f;
-                det.castShadow = true;
-                det.materialId = 8;
-            }
-            if (b.interiorMesh.vertexCount() > 0) { // rooms behind the real wall openings
-                scene::MeshEntry& im = mc.addMesh(arena.add(b.interiorMesh));
-                im.albedo = {1.2f, 1.2f, 1.2f};
-                im.roughness = 0.9f;
-                im.castShadow = true;
-                im.materialId = 8;
-            }
-            if (b.doorMesh.vertexCount() > 0) { // hinged door leaves
-                scene::MeshEntry& dm = mc.addMesh(arena.add(b.doorMesh));
-                dm.albedo = {1.3f, 1.3f, 1.3f};
-                dm.roughness = 0.5f;
-                dm.castShadow = true;
-                dm.materialId = 8;
-            }
-            if (b.roofMesh.vertexCount() > 0) {
-                scene::MeshEntry& roof = mc.addMesh(arena.add(b.roofMesh)); // built on top of the walls
-                roof.albedoTexture = &shingle;
-                roof.albedo = {1.6f, 1.6f, 1.6f}; // counter the dark vertex color
-                roof.roughness = 0.7f;
-                roof.castShadow = true;
-                roof.materialId = 6;
-            }
+            attachHouseParts(mc, arena, houseTex, b.mesh, b.glassMesh, b.detailMesh, b.interiorMesh, b.doorMesh, b.roofMesh, b.facade, b.roofMaterial);
         }
         // park bushes
         for (std::size_t i = 0; i < world.bushes.size(); ++i) {
@@ -2445,7 +2279,7 @@ int main(int argc, char** argv) {
         // reflective glass — one draw item each instead of ~4 per house (~6500 houses here);
         // merging static geometry is the recommended app-side performance pattern and keeps
         // the headless render deterministic
-        fuhgl::render::MeshData wallsAll[3], detAll, roofAll, glassAll;
+        fuhgl::render::MeshData wallsAll[6], detAll, roofAll[6], glassAll;
         auto appendT = [](fuhgl::render::MeshData& dst, const fuhgl::render::MeshData& src,
                           const fuhgl::math::Mat4& m) {
             const fuhgl::math::Mat3 m3(m);
@@ -2469,26 +2303,18 @@ int main(int argc, char** argv) {
             const fuhgl::math::Mat4 m = fuhgl::math::translate(b.position) *
                                         fuhgl::math::rotateY(b.rotY) *
                                         fuhgl::math::scale({b.scale, b.scale, b.scale});
-            const int fi = b.facade >= 0 && b.facade <= 2 ? b.facade : 0;
+            const int fi = std::min(5, std::max(0, b.facade));
+            const int ri = std::min(5, std::max(0, b.roofMaterial));
             appendT(wallsAll[fi], b.mesh, m);
             if (b.glassMesh.vertexCount() > 0) appendT(glassAll, b.glassMesh, m);
             if (b.detailMesh.vertexCount() > 0) appendT(detAll, b.detailMesh, m);
-            if (b.roofMesh.vertexCount() > 0) appendT(roofAll, b.roofMesh, m);
+            if (b.roofMesh.vertexCount() > 0) appendT(roofAll[ri], b.roofMesh, m);
         }
-        for (int fi = 0; fi < 3; ++fi) {
+        for (int fi = 0; fi < 6; ++fi) {
             if (wallsAll[fi].vertexCount() == 0) continue;
-            const FacadeTexSet* ft = fi == 1 ? &plasterTex : fi == 2 ? &stoneTex : nullptr;
             scene::Node& n = scene.root().createChild("houseWalls" + std::to_string(fi));
-            scene::MeshEntry& walls = n.attach<scene::MeshComponent>().addMesh(arena.add(wallsAll[fi]));
-            walls.albedo = {1.f, 1.f, 1.f};
-            walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-            walls.normalMap = ft ? &ft->normal : &brickNormal;
-            walls.heightMap = ft ? &ft->height : &brickHeight;
-            walls.parallaxScale = 0.05f;
-            walls.parallaxLayers = 24;
-            walls.roughness = 0.85f;
-            walls.materialId = 5;
-            walls.castShadow = true;
+            setupTexturedEntry(n.attach<scene::MeshComponent>().addMesh(arena.add(wallsAll[fi])),
+                               houseTex.facade[fi], 5);
         }
         if (glassAll.vertexCount() > 0) {
             scene::Node& n = scene.root().createChild("houseGlass");
@@ -2502,14 +2328,11 @@ int main(int argc, char** argv) {
             det.roughness = 0.4f;
             det.materialId = 8;
         }
-        if (roofAll.vertexCount() > 0) {
-            scene::Node& n = scene.root().createChild("houseRoofs");
-            scene::MeshEntry& roof = n.attach<scene::MeshComponent>().addMesh(arena.add(roofAll));
-            roof.albedoTexture = &shingle;
-            roof.albedo = {1.6f, 1.6f, 1.6f};
-            roof.roughness = 0.7f;
-            roof.materialId = 6;
-            roof.castShadow = true;
+        for (int ri = 0; ri < 6; ++ri) {
+            if (roofAll[ri].vertexCount() == 0) continue;
+            scene::Node& n = scene.root().createChild("houseRoofs" + std::to_string(ri));
+            setupTexturedEntry(n.attach<scene::MeshComponent>().addMesh(arena.add(roofAll[ri])),
+                               houseTex.roof[ri], 6);
         }
         addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{-0.3f, 0.55f, 0.6f}));
         scene.root().effects.enable(render::Effect::Ssr); // reflections on wet roads / glass

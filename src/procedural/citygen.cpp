@@ -472,6 +472,7 @@ CityWorld generateCityWorld(const CityGenParams& p) {
                     pm.doorMesh = hm.doors;
                     pm.roofType = static_cast<int>(hm.spec.roofType);
                     pm.facade = static_cast<int>(hm.spec.facade);
+                    pm.roofMaterial = static_cast<int>(hm.spec.roofMaterial);
                     pm.position = {obb.center.x, plateauY + 0.06f, obb.center.y};
                     pm.rotY = std::atan2(obb.axisU.y, obb.axisU.x);
                     w.houses.push_back(std::move(pm));

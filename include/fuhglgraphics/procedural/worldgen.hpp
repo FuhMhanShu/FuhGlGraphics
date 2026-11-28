@@ -179,7 +179,8 @@ struct PlacedMesh {
     fuhgl::render::MeshData interiorMesh;  ///< optional interior of houses with a real floorplan (inner walls, slabs, stairs, furniture) — own MeshEntry
     fuhgl::render::MeshData doorMesh;      ///< optional hinged door leaves (houses with a real floorplan) — own MeshEntry so the app can animate them
     int roofType = 0;                      ///< city houses: cast of procedural::RoofType (0 gable, 1 lean-to, 2 hipped, 3 flat)
-    int facade = 0;                        ///< city houses: cast of procedural::FacadeMaterial (0 brick, 1 plaster, 2 stone) — texture choice app-side
+    int facade = 0;                        ///< houses: cast of procedural::FacadeMaterial (0 brick, 1 plaster, 2 stone, 3 wood, 4 adobe, 5 concrete) — texture choice app-side
+    int roofMaterial = 0;                  ///< houses: cast of procedural::RoofMaterial (0 clay tiles, 1 slate, 2 wood shingles, 3 thatch, 4 metal, 5 membrane)
     fuhgl::math::Vec3 position{0.f, 0.f, 0.f}; ///< world position
     float rotY = 0.f;                      ///< rotation around +Y in radians
     float scale = 1.f;

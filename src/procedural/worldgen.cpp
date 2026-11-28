@@ -1250,6 +1250,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
                 pm.doorMesh = hm.doors;
                 pm.roofType = static_cast<int>(hm.spec.roofType);
                 pm.facade = static_cast<int>(hm.spec.facade);
+                pm.roofMaterial = static_cast<int>(hm.spec.roofMaterial);
                 pm.position = {hx, 0.f, hz}; // y after the pads are leveled
                 pm.rotY = rotY;
                 w.buildings.push_back(std::move(pm));
@@ -1760,6 +1761,7 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                 pm.doorMesh = hm.doors;
                 pm.roofType = static_cast<int>(hm.spec.roofType);
                 pm.facade = static_cast<int>(hm.spec.facade);
+                pm.roofMaterial = static_cast<int>(hm.spec.roofMaterial);
                 pm.position = {wx, 0.05f, wz};
                 pm.rotY = -c.rot * fuhgl::math::kPi * 0.5f;
                 // street-facing: turn the front door (local +z) towards an adjacent road cell

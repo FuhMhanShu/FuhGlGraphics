@@ -1,7 +1,8 @@
 // Unit tests for the parallax occlusion mapping CPU twin (no GL context needed):
 // parallaxOffsetUV mirrors the POM loop of kGBufferFrag — straight-on view gives no
-// offset, grazing view gives a larger offset, flat height field gives no offset,
-// deep height field marches through all layers, deterministic.
+// offset, grazing view gives a larger offset, a surface-level height field (h = 1) gives no
+// offset, the deepest field (h = 0) marches through all layers, raised areas shift less than
+// grooves (height convention 1 = surface, 0 = deepest), deterministic.
 
 #include "test_framework.hpp"
 
@@ -12,9 +13,9 @@
 using namespace fuhglgraphics::render;
 
 void runParallaxTests() {
-    const auto flat = [](fuhgl::math::Vec2) { return 0.f; };          // no relief
-    const auto deep = [](fuhgl::math::Vec2) { return 1.f; };          // fully deep
-    const auto ramp = [](fuhgl::math::Vec2 uv) { return uv.x; };      // height = u
+    const auto flat = [](fuhgl::math::Vec2) { return 1.f; };          // all at the surface
+    const auto deep = [](fuhgl::math::Vec2) { return 0.f; };          // fully deep
+    const auto ramp = [](fuhgl::math::Vec2 uv) { return 1.f - uv.x; }; // depth = u
 
     // --- straight-on view (viewTS = +Z): no parallax offset ---
     {
@@ -22,7 +23,7 @@ void runParallaxTests() {
         CHECK_NEAR(off.x, 0.f, 1e-6f);
         CHECK_NEAR(off.y, 0.f, 1e-6f);
     }
-    // --- flat height field (h = 0): the first check layerDepth(0) >= h(0) breaks -> no offset ---
+    // --- surface-level field (h = 1): depth 0, the first check breaks -> no offset ---
     {
         const auto off = parallaxOffset({0.7f, 0.0f, 0.7f}, 0.05f, 12, flat, {0.5f, 0.5f});
         CHECK_NEAR(off.x, 0.f, 1e-6f);
@@ -43,7 +44,7 @@ void runParallaxTests() {
         CHECK(std::fabs(grazing.x) > std::fabs(steep.x));
         CHECK(grazing.x < 0.f && steep.x < 0.f); // offset against the view x
     }
-    // --- ramp field: offset stops at the layer where the sampled height drops below layerDepth ---
+    // --- ramp field: offset stops where the ray depth reaches the sampled depth ---
     {
         // height(uv) = uv.x; starting at uv.x = 0.9, viewTS = (1,0,1) -> p = (scale, 0)
         // layer i samples uv.x = 0.9 - scale*i/layers; stop when layerDepth >= h
@@ -62,5 +63,17 @@ void runParallaxTests() {
         CHECK_NEAR(a.y, b.y, 1e-6f);
         const auto c = parallaxOffset({0.5f, 0.f, 0.87f}, 0.05f, 0, deep, {0.5f, 0.5f});
         CHECK(std::fabs(c.x) > 0.f); // still one step
+    }
+    // --- relief direction: a raised brick (h = 0.9) shifts less than a mortar groove (h = 0.1)
+    //     seen at the same grazing angle (height convention 1 = surface) ---
+    {
+        const auto brick = parallaxOffset({0.8f, 0.f, 0.6f}, 0.05f, 32,
+                                          [](fuhgl::math::Vec2) { return 0.9f; }, {0.5f, 0.5f});
+        const auto groove = parallaxOffset({0.8f, 0.f, 0.6f}, 0.05f, 32,
+                                           [](fuhgl::math::Vec2) { return 0.1f; }, {0.5f, 0.5f});
+        CHECK(std::fabs(brick.x) < std::fabs(groove.x));
+        // constant depth: the refined offset is exactly depth * full offset
+        CHECK_NEAR(groove.x, -(0.8f / 0.6f) * 0.05f * 0.9f, 2e-3f);
+        CHECK_NEAR(brick.x, -(0.8f / 0.6f) * 0.05f * 0.1f, 2e-3f);
     }
 }
