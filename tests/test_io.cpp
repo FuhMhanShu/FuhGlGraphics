@@ -14,6 +14,7 @@
 #include <fuhgl/render/solid.hpp>
 
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -315,7 +316,61 @@ void testGlbExport() {
     CHECK(!err.empty());
 }
 
+// Robustness against hostile/corrupt input (found by ASan/UBSan review).
+void testHardening() {
+    Json v;
+    std::string err;
+    // deep nesting must fail cleanly instead of overflowing the stack
+    const std::string deep = std::string(100000, '[') + std::string(100000, ']');
+    CHECK(!parseJson(deep, v, &err) && !err.empty());
+    const std::string ok = std::string(100, '[') + std::string(100, ']');
+    CHECK(parseJson(ok, v, &err));
+    // out-of-range numbers -> saturating asInt (no UB)
+    CHECK(parseJson(R"([1e300, -1e300, 1e999, 3.9])", v, &err));
+    CHECK(v[0].asInt() == 2147483647 && v[1].asInt() == -2147483647 - 1);
+    CHECK(v[2].asInt() == 2147483647 && v[3].asInt() == 3);
+    // long base64 payload (accumulator must not overflow)
+    std::vector<unsigned char> raw(4096), dec;
+    for (std::size_t i = 0; i < raw.size(); ++i) raw[i] = static_cast<unsigned char>(i * 31 + 7);
+    CHECK(base64Decode(fuhglgraphicstest::base64Encode(raw), dec) && dec == raw);
+
+    // glTF with a 3-vertex triangle; variants inject hostile offsets/indices
+    std::vector<unsigned char> buf(36 + 6, 0);
+    const float pos[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    std::memcpy(buf.data(), pos, sizeof(pos));
+    const unsigned short idx[3] = {0, 1, 7}; // index 7 is out of the 3-vertex range
+    std::memcpy(buf.data() + 36, idx, sizeof(idx));
+    const std::string uri = "data:application/octet-stream;base64," + fuhglgraphicstest::base64Encode(buf);
+    auto make = [&](const std::string& posAccOffset, bool withIndices) {
+        return std::string(R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":42,"uri":")") + uri +
+               R"("}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],)"
+               R"("accessors":[{"bufferView":0,"byteOffset":)" + posAccOffset +
+               R"(,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],)"
+               R"("meshes":[{"primitives":[{"attributes":{"POSITION":0})" + (withIndices ? R"(,"indices":1)" : "") +
+               R"(}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]})";
+    };
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "fgg-test-io";
+    std::filesystem::create_directories(dir);
+    auto load = [&](const std::string& json) {
+        const std::string path = (dir / "hostile.gltf").string();
+        {
+            std::ofstream f(path, std::ios::binary);
+            f << json;
+        }
+        GltfAsset a;
+        std::string e;
+        const bool okLoad = loadGltf(path, a, &e);
+        const bool hasPrim = okLoad && !a.meshes.empty() && !a.meshes[0].primitives.empty();
+        return hasPrim;
+    };
+    CHECK(load(make("0", false)));              // sanity: valid triangle loads
+    CHECK(!load(make("-24", false)));           // negative accessor byteOffset (wrapped bounds check before)
+    CHECK(!load(make("4294967295", false)));    // saturated huge offset
+    CHECK(!load(make("0", true)));              // index out of vertex range
+}
+
 void runIoTests() {
+    testHardening();
     testJson();
     testJsonWrite();
     testBase64();

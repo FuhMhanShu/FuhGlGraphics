@@ -10,6 +10,7 @@
 
 #include <fuhgl/math.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -72,8 +73,8 @@ public:
 
     /// @brief Value noise 2D: bilinear interpolation of hashed lattice values, [0, 1].
     float value2(float x, float y) const {
-        const int xi = static_cast<int>(std::floor(x));
-        const int yi = static_cast<int>(std::floor(y));
+        const int xi = latticeFloor(x);
+        const int yi = latticeFloor(y);
         const float fx = x - xi, fy = y - yi;
         const float u = fade(fx), v = fade(fy);
         const float a = lattice2(xi, yi), b = lattice2(xi + 1, yi);
@@ -83,9 +84,9 @@ public:
 
     /// @brief Value noise 3D: trilinear interpolation of hashed lattice values, [0, 1].
     float value3(float x, float y, float z) const {
-        const int xi = static_cast<int>(std::floor(x));
-        const int yi = static_cast<int>(std::floor(y));
-        const int zi = static_cast<int>(std::floor(z));
+        const int xi = latticeFloor(x);
+        const int yi = latticeFloor(y);
+        const int zi = latticeFloor(z);
         const float fx = x - xi, fy = y - yi, fz = z - zi;
         const float u = fade(fx), v = fade(fy), w = fade(fz);
         const float c000 = lattice3(xi, yi, zi), c100 = lattice3(xi + 1, yi, zi);
@@ -108,8 +109,8 @@ public:
         constexpr float F2 = 0.366025403784439f;  // (sqrt(3)-1)/2
         constexpr float G2 = 0.211324865405187f;  // (3-sqrt(3))/6
         const float s = (x + y) * F2;
-        const int i = static_cast<int>(std::floor(x + s));
-        const int j = static_cast<int>(std::floor(y + s));
+        const int i = latticeFloor(x + s);
+        const int j = latticeFloor(y + s);
         const float t = (i + j) * G2;
         const float x0 = x - (i - t), y0 = y - (j - t);
         const int i1 = x0 > y0 ? 1 : 0, j1 = x0 > y0 ? 0 : 1;
@@ -129,9 +130,9 @@ public:
     float simplex3(float x, float y, float z) const {
         constexpr float F3 = 1.f / 3.f, G3 = 1.f / 6.f;
         const float s = (x + y + z) * F3;
-        const int i = static_cast<int>(std::floor(x + s));
-        const int j = static_cast<int>(std::floor(y + s));
-        const int k = static_cast<int>(std::floor(z + s));
+        const int i = latticeFloor(x + s);
+        const int j = latticeFloor(y + s);
+        const int k = latticeFloor(z + s);
         const float t = (i + j + k) * G3;
         const float x0 = x - (i - t), y0 = y - (j - t), z0 = z - (k - t);
         int i1, j1, k1, i2, j2, k2;
@@ -280,6 +281,15 @@ public:
     }
 
 private:
+    /// @brief floor(v) as int without UB: identical to `(int)std::floor(v)` for |v| < 2^29; larger
+    /// values wrap modulo 2^28 (keeps the residue mod 256 the permutation table uses, and keeps
+    /// sums of up to three lattice coords inside int range); NaN/inf -> 0.
+    static int latticeFloor(float v) {
+        double f = std::floor(static_cast<double>(v));
+        if (!(f == f) || f > 1e300 || f < -1e300) return 0;
+        if (f >= 536870912.0 || f <= -536870912.0) f = std::fmod(f, 268435456.0);
+        return static_cast<int>(f);
+    }
     static float fade(float t) { return t * t * t * (t * (t * 6.f - 15.f) + 10.f); }
     static float lerp(float a, float b, float t) { return a + (b - a) * t; }
 
