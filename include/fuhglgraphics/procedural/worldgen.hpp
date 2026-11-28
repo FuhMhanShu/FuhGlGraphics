@@ -2,7 +2,10 @@
 
 /// @file worldgen.hpp
 /// @brief World generator helper: one parameter struct (WorldGenParams) + one function
-/// (generateWorld) that procedurally builds either a LANDSCAPE (G24 noise heightmap with
+/// (generateWorld) that procedurally builds a whole WORLD in one go (Mode::World: landscape +
+/// settlement hierarchy city / villages / hamlets on flattened pads, all connected by one G38
+/// road network that enters the city through a street gate — see worldPresetParams()), or
+/// only a LANDSCAPE (G24 noise heightmap with
 /// optional lake basin + rivers, Whittaker climate/biome maps, G38 settlements + organic
 /// road network that carves the terrain, scattered G37 eco-driven VegetationGenerator trees
 /// that keep off the roads) or a CITY (G27 WFC street/building layout over a ground plate,
@@ -35,7 +38,12 @@ enum class RoadSurface { Asphalt = 0, Cobble = 1, Paving = 2, Dirt = 3 };
 /// @brief Parameters of generateWorld(). `mode` switches between Landscape and City;
 /// all other members are plain knobs with sensible defaults.
 struct WorldGenParams {
-    enum class Mode { Landscape, City };
+    /// Landscape: terrain + hamlets + roads + vegetation. City: a WFC city on a ground plate.
+    /// World: "aus einem Guss" — the landscape pipeline with a settlement hierarchy (cities as
+    /// WFC street grids on leveled pads with a street gate, villages and hamlets with
+    /// road-facing houses on house pads), one road network over all of them, vegetation and
+    /// clutter that keep off every footprint. Start from worldPresetParams(seed).
+    enum class Mode { Landscape, City, World };
 
     Mode mode = Mode::Landscape;  ///< what generateWorld() builds
     unsigned seed = 1;            ///< same seed -> identical world on every platform
@@ -93,6 +101,15 @@ struct WorldGenParams {
     float settlementMinDist = 26.f; ///< min distance between settlement centers (world units)
     RoadGenParams roads;          ///< G38 road network: A* costs, hierarchy, widths, carving, props
 
+    // --- world composition (mode == World): settlement hierarchy on one terrain. Cities reuse
+    //     the city knobs below (cityGrid, cellSize, houseStyle, roadSurface, ...); villages and
+    //     hamlets (settlementCount) use the HouseGenerator village/town styles ---
+    int cityCount = 1;            ///< WFC cities on leveled pads (0 = none); placed on flat land near water
+    int villageCount = 3;         ///< villages (larger than hamlets, highway hubs, partly town houses)
+    int housesPerVillage = 14;    ///< houses per village (road-facing, on their own leveled pads)
+    float cityPadBlend = 14.f;    ///< soft blend ring (world units) between the city plateau and the terrain
+    float citySiteMargin = 10.f;  ///< min distance (world units) of the city pad blend ring to the world border
+
     // --- ambient life (landscape): causal clutter scatter + life zones + shared wind ---
     int clutterCount = 1200;      ///< max G39a clutter items, causally scattered (0 = off)
     ClutterGenParams clutterParams; ///< nested G39a knobs (per-kind budgets, cluster mask)
@@ -131,16 +148,26 @@ enum class Biome : unsigned char {
 /// Biome cast into BuildingContext::biome for the HouseGenerator material rules.
 Biome biomeFromClimate(float temperature, float humidity);
 
-/// @brief One settlement (hamlet) placed in the landscape by terrain+climate suitability.
-/// Its houses are a contiguous range in GeneratedWorld::buildings; its center is a road hub.
+/// @brief Rank of a settlement in the world hierarchy (Mode::World; landscape mode only
+/// produces hamlets).
+enum class SettlementKind : unsigned char { Hamlet = 0, Village = 1, City = 2 };
+
+/// @brief One settlement placed in the landscape by terrain+climate suitability.
+/// Hamlet/village houses are a contiguous range in GeneratedWorld::buildings; a city's
+/// layout + houses live in GeneratedWorld::cities[city]. The center (city: the street gate)
+/// is a road hub of the network.
 struct Settlement {
     fuhgl::math::Vec2 center{0.f, 0.f}; ///< world XZ of the village center (road hub)
-    float radius = 8.f;                 ///< house scatter radius around the center
+    float radius = 8.f;                 ///< house scatter radius around the center (city: half diagonal)
     float importance = 0.5f;            ///< [0,1] — drives the road class (highway hub or not)
     int biome = -1;                     ///< Biome cast at the center
     std::size_t firstHouse = 0;         ///< house range [firstHouse, firstHouse+houseCount)
     std::size_t houseCount = 0;         ///< into GeneratedWorld::buildings
+    SettlementKind kind = SettlementKind::Hamlet; ///< hierarchy rank
+    int city = -1;                      ///< kind == City: index into GeneratedWorld::cities
+    fuhgl::math::Vec2 roadHub{0.f, 0.f}; ///< where the road network ends (center; city: outside the gate)
 };
+
 
 /// @brief One placed mesh: local-space MeshData + a world placement (position / rotY / scale)
 /// + a tint. Attach as a scene node (translation/rotation/scale) with the mesh uploaded.
@@ -157,6 +184,30 @@ struct PlacedMesh {
     float rotY = 0.f;                      ///< rotation around +Y in radians
     float scale = 1.f;
     fuhgl::math::Vec3 tint{1.f, 1.f, 1.f}; ///< multiplies the vertex colors
+};
+
+/// @brief A WFC city embedded in a Mode::World landscape. All meshes and placements are in
+/// CITY-LOCAL coordinates (centered at the origin, ground top at y = 0) — attach them under
+/// one parent node translated to `origin`, exactly like a Mode::City result. The terrain
+/// under the city is leveled to origin.y (plus a soft blend ring), so the plate sits flush.
+struct PlacedCity {
+    fuhgl::math::Vec3 origin{0.f, 0.f, 0.f}; ///< world position of the city-local origin (plateau top)
+    float halfExtent = 0.f;                  ///< half side of the square city plate (world units)
+    int grid = 0;                            ///< WFC cells per side
+    float cellSize = 0.f;                    ///< world size of one cell
+    std::vector<WfcCell> cells;              ///< grid*grid placements incl. the opened gate streets
+    std::vector<WfcTile> tiles;              ///< tile set (cells[].tile indexes into it)
+    std::vector<int> gateCells;              ///< border cells whose street leaves the city (road gate)
+    std::vector<fuhgl::math::Vec2> gates;    ///< world XZ where the G38 road meets each gate
+    fuhgl::render::MeshData ground;          ///< base plate (top at y = 0)
+    fuhgl::render::MeshData roads;           ///< street slabs incl. the gate aprons (textured mesh)
+    fuhgl::render::MeshData pavements;       ///< sidewalks, lots, park lawns
+    fuhgl::render::MeshData districts;       ///< voronoi district plates (blocksPerDistrict > 0)
+    std::vector<PlacedMesh> buildings;       ///< city houses (street-facing), city-local
+    std::vector<PlacedMesh> bushes;          ///< park greenery, city-local
+    int parkCellCount = 0;
+    RoadSurface roadSurface = RoadSurface::Asphalt;
+    bool wetRoads = false;
 };
 
 /// @brief Result of generateWorld(): plain CPU data, no GL objects.
@@ -218,7 +269,8 @@ struct GeneratedWorld {
     std::vector<unsigned char> pondMask;
 
     // --- landscape settlements & roads (mode == Landscape, settlementCount > 0) ---
-    std::vector<Settlement> settlements; ///< placed hamlets (their houses are in `buildings`)
+    std::vector<Settlement> settlements; ///< placed settlements (hamlet/village houses are in `buildings`)
+    std::vector<PlacedCity> cities;      ///< Mode::World: WFC cities on leveled pads (city-local meshes)
     /// @brief Landscape road surface ribbons (G38 extruded profiles; `roads` is shared with
     /// the city street slabs — in landscape mode it holds only the organic road meshes).
     fuhgl::render::MeshData bridges;      ///< bridge decks + posts over water (empty when no bridge)
@@ -254,7 +306,8 @@ struct GeneratedWorld {
 /// @brief City tile set for the WFC solver: edge tags "r" = road, "s" = lot/sidewalk edge
 /// (also the border tag, so the city ring is closed by blocks), "p" = plaza. Names:
 /// "block" (building lot), "plaza", "streetH"/"streetV", "cross", "tE" (T junction, road
-/// to E/S/W) and "endE" (dead end to E) — rotations cover the symmetric variants.
+/// to E/S/W), "endE" (dead end to E) and "cornerES" (L-bend E<->S) — rotations cover the
+/// symmetric variants.
 std::vector<WfcTile> makeCityTiles();
 
 /// @brief True when all road tiles (tags containing "r") of a solved WFC grid form at most one
@@ -266,8 +319,22 @@ bool wfcRoadsConnected(const std::vector<WfcCell>& cells, const std::vector<WfcT
 /// with low roughness + reflections).
 void roadSurfaceStyle(RoadSurface s, bool wet, fuhgl::math::Vec3& color, float& uvScale);
 
-/// @brief Generates a whole world from `params` (landscape or city, see WorldGenParams::mode).
-/// Deterministic per seed; pure CPU, no GL.
+/// @brief Generates a whole world from `params` (landscape, city or the composed world, see
+/// WorldGenParams::mode). Deterministic per seed; pure CPU, no GL.
 GeneratedWorld generateWorld(const WorldGenParams& params);
+
+/// @brief Ready-made Mode::World parameters for an ad-hoc world "aus einem Guss": a 380 m
+/// terrain with lake + rivers, one city (8x8 WFC cells), three villages, four hamlets, one
+/// road network, lush vegetation and clutter. Tweak any member afterwards.
+WorldGenParams worldPresetParams(unsigned seed = 1);
+
+/// @brief Opens a street gate in a solved city grid: from the border cell at index `along`
+/// (0..grid-1, nearest feasible position is used) on `side` (0 = +x, 1 = +z, 2 = -x, 3 = -z)
+/// the block cells up to the first road cell become a straight street, and that road cell is
+/// upgraded to the tile with the extra "r" edge (end -> street, street -> T, T -> cross,
+/// end -> corner). Returns the gate border cell index (x + grid*z) or -1 when no position
+/// on that side can be connected. The gate edge is the only "r" edge facing the border.
+int openCityGate(std::vector<WfcCell>& cells, const std::vector<WfcTile>& tiles, int grid,
+                 int side, int along);
 
 } // namespace fuhglgraphics::procedural

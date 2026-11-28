@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <cstdio>
 
 namespace fuhglgraphics::procedural {
 
@@ -134,6 +135,20 @@ void appendRoadSlab(fuhgl::render::MeshData& md, float cx, float cz, float half,
     md.indices.push_back(b); md.indices.push_back(b + 3); md.indices.push_back(b + 2);
 }
 
+/// @brief Flat road quad over the axis-aligned rect [x0,x1]x[z0,z1] at height `y`, world-space
+/// uv (no jitter) — the gate apron that extends a city street beyond the plate edge.
+void appendRoadRect(fuhgl::render::MeshData& md, float x0, float z0, float x1, float z1, float y,
+                    const fuhgl::math::Vec3& col, float uvScale) {
+    const fuhgl::math::Vec3 up{0.f, 1.f, 0.f};
+    const std::uint32_t b = static_cast<std::uint32_t>(md.vertexCount());
+    pushVertex(md, {x0, y, z0}, up, col, x0 * uvScale, z0 * uvScale);
+    pushVertex(md, {x1, y, z0}, up, col, x1 * uvScale, z0 * uvScale);
+    pushVertex(md, {x1, y, z1}, up, col, x1 * uvScale, z1 * uvScale);
+    pushVertex(md, {x0, y, z1}, up, col, x0 * uvScale, z1 * uvScale);
+    md.indices.push_back(b); md.indices.push_back(b + 2); md.indices.push_back(b + 1); // +y
+    md.indices.push_back(b); md.indices.push_back(b + 3); md.indices.push_back(b + 2);
+}
+
 /// @brief BFS labeling of the road components of a solved WFC grid: cells whose (rotated)
 /// tile has an "r" edge are road cells; two road cells belong to the same component when they
 /// share an "r" edge. Fills `compId` (per cell, -1 = no road) and returns the component sizes.
@@ -210,6 +225,30 @@ void repairRoadConnectivity(std::vector<WfcCell>& cells, const std::vector<WfcTi
         }
 }
 
+/// @brief Footprint that vegetation, rocks, clutter and road props keep off: a disc (house
+/// pad) or an axis-aligned rect (city plate).
+struct Blocker {
+    fuhgl::math::Vec2 c{0.f, 0.f};
+    float hx = 0.f, hz = 0.f; ///< rect half extents (rect) / radius in hx (disc)
+    bool isRect = false;
+    static Blocker disc(const fuhgl::math::Vec2& c, float r) { return {c, r, r, false}; }
+    static Blocker rect(const fuhgl::math::Vec2& c, float hx, float hz) { return {c, hx, hz, true}; }
+    bool contains(float x, float z, float margin) const {
+        if (isRect) return std::fabs(x - c.x) <= hx + margin && std::fabs(z - c.y) <= hz + margin;
+        return std::hypot(x - c.x, z - c.y) <= hx + margin;
+    }
+};
+
+/// @brief Optional climate of the city site (Mode::World passes the world climate maps at the
+/// city center; Mode::City derives a latitude/noise climate per block).
+struct CityClimate {
+    float temperature = 0.6f, humidity = 0.5f, precipitation = 0.5f;
+    int biome = -1;
+};
+void solveCityLayout(const WorldGenParams& p, GeneratedWorld& w);
+void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClimate* climate,
+                     const std::vector<int>& gateCells);
+
 // --- landscape pipeline -------------------------------------------------------------------
 // 1. macro relief: domain-warped coords + three spline/noise layers — continentalness mapped
 //    through a Spline1D curve (ocean/coast/plains/mountains), an erosion map that blends smooth
@@ -251,25 +290,44 @@ void hydraulicErode(std::vector<float>& h, int g, int droplets, Rng& rng,
             dirX /= len;
             dirZ /= len;
             const float nx = x + dirX, nz = z + dirZ;
-            if (nx < 0.f || nz < 0.f || nx > g - 1 || nz > g - 1) break;
+            // the bilinear stencil reads xi+1 / zi+1: stay strictly inside [0, g-1) (the old
+            // "> g - 1" test let nx == g-1 through and read one cell past the row)
+            if (nx < 0.f || nz < 0.f || nx >= g - 1.001f || nz >= g - 1.001f) break;
             const int nxi = static_cast<int>(nx), nzi = static_cast<int>(nz);
             const float nfx = nx - nxi, nfz = nz - nzi;
             const float newH = (at(nxi, nzi) * (1.f - nfx) + at(nxi + 1, nzi) * nfx) * (1.f - nfz) +
                                (at(nxi, nzi + 1) * (1.f - nfx) + at(nxi + 1, nzi + 1) * nfx) * nfz;
-            const float deltaH = at(xi, zi) - newH; // >0: flowing downhill
+            const float oldH = h00 * (1.f - fx) * (1.f - fz) + h10 * fx * (1.f - fz) +
+                               h01 * (1.f - fx) * fz + h11 * fx * fz;
+            const float deltaH = oldH - newH; // >0: flowing downhill
+            // erosion/deposition is distributed bilinearly over the 4 cells around the droplet
+            // (a single-cell write digs pits + piles spikes that show up as needle artifacts)
+            const std::size_t i00 = static_cast<std::size_t>(xi) + g * zi;
+            auto spread = [&](float amount) {
+                h[i00] += amount * (1.f - fx) * (1.f - fz);
+                h[i00 + 1] += amount * fx * (1.f - fz);
+                h[i00 + g] += amount * (1.f - fx) * fz;
+                h[i00 + g + 1] += amount * fx * fz;
+            };
             const float capacity = std::max(deltaH * speed * water * 4.f, 0.01f);
-            if (sediment > capacity || deltaH <= 0.f) {
-                const float deposit = deltaH <= 0.f ? sediment : (sediment - capacity) * 0.5f;
-                h[static_cast<std::size_t>(xi) + g * zi] += deposit;
+            if (deltaH <= 0.f) {
+                // uphill step: fill the pit up to the next height at most (keeps the sediment
+                // rest for later), instead of dumping the whole load into one cell
+                const float deposit = std::min(sediment, -deltaH);
+                spread(deposit);
+                sediment -= deposit;
+            } else if (sediment > capacity) {
+                const float deposit = (sediment - capacity) * 0.5f;
+                spread(deposit);
                 sediment -= deposit;
             } else {
                 const float amount = std::min((capacity - sediment) * 0.3f, deltaH * 0.5f);
-                h[static_cast<std::size_t>(xi) + g * zi] -= amount;
+                spread(-amount);
                 sediment += amount;
             }
             speed = std::sqrt(std::max(0.f, speed * speed + deltaH * 4.f));
             water *= 0.985f;
-            flow[static_cast<std::size_t>(xi) + g * zi] += water * speed * 0.02f;
+            flow[i00] += water * speed * 0.02f;
             x = nx;
             z = nz;
             if (water < 0.01f) break;
@@ -283,25 +341,30 @@ void hydraulicErode(std::vector<float>& h, int g, int droplets, Rng& rng,
 }
 
 /// @brief Thermal erosion: material slides down where the slope exceeds the talus threshold.
+/// Double-buffered (Jacobi): every pass reads the heights of the previous pass and applies all
+/// moves at once — the old in-place sweep carried material along the scan direction
+/// (row-major bias: debris fans grew towards +x/+z only).
 void thermalErode(std::vector<float>& h, int g, float talus, int passes) {
-    for (int pass = 0; pass < passes; ++pass)
+    std::vector<float> delta(h.size(), 0.f);
+    const int off[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    for (int pass = 0; pass < passes; ++pass) {
+        std::fill(delta.begin(), delta.end(), 0.f);
         for (int z = 1; z < g - 1; ++z)
             for (int x = 1; x < g - 1; ++x) {
-                float& hc = h[static_cast<std::size_t>(x) + g * z];
-                const float hArr[4] = {h[static_cast<std::size_t>(x + 1) + g * z],
-                                       h[static_cast<std::size_t>(x - 1) + g * z],
-                                       h[static_cast<std::size_t>(x) + g * (z + 1)],
-                                       h[static_cast<std::size_t>(x) + g * (z - 1)]};
-                for (int k = 0; k < 4; ++k) {
-                    const float diff = hc - hArr[k];
+                const std::size_t c = static_cast<std::size_t>(x) + g * z;
+                const float hc = h[c];
+                for (const auto& o : off) {
+                    const std::size_t ni = static_cast<std::size_t>(x + o[0]) + g * (z + o[1]);
+                    const float diff = hc - h[ni];
                     if (diff > talus) {
-                        const float move = (diff - talus) * 0.25f;
-                        hc -= move;
-                        h[static_cast<std::size_t>(x + (k == 0 ? 1 : k == 1 ? -1 : 0)) +
-                          g * (z + (k == 2 ? 1 : k == 3 ? -1 : 0))] += move;
+                        const float move = (diff - talus) * 0.125f; // <= 4 outflows: stays stable
+                        delta[c] -= move;
+                        delta[ni] += move;
                     }
                 }
             }
+        for (std::size_t i = 0; i < h.size(); ++i) h[i] += delta[i];
+    }
 }
 
 /// @brief Rivers: gradient descent from mountain source cells (h >= riverSourceMinH) down to
@@ -458,6 +521,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
     w.sizeX = p.worldSize;
     w.sizeZ = p.worldSize;
     w.heightScale = p.terrainHeight;
+    w.roadSurface = p.roadSurface;
+    w.wetRoads = p.wetRoads;
     w.waterLevelWorld = p.waterLevel > 0.f ? p.waterLevel * p.terrainHeight : 0.f;
     w.heightmap.resize(static_cast<std::size_t>(g) * g);
     const float expo = std::max(0.05f, p.heightExponent);
@@ -539,13 +604,18 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
     // Slope is measured in world units (dh_world/dx); the rock band is relative to the
     // steepest slope present so cliffs always get rock at any heightScale/grid combination.
     const float cell = cellWorld(p, g);
+    std::vector<float> slopeMap;
+    float rockHi = 0.f;
+    // splatmap + climate/biome maps from the current heightmap — a lambda because Mode::World
+    // re-runs it after leveling the settlement pads (slope/altitude changed there)
+    auto computeSurfaceMaps = [&]() {
     w.splatmap.resize(static_cast<std::size_t>(g) * g * 4);
     auto hAt = [&](int x, int z) {
         x = std::min(g - 1, std::max(0, x));
         z = std::min(g - 1, std::max(0, z));
         return w.heightmap[static_cast<std::size_t>(x) + g * z];
     };
-    std::vector<float> slopeMap(static_cast<std::size_t>(g) * g, 0.f);
+    slopeMap.assign(static_cast<std::size_t>(g) * g, 0.f);
     float maxSlope = 0.f;
     for (int j = 0; j < g; ++j)
         for (int i = 0; i < g; ++i) {
@@ -555,7 +625,17 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
             slopeMap[static_cast<std::size_t>(i) + g * j] = slope;
             maxSlope = std::max(maxSlope, slope);
         }
-    const float rockLo = maxSlope * 0.5f, rockHi = maxSlope * 0.95f;
+    // the rock band is relative to the 99.5th slope percentile, not the single steepest cell:
+    // one extreme outlier (a carved road bench, a quay embankment) must not wash out the rock
+    // of every real cliff
+    {
+        std::vector<float> sorted(slopeMap);
+        const std::size_t k = std::min(sorted.size() - 1, static_cast<std::size_t>(sorted.size() * 0.995));
+        std::nth_element(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(k), sorted.end());
+        maxSlope = std::max(1e-4f, std::min(maxSlope, sorted[k]));
+    }
+    const float rockLo = maxSlope * 0.5f;
+    rockHi = maxSlope * 0.95f;
     for (int j = 0; j < g; ++j)
         for (int i = 0; i < g; ++i) {
             const float h = hAt(i, j);
@@ -618,29 +698,325 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
         w.humidity.clear();
         w.biome.clear();
     }
+    }; // computeSurfaceMaps
+    computeSurfaceMaps();
 
     // 3c. settlements + G38 organic road network — the closed world loop: terrain & climate
-    //     pick the settlement sites, the sites are connected by least-cost paths (A* with
-    //     physics costs) whose bench is carved into the terrain, the road mask is merged
-    //     into the splatmap, houses are placed per settlement off the road corridor, and the
-    //     scatter below keeps vegetation off the roads (weeds only at the frayed edges)
+    //     pick the settlement sites (Mode::World: a hierarchy of WFC cities on leveled pads,
+    //     villages and hamlets), the sites are connected by least-cost paths (A* with physics
+    //     costs) whose bench is carved into the terrain, the road mask is merged into the
+    //     splatmap, houses are placed road-facing on their own leveled pads, and the scatter
+    //     below keeps vegetation off the roads and every footprint (weeds at the road edges)
+    const bool worldMode = p.mode == WorldGenParams::Mode::World;
+    const float half3 = p.worldSize * 0.5f;
+    auto gridIdxAt = [&](float x, float z) {
+        const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
+        const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
+        return static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v);
+    };
+    auto siteBiome = [&](float x, float z) -> int {
+        return w.biome.empty() ? -1 : static_cast<int>(w.biome[gridIdxAt(x, z)]);
+    };
+    auto cellPos = [&](int i, int j) {
+        return fuhgl::math::Vec2{(static_cast<float>(i) / (g - 1) - 0.5f) * p.worldSize,
+                                 (static_cast<float>(j) / (g - 1) - 0.5f) * p.worldSize};
+    };
+    std::vector<Blocker> blockers; // footprints (city plates, houses) vegetation/clutter keep off
+    struct SiteSpec {
+        fuhgl::math::Vec2 center, hub;
+        float radius = 8.f, importance = 0.5f;
+        SettlementKind kind = SettlementKind::Hamlet;
+        int city = -1;
+    };
+    std::vector<SiteSpec> specs;
+    std::vector<float> keepOut; // A* keep-out (city plates) — empty when there is no city
+
+    if (worldMode && g >= 16) {
+        // --- distance-to-water field (grid steps, 8-neighbor chamfer) for "cities by the
+        //     river/lake" suitability: lake cells and strong flow channels are water sources
+        std::vector<float> waterDist(static_cast<std::size_t>(g) * g, 1e9f);
+        {
+            std::vector<int> queue;
+            for (int j = 0; j < g; ++j)
+                for (int i = 0; i < g; ++i) {
+                    const std::size_t idx = static_cast<std::size_t>(i) + g * j;
+                    if ((waterN > 0.f && w.heightmap[idx] < waterN) || w.flowmap[idx] > 0.55f) {
+                        waterDist[idx] = 0.f;
+                        queue.push_back(static_cast<int>(idx));
+                    }
+                }
+            // two-pass chamfer distance transform (cheap, good enough for a suitability score)
+            for (int pass = 0; pass < 2; ++pass)
+                for (int jj = 0; jj < g; ++jj)
+                    for (int ii = 0; ii < g; ++ii) {
+                        const int i = pass == 0 ? ii : g - 1 - ii, j = pass == 0 ? jj : g - 1 - jj;
+                        float& d = waterDist[static_cast<std::size_t>(i) + g * j];
+                        const int s = pass == 0 ? -1 : 1;
+                        const int nb[4][2] = {{s, 0}, {0, s}, {s, s}, {-s, s}};
+                        for (const auto& o : nb) {
+                            const int x = i + o[0], z = j + o[1];
+                            if (x < 0 || z < 0 || x >= g || z >= g) continue;
+                            const float c = (o[0] != 0 && o[1] != 0) ? 1.4142f : 1.f;
+                            d = std::min(d, waterDist[static_cast<std::size_t>(x) + g * z] + c);
+                        }
+                    }
+        }
+        const float cellW = cellWorld(p, g);
+        auto waterDistAt = [&](float x, float z) { return waterDist[gridIdxAt(x, z)] * cellW; };
+        // statistics of the terrain over a square (half extent `hx`) or disc (radius `hx`)
+        struct PadStats {
+            float mean = 0.f, sd = 0.f, median = 0.f, landMedian = 0.f, waterFrac = 0.f, maxSlope = 0.f;
+        };
+        auto padStats = [&](float cx, float cz, float hx, bool square) {
+            PadStats st;
+            std::vector<float> hs;
+            int water = 0, n = 0;
+            for (int b = -6; b <= 6; ++b)
+                for (int a = -6; a <= 6; ++a) {
+                    const float ox = hx * a / 6.f, oz = hx * b / 6.f;
+                    if (!square && ox * ox + oz * oz > hx * hx) continue;
+                    const float y = w.heightAt(cx + ox, cz + oz);
+                    hs.push_back(y);
+                    st.maxSlope = std::max(st.maxSlope, slopeMap[gridIdxAt(cx + ox, cz + oz)]);
+                    if (y < w.waterLevelWorld + 0.3f) ++water;
+                    ++n;
+                }
+            double sum = 0, sum2 = 0;
+            for (const float y : hs) { sum += y; sum2 += static_cast<double>(y) * y; }
+            st.mean = static_cast<float>(sum / n);
+            st.sd = static_cast<float>(std::sqrt(std::max(0.0, sum2 / n - (sum / n) * (sum / n))));
+            std::nth_element(hs.begin(), hs.begin() + hs.size() / 2, hs.end());
+            st.median = hs[hs.size() / 2];
+            std::vector<float> land;
+            for (const float y : hs)
+                if (y >= w.waterLevelWorld + 0.3f) land.push_back(y);
+            if (!land.empty()) {
+                std::nth_element(land.begin(), land.begin() + land.size() / 2, land.end());
+                st.landMedian = land[land.size() / 2];
+            } else {
+                st.landMedian = w.waterLevelWorld + 1.2f;
+            }
+            st.waterFrac = static_cast<float>(water) / n;
+            return st;
+        };
+        auto badBiome = [&](float x, float z) {
+            const int b = siteBiome(x, z);
+            return b == static_cast<int>(Biome::Snow) || b == static_cast<int>(Biome::Rock);
+        };
+        auto farFromSpecs = [&](float x, float z, float r) {
+            for (const auto& sp : specs)
+                if (std::hypot(x - sp.center.x, z - sp.center.y) < r + sp.radius) return false;
+            return true;
+        };
+
+        // --- cities: flat land near water, away from the border; leveled plateau + WFC grid
+        const float cityHalf = std::max(2, p.cityGrid) * p.cellSize * 0.5f;
+        const float cityReach = cityHalf + p.cityPadBlend + p.citySiteMargin;
+        Rng cityRng(p.seed ^ 0xC1E5u);
+        for (int ci = 0; ci < p.cityCount; ++ci) {
+            const float lim = half3 - cityReach;
+            if (lim <= 0.f) break;
+            float bestScore = 1e9f;
+            fuhgl::math::Vec2 best{0.f, 0.f};
+            float bestPlateau = 0.f;
+            const float stepC = std::max(cellW * 2.f, cityHalf * 0.25f);
+            for (float cz = -lim; cz <= lim; cz += stepC)
+                for (float cx = -lim; cx <= lim; cx += stepC) {
+                    if (!farFromSpecs(cx, cz, cityHalf * 1.42f + 40.f)) continue;
+                    if (badBiome(cx, cz)) continue;
+                    const PadStats st = padStats(cx, cz, cityHalf * 1.05f, true);
+                    // some water under the plate is fine (the plateau is raised as a quay /
+                    // embankment), a city in the middle of the lake is not
+                    if (st.waterFrac > 0.45f) continue;
+                    const float wd = waterDistAt(cx, cz) - cityHalf; // distance plate edge -> water
+                    float score = st.sd * 0.5f + st.waterFrac * 4.f +
+                                  std::max(0.f, st.median - w.waterLevelWorld - 4.f) * 0.12f;
+                    score += std::min(3.f, std::max(0.f, wd) / 18.f);          // by the river/lake
+                    score += std::hypot(cx, cz) / half3 * 0.6f;                 // central-ish
+                    if (siteBiome(cx, cz) == static_cast<int>(Biome::Desert)) score += 1.5f;
+                    score += cityRng.nextf() * 0.05f;                           // seeded tie break
+                    if (score < bestScore) {
+                        bestScore = score;
+                        best = {cx, cz};
+                        bestPlateau = std::max(st.landMedian, w.waterLevelWorld + 1.2f);
+                    }
+                }
+            if (bestScore >= 1e9f) break; // no space left for (another) city
+            // level the plateau: square plate + soft blend ring (rounded-square distance)
+            const float pn = bestPlateau / w.heightScale;
+            for (int j = 0; j < g; ++j)
+                for (int i = 0; i < g; ++i) {
+                    const auto xz = cellPos(i, j);
+                    const float dx = std::max(0.f, std::fabs(xz.x - best.x) - cityHalf);
+                    const float dz = std::max(0.f, std::fabs(xz.y - best.y) - cityHalf);
+                    const float t = 1.f - smoothstep(0.f, p.cityPadBlend, std::hypot(dx, dz));
+                    if (t <= 0.f) continue;
+                    float& hv = w.heightmap[static_cast<std::size_t>(i) + g * j];
+                    hv = hv * (1.f - t) + pn * t;
+                }
+            // the city layout itself (WFC), with the climate of the site
+            WorldGenParams cp = p;
+            cp.mode = WorldGenParams::Mode::City;
+            cp.seed = p.seed ^ (0xC17u + static_cast<unsigned>(ci) * 7919u);
+            GeneratedWorld cw;
+            cw.mode = WorldGenParams::Mode::City;
+            cw.seed = cp.seed;
+            solveCityLayout(cp, cw);
+            PlacedCity pc;
+            pc.origin = {best.x, bestPlateau, best.y};
+            pc.halfExtent = cityHalf;
+            pc.grid = cw.cityW;
+            pc.cellSize = p.cellSize;
+            specs.push_back({best, best, cityHalf * 1.4142f, 1.f, SettlementKind::City,
+                             static_cast<int>(w.cities.size())});
+            w.cities.push_back(std::move(pc));
+            // keep the solved layout; meshes are built once the gate side is known
+            w.cities.back().cells = std::move(cw.cells);
+            w.cities.back().tiles = std::move(cw.tiles);
+        }
+
+        // --- villages: flat, dry land with water nearby, spaced from cities + each other
+        const float vilR = 10.f + p.housesPerVillage * 1.5f;
+        Rng vilRng(p.seed ^ 0x51A6u);
+        for (int vi = 0; vi < p.villageCount; ++vi) {
+            const float lim = half3 - vilR - 12.f;
+            float bestScore = 1e9f;
+            fuhgl::math::Vec2 best{0.f, 0.f};
+            const float stepV = std::max(cellW * 2.f, vilR * 0.5f);
+            // a seeded offset of the candidate lattice varies the layout per seed
+            const float offX = (vilRng.nextf() - 0.5f) * stepV, offZ = (vilRng.nextf() - 0.5f) * stepV;
+            for (float cz = -lim + offZ; cz <= lim; cz += stepV)
+                for (float cx = -lim + offX; cx <= lim; cx += stepV) {
+                    if (!farFromSpecs(cx, cz, vilR + 34.f)) continue;
+                    if (badBiome(cx, cz)) continue;
+                    // the village core must be dry; the outskirts may run down to the shore
+                    // (houses skip wet spots themselves)
+                    const PadStats st = padStats(cx, cz, vilR * 0.6f, false);
+                    if (st.waterFrac > 0.15f) continue;
+                    if (w.heightAt(cx, cz) < w.waterLevelWorld + 0.8f) continue;
+                    const PadStats outer = padStats(cx, cz, vilR, false);
+                    if (outer.waterFrac > 0.55f) continue;
+                    float score = st.sd * 0.6f + st.maxSlope * 1.5f + outer.waterFrac * 2.f;
+                    score += std::min(2.f, waterDistAt(cx, cz) / 30.f);
+                    // spread: prefer sites far from the already placed ones (not clumped)
+                    float nearest = 1e9f;
+                    for (const auto& sp : specs)
+                        nearest = std::min(nearest, std::hypot(cx - sp.center.x, cz - sp.center.y));
+                    if (nearest < 1e8f) score += std::max(0.f, 1.f - nearest / (p.worldSize * 0.45f)) * 1.5f;
+                    score += vilRng.nextf() * 0.4f;
+                    if (score < bestScore) { bestScore = score; best = {cx, cz}; }
+                }
+            if (bestScore >= 1e9f) break;
+            // soft leveling of the village ground (the "Dorfanger"): 70 % towards the mean
+            const PadStats st = padStats(best.x, best.y, vilR, false);
+            const float pn = std::max(st.mean, w.waterLevelWorld + 0.9f) / w.heightScale;
+            for (int j = 0; j < g; ++j)
+                for (int i = 0; i < g; ++i) {
+                    const auto xz = cellPos(i, j);
+                    const float d = std::hypot(xz.x - best.x, xz.y - best.y);
+                    const float t = 0.7f * (1.f - smoothstep(vilR * 0.6f, vilR + 10.f, d));
+                    if (t <= 0.f) continue;
+                    float& hv = w.heightmap[static_cast<std::size_t>(i) + g * j];
+                    if (hv < waterN) continue; // keep the shoreline
+                    hv = hv * (1.f - t) + pn * t;
+                }
+            specs.push_back({best, best, vilR, 0.82f, SettlementKind::Village, -1});
+        }
+
+        // terrain changed under the pads: refresh slope/splat/climate before routing
+        computeSurfaceMaps();
+
+        // --- city gates: open the street grid towards the other settlements, build meshes
+        for (std::size_t ci = 0; ci < w.cities.size(); ++ci) {
+            PlacedCity& pc = w.cities[ci];
+            const fuhgl::math::Vec2 cc{pc.origin.x, pc.origin.z};
+            fuhgl::math::Vec2 target{0.f, 0.f};
+            int nTarget = 0;
+            for (const auto& sp : specs)
+                if (sp.kind != SettlementKind::City) { target.x += sp.center.x; target.y += sp.center.y; ++nTarget; }
+            if (nTarget > 0) { target.x /= nTarget; target.y /= nTarget; }
+            else target = {-cc.x, -cc.y}; // towards the world center
+            const float dx = target.x - cc.x, dz = target.y - cc.y;
+            const int side = std::fabs(dx) > std::fabs(dz) ? (dx > 0.f ? 0 : 2) : (dz > 0.f ? 1 : 3);
+            // preferred position along the side: projection of the target direction
+            const float lat = (side == 0 || side == 2) ? dz : dx;
+            const float len = std::max(1e-3f, std::hypot(dx, dz));
+            const int along = std::min(pc.grid - 2, std::max(1, static_cast<int>(std::lround(
+                (pc.grid - 1) * 0.5f + lat / len * (pc.grid - 1) * 0.5f))));
+            int gate = openCityGate(pc.cells, pc.tiles, pc.grid, side, along);
+            int gateSide = side;
+            for (int alt = 1; gate < 0 && alt < 4; ++alt) { // fall back to the other sides
+                gateSide = (side + alt) % 4;
+                gate = openCityGate(pc.cells, pc.tiles, pc.grid, gateSide, pc.grid / 2);
+            }
+            WorldGenParams cp = p;
+            cp.mode = WorldGenParams::Mode::City;
+            cp.seed = p.seed ^ (0xC17u + static_cast<unsigned>(ci) * 7919u);
+            GeneratedWorld cw;
+            cw.cells = pc.cells;
+            cw.tiles = pc.tiles;
+            cw.cityW = pc.grid;
+            cw.cityH = pc.grid;
+            cw.cityCellSize = p.cellSize;
+            cw.roadSurface = p.roadSurface;
+            cw.wetRoads = p.wetRoads;
+            CityClimate clim;
+            const std::size_t cidx = gridIdxAt(cc.x, cc.y);
+            if (!w.temperature.empty()) {
+                clim.temperature = w.temperature[cidx];
+                clim.humidity = w.humidity[cidx];
+                clim.precipitation = std::min(1.f, w.humidity[cidx] * 0.95f);
+                clim.biome = static_cast<int>(biomeFromClimate(clim.temperature, clim.humidity));
+            }
+            std::vector<int> gates;
+            if (gate >= 0) gates.push_back(gate);
+            buildCityMeshes(cp, cw, w.temperature.empty() ? nullptr : &clim, gates);
+            pc.ground = std::move(cw.cityGround);
+            pc.roads = std::move(cw.roads);
+            pc.pavements = std::move(cw.pavements);
+            pc.districts = std::move(cw.districts);
+            pc.buildings = std::move(cw.buildings);
+            pc.bushes = std::move(cw.bushes);
+            pc.parkCellCount = cw.parkCellCount;
+            pc.roadSurface = p.roadSurface;
+            pc.wetRoads = p.wetRoads;
+            pc.gateCells = gates;
+            // road hub just outside the gate apron (the landscape road starts there)
+            fuhgl::math::Vec2 hub = cc;
+            if (gate >= 0) {
+                const int gx = gate % pc.grid, gz = gate / pc.grid;
+                const int ddx[4] = {1, 0, -1, 0}, ddz[4] = {0, 1, 0, -1};
+                const float lx = (gx - (pc.grid - 1) * 0.5f) * p.cellSize;
+                const float lz = (gz - (pc.grid - 1) * 0.5f) * p.cellSize;
+                hub = {cc.x + lx + ddx[gateSide] * p.cellSize * 0.95f,
+                       cc.y + lz + ddz[gateSide] * p.cellSize * 0.95f};
+                pc.gates.push_back(hub);
+            }
+            for (auto& sp : specs)
+                if (sp.city == static_cast<int>(ci)) sp.hub = hub;
+            blockers.push_back(Blocker::rect(cc, cityHalf + 1.5f, cityHalf + 1.5f));
+        }
+        if (!w.cities.empty()) {
+            keepOut.assign(static_cast<std::size_t>(g) * g, 0.f);
+            for (const auto& pc : w.cities)
+                for (int j = 0; j < g; ++j)
+                    for (int i = 0; i < g; ++i) {
+                        const auto xz = cellPos(i, j);
+                        if (std::fabs(xz.x - pc.origin.x) <= pc.halfExtent + cellW &&
+                            std::fabs(xz.y - pc.origin.z) <= pc.halfExtent + cellW)
+                            keepOut[static_cast<std::size_t>(i) + g * j] = 1.f;
+                    }
+        }
+    }
+
+    // --- hamlets (both modes): poisson sites by terrain + climate suitability
     if (p.settlementCount > 0 && g >= 8) {
-        Rng roadRng(p.seed ^ 0xB0ADu);
-        const float half3 = p.worldSize * 0.5f;
-        auto siteBiome = [&](float x, float z) -> int {
-            if (w.biome.empty()) return -1;
-            const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
-            const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
-            return w.biome[static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v)];
-        };
-        auto gridIdxAt = [&](float x, float z) {
-            const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
-            const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
-            return static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v);
-        };
+        Rng hamRng(p.seed ^ 0xB0ADu);
         // site suitability: dry, flat, climate-suitable land; villages like to be near water
         auto siteWeight = [&](float x, float z) {
             if (w.heightAt(x, z) < w.waterLevelWorld + 0.5f) return 0.f;
+            for (const auto& sp : specs) // keep apart from cities/villages
+                if (std::hypot(x - sp.center.x, z - sp.center.y) < sp.radius + 26.f) return 0.f;
             const float slope = slopeMap[gridIdxAt(x, z)];
             float wgt = 1.f - smoothstep(0.22f, 0.55f, slope);
             const int b = siteBiome(x, z);
@@ -653,146 +1029,253 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
             return wgt;
         };
         const auto sitePts = poissonScatter(half3 * 0.9f, p.settlementMinDist, p.settlementCount,
-                                            siteWeight, roadRng);
-        if (!sitePts.empty()) {
+                                            siteWeight, hamRng);
+        for (const auto& sp : sitePts) {
             // importance (flatness + water proximity) decides the road hierarchy hub role
-            std::vector<RoadSite> sites;
-            for (std::size_t i = 0; i < sitePts.size(); ++i) {
-                const float slope = slopeMap[gridIdxAt(sitePts[i].x, sitePts[i].y)];
-                const float waterProx =
-                    w.heightAt(sitePts[i].x, sitePts[i].y) < w.waterLevelWorld + 3.f ? 1.f : 0.f;
-                RoadSite s;
-                s.pos = sitePts[i];
-                s.importance = std::min(1.f, 0.30f + (1.f - std::min(1.f, slope / 0.55f)) * 0.40f +
-                                             waterProx * 0.30f);
-                s.id = static_cast<int>(i);
-                sites.push_back(s);
-            }
-            RoadInput rin;
-            rin.heightmap = &w.heightmap;
-            rin.gridW = g;
-            rin.gridH = g;
-            rin.sizeX = p.worldSize;
-            rin.sizeZ = p.worldSize;
-            rin.heightScale = w.heightScale;
-            rin.waterLevel = waterN;
-            rin.flow = &w.flowmap;
-            rin.biome = w.biome.empty() ? nullptr : &w.biome;
-            rin.sites = sites;
-            // Wohlstand/Tech-Level der Brücken = mittlere Siedlungs-Importance (reichere
-            // Siedlungen -> Steinbogen/Fachwerk statt Holzsteg)
-            RoadGenParams roadParams = p.roads;
-            float techSum = 0.f;
-            for (const RoadSite& rs : sites) techSum += rs.importance;
-            roadParams.bridges.techLevel =
-                sites.empty() ? 0.5f
-                              : std::min(1.f, std::max(0.f, techSum / sites.size()));
-            RoadGenerator roadGen;
-            RoadNetwork net = roadGen.generate(rin, roadParams);
-            roadGen.carveTerrain(w.heightmap, net, roadParams); // bench + embankment into the terrain
-            roadGen.buildGeometry(net, rin, roadParams);        // road sits on the carved bench now
-            appendMeshData(w.roads, net.roadMesh);
-            appendMeshData(w.bridges, net.bridgeMesh);
-            for (auto& prop : net.props) {
-                PlacedMesh pm;
-                pm.mesh = std::move(prop.mesh);
-                pm.position = prop.position;
-                pm.rotY = prop.rotY;
-                w.roadProps.push_back(std::move(pm));
-            }
-            w.roadMask = std::move(net.mask);
-            w.rutMask = std::move(net.rutMask);
-            w.bridgeMask = std::move(net.bridgeMask);
-            w.roadDistance = std::move(net.dist);
-            // merge the road into the splatmap: dirt replaces grass, frayed edges blend into sand
+            const float slope = slopeMap[gridIdxAt(sp.x, sp.y)];
+            const float waterProx = w.heightAt(sp.x, sp.y) < w.waterLevelWorld + 3.f ? 1.f : 0.f;
+            float imp = std::min(1.f, 0.30f + (1.f - std::min(1.f, slope / 0.55f)) * 0.40f +
+                                          waterProx * 0.30f);
+            if (worldMode) imp = std::min(imp, 0.62f); // hamlets hang off the village/city highways
+            specs.push_back({sp, sp, 10.f + p.housesPerSettlement * 1.6f, imp,
+                             SettlementKind::Hamlet, -1});
+        }
+    }
+
+    if (!specs.empty()) {
+        std::vector<RoadSite> sites;
+        for (std::size_t i = 0; i < specs.size(); ++i)
+            sites.push_back({specs[i].hub, specs[i].importance, static_cast<int>(i)});
+        RoadInput rin;
+        rin.heightmap = &w.heightmap;
+        rin.gridW = g;
+        rin.gridH = g;
+        rin.sizeX = p.worldSize;
+        rin.sizeZ = p.worldSize;
+        rin.heightScale = w.heightScale;
+        rin.waterLevel = waterN;
+        rin.flow = &w.flowmap;
+        rin.biome = w.biome.empty() ? nullptr : &w.biome;
+        rin.keepOut = keepOut.empty() ? nullptr : &keepOut;
+        rin.sites = sites;
+        // Wohlstand/Tech-Level der Brücken = mittlere Siedlungs-Importance (reichere
+        // Siedlungen -> Steinbogen/Fachwerk statt Holzsteg)
+        RoadGenParams roadParams = p.roads;
+        float techSum = 0.f;
+        for (const RoadSite& rs : sites) techSum += rs.importance;
+        roadParams.bridges.techLevel = std::min(1.f, std::max(0.f, techSum / sites.size()));
+        RoadGenerator roadGen;
+        RoadNetwork net = roadGen.generate(rin, roadParams);
+        roadGen.carveTerrain(w.heightmap, net, roadParams); // bench + embankment into the terrain
+        // the road bench must not nibble the city plates: re-level them (core only)
+        for (const auto& pc : w.cities) {
+            const float pn = pc.origin.y / w.heightScale;
             for (int j = 0; j < g; ++j)
                 for (int i = 0; i < g; ++i) {
-                    const std::size_t ci = static_cast<std::size_t>(i) + g * j;
-                    const float m = w.roadMask[ci];
-                    if (m <= 0.003f) continue;
-                    const std::size_t idx = ci * 4;
-                    const float grass = w.splatmap[idx + 0] / 255.f * (1.f - m);
-                    const float sand =
-                        std::max(w.splatmap[idx + 2] / 255.f, std::min(1.f, m) * 0.9f);
-                    w.splatmap[idx + 0] = static_cast<unsigned char>(grass * 255.f);
-                    w.splatmap[idx + 2] = static_cast<unsigned char>(std::min(1.f, sand) * 255.f);
+                    const auto xz = cellPos(i, j);
+                    if (std::fabs(xz.x - pc.origin.x) <= pc.halfExtent + 2.f &&
+                        std::fabs(xz.y - pc.origin.z) <= pc.halfExtent + 2.f)
+                        w.heightmap[static_cast<std::size_t>(i) + g * j] = pn;
                 }
-            // houses per settlement, placed off the road corridor (the road passes the center)
-            HouseGenerator houseGen;
-            auto siteClimate = [&](float x, float z, float& temp, float& hum) {
-                const std::size_t idx = gridIdxAt(x, z);
-                temp = w.temperature.empty() ? 0.6f : w.temperature[idx];
-                hum = w.humidity.empty() ? 0.5f : w.humidity[idx];
-            };
-            for (const auto& s : sites) {
-                Settlement set;
-                set.center = s.pos;
-                set.radius = 5.f + p.housesPerSettlement * 0.6f;
-                set.importance = s.importance;
-                set.biome = siteBiome(s.pos.x, s.pos.y);
-                set.firstHouse = w.buildings.size();
-                float temp = 0.6f, hum = 0.5f;
-                siteClimate(s.pos.x, s.pos.y, temp, hum);
-                const float waterProx =
-                    w.heightAt(s.pos.x, s.pos.y) < w.waterLevelWorld + 2.5f ? 1.f : 0.f;
-                for (int k = 0; k < p.housesPerSettlement; ++k) {
-                    float hx = s.pos.x, hz = s.pos.y;
-                    bool ok = false;
-                    // strict pass: off the whole road corridor; fallback pass: still off the
-                    // carriageway itself, so every settlement keeps houses on every platform
-                    const float hw = p.roads.highwayWidth * 0.5f;
-                    for (int pass = 0; pass < 2 && !ok; ++pass) {
-                        const int tries = pass == 0 ? 20 : 10;
-                        const float minDist = pass == 0 ? hw + 2.f : hw;
-                        for (int t = 0; t < tries && !ok; ++t) {
-                            const float ang = roadRng.nextf() * 2.f * fuhgl::math::kPi;
-                            const float r = 2.5f + roadRng.nextf() * set.radius;
-                            hx = s.pos.x + std::cos(ang) * r;
-                            hz = s.pos.y + std::sin(ang) * r;
-                            if (std::fabs(hx) > half3 * 0.97f || std::fabs(hz) > half3 * 0.97f) continue;
-                            if (w.heightAt(hx, hz) < w.waterLevelWorld + 0.25f) continue;
-                            if (w.roadDistanceAt(hx, hz) < minDist) continue;
-                            ok = true;
-                        }
+        }
+        w.roadMask = net.mask;
+        w.rutMask = net.rutMask;
+        // the city plate has its own streets: no landscape road mask/ruts under it (the frayed
+        // mask of the gate road would otherwise reach a meter or two onto the plate)
+        for (const auto& pc : w.cities)
+            for (int j = 0; j < g; ++j)
+                for (int i = 0; i < g; ++i) {
+                    const auto xz = cellPos(i, j);
+                    if (std::fabs(xz.x - pc.origin.x) <= pc.halfExtent &&
+                        std::fabs(xz.y - pc.origin.z) <= pc.halfExtent) {
+                        w.roadMask[static_cast<std::size_t>(i) + g * j] = 0.f;
+                        w.rutMask[static_cast<std::size_t>(i) + g * j] = 0.f;
                     }
-                    if (!ok) continue;
-                    const std::uint32_t houseSeed =
-                        p.seed ^ 0x5E77u ^ (static_cast<std::uint32_t>(s.id) * 2654435761u) ^
-                        (static_cast<std::uint32_t>(k) * 40503u);
+                }
+        w.bridgeMask = net.bridgeMask;
+        w.roadDistance = net.dist;
+        // merge the road into the splatmap: dirt replaces grass, frayed edges blend into sand
+        for (int j = 0; j < g; ++j)
+            for (int i = 0; i < g; ++i) {
+                const std::size_t ci = static_cast<std::size_t>(i) + g * j;
+                const float m = w.roadMask[ci];
+                if (m <= 0.003f) continue;
+                const std::size_t idx = ci * 4;
+                const float grass = w.splatmap[idx + 0] / 255.f * (1.f - m);
+                const float sand = std::max(w.splatmap[idx + 2] / 255.f, std::min(1.f, m) * 0.9f);
+                w.splatmap[idx + 0] = static_cast<unsigned char>(grass * 255.f);
+                w.splatmap[idx + 2] = static_cast<unsigned char>(std::min(1.f, sand) * 255.f);
+            }
+
+        // --- houses: road-facing, spaced by their footprint, each on a leveled pad
+        HouseGenerator houseGen;
+        Rng houseRng(p.seed ^ 0xB0ADu ^ 0x9E37u);
+        const float roadEdge = p.roads.highwayWidth * 0.5f + p.roads.shoulderWidth;
+        struct Pad { fuhgl::math::Vec2 c; float r; };
+        std::vector<Pad> pads;
+        for (std::size_t si = 0; si < specs.size(); ++si) {
+            const SiteSpec& sp = specs[si];
+            Settlement set;
+            set.center = sp.center;
+            set.roadHub = sp.hub;
+            set.radius = sp.radius;
+            set.importance = sp.importance;
+            set.biome = siteBiome(sp.center.x, sp.center.y);
+            set.kind = sp.kind;
+            set.city = sp.city;
+            set.firstHouse = w.buildings.size();
+            if (sp.kind == SettlementKind::City) { // houses live in the PlacedCity
+                w.settlements.push_back(set);
+                continue;
+            }
+            const bool village = sp.kind == SettlementKind::Village;
+            const int count = village ? p.housesPerVillage : p.housesPerSettlement;
+            const std::size_t cidx = gridIdxAt(sp.center.x, sp.center.y);
+            const float temp = w.temperature.empty() ? 0.6f : w.temperature[cidx];
+            const float hum = w.humidity.empty() ? 0.5f : w.humidity[cidx];
+            const float waterProx = w.heightAt(sp.center.x, sp.center.y) < w.waterLevelWorld + 2.5f ? 1.f : 0.f;
+            for (int k = 0; k < count; ++k) {
+                const std::uint32_t houseSeed =
+                    p.seed ^ 0x5E77u ^ (static_cast<std::uint32_t>(si) * 2654435761u) ^
+                    (static_cast<std::uint32_t>(k) * 40503u);
+                bool ok = false;
+                float hx = 0.f, hz = 0.f, rotY = 0.f, radius = 4.f;
+                HouseGenerator::Params hp;
+                // tries 0..47: frontage only (a front yard to the road); then anywhere in the
+                // settlement (back rows face the center)
+                for (int t = 0; t < 160 && !ok; ++t) {
+                    const bool frontage = t < 48 && !w.roadDistance.empty();
+                    const bool relaxed = t >= 110; // last resort: tighter setback, steeper ground
+                    const float ang = houseRng.nextf() * 2.f * fuhgl::math::kPi;
+                    const float r = std::sqrt(houseRng.nextf()) * sp.radius;
+                    hx = sp.center.x + std::cos(ang) * r;
+                    hz = sp.center.y + std::sin(ang) * r;
+                    if (std::fabs(hx) > half3 * 0.95f || std::fabs(hz) > half3 * 0.95f) continue;
+                    if (w.heightAt(hx, hz) < w.waterLevelWorld + 0.35f) continue;
+                    if (slopeMap[gridIdxAt(hx, hz)] > (relaxed ? 1.2f : 0.75f)) continue; // no houses on cliffs
                     BuildingContext ctx;
                     ctx.temperature = temp;
                     ctx.humidity = hum;
                     ctx.precipitation = hum;
                     ctx.waterProximity = waterProx;
-                    ctx.wealth = std::min(1.f, std::max(0.f, 0.25f + s.importance * 0.5f +
-                        noise.fbm2(hx * 0.05f + 11.1f, hz * 0.05f + 5.3f, 3,
-                                   Noise::Base::Simplex) * 0.3f));
-                    ctx.density = 0.15f; // hamlet
+                    ctx.wealth = std::min(1.f, std::max(0.f, 0.25f + sp.importance * 0.5f +
+                        noise.fbm2(hx * 0.05f + 11.1f, hz * 0.05f + 5.3f, 3, Noise::Base::Simplex) * 0.3f));
+                    const float dc = std::hypot(hx - sp.center.x, hz - sp.center.y);
+                    ctx.density = village ? 0.45f - 0.3f * dc / sp.radius : 0.15f;
                     ctx.biome = set.biome;
                     ctx.soilColor = fuhgl::math::Vec3{0.36f, 0.29f, 0.21f} *
                                     (0.85f + 0.3f * noise.value2(hx * 0.09f + 5.5f, hz * 0.09f));
-                    HouseGenerator::Params hp =
-                        HouseGenerator::randomParams(HouseStyle::Village, 7.f, houseSeed, ctx);
+                    // village core: town houses around the green; elsewhere village houses
+                    const bool townHouse = village && dc < sp.radius * 0.38f;
+                    hp = HouseGenerator::randomParams(townHouse ? HouseStyle::Town : HouseStyle::Village,
+                                                      townHouse ? 8.f : 7.f, houseSeed, ctx);
                     hp.seed = houseSeed;
                     hp.width *= 0.8f + 0.4f * noise.value2(hx * 0.07f, hz * 0.07f + 3.3f);
                     hp.depth *= 0.8f + 0.4f * noise.value2(hz * 0.06f + 1.7f, hx * 0.06f);
-                    const HouseMesh hm = houseGen.generate(hp);
-                    PlacedMesh pm;
-                    pm.mesh = hm.walls;
-                    pm.detailMesh = hm.details;
-                    pm.roofMesh = hm.roof;
-                    pm.glassMesh = hm.glass;
-                    pm.interiorMesh = hm.interior;
-                    pm.doorMesh = hm.doors;
-                    pm.roofType = static_cast<int>(hm.spec.roofType);
-                    pm.facade = static_cast<int>(hm.spec.facade);
-                    pm.position = {hx, w.heightAt(hx, hz), hz};
-                    pm.rotY = roadRng.nextf() * 2.f * fuhgl::math::kPi;
-                    w.buildings.push_back(std::move(pm));
-                    ++set.houseCount;
+                    radius = 0.5f * std::hypot(hp.width, hp.depth) + 1.3f; // + annex/porch/eaves
+                    const float rd = w.roadDistance.empty() ? 1e9f : w.roadDistanceAt(hx, hz);
+                    const float minRoad = relaxed ? p.roads.highwayWidth * 0.5f + radius * 0.5f
+                                                  : roadEdge + radius * 0.75f;
+                    if (rd < minRoad) continue;                          // off the carriageway
+                    if (frontage && rd > minRoad + 5.f) continue;        // front yard to the road
+                    bool clash = false;                                  // footprint spacing
+                    for (const Pad& o : pads)
+                        if (std::hypot(hx - o.c.x, hz - o.c.y) < radius + o.r + (relaxed ? 0.2f : 0.8f)) { clash = true; break; }
+                    if (clash) continue;
+                    // orientation: the front door (local +z) faces the road (negative road-
+                    // distance gradient) at the frontage, else the settlement center
+                    float fx = sp.center.x - hx, fz = sp.center.y - hz;
+                    if (rd < minRoad + 9.f) {
+                        const float e = 1.f;
+                        fx = -(w.roadDistanceAt(hx + e, hz) - w.roadDistanceAt(hx - e, hz));
+                        fz = -(w.roadDistanceAt(hx, hz + e) - w.roadDistanceAt(hx, hz - e));
+                    }
+                    if (fx * fx + fz * fz < 1e-6f) { fx = std::cos(ang); fz = std::sin(ang); }
+                    rotY = std::atan2(fx, fz);
+                    ok = true;
                 }
-                w.settlements.push_back(set);
+                if (!ok) continue;
+                const HouseMesh hm = houseGen.generate(hp);
+                PlacedMesh pm;
+                pm.mesh = hm.walls;
+                pm.detailMesh = hm.details;
+                pm.roofMesh = hm.roof;
+                pm.glassMesh = hm.glass;
+                pm.interiorMesh = hm.interior;
+                pm.doorMesh = hm.doors;
+                pm.roofType = static_cast<int>(hm.spec.roofType);
+                pm.facade = static_cast<int>(hm.spec.facade);
+                pm.position = {hx, 0.f, hz}; // y after the pads are leveled
+                pm.rotY = rotY;
+                w.buildings.push_back(std::move(pm));
+                pads.push_back({{hx, hz}, radius});
+                blockers.push_back(Blocker::disc({hx, hz}, radius));
+                ++set.houseCount;
             }
+            w.settlements.push_back(set);
+        }
+        // level a pad under every house (no house hangs over a slope or sinks into it): target
+        // = mean ground over the footprint, full weight inside, smooth blend ring outside;
+        // the blend fades out on the road bench so the carriageway stays as carved
+        for (const Pad& pd : pads) {
+            float sum = 0.f;
+            int n = 0;
+            for (int a = 0; a < 8; ++a) {
+                const float ang = a * fuhgl::math::kPi * 0.25f;
+                sum += w.heightAt(pd.c.x + std::cos(ang) * pd.r * 0.7f, pd.c.y + std::sin(ang) * pd.r * 0.7f);
+                ++n;
+            }
+            sum += w.heightAt(pd.c.x, pd.c.y) * 2.f;
+            n += 2;
+            const float target = std::max(sum / n, w.waterLevelWorld + 0.35f) / w.heightScale;
+            const float outer = pd.r + 3.f;
+            const float cellsR = outer / cellWorld(p, g) + 1.f;
+            const std::size_t c0 = gridIdxAt(pd.c.x, pd.c.y);
+            const int ci = static_cast<int>(c0 % g), cj = static_cast<int>(c0 / g);
+            for (int j = std::max(0, cj - static_cast<int>(cellsR)); j <= std::min(g - 1, cj + static_cast<int>(cellsR)); ++j)
+                for (int i = std::max(0, ci - static_cast<int>(cellsR)); i <= std::min(g - 1, ci + static_cast<int>(cellsR)); ++i) {
+                    const auto xz = cellPos(i, j);
+                    const float d = std::hypot(xz.x - pd.c.x, xz.y - pd.c.y);
+                    const std::size_t idx = static_cast<std::size_t>(i) + g * j;
+                    float t = 1.f - smoothstep(pd.r * 0.85f, outer, d);
+                    // the footprint itself is always leveled (a shore house gets its plinth
+                    // filled up); the blend ring fades out on the road bench and in the water
+                    const bool footprint = d <= pd.r * 0.85f;
+                    if (!footprint) {
+                        t *= 1.f - std::min(1.f, w.roadMask[idx] * 1.5f);
+                        if (w.heightmap[idx] < waterN) continue;
+                    }
+                    if (t <= 0.f) continue;
+                    w.heightmap[idx] = w.heightmap[idx] * (1.f - t) + target * t;
+                    // yard: trampled ground under the house, no grass blades through the floor
+                    if (d < pd.r) w.splatmap[idx * 4 + 0] = static_cast<unsigned char>(w.splatmap[idx * 4 + 0] * 0.3f);
+                }
+        }
+        for (auto& b : w.buildings) b.position.y = w.heightAt(b.position.x, b.position.z);
+        // no grass under the city plates (the plate covers the terrain; grass would poke through)
+        for (const auto& pc : w.cities)
+            for (int j = 0; j < g; ++j)
+                for (int i = 0; i < g; ++i) {
+                    const auto xz = cellPos(i, j);
+                    if (std::fabs(xz.x - pc.origin.x) <= pc.halfExtent + 1.f &&
+                        std::fabs(xz.y - pc.origin.z) <= pc.halfExtent + 1.f)
+                        w.splatmap[(static_cast<std::size_t>(i) + g * j) * 4 + 0] = 0;
+                }
+
+        // road geometry last: the ribbons sit on the final terrain (bench + house pads)
+        roadGen.buildGeometry(net, rin, roadParams);
+        appendMeshData(w.roads, net.roadMesh);
+        appendMeshData(w.bridges, net.bridgeMesh);
+        for (auto& prop : net.props) {
+            bool inside = false; // no lantern/sign inside a house footprint or the city plate
+            for (const auto& bl : blockers)
+                if (bl.contains(prop.position.x, prop.position.z, 0.f)) { inside = true; break; }
+            if (inside) continue;
+            PlacedMesh pm;
+            pm.mesh = std::move(prop.mesh);
+            pm.position = prop.position;
+            pm.rotY = prop.rotY;
+            w.roadProps.push_back(std::move(pm));
         }
     }
 
@@ -819,6 +1302,11 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
         return (at(x0, z0) * (1.f - tx) + at(x1, z0) * tx) * (1.f - tz) +
                (at(x0, z1) * (1.f - tx) + at(x1, z1) * tx) * tz;
     };
+    auto blocked = [&](float x, float z, float margin) {
+        for (const auto& b : blockers)
+            if (b.contains(x, z, margin)) return true;
+        return false;
+    };
     auto grassWeight = [&](float x, float z) {
         if (w.heightAt(x, z) < w.waterLevelWorld + 0.3f) return 0.f;
         const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
@@ -828,6 +1316,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
         const float rock = w.splatmap[idx + 1] / 255.f;
         float wgt = grass * (1.f - rock);
         wgt *= 1.f - roadMaskAt(x, z); // vegetation keeps off the roads
+        if (blocked(x, z, 1.2f)) return 0.f; // ... and off house pads / city plates
         const int b = biomeAt(x, z); // biome density: deserts/tundra/snow/rock are sparse
         if (b == static_cast<int>(Biome::Desert)) wgt *= 0.12f;
         else if (b == static_cast<int>(Biome::Tundra)) wgt *= 0.45f;
@@ -838,13 +1327,14 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
         const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
         const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
         const std::size_t idx = (static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v)) * 4;
+        if (blocked(x, z, 1.f)) return 0.f;
         return w.splatmap[idx + 1] / 255.f * (1.f - roadMaskAt(x, z));
     };
     // bushes additionally grow as weeds (Unkraut) at the frayed road edges
     auto bushWeight = [&](float x, float z) {
         float wgt = grassWeight(x, z);
         const float m = roadMaskAt(x, z);
-        if (m > 0.02f && m < 0.55f) wgt += 0.20f;
+        if (m > 0.02f && m < 0.55f && !blocked(x, z, 0.6f)) wgt += 0.20f;
         return wgt;
     };
     // trees: G37 ecophysiological VegetationGenerator — the same environmental parameters as
@@ -946,6 +1436,12 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
         cgp.seed = p.seed ^ 0xC17u;
         ClutterGenerator cg;
         w.clutter = cg.generate(cin, cgp);
+        // nothing grows/lies inside a house or on a city plate (rubble at the walls is fine)
+        w.clutter.erase(std::remove_if(w.clutter.begin(), w.clutter.end(),
+                                       [&](const ClutterItem& it) {
+                                           return blocked(it.position.x, it.position.z, -0.8f);
+                                       }),
+                        w.clutter.end());
     }
     if (p.lifeZones) {
         const std::size_t n = static_cast<std::size_t>(g) * g;
@@ -1075,12 +1571,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
         (void)n;
     }
 }
-/// @brief City: WFC layout over a ground plate; street cells get a sidewalk underlay + dark
-/// asphalt slab, block cells a concrete lot + a procedural house, plaza cells a lawn + park
-/// bushes; optional voronoi district plates underneath.
-void generateCity(const WorldGenParams& p, GeneratedWorld& w) {
-    HouseGenerator houseGen;
-    PlantGenerator plantGen;
+/// @brief City stage 1: WFC solve over makeCityTiles() (+ connectivity repair) into w.cells.
+void solveCityLayout(const WorldGenParams& p, GeneratedWorld& w) {
     const int gw = std::max(2, p.cityGrid);
     Wfc wfc(gw, gw, "s"); // border tag "s": the ring closes with blocks/sidewalk edges
     w.tiles = makeCityTiles();
@@ -1100,13 +1592,35 @@ void generateCity(const WorldGenParams& p, GeneratedWorld& w) {
     w.cityW = gw;
     w.cityH = gw;
     w.cityCellSize = p.cellSize;
+}
 
+/// @brief True when the (rotated) tile of `c` has an "r" edge towards `dir`.
+bool cellHasRoad(const WfcCell& c, const std::vector<WfcTile>& tiles, int dir) {
+    if (c.tile < 0) return false;
+    return wfcRotatedTags(tiles[static_cast<std::size_t>(c.tile)], c.rot)[static_cast<std::size_t>(dir)] == "r";
+}
+
+bool isRoadCell(const WfcCell& c, const std::vector<WfcTile>& tiles) {
+    for (int d = 0; d < 4; ++d)
+        if (cellHasRoad(c, tiles, d)) return true;
+    return false;
+}
+
+/// @brief City stage 2: meshes + houses from the solved cells. Houses face an adjacent street
+/// (front door = local +z turned towards the road neighbor); `gateCells` get a road apron
+/// that reaches half a cell beyond the plate edge, so the landscape road connects seamlessly.
+void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClimate* climate,
+                     const std::vector<int>& gateCells) {
+    HouseGenerator houseGen;
+    PlantGenerator plantGen;
+    const int gw = w.cityW;
     const float size = gw * p.cellSize;
     w.cityGround = fuhgl::render::shapes::boxData({size * 0.5f, 0.1f, size * 0.5f}, {0.32f, 0.33f, 0.35f});
     shiftY(w.cityGround, -0.1f); // plate top at y = 0
 
     Noise noise(p.seed ^ 0xC17u);
     Rng rng(p.seed ^ 0xB05u);
+    const int dirX[4] = {1, 0, -1, 0}, dirZ[4] = {0, 1, 0, -1};
     for (int z = 0; z < gw; ++z)
         for (int x = 0; x < gw; ++x) {
             const WfcCell& c = w.cells[static_cast<std::size_t>(x) + gw * z];
@@ -1163,6 +1677,16 @@ void generateCity(const WorldGenParams& p, GeneratedWorld& w) {
                 ctx.humidity = std::min(1.f, std::max(0.f,
                     noise.fbm2(wx * 0.013f + 7.9f, wz * 0.013f + 3.1f, 4, Noise::Base::Simplex) * 0.5f + 0.5f));
                 ctx.biome = static_cast<int>(biomeFromClimate(ctx.temperature, ctx.humidity));
+                if (climate) {
+                    // embedded city: the site climate of the world maps (+ small per-block
+                    // variation), so city houses match the surrounding villages
+                    const float jt = noise.value2(wx * 0.11f + 2.3f, wz * 0.11f) - 0.5f;
+                    ctx.temperature = std::min(1.f, std::max(0.f, climate->temperature + jt * 0.08f));
+                    ctx.humidity = std::min(1.f, std::max(0.f, climate->humidity - jt * 0.08f));
+                    ctx.precipitation = std::min(1.f, std::max(0.f, climate->precipitation));
+                    ctx.biome = climate->biome >= 0 ? climate->biome
+                                                    : static_cast<int>(biomeFromClimate(ctx.temperature, ctx.humidity));
+                }
                 const float dc = std::hypot(wx, wz) / (size * 0.45f);
                 ctx.density = std::min(1.f, std::max(0.f, 1.15f - dc +
                     noise.fbm2(wx * 0.02f + 91.7f, wz * 0.02f + 43.1f, 3, Noise::Base::Simplex) * 0.3f));
@@ -1193,6 +1717,22 @@ void generateCity(const WorldGenParams& p, GeneratedWorld& w) {
                 pm.facade = static_cast<int>(hm.spec.facade);
                 pm.position = {wx, 0.05f, wz};
                 pm.rotY = -c.rot * fuhgl::math::kPi * 0.5f;
+                // street-facing: turn the front door (local +z) towards an adjacent road cell
+                // (prefer the neighbor whose road edge points at this lot, then any road)
+                {
+                    int best = -1, bestScore = 0;
+                    for (int d = 0; d < 4; ++d) {
+                        const int nx = x + dirX[d], nz = z + dirZ[d];
+                        if (nx < 0 || nz < 0 || nx >= gw || nz >= gw) continue;
+                        const WfcCell& nc = w.cells[static_cast<std::size_t>(nx) + gw * nz];
+                        if (!isRoadCell(nc, w.tiles)) continue;
+                        // a street running past the lot (no "r" edge towards it) is the frontage
+                        const int score = cellHasRoad(nc, w.tiles, kWfcOpposite[d]) ? 1 : 2;
+                        if (score > bestScore) { bestScore = score; best = d; }
+                    }
+                    if (best >= 0) pm.rotY = std::atan2(static_cast<float>(dirX[best]),
+                                                        static_cast<float>(dirZ[best]));
+                }
                 w.buildings.push_back(std::move(pm));
             } else {
                 // street / crossing / T / end: light sidewalk underlay + road slab with
@@ -1208,6 +1748,27 @@ void generateCity(const WorldGenParams& p, GeneratedWorld& w) {
                 roadSurfaceStyle(p.roadSurface, p.wetRoads, surfCol, uvScale);
                 appendRoadSlab(w.roads, wx, wz, p.cellSize * 0.44f, 0.045f, surfCol,
                                p.roadIrregularity, rng, uvScale);
+                // gate: the street continues half a cell beyond the plate edge (apron), the
+                // landscape road starts there
+                const int ci = x + gw * z;
+                if (std::find(gateCells.begin(), gateCells.end(), ci) != gateCells.end()) {
+                    for (int d = 0; d < 4; ++d) {
+                        const int nx = x + dirX[d], nz = z + dirZ[d];
+                        if (nx >= 0 && nz >= 0 && nx < gw && nz < gw) continue;
+                        if (!cellHasRoad(c, w.tiles, d)) continue;
+                        const float hc = p.cellSize * 0.44f;
+                        const float a0 = 0.5f * p.cellSize * 0.98f, a1 = p.cellSize; // plate edge .. half a cell out
+                        float x0 = wx - hc, x1 = wx + hc, z0 = wz - hc, z1 = wz + hc;
+                        if (dirX[d] != 0) {
+                            x0 = std::min(wx + dirX[d] * a0, wx + dirX[d] * a1);
+                            x1 = std::max(wx + dirX[d] * a0, wx + dirX[d] * a1);
+                        } else {
+                            z0 = std::min(wz + dirZ[d] * a0, wz + dirZ[d] * a1);
+                            z1 = std::max(wz + dirZ[d] * a0, wz + dirZ[d] * a1);
+                        }
+                        appendRoadRect(w.roads, x0, z0, x1, z1, 0.045f, surfCol, uvScale);
+                    }
+                }
                 if (rng.nextf() < p.roadDamage) {
                     const float ph = 0.22f + 0.25f * rng.nextf();
                     appendRoadSlab(w.roads, wx + (rng.nextf() - 0.5f) * p.cellSize * 0.5f,
@@ -1222,6 +1783,15 @@ void generateCity(const WorldGenParams& p, GeneratedWorld& w) {
         const Voronoi2D v = voronoi2d(p.blocksPerDistrict, {-half, -half}, {half, half}, p.seed ^ 0xB10Cu);
         w.districts = extrudeCells(v, -0.25f, -0.02f, 0.12f, 0.f, 0, {0.36f, 0.34f, 0.30f}, 0.1f);
     }
+}
+
+
+/// @brief City: WFC layout over a ground plate; street cells get a sidewalk underlay + road
+/// slab, block cells a concrete lot + a street-facing procedural house, park cells a lawn +
+/// bushes; optional voronoi district plates underneath.
+void generateCity(const WorldGenParams& p, GeneratedWorld& w) {
+    solveCityLayout(p, w);
+    buildCityMeshes(p, w, nullptr, {});
 }
 
 } // namespace
@@ -1277,6 +1847,88 @@ bool wfcRoadsConnected(const std::vector<WfcCell>& cells, const std::vector<WfcT
     return labelRoadComponents(cells, tiles, gridW, gridH, compId).size() <= 1;
 }
 
+int openCityGate(std::vector<WfcCell>& cells, const std::vector<WfcTile>& tiles, int grid,
+                 int side, int along) {
+    if (grid < 3 || side < 0 || side > 3 || cells.size() != static_cast<std::size_t>(grid) * grid)
+        return -1;
+    const int dirX[4] = {1, 0, -1, 0}, dirZ[4] = {0, 1, 0, -1};
+    const int inward = kWfcOpposite[side];
+    // finds a tile+rotation whose rotated tags are "r" exactly on the directions in `mask`
+    // (bit d = direction d) and "s" elsewhere
+    auto findTile = [&](unsigned mask, WfcCell& out) {
+        for (std::size_t t = 0; t < tiles.size(); ++t)
+            for (int rot = 0; rot < 4; ++rot) {
+                const auto tags = wfcRotatedTags(tiles[t], rot);
+                bool ok = true;
+                for (int d = 0; d < 4 && ok; ++d) {
+                    const bool r = tags[static_cast<std::size_t>(d)] == "r";
+                    const bool s = tags[static_cast<std::size_t>(d)] == "s";
+                    ok = ((mask >> d) & 1u) ? r : s;
+                }
+                if (ok) { out.tile = static_cast<int>(t); out.rot = rot; return true; }
+            }
+        return false;
+    };
+    auto roadMask = [&](const WfcCell& c) {
+        unsigned m = 0;
+        if (c.tile < 0) return m;
+        const auto tags = wfcRotatedTags(tiles[static_cast<std::size_t>(c.tile)], c.rot);
+        for (int d = 0; d < 4; ++d)
+            if (tags[static_cast<std::size_t>(d)] == "r") m |= 1u << d;
+        return m;
+    };
+    // candidate positions along the side, nearest to `along` first (corners excluded)
+    std::vector<int> order;
+    for (int k = 1; k < grid - 1; ++k) order.push_back(k);
+    std::stable_sort(order.begin(), order.end(),
+                     [&](int a, int b) { return std::abs(a - along) < std::abs(b - along); });
+    for (const int k : order) {
+        // border cell of this side at position k
+        int x = side == 0 ? grid - 1 : side == 2 ? 0 : k;
+        int z = side == 1 ? grid - 1 : side == 3 ? 0 : k;
+        const int borderIdx = x + grid * z;
+        std::vector<int> march; // non-road cells that become the straight gate street
+        int roadIdx = -1;
+        for (int step = 0; step < grid; ++step) {
+            if (x < 0 || z < 0 || x >= grid || z >= grid) break;
+            const int idx = x + grid * z;
+            const WfcCell& c = cells[static_cast<std::size_t>(idx)];
+            if (c.tile < 0) break;
+            if (roadMask(c) != 0) { roadIdx = idx; break; }
+            // only lot cells are converted: a plaza ("p" edges) would break its neighbors
+            if (tiles[static_cast<std::size_t>(c.tile)].name != "block") break;
+            march.push_back(idx);
+            x += dirX[inward];
+            z += dirZ[inward];
+        }
+        if (roadIdx < 0) continue;
+        // the reached road cell gains an "r" edge towards the gate (= towards `side`)
+        WfcCell upgraded;
+        if (!findTile(roadMask(cells[static_cast<std::size_t>(roadIdx)]) | (1u << side), upgraded)) continue;
+        WfcCell street;
+        if (!findTile((1u << side) | (1u << inward), street)) continue;
+        // lateral neighbors of the marched cells must be lots/roads with "s" facing the street
+        bool lateralOk = true;
+        for (const int idx : march) {
+            const int cx = idx % grid, cz = idx / grid;
+            for (int d = 0; d < 4 && lateralOk; ++d) {
+                if (d == side || d == inward) continue;
+                const int nx = cx + dirX[d], nz = cz + dirZ[d];
+                if (nx < 0 || nz < 0 || nx >= grid || nz >= grid) continue;
+                const WfcCell& nc = cells[static_cast<std::size_t>(nx) + grid * nz];
+                if (nc.tile < 0) continue;
+                const auto tags = wfcRotatedTags(tiles[static_cast<std::size_t>(nc.tile)], nc.rot);
+                if (tags[static_cast<std::size_t>(kWfcOpposite[d])] != "s") lateralOk = false;
+            }
+        }
+        if (!lateralOk) continue;
+        cells[static_cast<std::size_t>(roadIdx)] = upgraded;
+        for (const int idx : march) cells[static_cast<std::size_t>(idx)] = street;
+        return borderIdx;
+    }
+    return -1;
+}
+
 std::vector<WfcTile> makeCityTiles() {
     // edge tags in cyclic dir order (E, S, W, N); rotations are handled by the WFC solver
     return {
@@ -1287,7 +1939,40 @@ std::vector<WfcTile> makeCityTiles() {
         {"cross", 0.4f, {"r", "r", "r", "r"}},   // 4-way crossing
         {"tE", 0.6f, {"r", "r", "r", "s"}},      // T junction: road to E, S, W
         {"endE", 0.35f, {"r", "s", "s", "s"}},   // dead end to E
+        {"cornerES", 0.45f, {"r", "r", "s", "s"}}, // L-bend E<->S (streets can turn corners)
     };
+}
+
+WorldGenParams worldPresetParams(unsigned seed) {
+    WorldGenParams p;
+    p.mode = WorldGenParams::Mode::World;
+    p.seed = seed;
+    p.worldSize = 380.f;
+    p.terrainGrid = 193;       // ~2 m cells
+    p.terrainHeight = 30.f;
+    p.warpStrength = 0.6f;
+    p.heightExponent = 0.85f;
+    p.waterLevel = 0.30f;      // lake + river channels
+    p.lakeRadius = 58.f;
+    p.riverCount = 10;
+    p.treeCount = 520;
+    p.bushCount = 600;
+    p.rockCount = 90;
+    p.grassBlades = 16000;
+    p.treeMinDist = 4.5f;
+    p.cityCount = 1;
+    p.cityGrid = 8;            // 64 m city plate
+    p.cellSize = 8.f;
+    p.buildingHeight = 7.f;
+    p.blocksPerDistrict = 16;
+    p.parkFraction = 0.15f;
+    p.villageCount = 3;
+    p.housesPerVillage = 14;
+    p.settlementCount = 4;     // hamlets
+    p.housesPerSettlement = 5;
+    p.settlementMinDist = 40.f;
+    p.clutterCount = 1500;
+    return p;
 }
 
 GeneratedWorld generateWorld(const WorldGenParams& params) {

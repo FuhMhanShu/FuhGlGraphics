@@ -74,6 +74,10 @@ struct RoadInput {
     const std::vector<float>* flow = nullptr;
     const std::vector<unsigned char>* biome = nullptr;
     const std::vector<float>* existingMask = nullptr;
+    /// @brief Optional gridW*gridH keep-out mask: cells >= 0.5 are impassable for A* (city
+    /// plates, building pads) and never targeted by desire paths — roads end at the site
+    /// (e.g. a city gate) instead of cutting through the blocks.
+    const std::vector<float>* keepOut = nullptr;
     std::vector<RoadSite> sites;     ///< points of interest to connect
 };
 

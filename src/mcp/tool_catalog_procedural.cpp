@@ -250,25 +250,32 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
 
 io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err) {
     const std::string mode = argStr(a, "mode", "landscape");
-    if (mode != "landscape" && mode != "city") {
-        if (err) *err = "unknown mode: " + mode + " (landscape|city)";
+    if (mode != "landscape" && mode != "city" && mode != "world") {
+        if (err) *err = "unknown mode: " + mode + " (landscape|city|world)";
         return jsonNull();
     }
-    procedural::WorldGenParams p;
-    p.mode = mode == "city" ? procedural::WorldGenParams::Mode::City : procedural::WorldGenParams::Mode::Landscape;
+    const bool world = mode == "world";
+    // world: start from the ready-made composition preset, the args below override it
+    procedural::WorldGenParams p = world ? procedural::worldPresetParams(static_cast<unsigned>(argInt(a, "seed", 1)))
+                                         : procedural::WorldGenParams{};
+    p.mode = world ? procedural::WorldGenParams::Mode::World
+                   : mode == "city" ? procedural::WorldGenParams::Mode::City : procedural::WorldGenParams::Mode::Landscape;
     p.seed = static_cast<unsigned>(argInt(a, "seed", 1));
-    p.worldSize = clampFloat(static_cast<float>(argNum(a, "worldSize", 200.0)), 10.f, 4000.f);
-    p.terrainGrid = clampInt(argInt(a, "terrainGrid", 65), 17, 129);
-    p.terrainHeight = clampFloat(static_cast<float>(argNum(a, "terrainHeight", 18.0)), 0.5f, 200.f);
-    p.treeCount = clampInt(argInt(a, "treeCount", 40), 0, 400);
-    p.bushCount = clampInt(argInt(a, "bushCount", 60), 0, 400);
-    p.rockCount = clampInt(argInt(a, "rockCount", 20), 0, 200);
-    p.erosionDroplets = clampInt(argInt(a, "erosionDroplets", 0), 0, 2000);
-    p.thermalPasses = clampInt(argInt(a, "thermalPasses", 0), 0, 16);
+    p.worldSize = clampFloat(static_cast<float>(argNum(a, "worldSize", world ? p.worldSize : 200.0)), 10.f, 4000.f);
+    p.terrainGrid = clampInt(argInt(a, "terrainGrid", world ? 129 : 65), 17, 193);
+    p.terrainHeight = clampFloat(static_cast<float>(argNum(a, "terrainHeight", world ? p.terrainHeight : 18.0)), 0.5f, 200.f);
+    p.treeCount = clampInt(argInt(a, "treeCount", world ? 300 : 40), 0, 400);
+    p.bushCount = clampInt(argInt(a, "bushCount", world ? 300 : 60), 0, 400);
+    p.rockCount = clampInt(argInt(a, "rockCount", world ? 60 : 20), 0, 200);
+    p.erosionDroplets = clampInt(argInt(a, "erosionDroplets", world ? 2000 : 0), 0, 2000);
+    p.thermalPasses = clampInt(argInt(a, "thermalPasses", world ? 4 : 0), 0, 16);
     p.cityGrid = clampInt(argInt(a, "cityGrid", 8), 3, 16);
-    p.riverCount = clampInt(argInt(a, "riverCount", 0), 0, 20);
-    p.settlementCount = clampInt(argInt(a, "settlementCount", 3), 0, 12);
-    p.housesPerSettlement = clampInt(argInt(a, "housesPerSettlement", 7), 0, 24);
+    p.riverCount = clampInt(argInt(a, "riverCount", world ? p.riverCount : 0), 0, 20);
+    p.settlementCount = clampInt(argInt(a, "settlementCount", world ? p.settlementCount : 3), 0, 12);
+    p.housesPerSettlement = clampInt(argInt(a, "housesPerSettlement", world ? p.housesPerSettlement : 7), 0, 24);
+    p.cityCount = clampInt(argInt(a, "cityCount", p.cityCount), 0, 4);
+    p.villageCount = clampInt(argInt(a, "villageCount", p.villageCount), 0, 8);
+    p.housesPerVillage = clampInt(argInt(a, "housesPerVillage", p.housesPerVillage), 0, 40);
     p.clutterCount = clampInt(argInt(a, "clutterCount", 1200), 0, 4000); // G39a causal clutter
     procedural::GeneratedWorld w = procedural::generateWorld(p);
     int attached = 0;
@@ -277,16 +284,17 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
     if (doAttach) {
         const std::string base = argStr(a, "name", "world");
         scene::Node* wnode = &parent->createChild(base);
-        if (w.mode == procedural::WorldGenParams::Mode::Landscape && w.gridW >= 2) {
+        if (w.mode != procedural::WorldGenParams::Mode::City && w.gridW >= 2) {
             if (attachMeshData(host, base + "_terrain", terrainMeshData(w), wnode, Vec3{0.f, 0.f, 0.f}))
                 ++attached;
         }
-        auto placeAll = [&](const std::vector<procedural::PlacedMesh>& v, const char* prefix) {
+        auto placeAll = [&](const std::vector<procedural::PlacedMesh>& v, const char* prefix,
+                            scene::Node* into = nullptr) {
             int cap = 256; // bound the node count per tool call
             for (const procedural::PlacedMesh& pm : v) {
                 if (cap-- <= 0) break;
                 scene::Node* n = attachMeshData(host, std::string(prefix) + "_" + std::to_string(attached),
-                                                pm.mesh, wnode, pm.position);
+                                                pm.mesh, into ? into : wnode, pm.position);
                 if (n) {
                     n->rotation = fuhgl::math::fromEuler(pm.rotY, 0.f, 0.f);
                     n->scale = Vec3{pm.scale, pm.scale, pm.scale};
@@ -298,6 +306,18 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
         placeAll(w.bushes, "bush");
         placeAll(w.rocks, "rock");
         placeAll(w.buildings, "house");
+        // world mode: every city under its own node at the city origin (city-local meshes)
+        for (std::size_t ci = 0; ci < w.cities.size(); ++ci) {
+            const procedural::PlacedCity& c = w.cities[ci];
+            const std::string cn = base + "_city" + std::to_string(ci);
+            scene::Node* cnode = &wnode->createChild(cn);
+            cnode->translation = c.origin;
+            if (c.ground.vertexCount() && attachMeshData(host, cn + "_ground", c.ground, cnode, Vec3{0.f, 0.f, 0.f})) ++attached;
+            if (c.roads.vertexCount() && attachMeshData(host, cn + "_roads", c.roads, cnode, Vec3{0.f, 0.02f, 0.f})) ++attached;
+            if (c.pavements.vertexCount() && attachMeshData(host, cn + "_pavements", c.pavements, cnode, Vec3{0.f, 0.01f, 0.f})) ++attached;
+            placeAll(c.buildings, "cityhouse", cnode);
+            placeAll(c.bushes, "citybush", cnode);
+        }
         if (w.mode == procedural::WorldGenParams::Mode::City) {
             if (w.cityGround.vertexCount() && attachMeshData(host, base + "_ground", w.cityGround, wnode, Vec3{0.f, 0.f, 0.f})) ++attached;
             if (w.roads.vertexCount() && attachMeshData(host, base + "_roads", w.roads, wnode, Vec3{0.f, 0.02f, 0.f})) ++attached;
@@ -337,6 +357,8 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
                     {"bushes", jsonNumber(static_cast<double>(w.bushes.size()))},
                     {"rocks", jsonNumber(static_cast<double>(w.rocks.size()))},
                     {"buildings", jsonNumber(static_cast<double>(w.buildings.size()))},
+                    {"cities", jsonNumber(static_cast<double>(w.cities.size()))},
+                    {"settlements", jsonNumber(static_cast<double>(w.settlements.size()))},
                     {"cityCells", jsonNumber(static_cast<double>(w.cells.size()))},
                     {"settlements", jsonNumber(static_cast<double>(w.settlements.size()))},
                     {"roadProps", jsonNumber(static_cast<double>(w.roadProps.size()))},

@@ -251,6 +251,7 @@ std::vector<int> RoadGenerator::leastCostPath(const RoadInput& in, const RoadGen
     };
     const int start = cellOf(from), goal = cellOf(to);
     if (start == goal) return {start};
+    const std::vector<float>* keepOut = in.keepOut && in.keepOut->size() == n ? in.keepOut : nullptr;
 
     // admissible heuristic: every step costs at least d * (1 - discount) per world unit
     const float disc = 1.f - p.existingRoadDiscount;
@@ -281,6 +282,9 @@ std::vector<int> RoadGenerator::leastCostPath(const RoadInput& in, const RoadGen
                 const int nx = cx + dx, nz = cz + dz;
                 if (nx < 0 || nz < 0 || nx >= gw || nz >= gh) continue;
                 const int ni = nx + gw * nz;
+                // keep-out (city plates, building pads): impassable except as the goal itself
+                if (keepOut && ni != goal && (*keepOut)[static_cast<std::size_t>(ni)] >= 0.5f)
+                    continue;
                 const float d = cell * std::sqrt(static_cast<float>(dx * dx + dz * dz));
                 const float sl = slope[static_cast<std::size_t>(ni)];
                 float cost = d * (1.f + p.slopeWeight * sl * sl); // quadratic slope cost
@@ -601,6 +605,7 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
             const std::size_t ti =
                 static_cast<std::size_t>(g.x) + in.gridW * static_cast<std::size_t>(g.y);
             if ((*in.heightmap)[ti] < in.waterLevel + 0.02f) continue; // target must be land
+            if (in.keepOut && in.keepOut->size() == n && (*in.keepOut)[ti] >= 0.5f) continue;     // never into a city plate
             const auto cells = leastCostPath(in, p, RoadClass::Trail, s.pos, target, built);
             addPath(cells, RoadClass::Trail, s.id, -1);
         }

@@ -346,6 +346,18 @@ void testProceduralTools() {
                                                     {"rockCount", jsonNumber(0)}, {"attach", jsonBool(true)}}), host, &err);
     CHECK(r1.at("attachedNodes").asNumber() >= 4); // terrain + trees
     CHECK(scene.root().childCount() == nodesBefore2 + 1); // one world root node
+    // composed world: landscape + city + villages + hamlets + one road network
+    r1 = mcp::callTool("procedural_worldgen", obj({{"mode", jsonString("world")}, {"seed", jsonNumber(3)},
+                                                    {"terrainGrid", jsonNumber(97)}, {"treeCount", jsonNumber(20)},
+                                                    {"bushCount", jsonNumber(10)}, {"clutterCount", jsonNumber(50)},
+                                                    {"attach", jsonBool(true)}}), host, &err);
+    CHECK(r1.at("mode").asString() == "world");
+    CHECK(r1.at("cities").asNumber() == 1);
+    CHECK(r1.at("settlements").asNumber() >= 2);
+    CHECK(r1.at("attachedNodes").asNumber() >= 10); // terrain + city parts + houses + trees
+    CHECK(scene.root().childCount() == nodesBefore2 + 2);
+    r1 = mcp::callTool("procedural_worldgen", obj({{"mode", jsonString("galaxy")}}), host, &err);
+    CHECK(r1.isNull());
 }
 
 void testMcpServer() {
