@@ -321,14 +321,50 @@ const auto house = gen.generate(p);
 ```
 
 Varianten: Dachformen Satteldach, Schleppdach, Walmdach, Flachdach; Features Erker, Dachgauben,
-Anbau, Vordach, Kamin, Fachwerk; der Stil Highrise ergänzt Fensterraster + Rücksprung + Flachdach.
-Fassadenmaterial `spec.facade` wählbar: `Brick` (Backstein), `Plaster` (Rauhputz mit Sockelband),
-`Stone` (Stein mit Reliefschichten alle ~0,55 m). Weitere Details: Dachrinne + Fallrohr
+Anbau, Vordach, Kamin, Fachwerk (auf Putz); der Stil Highrise ergänzt echte Geschosse + Rücksprung +
+Flachdach. Fassadenmaterial `spec.facade` wählbar: `Brick` (Backstein), `Plaster` (Rauhputz),
+`Stone` (Naturstein), `Wood` (Bretter / Blockbau), `Adobe` (Lehm), `Concrete` (Beton). Weitere Details: Dachrinne + Fallrohr
 (`hasGutter`), Fensterläden (`hasShutters`), reflektierende Scheiben (`house.glass`), Garage mit
 Rolltor (`hasGarage`), Balkon mit Balkontür (`hasBalcony`) und leicht unregelmäßige Wände
-(`wallIrregular`, Per-Vertex-Jitter in x/z {EM} bump-artig ohne Textur). `Params::facade` erzwingt
+(`wallIrregular`, Per-Vertex-Jitter in x/z — bump-artig ohne Textur). `Params::facade` erzwingt
 ein Material, `randomParams()` wählt eines. Deterministisch pro Seed; Unit-Tests in
 `tests/test_procedural_house.cpp`.
+
+### Materialien, Texturen & Realismus (metrische UVs, POM, Dächer, Holz, Klima)
+
+![G31 HouseGenerator-Showcase: Backstein-Dorfhaus, verputztes Stadthaus, alpines Steinhaus mit Schiefer, Blockhaus mit gekreuzten Balkenköpfen, tropischer Pfahlbau mit Strohdach, Lehmhaus mit Flachdach](../../images/g31_houses.png)
+
+- **Metrische UVs**: Wände und Dach tragen planare UVs in Metern / Kachel (`facadeTileMeters`,
+  `roofTileMeters` in `house.hpp`): u läuft entlang der Fläche (horizontale Tangente `up × n`,
+  nie gespiegelt), v die Wand bzw. den Dachhang hinauf. Jedes Wandstück — das Segment zwischen
+  zwei Fenstern, die Brüstung, der Sturz — zeigt Ziegel von genau 25 × 7,5 cm, und das
+  Parallax-Höhenfeld läuft über die Stücke durch. (Vorher trug jedes Quad UV 0..1, die
+  Ziegeltextur war auf jedem Stück anders gestreckt.)
+- **Textursätze** (`procedural/building_materials.hpp`, reine CPU): `makeFacadeTextures()` /
+  `makeRoofTextures()` backen nahtlose Albedo- + Höhen- (1 = Oberfläche) + Normal-Maps pro
+  Material — Läuferverband-Backstein mit Klinkern, Rauhputz, Naturstein-Quader mit Scharrierung,
+  waagerechte Holzbretter mit Maserung/Ästen/Stoßfugen, Lehmputz mit Stroh und Haarrissen,
+  Sichtbeton; Hohlpfannen, Schiefer, Holzschindeln, Reet/Stroh, Stehfalzblech, Kiesdach.
+  Albedo als sRGB hochladen, Höhe als `heightMap` mit dem `parallaxScale` des Satzes anhängen.
+  Die Vertex-Farbe ist eine Tönung: Anstrichfarbe auf Putz/Lehm, leichte Variation pro Haus sonst.
+- **Dachdeckung** (`spec.roofMaterial`, `resolveRoofMaterial`): Tonziegel auf Backstein/Lehm/
+  warmem Putz, Schiefer auf Stein und kaltem Putz, Holzschindeln (Blech in der Kälte) auf Holz,
+  Stroh auf Holz/Putz im heißen, feuchten Klima, Blech auf Beton oder armen Häusern, Kiesdach auf
+  Flachdächern.
+- **Dachaufbau**: Traufbretter, Ortgangbretter und Untersicht unter dem Überstand (Dachstärke
+  ~16 cm); Giebel- und Pultdach-Endwände sind Fassade in der Wandebene (keine Dachziegel am
+  Überstand); die Lücke über der Wand vorne am Pultdach ist geschlossen.
+- **Holzhäuser** (`FacadeMaterial::Wood`): Stülpschalung mit Eckbrettern oder — an kalten
+  Standorten — Blockbau mit gekreuzten Balkenköpfen an den Ecken (`spec.logCorners`); weite
+  Dachüberstände. Pfahlbauten am Wasser stehen auf Holzpfählen mit Bohlendeck, Geländer und
+  Treppe (Steinfundamente nur in kalten / massiven Kontexten).
+- **Echte Räume für jeden Stil**: Village, Town und Highrise bekommen alle Grundriss →
+  Wandschale mit echten Öffnungen → FuhGLCore-CSG-Decken/Rahmen/Türblätter/Möbel (Hochhaus:
+  Möbel in den zwei unteren Geschossen); der geschlossene Kasten mit aufgesetzten Fenstern ist
+  nur noch Rückfall für Grundflächen unter 2,6 m.
+
+![G31 Backsteinfassade nah: metrische UVs + Parallax Occlusion Mapping (Ziegel stehen vor, Fugen liegen zurück)](../../images/g31_house_facade.png)
+![G31 Blockhaus und tropischer Pfahlbau mit Strohdach](../../images/g31_house_timber.png)
 
 ### BuildingContext: Architektur- & Sozioökonomie-Regeln
 
@@ -340,11 +376,14 @@ Generator Form, Materialien und Farben automatisch ab:
   weite Dachüberstände (`spec.roofOverhang`), Dachrinne immer an; trocken/heiß → Flachdach mit
   Brüstung (`hasParapet`); heiß → kleine Fenster (`spec.windowScale < 1`), Fensterläden,
   helle Fassade (hohe Albedo); kühl → große Fenster + Kamin; Überschwemmungsgebiet/Küste
-  (`waterProximity > 0.55`) → Haus auf Stelzen über hohem Steinfundament (`onStilts`,
-  `stiltHeight`).
-- **Lokale Ressourcen → Material** (`resolveFacadeMaterial`): Wald-Biome → `Wood` + Fachwerk,
-  Gebirge/Fels → `Stone` + Schieferdach, Lehm/Flussnähe → `Brick` + rote Tondachziegel, Wüste →
-  `Adobe`, Metropole (Dichte > 0.85 + Wohlstand > 0.6) → `Concrete`.
+  (`waterProximity > 0.55`) → Haus auf Stelzen (`onStilts`, `stiltHeight`): Holzpfähle + Deck
+  in warmen / Holz-Kontexten, sonst hohes Steinfundament.
+- **Lokale Ressourcen + Klima → Material** (`resolveFacadeMaterial`): ein heißer, feuchter
+  „paradiesischer“ Standort bekommt Holz (70 %) oder gestrichenen Putz — nie massiven Stein — und
+  oft ein Strohdach; Dschungel → `Wood`, Wald/Taiga → meist `Wood`, Tundra/Fels/Schnee → `Stone` +
+  Schiefer, Ufer → Holz wenn warm / Backstein wenn kühl, Grasland → `Brick` / `Plaster` / etwas
+  `Wood`, Wüste → `Adobe`, Metropole (Dichte > 0.85 + Wohlstand > 0.6) → `Concrete`. Statik: ab 4
+  Geschossen nie Holz/Lehm (→ Putz oder Beton).
 - **Sozioökonomie**: niedrige Dichte → 1–2 Stockwerke + Gartenzaun (`hasFence`); hohe Dichte →
   Blockrandbebauung (Grundfläche füllt das Lot), 4–6+ Stockwerke, Erdgeschoss als Ladenlokal mit
   Schaufenstern + Schildband (`hasShopFront`); Wohlstand hoch → Gesimse pro Stockwerk
@@ -450,9 +489,12 @@ FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31 --width 1280 --height 720 --frames 16 --seed 777 --mode pipeline
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
+    --prefix g31 --width 1280 --height 720 --frames 16 --seed 777 --mode houses
+FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode village
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode tropical
+# --mode houses schreibt g31_houses.png, g31_house_facade.png, g31_house_timber.png
 # schreibt g31_worldgen_{landscape,roads,clutter,shore,world_map,panorama,world_gate,world_village,
 #   city,city_street,village,tropical_sunset}.png und g31_pipeline{,_street}.png
 # (--mode village: große Landschaft + kleines prozedurales Dorf am Seeufer, gerendert mit

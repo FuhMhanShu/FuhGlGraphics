@@ -316,14 +316,50 @@ const auto house = gen.generate(p);
 
 Variants: roof types gable (Satteldach), lean-to (Schleppdach), hipped (Walmdach), flat;
 features bay window (Erker), dormers (Dachgauben), side annex (Anbau), porch canopy (Vordach),
-chimney, timber framing (Fachwerk); highrise style adds a facade window grid + setback + flat
-roof. Facade material `spec.facade` is selectable: `Brick` (Backstein), `Plaster` (Rauhputz,
-plinth band), `Stone` (Stein, relief courses every ~0.55 m). Additional details: roof gutter +
+chimney, timber framing (Fachwerk on plaster); highrise style adds real storeys + setback + flat
+roof. Facade material `spec.facade` is selectable: `Brick` (Backstein), `Plaster` (Rauhputz),
+`Stone` (Naturstein), `Wood` (boards / log construction), `Adobe` (Lehm), `Concrete`. Additional details: roof gutter +
 downpipe (`hasGutter`, Dachrinne), window shutters (`hasShutters`, Fensterlaeden), reflective
 glass panes (`house.glass`), garage with roller door (`hasGarage`), balcony with balcony door
 (`hasBalcony`), and slightly irregular walls (`wallIrregular`, per-vertex jitter in x/z —
 bump-like without a texture). `Params::facade` forces a material, `randomParams()` picks one.
 Deterministic per seed; unit tests in `tests/test_procedural_house.cpp`.
+
+### Materials, textures & realism (metric UVs, POM, roofs, timber, climate)
+
+![G31 HouseGenerator showcase: brick village house, painted plaster town house, alpine stone house with slate, log cabin with crossed log ends, tropical pile dwelling with thatch, adobe house with flat roof](../../images/g31_houses.png)
+
+- **Metric UVs**: walls and roof carry planar UVs in meters / tile (`facadeTileMeters`,
+  `roofTileMeters` in `house.hpp`): u runs along the face (horizontal tangent `up × n`, never
+  mirrored), v up the wall / up the roof slope. Every wall piece — the segment between two
+  windows, the sill under a window, the lintel above it — shows bricks of exactly 25 × 7.5 cm,
+  and the parallax height field is continuous across the pieces. (Before, every quad carried
+  0..1 UVs, so the brick texture was stretched differently on every piece.)
+- **Texture sets** (`procedural/building_materials.hpp`, pure CPU): `makeFacadeTextures()` /
+  `makeRoofTextures()` bake seamless albedo + height (1 = surface) + normal maps per material —
+  running-bond brick with burnt headers, rough plaster, ashlar stone with chiselled faces,
+  horizontal wooden boards with grain/knots/butt joints, adobe with straw and fine cracks,
+  formwork concrete; clay pantiles, slate, wood shingles, thatch, standing-seam metal, gravel
+  membrane. Upload albedo as sRGB, attach height as `heightMap` with the set's `parallaxScale`.
+  The mesh vertex color is a tint: paint color on plaster/adobe, a subtle per-house variation on
+  the others.
+- **Roof coverings** (`spec.roofMaterial`, `resolveRoofMaterial`): clay tiles on brick/adobe/warm
+  plaster, slate on stone and cold plaster, wood shingles (metal in the cold) on timber, thatch on
+  timber/plaster in hot humid climates, metal on concrete or poor houses, membrane on flat roofs.
+- **Roof build-up**: fascia boards on the eaves, verge boards on the rakes and a soffit under the
+  overhang (roof thickness ~16 cm); gable and lean-to end walls are facade at the wall plane (not
+  roof tiles floating at the overhang); the lean-to front gap above the wall is closed.
+- **Timber houses** (`FacadeMaterial::Wood`): board cladding with corner boards, or — on cold
+  sites — log construction with crossed log ends at the corners (`spec.logCorners`); deep eaves.
+  Pile dwellings on the water stand on timber piles with a plank deck, railing and steps (stone
+  foundations only in cold / masonry contexts).
+- **Real rooms for every style**: Village, Town and Highrise all get the floorplan → wall shell
+  with true openings → FuhGLCore CSG slabs/frames/door leaves/furniture (highrise furniture on the
+  two lower storeys); the old closed box with stuck-on windows is only the fallback for
+  footprints below 2.6 m.
+
+![G31 brick facade close-up: metric UVs + parallax occlusion mapping (bricks stand out, mortar recessed)](../../images/g31_house_facade.png)
+![G31 log cabin (Blockbau) and tropical pile dwelling with thatch](../../images/g31_house_timber.png)
 
 ### BuildingContext: architecture & socio-economy rules
 
@@ -335,10 +371,14 @@ generator derive form, materials and colors automatically:
   wide eaves (`spec.roofOverhang`), gutter always on; arid/hot -> flat roof with parapet
   (`hasParapet`); hot -> small windows (`spec.windowScale < 1`), shutters, light high-albedo
   facade; cold -> large windows + chimney; flood zone / coast (`waterProximity > 0.55`) ->
-  house on stilts over a high stone foundation (`onStilts`, `stiltHeight`).
-- **Local resources -> material** (`resolveFacadeMaterial`): forest biome -> `Wood` + timber
-  frame, mountains/rock -> `Stone` + slate roof, clay/river proximity -> `Brick` + red clay
-  tiles, desert -> `Adobe`, metropolis (density > 0.85 + wealth > 0.6) -> `Concrete`.
+  house on stilts (`onStilts`, `stiltHeight`): timber piles + deck in warm / timber contexts,
+  a high stone foundation otherwise.
+- **Local resources + climate -> material** (`resolveFacadeMaterial`): a hot + humid
+  "paradise" site gets timber (70 %) or painted plaster — never massive stone — and often thatch;
+  jungle -> `Wood`, forest/taiga -> mostly `Wood`, tundra/rock/snow -> `Stone` + slate, shore ->
+  timber when warm / brick when cool, grassland -> `Brick` / `Plaster` / some `Wood`, desert ->
+  `Adobe`, metropolis (density > 0.85 + wealth > 0.6) -> `Concrete`. Statics: 4+ storeys are
+  never timber/adobe (-> plaster or concrete).
 - **Socio-economy**: low density -> 1-2 storeys + garden fence (`hasFence`); high density ->
   block-edge construction (footprint fills the lot), 4-6+ storeys, ground floor as a shop with
   display windows + sign band (`hasShopFront`); high wealth -> cornice bands per floor
@@ -440,9 +480,12 @@ FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31 --width 1280 --height 720 --frames 16 --seed 777 --mode pipeline
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
+    --prefix g31 --width 1280 --height 720 --frames 16 --seed 777 --mode houses
+FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode village
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode tropical
+# --mode houses writes g31_houses.png, g31_house_facade.png, g31_house_timber.png
 # writes g31_worldgen_{landscape,roads,clutter,shore,world_map,panorama,world_gate,world_village,
 #   city,city_street,village,tropical_sunset}.png and g31_pipeline{,_street}.png
 # (--mode village: big landscape + small procedural village on the lake shore, rendered with

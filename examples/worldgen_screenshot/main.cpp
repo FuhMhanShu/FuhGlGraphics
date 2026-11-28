@@ -458,13 +458,15 @@ RoadTexSet makeRoadTexSet(fuhglgraphics::procedural::RoadSurface surf, int size)
                 const float r = 0.44f;
                 const std::size_t i = static_cast<std::size_t>(y) * size + x;
                 tone[i] = 0.75f + 0.45f * cellHash(cx, cy, 303u);
-                if (d >= r) h[i] = 0.f; // mortar gap
-                else h[i] = std::sqrt(std::max(0.f, 1.f - (d / r) * (d / r))); // dome
+                // height convention 1 = surface: rounded stone crowns, mortar joints ~2 cm below
+                // (a fully deep joint reads as a hole field under POM)
+                if (d >= r) h[i] = 0.35f; // mortar gap
+                else h[i] = 0.45f + 0.55f * std::sqrt(std::max(0.f, 1.f - (d / r) * (d / r))); // dome
             }
         t.pom = true;
         t.albedo = makeTex(size, 11u, [&](int x, int y, float, unsigned char* o) {
             const std::size_t i = static_cast<std::size_t>(y) * size + x;
-            if (h[i] < 0.05f) { o[0] = 42; o[1] = 40; o[2] = 38; } // mortar
+            if (h[i] < 0.4f) { o[0] = 42; o[1] = 40; o[2] = 38; } // mortar
             else {
                 const unsigned char v = static_cast<unsigned char>(96 * tone[i] + 40);
                 o[0] = v; o[1] = static_cast<unsigned char>(v * 0.97f); o[2] = static_cast<unsigned char>(v * 0.92f);
@@ -483,12 +485,12 @@ RoadTexSet makeRoadTexSet(fuhglgraphics::procedural::RoadSurface surf, int size)
                 const float border = std::min(std::min(lx, 1.f - lx), std::min(ly, 1.f - ly));
                 const std::size_t i = static_cast<std::size_t>(y) * size + x;
                 tone[i] = 0.8f + 0.3f * cellHash(cx, cy, 404u);
-                h[i] = border < 0.09f ? 0.f : std::min(1.f, (border - 0.09f) / 0.12f) * 0.92f + 0.08f;
+                h[i] = border < 0.09f ? 0.4f : 0.4f + 0.6f * std::min(1.f, (border - 0.09f) / 0.12f); // 1 = slab top
             }
         t.pom = true;
         t.albedo = makeTex(size, 23u, [&](int x, int y, float, unsigned char* o) {
             const std::size_t i = static_cast<std::size_t>(y) * size + x;
-            if (h[i] < 0.05f) { o[0] = 52; o[1] = 51; o[2] = 49; }
+            if (h[i] < 0.45f) { o[0] = 52; o[1] = 51; o[2] = 49; }
             else {
                 const unsigned char v = static_cast<unsigned char>(118 * tone[i] + 30);
                 o[0] = v; o[1] = static_cast<unsigned char>(v * 0.985f); o[2] = static_cast<unsigned char>(v * 0.95f);
@@ -538,9 +540,6 @@ RoadTexSet makeRoadTexSet(fuhglgraphics::procedural::RoadSurface surf, int size)
     return t;
 }
 
-
-
-
 // MeshEntry material for the roads mesh of a generated world: surface texture set (+POM for
 // structured surfaces) and, when wetRoads, a dark reflective material (IBL + SSR reflections)
 void setupRoadEntry(fuhglgraphics::scene::MeshEntry& e, const fuhgl::Texture& albedo,
@@ -551,7 +550,7 @@ void setupRoadEntry(fuhglgraphics::scene::MeshEntry& e, const fuhgl::Texture& al
     e.normalMap = &normal;
     if (pom) {
         e.heightMap = &height; // POM parallax for the cobble/paving relief
-        e.parallaxScale = 0.055f;
+        e.parallaxScale = 0.035f;
         e.parallaxLayers = 28;
     }
     e.roughness = wet ? 0.12f : 0.92f; // wet asphalt: glossy reflections
@@ -1385,8 +1384,9 @@ int main(int argc, char** argv) {
             e.castShadow = true;
             e.materialId = 30;
         }
-        std::fprintf(stderr, "worldgen_screenshot: village seed %u: %d houses on the shore\n",
-                     args.seed, houseCount);
+        std::fprintf(stderr,
+                     "worldgen_screenshot: village seed %u: %d houses on the shore (site: temp %.2f hum %.2f biome %d)\n",
+                     args.seed, houseCount, vctx.temperature, vctx.humidity, vctx.biome);
 
         // many effects: water + reflections, CSM shadows, IBL, HBAO, SSR, bloom, volumetric
         // fog, wetness (morning damp), TAA + upscale + ACES tonemap
