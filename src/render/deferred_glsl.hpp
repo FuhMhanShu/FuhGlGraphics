@@ -1774,6 +1774,15 @@ void main() {
     vec4 waterClip = uViewProj * vec4(vWorldPos, 1.0);
     float waterDepthTex = waterClip.z / max(waterClip.w, 1e-6) * 0.5 + 0.5;
     if (hasScene && waterDepthTex > sceneDepth + 0.0002) discard; // scene in front of the water
+    // the fixed tolerance above lives in non-linear depth: far away (hundreds of units) it
+    // spans meters, so shore land just above the water line passed the test and got painted
+    // with full shore foam (white land). Second test in linear world distance with a small
+    // relative epsilon: scene geometry clearly in front of the water fragment occludes it.
+    if (hasScene) {
+        float dScene = length(sceneWorld - uCamPos);
+        float dWater = length(vWorldPos - uCamPos);
+        if (dScene < dWater - max(0.03, dWater * 0.002)) discard;
+    }
     // detail ripple normal on top of the Gerstner wave normal
     vec2 p = vLocalXZ * uDetailScale;
     float e = 0.35;

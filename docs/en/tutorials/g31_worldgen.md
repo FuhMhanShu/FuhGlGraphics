@@ -1,12 +1,15 @@
-# Tutorial G31 — World generator helper (landscape or city)
+# Tutorial G31 — World generator (a whole world, landscape or city)
 
 > 🇩🇪 **Deutsche Version:** [docs/de/tutorials/g31_worldgen.md](../../de/tutorials/g31_worldgen.md)
 
-**Goal:** generate a complete procedural **landscape** or **city** with one function call:
-`procedural::generateWorld(params)` in `procedural/worldgen.hpp`. One parameter struct
+**Goal:** generate a complete procedural **world "aus einem Guss"** — terrain, a city, villages,
+hamlets, one road network, vegetation — or just a **landscape** or a **city** with one function
+call: `procedural::generateWorld(params)` in `procedural/worldgen.hpp`. One parameter struct
 (`WorldGenParams`) switches the mode; the result (`GeneratedWorld`) is plain CPU data —
 heightmap, WFC placements, `MeshData`, placed meshes — that you attach to a `scene::Scene`.
 Deterministic per seed, no GL needed for generation.
+
+![G31 the whole world from above: a WFC city on its leveled plate (top left), lakes and rivers, villages and hamlets, all connected by one road network](../../images/g31_worldgen_world_map.png)
 
 ## Usage
 
@@ -17,10 +20,89 @@ using fuhglgraphics::procedural::WorldGenParams;
 using fuhglgraphics::procedural::generateWorld;
 
 WorldGenParams p;
-p.mode = WorldGenParams::Mode::Landscape;   // or Mode::City
+p.mode = WorldGenParams::Mode::Landscape;   // or Mode::City / Mode::World
 p.seed = 777;
 const auto world = generateWorld(p);
+
+// a whole world ad hoc, from the ready-made preset:
+const auto w = generateWorld(procedural::worldPresetParams(/*seed=*/42));
 ```
+
+## World mode — a world "aus einem Guss" (`Mode::World`)
+
+`Mode::World` runs the landscape pipeline and composes a **settlement hierarchy** on the same
+terrain — all parts know about each other, nothing is glued together app-side:
+
+```cpp
+WorldGenParams p = procedural::worldPresetParams(777); // 380 m terrain, lake + rivers,
+                                                       // 1 city, 3 villages, 4 hamlets
+p.cityCount = 1;          // WFC cities (reuse cityGrid / cellSize / houseStyle / roadSurface ...)
+p.villageCount = 3;       // villages: highway hubs, town houses around the green
+p.housesPerVillage = 14;
+p.settlementCount = 4;    // hamlets (housesPerSettlement each)
+p.cityPadBlend = 14.f;    // soft blend ring between the city plateau and the terrain
+const GeneratedWorld w = generateWorld(p);
+
+w.settlements;            // kind City / Village / Hamlet, center, roadHub, house range
+w.buildings;              // village + hamlet houses (world space, road-facing, on pads)
+w.cities;                 // PlacedCity: origin (plate top), halfExtent, WFC cells, gate(s),
+                          // ground/roads/pavements/districts + buildings/bushes (CITY-LOCAL —
+                          // attach under one node translated to origin)
+w.roads; w.bridges; w.roadProps;     // the ONE G38 network between all settlements
+w.heightmap; w.splatmap; ...         // terrain incl. city plateau + house pads
+```
+
+What happens, in order:
+
+1. **Terrain, hydrology, climate** — as in landscape mode (below).
+2. **City sites** — square candidates on a lattice are scored by flatness (std. deviation of
+   the terrain under the plate), water under the plate (≤ 45 %, the plateau becomes a quay),
+   distance to the next lake/river (chamfer distance field over water + strong flow channels),
+   centrality and biome. The best square is **leveled** to the median land height (≥ water
+   level + 1.2) with a rounded-square smoothstep blend ring (`cityPadBlend`).
+3. **Village sites** — flat, dry village core (water ≤ 15 % inside 0.6·radius), water nearby,
+   spread away from the city and from each other; the ground is softly leveled ("Dorfanger").
+4. Slope / splat / climate maps are **recomputed** on the leveled terrain.
+5. **City gate** — the WFC grid is solved, then `openCityGate()` turns the lot cells between
+   the border and the first street into a straight gate street on the side that faces the
+   other settlements **and has dry land outside** (no gate onto the lake). The reached street
+   cell is upgraded (end → street, street → T, T → cross, end → corner). The gate street
+   continues as an apron half a cell beyond the plate; the road network starts right there
+   (`Settlement::roadHub`, `PlacedCity::gates`).
+6. **Hamlets** — poisson sites as in landscape mode, kept away from city and villages.
+7. **One road network** — G38 A* over all hubs (city + villages are highway hubs, hamlets hang
+   off with country roads). City plates are an A* **keep-out** (`RoadInput::keepOut`), so no
+   road cuts through the blocks; the road bench is carved, then the plate is re-leveled.
+8. **Houses** — village + hamlet houses are placed **road-facing**: candidates first in a
+   frontage band (a front yard to the road, setback = carriageway + shoulder + ¾ footprint),
+   then anywhere in the settlement (back rows face the center), never overlapping (footprint
+   radius from the actual house params). The front door (local +z) turns to the negative
+   road-distance gradient. Every house gets a **leveled pad** (mean ground under the
+   footprint, smoothstep ring, fades out on the road bench) — no house hangs over a slope.
+   Town houses form the village core.
+9. **Road geometry last** — the ribbons, bridges and props are extruded on the final terrain
+   (bench + pads); props inside a footprint are dropped.
+10. **Vegetation, rocks, clutter** keep off every footprint (city plate + house pads); no grass
+    under the plate.
+
+Attaching a city (city-local meshes under one node):
+
+```cpp
+for (const auto& c : w.cities) {
+    scene::Node& cn = scene.root().createChild("city");
+    cn.translation = c.origin;              // the plateau top — the plate sits flush
+    addMesh(cn, c.ground); addMesh(cn, c.pavements); addMesh(cn, c.districts);
+    addRoadMesh(cn, c.roads, c.roadSurface, c.wetRoads); // incl. the gate apron
+    for (const auto& b : c.buildings) addHouse(cn, b);   // street-facing WFC houses
+}
+```
+
+![G31 world panorama: the city on its plateau by the lake, villages beyond, one road network](../../images/g31_worldgen_panorama.png)
+![G31 world: the landscape highway enters the city through its street gate (asphalt → cobble)](../../images/g31_worldgen_world_gate.png)
+![G31 world: a village with road-facing houses on their own leveled pads](../../images/g31_worldgen_world_village.png)
+
+The MCP tool `procedural_worldgen` accepts `mode: "world"` (+ `cityCount`, `villageCount`,
+`housesPerVillage`) and attaches each city under its own node.
 
 ## Landscape mode
 
@@ -88,10 +170,16 @@ w.rocks;                    // PlacedMesh: sphere rocks on steep/rock splatmap a
    multifractal (rugged crests) per cell; (c) a higher-frequency *peaks&valleys* ridged layer
    weighted by the continental base so oceans stay flat next to dramatic ridges.
    `pow(h, heightExponent)` contrast shaping, the round `lakeRadius` basin and an island
-   falloff at the border follow.
+   falloff at the border follow. With a water level the spline knots are placed **relative to
+   `waterLevel`** (ocean floor below, coast just above the water line, plains a third of the
+   way up) and the relief modulation only scales the height above the water line — with fixed
+   knots most plains ended up below the water level (~70 % water at `waterLevel` 0.3).
 2. **Erosion + geology + hydrology** — `erosionDroplets` virtual droplets run downhill, picking
-   up/depositing sediment (hydraulic erosion carves valleys and fills `flowmap`), then
-   `thermalPasses` relax slopes steeper than `talus` into debris fans. `terraceSteps > 0`
+   up/depositing sediment (hydraulic erosion carves valleys and fills `flowmap`; erosion and
+   deposition are spread **bilinearly** over the 4 cells around the droplet, an uphill step only
+   fills the pit — single-cell writes produced needle spikes and pits), then `thermalPasses`
+   relax slopes steeper than `talus` into debris fans (double-buffered, so the debris spreads
+   evenly instead of along the scan direction). `terraceSteps > 0`
    quantizes high terrain into steps (mesa/canyon/rice terraces, blended by
    `terraceStrength`). `riverCount` rivers run by gradient descent from mountain source cells
    (`riverSourceMinH`) down to the water level, carving a V-shaped channel (`riverDepth` /
@@ -105,19 +193,22 @@ w.rocks;                    // PlacedMesh: sphere rocks on steep/rock splatmap a
    continuous low-frequency fields, biome borders blend softly (no hard edges — the app mixes
    biome colors with the same weights). Scatter uses the biome too: taiga/tundra → firs,
    deserts sparse, etc.
-4. **Splatmap** — per cell: G rock from the world-space slope (band relative to the steepest
-   slope present, so cliffs get rock at any heightScale/grid combination), A snow from altitude
-   (`smoothstep(0.58, 0.8, h)`), B sand near the water level plus `flowmap` riverbeds, R
-   vegetation as the remainder. Upload `splatmap` as an RGBA texture and use it as the terrain
+4. **Splatmap** — per cell: G rock from the world-space slope (band relative to the 99.5th
+   slope percentile, so cliffs get rock at any heightScale/grid combination and a single
+   outlier — a road bench, a quay — cannot wash out the rock everywhere else), A snow from
+   altitude (snowline relative to the water level: `smoothstep(0.58 + 0.21·waterLevel, +0.22, h)`),
+   B sand near the water level plus real riverbeds (`flow²`), R vegetation as the remainder. Upload `splatmap` as an RGBA texture and use it as the terrain
    splat map.
 5. **Meshing & LOD** — build a grid `MeshData` from `heightmap` (uv = grid uv, so the splatmap
    maps 1:1 onto the cells). For big worlds use `scene::TerrainComponent` instead: it wraps the
    same heightmap in a `LodMesh` (F38/F41 quadtree-style LOD with screen-space switch distances) —
    copy `w.heightmap` into `TerrainComponent::heights` and call `rebuildLod()`; triplanar mapping
    for steep cliffs lives in the terrain shader (shader-side).
-6. **Scattering** — poisson-disk sampling (dart throwing with a spatial hash, guaranteed
+6. **Settlements** — hamlet sites by terrain + climate suitability, the G38 road network between
+   them, then road-facing, non-overlapping houses on leveled pads (see world mode, steps 6–9).
+7. **Scattering** — poisson-disk sampling (dart throwing with a spatial hash, guaranteed
    `treeMinDist`) weighted by the splatmap: trees/bushes on grass above the water line, rocks on
-   the rock mask. Grass itself is app-side GPU instancing (`Node::instancing`) with a `heightFn`
+   the rock mask; nothing grows on roads, inside house footprints or on city plates. Grass itself is app-side GPU instancing (`Node::instancing`) with a `heightFn`
    that snaps blades to `heightAt` and hides them under water / on rock-snow-sand texels
    (density mask).
 
@@ -185,9 +276,17 @@ w.bushes;                   // park greenery (PlantGenerator bushes) on park cel
 
 The layout is a G27 WFC solve over `makeCityTiles()` — edge tags `"r"` (road), `"s"`
 (lot/sidewalk, also the border tag) and `"p"` (plaza); tile names `block`, `plaza`, `streetH`,
-`streetV`, `cross`, `tE`, `endE` with rotations handled by the solver. Street cells become the
-textured road slabs in `w.roads` (irregular edges, potholes), plaza/block cells become lawn/lot
-plates in `w.pavements`, and `block` cells additionally get a house with per-block jitter.
+`streetV`, `cross`, `tE`, `endE` and `cornerES` (L-bend, streets can turn corners) with
+rotations handled by the solver. Street cells become the textured road slabs in `w.roads`
+(irregular edges, potholes), plaza/block cells become lawn/lot plates in `w.pavements`, and
+`block` cells additionally get a house with per-block jitter that **faces an adjacent street**
+(front door towards the street running past the lot; before, the facing came from the random
+WFC rotation of the symmetric block tile).
+
+`openCityGate(cells, tiles, grid, side, along)` opens a street gate through the closed border
+ring (used by world mode): lot cells up to the first street become a straight street, the
+reached street cell gets the extra `"r"` edge; the layout stays valid inside, only the gate
+edge faces the border.
 
 **Roads are never interrupted by paths by default** (`allowPathCuts = false`): plaza tiles are
 dropped from the tile set and, after the solve, every road fragment outside the largest connected
@@ -336,13 +435,16 @@ renders them into a non-gated `manual/` subdir of the artifact and good runs are
 cmake --build build --target fuhglgraphics_worldgen_screenshot
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode both
+#   (both = landscape + city + world; --mode world alone renders only the composed world:
+#    g31_worldgen_{world_map,panorama,world_gate,world_village}.png)
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31 --width 1280 --height 720 --frames 16 --seed 777 --mode pipeline
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode village
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode tropical
-# writes g31_worldgen_{landscape,city,city_street,village,tropical_sunset}.png and g31_pipeline{,_street}.png
+# writes g31_worldgen_{landscape,roads,clutter,shore,world_map,panorama,world_gate,world_village,
+#   city,city_street,village,tropical_sunset}.png and g31_pipeline{,_street}.png
 # (--mode village: big landscape + small procedural village on the lake shore, rendered with
 #  water, CSM shadows, IBL, HBAO, SSR, bloom, volumetric fog and wetness enabled)
 # (--mode tropical: tropical fishing village by the sea at sunset with light clouds —
@@ -352,11 +454,16 @@ FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
 #   --wet                                  (dark reflective streets: SSR + roughness 0.12)
 ```
 
-![G31 landscape](../../images/g31_worldgen_landscape.png)
+![G31 landscape: hamlet with road-facing houses on leveled pads at the lake](../../images/g31_worldgen_landscape.png)
 ![G31 street-level roads at the main hamlet](../../images/g31_worldgen_roads.png)
+![G31 ground-level clutter at the hamlet (weeds, crates, gravel at the house pads)](../../images/g31_worldgen_clutter.png)
+![G31 shore close-up (reeds, pebbles at the waterline)](../../images/g31_worldgen_shore.png)
 ![G31 village on the lake shore](../../images/g31_worldgen_village.png)
 ![G31 tropical fishing village by the sea at sunset with light clouds](../../images/g31_worldgen_tropical_sunset.png)
-![G31 panorama: vegetated landscape with a WFC city at a river and a village at the lake, connected by a G38 road](../../images/g31_worldgen_panorama.png)
+![G31 world map (Mode::World)](../../images/g31_worldgen_world_map.png)
+![G31 world panorama: city on its plateau, lake, villages, one road network](../../images/g31_worldgen_panorama.png)
+![G31 world: road enters the city gate](../../images/g31_worldgen_world_gate.png)
+![G31 world: village with road-facing houses](../../images/g31_worldgen_world_village.png)
 ![G31 city overview](../../images/g31_worldgen_city.png)
 ![G31 city street level](../../images/g31_worldgen_city_street.png)
 ![G31 cobblestone + wet streets overview](../../images/g31_cobble_city.png)
@@ -378,11 +485,19 @@ FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
   plumbing; `tests/test_procedural_citygen.cpp`: road graph connectivity, no roads under water,
   `sidewalkMesh`, lot access (no path cuts by default), road damage/irregularity/surface/wet on
   `roadMesh`; `tests/test_procedural_plant.cpp`: per-kind shapes (fir crown tapers, birch white
-  bark), sizes, determinism.
+  bark), sizes, determinism. Improvements/world mode: `testCityHousesFaceStreets` (every house
+  with a street neighbor faces it, corner tile present), `testOpenCityGate` (gate on each side,
+  layout valid, exactly one border road edge, one connected network),
+  `testHamletHousesFootprints` (no overlaps, no trees/rocks in houses, level pads, houses at a
+  road face it), `testWorldMode` (hierarchy city/village/hamlet, every hub on the road network,
+  plate flush on the leveled terrain and free of landscape road mask, gate just outside the
+  plate, vegetation/clutter off the plate and houses, determinism, `cityCount = 0`).
 
 ## Notes
 
 - Same seed → identical world on every platform (the generators are the seeded G24-G28 modules).
 - Generation is pure CPU; only `Mesh::setMeshData` upload needs a GL context.
+- `generateWorld(worldPresetParams(seed))` takes well under a second on a desktop CPU (380 m
+  world, 193² grid, ~520 trees, ~100 houses); the GPU upload of the meshes dominates.
 - For full control over the city tile set, pass your own tiles to `procedural::Wfc` directly
   (see [G27](g27_wfc.md)); `makeCityTiles()` is just the ready-made set used by `generateWorld`.

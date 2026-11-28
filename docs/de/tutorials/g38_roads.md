@@ -29,6 +29,7 @@ in.biome = &world.biome;              // Biome-Codes (Vegetationskosten) — opt
 in.sites = {{{-30.f, 0.f}, 0.9f, 0},  // Position, Wichtigkeit, id
              {{ 30.f, 0.f}, 0.9f, 1},
              {{  0.f, 35.f}, 0.4f, 2}};
+in.keepOut = &cityPlates;           // Zellen >= 0.5 gesperrt (Stadtplatten) — optional
 
 RoadGenParams rp;
 rp.seed = 42;

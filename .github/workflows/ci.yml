@@ -300,7 +300,7 @@ jobs:
       # (occasionally an empty frame), so they are rendered into the manual/ subdir: uploaded
       # with the artifact but NOT PSNR-gated (screenshot_diff only lists the top level of
       # docs/images/ci); good runs are copied into docs/images/g31_pipeline{,_street}.png by hand.
-      - name: Build + render G31 world-generator screenshots (generateWorld landscape heightmap+trees, WFC city + district plates; landscape/city overview + street level)
+      - name: Build + render G31 world-generator screenshots (generateWorld landscape heightmap+trees, WFC city + district plates, composed Mode::World map/panorama/gate/village; landscape/city overview + street level)
         run: |
           cmake --build build -j --target fuhglgraphics_worldgen_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot --prefix docs/images/ci/g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode both

@@ -28,6 +28,7 @@ in.biome = &world.biome;              // biome codes (vegetation cost) — optio
 in.sites = {{{-30.f, 0.f}, 0.9f, 0},  // pos, importance, id
              {{ 30.f, 0.f}, 0.9f, 1},
              {{  0.f, 35.f}, 0.4f, 2}};
+in.keepOut = &cityPlates;           // cells >= 0.5 impassable (city plates) — optional
 
 RoadGenParams rp;
 rp.seed = 42;

@@ -529,9 +529,19 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
     const float waterN = p.waterLevel; // normalized water level for masks
     // continentalness spline (Minecraft-style): deep ocean < contOcean, coast band up to
     // contCoast, plains up to contPlains, above that the curve rises steeply to mountains
+    // With a water level the knots are placed RELATIVE to it: ocean floor below, the coast
+    // band just above the water line, plains a third of the way up — otherwise (fixed knots
+    // 0 / 0.03 / 0.38) the whole coast + most plains end up below waterLevel and the world
+    // turns into an archipelago (~70 % water at waterLevel 0.3).
     Spline1D contSpline;
-    contSpline.pts = {{p.contOcean - 0.25f, 0.f}, {p.contOcean, 0.f}, {p.contCoast, 0.03f},
-                      {p.contPlains, 0.38f}, {1.0f, 1.0f}};
+    const float wl = std::min(0.9f, std::max(0.f, p.waterLevel));
+    if (wl > 0.f)
+        contSpline.pts = {{p.contOcean - 0.25f, wl * 0.35f}, {p.contOcean, wl * 0.75f},
+                          {p.contCoast, wl * 1.04f}, {p.contPlains, wl + (1.f - wl) * 0.32f},
+                          {1.0f, 1.0f}};
+    else
+        contSpline.pts = {{p.contOcean - 0.25f, 0.f}, {p.contOcean, 0.f}, {p.contCoast, 0.03f},
+                          {p.contPlains, 0.38f}, {1.0f, 1.0f}};
     for (int j = 0; j < g; ++j)
         for (int i = 0; i < g; ++i) {
             const float u = static_cast<float>(i) / static_cast<float>(g - 1);
@@ -559,7 +569,12 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
             //     base, so oceans stay flat next to dramatic ridges
             const float pv =
                 noise.ridged2(x * p.pvScale + 3.1f, z * p.pvScale + 8.7f, 4, Noise::Base::Simplex);
-            float h = base * (0.55f + 0.45f * detail) + pv * p.pvWeight * base;
+            // relief modulation acts on the height ABOVE the water line, so it shapes hills
+            // without dragging the spline's coastline under water
+            const float relief = 0.55f + 0.45f * detail;
+            float h = wl > 0.f ? (base > wl ? wl + (base - wl) * relief : base)
+                               : base * relief;
+            h += pv * p.pvWeight * std::max(0.f, base - wl * 0.9f);
             h = std::pow(std::min(1.f, std::max(0.f, h)), expo);
             if (p.lakeRadius > 0.f) { // explicit round lake basin around the center
                 const float d = std::hypot(x, z);
@@ -636,14 +651,20 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
     }
     const float rockLo = maxSlope * 0.5f;
     rockHi = maxSlope * 0.95f;
+    // snowline relative to the land above the water level (only the upper ~40 % of the land
+    // relief carries snow; at waterLevel 0 this is the classic 0.58..0.8 band)
+    const float snowLo = 0.58f + 0.42f * std::min(0.9f, std::max(0.f, waterN)) * 0.5f;
+    const float snowHi = std::min(0.97f, snowLo + 0.22f);
     for (int j = 0; j < g; ++j)
         for (int i = 0; i < g; ++i) {
             const float h = hAt(i, j);
             const float slope = slopeMap[static_cast<std::size_t>(i) + g * j];
             const float flow = w.flowmap[static_cast<std::size_t>(i) + g * j];
             float rock = smoothstep(rockLo, rockHi, slope);
-            float snow = smoothstep(0.58f, 0.8f, h); // altitude-based snowline (heightmap is [0,1])
-            float sand = smoothstep(0.035f, 0.f, std::fabs(h - waterN)) + flow * 0.6f; // shore + riverbeds
+            float snow = smoothstep(snowLo, snowHi, h); // altitude-based snowline (heightmap is [0,1])
+            // shore band + riverbeds; flow enters squared so only real channels turn sandy
+            // (the normalized droplet flow is > 0 almost everywhere)
+            float sand = smoothstep(0.035f, 0.f, std::fabs(h - waterN)) + flow * flow * 0.6f;
             sand = std::min(1.f, sand);
             float grass = std::min(1.f, std::max(0.f, 1.f - rock - snow - sand));
             if (h < waterN) grass *= 0.15f; // lake bed
@@ -690,7 +711,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
                 else b = biomeFromClimate(temp, hum);
                 // overrides: steep slopes = rock, high altitude = snow
                 if (slopeMap[idx] > rockHi) b = Biome::Rock;
-                else if (h > 0.8f) b = Biome::Snow;
+                else if (h > snowHi) b = Biome::Snow;
                 w.biome[idx] = static_cast<unsigned char>(b);
             }
     } else {
@@ -937,7 +958,31 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
             if (nTarget > 0) { target.x /= nTarget; target.y /= nTarget; }
             else target = {-cc.x, -cc.y}; // towards the world center
             const float dx = target.x - cc.x, dz = target.y - cc.y;
-            const int side = std::fabs(dx) > std::fabs(dz) ? (dx > 0.f ? 0 : 2) : (dz > 0.f ? 1 : 3);
+            // gate side: towards the other settlements, but only where dry land continues
+            // beyond the plate (a gate onto the lake would start the road on a bridge)
+            int side = 0;
+            {
+                const int sdx[4] = {1, 0, -1, 0}, sdz[4] = {0, 1, 0, -1};
+                const float tl = std::max(1e-3f, std::hypot(dx, dz));
+                float bestS = 1e9f;
+                for (int sd = 0; sd < 4; ++sd) {
+                    int wet = 0, n = 0;
+                    for (int k = 0; k < 12; ++k) {
+                        const float out = pc.halfExtent + 4.f + k * 3.f;
+                        for (int l = -2; l <= 2; ++l) {
+                            const float lat = l * pc.halfExtent * 0.3f;
+                            const float x = cc.x + sdx[sd] * out + (sdx[sd] == 0 ? lat : 0.f);
+                            const float z = cc.y + sdz[sd] * out + (sdz[sd] == 0 ? lat : 0.f);
+                            if (std::fabs(x) > half3 || std::fabs(z) > half3 ||
+                                w.heightAt(x, z) < w.waterLevelWorld + 0.4f) ++wet;
+                            ++n;
+                        }
+                    }
+                    const float align = (sdx[sd] * dx + sdz[sd] * dz) / tl; // 1 = facing the target
+                    const float score = (1.f - align) + static_cast<float>(wet) / n * 4.f;
+                    if (score < bestS) { bestS = score; side = sd; }
+                }
+            }
             // preferred position along the side: projection of the target direction
             const float lat = (side == 0 || side == 2) ? dz : dx;
             const float len = std::max(1e-3f, std::hypot(dx, dz));
@@ -1954,6 +1999,9 @@ WorldGenParams worldPresetParams(unsigned seed) {
     p.heightExponent = 0.85f;
     p.waterLevel = 0.30f;      // lake + river channels
     p.lakeRadius = 58.f;
+    p.contOcean = 0.28f;       // mostly land: a lake, rivers and a bit of coast, not an archipelago
+    p.contCoast = 0.34f;
+    p.contPlains = 0.68f;
     p.riverCount = 10;
     p.treeCount = 520;
     p.bushCount = 600;
