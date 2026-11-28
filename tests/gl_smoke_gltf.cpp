@@ -156,6 +156,21 @@ int main() {
         return 1;
     }
 
+    // hardening: a cyclic node graph (node 0 <-> node 1) must not recurse forever
+    {
+        io::GltfAsset cyc;
+        cyc.nodes.resize(2);
+        cyc.nodes[0].children = {1};
+        cyc.nodes[1].children = {0, 1};
+        cyc.scenes.push_back({0});
+        scene::Scene cycScene;
+        io::GltfGpuResources cycGpu;
+        if (!io::instantiateGltf(cyc, cycScene, cycGpu, nullptr, &err)) {
+            std::fprintf(stderr, "gl_smoke_gltf: FAIL (cyclic node graph rejected: %s)\n", err.c_str());
+            return 1;
+        }
+    }
+
     std::fprintf(stderr, "gl_smoke_gltf: PASS (GL %d.%d)\n", fuhgl::gl::version().major, fuhgl::gl::version().minor);
     return 0;
 }

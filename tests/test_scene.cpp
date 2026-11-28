@@ -301,8 +301,7 @@ void runSceneTests() {
         Node& b = root.createChild("b");
         b.createChild("b1");
         CHECK(root.childCount() == 2);
-        CHECK(root.removeChild(&b));
-        CHECK(b.parent() == nullptr);
+        CHECK(root.removeChild(&b)); // b is destroyed here — must not be touched afterwards
         CHECK(root.childCount() == 1);
         CHECK(root.children()[0].get() == &a);
         CHECK(!root.removeChild(&b)); // already removed

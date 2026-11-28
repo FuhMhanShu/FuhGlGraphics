@@ -211,7 +211,7 @@ int main(int argc, char** argv) {
     }
     fuhgl::render::Mesh caveMesh;
     caveMesh.setMeshData(caveData);
-    std::fprintf(stderr, "cave_screenshot: cave mesh %zu verts / %zu tris\n", caveMesh.vertexCount(),
+    std::fprintf(stderr, "cave_screenshot: cave mesh %zu verts / %zu tris\n", static_cast<std::size_t>(caveMesh.vertexCount()),
                  caveData.indices.size() / 3);
 
     // ice crystal + stalactite geometry (shared meshes, placed per node)

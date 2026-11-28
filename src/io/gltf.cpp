@@ -12,6 +12,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 
@@ -159,27 +161,39 @@ bool readAccessorFloats(const LoadContext& ctx, int accIdx, std::vector<float>& 
     const int cs = compSizeBytes(componentType);
     if (comps <= 0 || cs <= 0 || count < 0) return false;
     if (acc.contains("sparse")) ctx.log("sparse accessors are not supported; using base data");
-    out.assign(static_cast<std::size_t>(count) * comps, 0.f);
     const Json* bvIdx = acc.find("bufferView");
-    if (!bvIdx) return true; // no bufferView: all zeros (allowed by spec for sparse base)
+    if (!bvIdx) {
+        if (count > (1 << 24)) return false; // zero-filled accessor: cap the allocation
+        out.assign(static_cast<std::size_t>(count) * comps, 0.f);
+        return true; // no bufferView: all zeros (allowed by spec for sparse base)
+    }
     const Json& bufferViews = ctx.root->at("bufferViews");
     const Json& bv = bufferViews[static_cast<std::size_t>(bvIdx->asInt())];
     if (!bv.isObject()) return false;
     const int bufferIdx = bv.at("buffer").asInt();
     if (bufferIdx < 0 || bufferIdx >= static_cast<int>(ctx.buffers.size())) return false;
     const std::vector<unsigned char>& buf = ctx.buffers[static_cast<std::size_t>(bufferIdx)];
-    const std::size_t bvOffset = static_cast<std::size_t>(bv.at("byteOffset").asInt(0));
-    const std::size_t bvLength = static_cast<std::size_t>(bv.at("byteLength").asInt(0));
+    const int bvOffsetI = bv.at("byteOffset").asInt(0);
+    const int bvLengthI = bv.at("byteLength").asInt(0);
+    const int accOffsetI = acc.at("byteOffset").asInt(0);
     const int elemSize = comps * cs;
-    const std::size_t stride =
-        bv.contains("byteStride") ? static_cast<std::size_t>(bv.at("byteStride").asInt()) : static_cast<std::size_t>(elemSize);
-    const std::size_t accOffset = static_cast<std::size_t>(acc.at("byteOffset").asInt(0));
-    if (stride < static_cast<std::size_t>(elemSize)) return false;
-    if (accOffset + static_cast<std::size_t>(count > 0 ? count - 1 : 0) * stride + elemSize > bvLength ||
-        bvOffset + bvLength > buf.size()) {
+    const int strideI = bv.contains("byteStride") ? bv.at("byteStride").asInt() : elemSize;
+    if (bvOffsetI < 0 || bvLengthI < 0 || accOffsetI < 0 || strideI < elemSize) {
+        ctx.log("negative/invalid accessor or bufferView offsets");
+        return false;
+    }
+    // all operands are non-negative ints -> computing in 64 bit cannot overflow
+    const std::uint64_t bvOffset = static_cast<std::uint64_t>(bvOffsetI);
+    const std::uint64_t bvLength = static_cast<std::uint64_t>(bvLengthI);
+    const std::uint64_t stride = static_cast<std::uint64_t>(strideI);
+    const std::uint64_t accOffset = static_cast<std::uint64_t>(accOffsetI);
+    const std::uint64_t need =
+        count > 0 ? accOffset + static_cast<std::uint64_t>(count - 1) * stride + static_cast<std::uint64_t>(elemSize) : accOffset;
+    if (need > bvLength || bvOffset + bvLength > buf.size()) {
         ctx.log("accessor out of bufferView bounds");
         return false;
     }
+    out.assign(static_cast<std::size_t>(count) * comps, 0.f);
     const unsigned char* base = buf.data() + bvOffset + accOffset;
     for (int e = 0; e < count; ++e)
         for (int c = 0; c < comps; ++c)
@@ -251,9 +265,12 @@ void parseImages(LoadContext& ctx) {
             const int bufferIdx = bvv.at("buffer").asInt();
             if (bufferIdx >= 0 && bufferIdx < static_cast<int>(ctx.buffers.size())) {
                 const auto& buf = ctx.buffers[static_cast<std::size_t>(bufferIdx)];
-                const std::size_t off = static_cast<std::size_t>(bvv.at("byteOffset").asInt(0));
-                const std::size_t len = static_cast<std::size_t>(bvv.at("byteLength").asInt(0));
-                if (off + len <= buf.size()) bytes.assign(buf.begin() + off, buf.begin() + off + len);
+                const int offI = bvv.at("byteOffset").asInt(0);
+                const int lenI = bvv.at("byteLength").asInt(0);
+                const std::uint64_t off = static_cast<std::uint64_t>(offI < 0 ? 0 : offI);
+                const std::uint64_t len = static_cast<std::uint64_t>(lenI < 0 ? 0 : lenI);
+                if (offI >= 0 && lenI >= 0 && off + len <= buf.size())
+                    bytes.assign(buf.begin() + static_cast<std::ptrdiff_t>(off), buf.begin() + static_cast<std::ptrdiff_t>(off + len));
             }
         } else if (!out.uri.empty()) {
             if (!readFileBytes(ctx.asset.baseDir + "/" + out.uri, bytes))
@@ -402,7 +419,14 @@ bool parseMeshPrimitive(LoadContext& ctx, const Json& prim, GltfMesh& meshOut) {
         int ic = 0;
         if (!readAccessorFloats(ctx, ii->asInt(), raw, ic) || ic != 1) return false;
         indices.reserve(raw.size());
-        for (float f : raw) indices.push_back(static_cast<unsigned int>(f));
+        for (float f : raw) {
+            // reject indices outside the vertex range (would read out of bounds in picking/upload)
+            if (!(f >= 0.f) || static_cast<std::size_t>(f) >= n) {
+                ctx.log("primitive index out of vertex range");
+                return false;
+            }
+            indices.push_back(static_cast<unsigned int>(f));
+        }
     } else {
         indices.resize(n);
         for (std::size_t i = 0; i < n; ++i) indices[i] = static_cast<unsigned int>(i);
@@ -783,8 +807,11 @@ bool instantiateGltf(const GltfAsset& asset, fuhglgraphics::scene::Scene& scene,
     // --- nodes -> scene::Node tree ---
     std::uint32_t runningMatId = 1;
     gpu.nodePtrs.assign(asset.nodes.size(), nullptr);
+    std::vector<char> visited(asset.nodes.size(), 0); // glTF node graph must be a forest; guards cycles
     std::function<void(int, Node*)> buildNode = [&](int ni, Node* par) {
         if (ni < 0 || ni >= static_cast<int>(asset.nodes.size())) return;
+        if (visited[static_cast<std::size_t>(ni)]) return; // cycle / shared child -> instantiate once
+        visited[static_cast<std::size_t>(ni)] = 1;
         const GltfNode& gn = asset.nodes[static_cast<std::size_t>(ni)];
         Node& n = par->createChild(gn.name.empty() ? "node" : gn.name);
         gpu.nodePtrs[static_cast<std::size_t>(ni)] = &n; // G6

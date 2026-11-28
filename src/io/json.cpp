@@ -25,6 +25,8 @@ struct Parser {
     const char* p = nullptr;
     const char* end = nullptr;
     std::string* err = nullptr;
+    int depth = 0;
+    static constexpr int kMaxDepth = 256; // guards against stack overflow on hostile input
 
     void skipWs() {
         while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) ++p;
@@ -37,8 +39,12 @@ struct Parser {
         skipWs();
         if (p >= end) return fail("unexpected end of input");
         const char c = *p;
-        if (c == '{') return parseObject(out);
-        if (c == '[') return parseArray(out);
+        if (c == '{' || c == '[') {
+            if (++depth > kMaxDepth) return fail("JSON nesting too deep");
+            const bool ok = c == '{' ? parseObject(out) : parseArray(out);
+            --depth;
+            return ok;
+        }
         if (c == '"') {
             out.type = Json::Type::String;
             return parseString(out.str);
@@ -197,6 +203,7 @@ bool parseJson(const std::string& text, Json& out, std::string* err) {
     parser.p = text.data();
     parser.end = text.data() + text.size();
     parser.err = err;
+    out = Json{}; // never merge into a previously used value
     if (!parser.parseValue(out)) return false;
     parser.skipWs();
     if (parser.p != parser.end) {
@@ -228,7 +235,7 @@ bool base64Decode(const std::string& in, std::vector<unsigned char>& out) {
         if (pad > 0) return false; // data after '='
         const int v = val(c);
         if (v < 0) return false;
-        acc = (acc << 6) | v;
+        acc = ((acc << 6) | v) & 0xFFFFFF; // keep only the pending bits (no signed overflow)
         bits += 6;
         if (bits >= 8) {
             bits -= 8;

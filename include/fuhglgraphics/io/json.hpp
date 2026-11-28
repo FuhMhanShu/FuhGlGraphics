@@ -50,7 +50,13 @@ struct Json {
         return type == Type::String ? str : def;
     }
     double asNumber(double def = 0.0) const { return type == Type::Number ? number : def; }
-    int asInt(int def = 0) const { return type == Type::Number ? static_cast<int>(number) : def; }
+    /// Saturates to [INT_MIN, INT_MAX]; NaN -> def (avoids UB of out-of-range double->int casts).
+    int asInt(int def = 0) const {
+        if (type != Type::Number || number != number) return def;
+        if (number >= 2147483647.0) return 2147483647;
+        if (number <= -2147483648.0) return -2147483647 - 1;
+        return static_cast<int>(number);
+    }
     bool asBool(bool def = false) const { return type == Type::Bool ? boolean : def; }
 
     std::size_t size() const {
