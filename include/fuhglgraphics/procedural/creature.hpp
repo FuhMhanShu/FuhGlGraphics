@@ -37,6 +37,13 @@ struct SkeletonNode {
     fuhgl::math::Vec3 ellipsoid{1.f, 1.f, 1.f}; ///< ellipsoid radii multiplier (x,y,z)
     float blend = 1.f;                      ///< smooth-min weight factor for this node
     BodyPart part = BodyPart::Torso;
+    /// @brief false: no link capsule to the parent (small surface features such as lips,
+    /// eyelids, nostril wings that must not grow a tube out of the skull). Such features are
+    /// united after the carved sockets, so eyelids survive the eye-socket carving.
+    bool linkToParent = true;
+    /// @brief true: the node's ellipsoid is CARVED out of the body (smooth subtraction —
+    /// eye sockets, mouth slit, nostrils, ear concha); it never links, colors or skins.
+    bool carve = false;
 };
 
 /// @brief Skeleton graph; `finalize()` computes world positions and the primitive list.
@@ -61,6 +68,8 @@ public:
         float blend = 1.f;
         BodyPart part = BodyPart::Torso;
         int node = -1;
+        bool carve = false; ///< subtractive feature (see SkeletonNode::carve)
+        bool overlay = false; ///< unlinked surface feature: united AFTER the carving (lids, lips)
         fuhgl::math::Vec3 aabbMin{0.f, 0.f, 0.f}, aabbMax{0.f, 0.f, 0.f};
     };
 

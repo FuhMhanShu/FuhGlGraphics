@@ -70,6 +70,7 @@ struct HumanBlueprint {
     float kyphosis = 0.f;         ///< 0 .. 1 forward stoop
     HairStyle hair = HairStyle::Short;
     float hairVolume = 1.f;       ///< hair thickness (0.3 baby fuzz .. 1)
+    float facialHair = 0.f;       ///< 0 clean-shaven, ~0.4 stubble, 1 full beard (adult males, seeded)
     unsigned seed = 1u;
 };
 

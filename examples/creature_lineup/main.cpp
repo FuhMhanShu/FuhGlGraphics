@@ -44,6 +44,7 @@ struct Args {
     int width = 1280, height = 720, frames = 12;
     float scale = 1.f, res = 1.f;
     std::string glbDir; ///< --glb <dir>: also write rigged, animated .glb files
+    std::string only;   ///< --only <shot>: render just one shot (creatures|humans|faces|zombies|walk|skinned)
 };
 
 Args parseArgs(int argc, char** argv) {
@@ -56,6 +57,7 @@ Args parseArgs(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--scale") == 0 && i + 1 < argc) a.scale = std::atof(argv[++i]);
         else if (std::strcmp(argv[i], "--res") == 0 && i + 1 < argc) a.res = std::atof(argv[++i]);
         else if (std::strcmp(argv[i], "--glb") == 0 && i + 1 < argc) a.glbDir = argv[++i];
+        else if (std::strcmp(argv[i], "--only") == 0 && i + 1 < argc) a.only = argv[++i];
     }
     return a;
 }
@@ -238,7 +240,7 @@ float hash01(unsigned s) {
 
 Actor humanActor(pg::Sex sex, float age, unsigned seed, float skinTone, float hairTone, int res,
                  bool zombie, float yaw, float poseTime = -1.f, float bodyFat = 0.35f,
-                 float skinTime = -1.f, const std::string& glb = {}) {
+                 float skinTime = -1.f, const std::string& glb = {}, bool portrait = false) {
     pg::HumanTraits t;
     t.sex = sex;
     t.ageYears = age;
@@ -262,7 +264,18 @@ Actor humanActor(pg::Sex sex, float age, unsigned seed, float skinTone, float ha
     }
     if (poseTime >= 0.f) skel = pg::applyPose(skel, pg::creatureGaitPose(skel, gait, poseTime, {}));
     const int r = static_cast<int>(res * std::sqrt(std::fmax(0.25f, bp.stature / 1.7f)));
-    pg::SurfaceMasks surf = pg::extractSurface(skel, an, std::max(64, r), {1.f, 1.f, 1.f});
+    pg::SurfaceMasks surf;
+    if (portrait) {
+        // detail region: head + shoulders at a fine voxel size (the cut below is out of frame)
+        Vec3 hc{0.f, bp.stature, 0.f};
+        for (int i = 0; i < static_cast<int>(skel.nodes.size()); ++i)
+            if (skel.nodes[i].name == "head") hc = skel.worldPos(i);
+        const float hh = bp.headHeight;
+        surf = pg::extractSurfaceRegion(skel, an, res, hc - Vec3{1.2f, 1.25f, 0.8f} * hh,
+                                        hc + Vec3{1.2f, 0.7f, 0.8f} * hh, {1.f, 1.f, 1.f});
+    } else {
+        surf = pg::extractSurface(skel, an, std::max(64, r), {1.f, 1.f, 1.f});
+    }
     pg::paintHuman(surf, skel, bp, look, an);
     Actor a;
     a.mesh = std::make_unique<fuhgl::render::Mesh>();
@@ -333,7 +346,8 @@ int main(int argc, char** argv) {
     // renders one row of actors (standing side by side along x, facing +Z) to a PNG
     const auto shootRow = [&](std::vector<Actor>& row, const std::string& path, float camDist,
                               float camHeight, float lookHeight, const Vec3* camPos = nullptr,
-                              const Vec3* camTarget = nullptr) {
+                              const Vec3* camTarget = nullptr,
+                              std::vector<unsigned char>* pixelsOut = nullptr) {
         scene::Scene scene;
         {
             scene::MeshEntry& e = scene.root().createChild("ground").attach<scene::MeshComponent>().addMesh(&ground);
@@ -412,6 +426,10 @@ int main(int argc, char** argv) {
         std::vector<unsigned char> pixels(static_cast<std::size_t>(args.width) * args.height * 4, 0);
         fuhgl::gl::readPixels(0, 0, args.width, args.height, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE,
                               pixels.data());
+        if (pixelsOut) {
+            *pixelsOut = std::move(pixels);
+            return true;
+        }
         if (!fuhglgraphics::screenshot::writePng(path.c_str(), pixels.data(), args.width, args.height)) {
             std::fprintf(stderr, "creature_lineup: failed to write %s\n", path.c_str());
             return false;
@@ -422,6 +440,7 @@ int main(int argc, char** argv) {
 
     const float profile = fuhgl::math::radians(-62.f); // 3/4 profile for animals
     // --- 1. creatures: ecology -> blueprint (fixed generator) ---
+    if (args.only.empty() || args.only == "creatures")
     {
         pg::Ecology herb;
         herb.bodyMassKg = 80.f;
@@ -457,6 +476,7 @@ int main(int argc, char** argv) {
         if (!shootRow(row, args.prefix + "_creatures.png", 4.f, 1.1f, 0.4f)) return 1;
     }
     // --- 2. humans: sex x age ---
+    if (args.only.empty() || args.only == "humans")
     {
         std::vector<Actor> row;
         row.push_back(humanActor(pg::Sex::Male, 84.f, 31u, 0.15f, 0.4f, hRes, false, 0.1f, -1.f, 0.4f));
@@ -469,16 +489,46 @@ int main(int argc, char** argv) {
         row.push_back(humanActor(pg::Sex::Male, 1.f, 38u, 0.2f, 0.2f, hRes, false, -0.1f));
         if (!shootRow(row, args.prefix + "_humans.png", 3.f, 0.75f, 0.5f)) return 1;
     }
-    // --- 2b. faces closeup (woman / man / old man) ---
+    // --- 2b. portraits: carved eye sockets + lids, nose ridge/wings/nostrils, lips, brows,
+    //        lashes, stubble/beard, ageing lines, zombie face ---
+    if (args.only.empty() || args.only == "faces")
     {
         std::vector<Actor> row;
-        row.push_back(humanActor(pg::Sex::Female, 29.f, 34u, 0.25f, 0.15f, hRes * 2, false, 0.25f));
-        row.push_back(humanActor(pg::Sex::Male, 38.f, 33u, 0.8f, 1.0f, hRes * 2, false, 0.1f, -1.f, 0.45f));
-        row.push_back(humanActor(pg::Sex::Male, 84.f, 31u, 0.15f, 0.4f, hRes * 2, false, -0.1f, -1.f, 0.4f));
-        const Vec3 cp{0.f, 1.62f, 1.75f}, ct{0.f, 1.45f, 0.f};
-        if (!shootRow(row, args.prefix + "_faces.png", 0.f, 0.f, 0.f, &cp, &ct)) return 1;
+        // one detail-region head per tile: rendered alone, center crop, 2x2 grid
+        struct Who { pg::Sex sex; float age; unsigned seed; float skin, hair, fat; bool zombie; };
+        const Who who[4] = {{pg::Sex::Female, 29.f, 34u, 0.25f, 0.15f, 0.35f, false},
+                            {pg::Sex::Male, 38.f, 33u, 0.8f, 1.0f, 0.45f, false},
+                            {pg::Sex::Male, 84.f, 31u, 0.15f, 0.4f, 0.4f, false},
+                            {pg::Sex::Male, 45.f, 51u, 0.3f, 0.7f, 0.35f, true}};
+        const int fr = static_cast<int>(240 * args.res);
+        const int W = args.width, Hh = args.height, tw = W / 2, th = Hh / 2;
+        std::vector<unsigned char> grid(static_cast<std::size_t>(W) * Hh * 4, 255);
+        for (int k = 0; k < 4; ++k) {
+            std::vector<Actor> one;
+            one.push_back(humanActor(who[k].sex, who[k].age, who[k].seed, who[k].skin, who[k].hair, fr, who[k].zombie,
+                                     0.3f, -1.f, who[k].fat, -1.f, {}, true));
+            pg::HumanTraits t;
+            t.sex = who[k].sex;
+            t.ageYears = who[k].age;
+            const pg::HumanBlueprint hb = pg::deriveHumanBlueprint(t, who[k].seed);
+            const float headY = hb.legLength + hb.trunkLength + hb.neckLength + 0.5f * hb.headHeight -
+                                (who[k].zombie ? 0.1f * hb.headHeight : 0.f) - 0.04f * hb.stature * hb.kyphosis;
+            const float hz = 0.07f * hb.stature * hb.kyphosis;
+            const Vec3 cp{0.25f, headY + 0.08f, hz + 0.95f}, ct{0.f, headY - 0.01f, hz};
+            std::vector<unsigned char> px;
+            if (!shootRow(one, "", 0.f, 0.f, 0.f, &cp, &ct, &px)) return 1;
+            const int ox = (k % 2) * tw, oy = (1 - k / 2) * th; // GL rows bottom-up
+            for (int y = 0; y < th; ++y)
+                std::memcpy(&grid[(static_cast<std::size_t>(oy + y) * W + ox) * 4],
+                            &px[(static_cast<std::size_t>((Hh - th) / 2 + y) * W + (W - tw) / 2) * 4],
+                            static_cast<std::size_t>(tw) * 4);
+        }
+        const std::string fp = args.prefix + "_faces.png";
+        if (!fuhglgraphics::screenshot::writePng(fp.c_str(), grid.data(), W, Hh)) return 1;
+        std::fprintf(stderr, "creature_lineup: wrote %s\n", fp.c_str());
     }
     // --- 3. zombie mode on humans and creatures ---
+    if (args.only.empty() || args.only == "zombies")
     {
         pg::Ecology herb;
         herb.bodyMassKg = 80.f;
@@ -498,6 +548,7 @@ int main(int argc, char** argv) {
         if (!shootRow(row, args.prefix + "_zombies.png", 3.f, 0.8f, 0.5f)) return 1;
     }
     // --- 4. walk cycle poses (IK on the ground, arm swing; zombie shuffle) ---
+    if (args.only.empty() || args.only == "walk")
     {
         const float side = fuhgl::math::radians(-80.f);
         pg::Ecology herb;
@@ -513,6 +564,7 @@ int main(int argc, char** argv) {
     }
     // --- 5. rigged + skinned: generated ONCE in the bind pose, animated by the baked walk clip
     //        (linear blend skinning, G14 GPU palette) — no re-meshing per frame ---
+    if (args.only.empty() || args.only == "skinned")
     {
         const float side = fuhgl::math::radians(-80.f);
         pg::Ecology herb;

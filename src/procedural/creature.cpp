@@ -134,13 +134,15 @@ void Skeleton::finalize() {
         e.blend = nd.blend;
         e.part = nd.part;
         e.node = i;
+        e.carve = nd.carve;
+        e.overlay = !nd.linkToParent && !nd.carve && nd.parent >= 0;
         const Vec3 ext = Vec3{nd.radius * nd.ellipsoid.x, nd.radius * nd.ellipsoid.y,
                               nd.radius * nd.ellipsoid.z};
         e.aabbMin = c - ext;
         e.aabbMax = c + ext;
         m_prims.push_back(e);
         // tapered capsule to the parent (limbs / neck / tail links)
-        if (nd.parent >= 0 && nd.parent < i) {
+        if (nd.parent >= 0 && nd.parent < i && nd.linkToParent && !nd.carve) {
             Prim cp;
             cp.a = c;
             cp.b = m_world[nd.parent];
@@ -185,6 +187,7 @@ float creatureSdfImpl(const Skeleton& skel, const CreatureParams& pr, const Vec3
     float d = 1e9f;
     const float margin = pr.smoothK + pr.detailAmp * 2.f;
     for (const Skeleton::Prim& prim : skel.prims()) {
+        if (prim.carve) continue; // subtractive face features: G32 anatomySdf only
         // broadphase: skip prims whose expanded AABB does not contain p
         if (p.x < prim.aabbMin.x - margin || p.x > prim.aabbMax.x + margin ||
             p.y < prim.aabbMin.y - margin || p.y > prim.aabbMax.y + margin ||

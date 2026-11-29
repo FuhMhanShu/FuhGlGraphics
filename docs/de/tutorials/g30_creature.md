@@ -179,6 +179,10 @@ Menschen nach Geschlecht und Alter (84 ♂, 76 ♀, 38 ♂, 29 ♀, 15 ♀, 11 �
 
 ![G32 Lineup: Menschen](../../images/g32_lineup_humans.png)
 
+Porträts (Kopf als hochaufgelöste Detail-Region — ausgehöhlte Augen mit Lidern, Nasenrücken/
+-flügel/-löcher, Lippen, Brauen, Wimpern, Stoppeln/Bart, Altersfalten, Zombie-Gesicht;
+`creature_lineup --only faces`):
+
 ![G32 Lineup: Gesichter](../../images/g32_lineup_faces.png)
 
 Zombie-Modus auf einem Herbivoren, vier Menschen und einem Carnivoren:

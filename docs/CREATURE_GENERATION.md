@@ -518,3 +518,29 @@ linear blend skinning instead of re-meshing per frame (§5.5 step 5):
    joint node hierarchy, inverse bind matrices, LINEAR translation/rotation samplers),
    round-trips through `io::loadGltf` and opens in DCC tools. MCP: `procedural_creature`
    with `exportGlb`.
+
+## 12. Detailed faces
+
+The face is modelled with three kinds of skeleton nodes on top of skull (head + cranium),
+jaw angles and chin:
+
+- **Carve nodes** (`SkeletonNode::carve`): smoothly *subtracted* after the layered union —
+  almond eye sockets, nostrils, ear conchas.
+- **Overlay nodes** (`linkToParent = false`): surface features without a link capsule, united
+  *after* the carving with a blend radius derived from their own size — upper/lower eyelids
+  (leave a ~0.75 r almond opening; the upper lid droops with age), brows, cheekbones (+ infant
+  cheek fat), nostril wings, upper lip (head) and lower lip (on the chin, so a dropped zombie
+  jaw opens the mouth), male brow ridge, jaw angles.
+- **Eyeballs** are united last with a tiny radius, so lid edges and iris stay crisp. The nose is
+  bridge (overlay) → tip (linked: the capsule is the nasal ridge).
+- **Per-node blend** (`SkeletonNode::blend`, now honoured by the anatomy SDF): the head subtree
+  blends with 0.2–0.55 × the body's skin radius — the full radius inflated the skull by ~3 cm.
+- **Measured placement**: features are positioned on the *actual* skin surface, found by ray
+  marching the anatomy SDF of the skull/jaw from the front (not on an analytic ellipsoid).
+- **Paint** (`paintHuman`): sclera with pink corners, limbus ring, radial iris streaks, pupil;
+  lash line where the lids meet the eyeball (fuller for women); arched brows tapering outward
+  with strands; lips from the lip geometry with darker mouth line and lighter lower lip; cheek
+  blush, under-eye shade, nostril shadow; seeded male facial hair (clean / stubble / full beard
+  incl. moustache and sideburns); forehead furrows, crow's feet and nasolabial folds with age.
+- **Detail region** (`extractSurfaceRegion`): meshes only a box (e.g. head + shoulders) at a fine
+  voxel size for portraits; uvs/masks keep the full-body frame.

@@ -178,6 +178,9 @@ Humans by sex and age (84 ♂, 76 ♀, 38 ♂, 29 ♀, 15 ♀, 11 ♂, 6 ♀, 1 
 
 ![G32 lineup: humans](../../images/g32_lineup_humans.png)
 
+Portraits (detail-region head meshes — carved sockets with lids, nose ridge/wings/nostrils,
+lips, brows, lashes, stubble/beard, ageing lines, zombie face; `creature_lineup --only faces`):
+
 ![G32 lineup: faces](../../images/g32_lineup_faces.png)
 
 Zombie mode on a herbivore, four humans and a carnivore:

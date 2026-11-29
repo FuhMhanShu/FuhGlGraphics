@@ -175,6 +175,15 @@ struct SurfaceMasks {
 SurfaceMasks extractSurface(const Skeleton& skel, const Anatomy& an, int resolution,
                             const fuhgl::math::Vec3& baseColor = {1.f, 1.f, 1.f});
 
+/// @brief Like `extractSurface()` but meshes only the box [regionMin, regionMax] (clipped to
+/// the body bounds) — a detail region such as the head at a much finer voxel size for
+/// portraits. The mesh is open where the body crosses the region boundary; uvs/masks use
+/// the full body's frame, so it matches `bakeMaterial()` / `paintSurface()` / `paintHuman()`.
+SurfaceMasks extractSurfaceRegion(const Skeleton& skel, const Anatomy& an, int resolution,
+                                  const fuhgl::math::Vec3& regionMin,
+                                  const fuhgl::math::Vec3& regionMax,
+                                  const fuhgl::math::Vec3& baseColor = {1.f, 1.f, 1.f});
+
 // --- 4. UV-free texturing & materiality ---------------------------------------------
 
 /// @brief Color palette + roughness of the creature.

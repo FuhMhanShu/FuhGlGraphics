@@ -53,6 +53,7 @@ inline int nearestPrim(const Skeleton& skel, const Vec3& p) {
     int idx = -1;
     const auto& prims = skel.prims();
     for (int i = 0; i < static_cast<int>(prims.size()); ++i) {
+        if (prims[i].carve) continue;
         const float d = primDistance(prims[i], p);
         if (d < best) { best = d; idx = i; }
     }

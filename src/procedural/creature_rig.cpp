@@ -151,6 +151,7 @@ anim::SkinWeights computeSkinWeights(const fuhgl::render::MeshData& mesh, const 
         std::fill(jd.begin(), jd.end(), 1e9f);
         float dmin = 1e9f;
         for (const Skeleton::Prim& pr : prims) {
+            if (pr.carve) continue;
             // ellipsoid -> its node; link capsule -> the parent's bone (the segment it rotates)
             const int j = pr.capsule ? skel.nodes[pr.node].parent : pr.node;
             if (j < 0) continue;

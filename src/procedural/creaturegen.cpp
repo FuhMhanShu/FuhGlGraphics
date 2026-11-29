@@ -280,18 +280,40 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     const float margin = an.skinBlendK + an.fatThickness + an.sagAmp +
                          2.f * (an.detailAmp + an.scaleAmp) + 0.05f;
     float dBone = 1e9f, dMuscle = 1e9f, dSkin = 1e9f;
+    float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, carveK = 0.f, eyeK = 0.f, overK = 0.f;
     for (const Skeleton::Prim& prim : skel.prims()) {
         if (p.x < prim.aabbMin.x - margin || p.x > prim.aabbMax.x + margin ||
             p.y < prim.aabbMin.y - margin || p.y > prim.aabbMax.y + margin ||
             p.z < prim.aabbMin.z - margin || p.z > prim.aabbMax.z + margin)
             continue;
+        if (prim.carve) { // sockets/slits: subtracted after the union (below)
+            dCarve = std::fmin(dCarve, ellipsoidSdf(p, prim.a, prim.ra, prim.ell));
+            carveK = std::fmax(carveK, 0.35f * prim.ra * std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z)));
+            continue;
+        }
+        if (prim.part == BodyPart::Eye && !prim.capsule) { // eyeballs sit IN the carved sockets
+            const float de = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
+            if (de < dEye) { dEye = de; eyeK = 0.12f * prim.ra; }
+            continue;
+        }
+        if (prim.overlay) { // unlinked surface features (lids, lips, cheeks) on top of the carving
+            // blend radius from the feature's own size: face features are smaller than the
+            // body's skin blend radius and would melt into a featureless blob otherwise
+            const float rf = prim.ra * std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z));
+            const float df = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
+            if (df < dOver) overK = 0.9f * rf;
+            dOver = sminK(dOver, df, 0.5f * rf);
+            continue;
+        }
         const bool keratin = isKeratinPart(prim.part);
+        // per-node blend factor (SkeletonNode::blend): < 1 keeps e.g. the face crisp
+        const float kSkin = an.skinBlendK * prim.blend;
         if (prim.capsule) {
             const float pd = capsuleSdf(p, prim.a, prim.b, prim.ra, prim.rb);
-            dSkin = sminK(dSkin, pd, an.skinBlendK);
+            dSkin = sminK(dSkin, pd, kSkin);
             const float pm = muscleCapsuleSdf(p, prim.a, prim.b, prim.ra, prim.rb);
             dMuscle = keratin ? std::fmin(dMuscle, pm) // keratin stays sharp (k ~ 0)
-                              : sminK(dMuscle, pm, an.muscleBlendK);
+                              : sminK(dMuscle, pm, an.muscleBlendK * prim.blend);
         } else {
             float pd = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
             // gravity sag: only the belly of the torso hangs (it used to inflate everything
@@ -302,7 +324,7 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
                 pd -= an.sagAmp * under *
                       std::exp(-std::fmax(0.f, p.y) / std::fmax(1e-3f, an.sagHeight));
             }
-            dSkin = sminK(dSkin, pd, an.skinBlendK);
+            dSkin = sminK(dSkin, pd, kSkin);
             const float pb = keratin ? pd // horn/claw anchors at full radius, hard union
                                      : ellipsoidSdf(p, prim.a, prim.ra * an.boneRadiusScale,
                                                     prim.ell);
@@ -314,6 +336,10 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     // zombie mode: rotten wounds carve the flesh layers; the bone layer stays and shows
     if (an.woundDepth > 0.f) dFlesh += an.woundDepth * woundMask(an, p, nz);
     float d = sminK(dBone, dFlesh, an.skinBlendK * 0.5f);
+    // carved features (smooth subtraction), then the eyeballs on top
+    if (dCarve < 1e8f) d = -sminK(-d, dCarve, carveK);
+    if (dOver < 1e8f) d = sminK(d, dOver, std::fmin(overK, 0.3f * an.skinBlendK));
+    if (dEye < 1e8f) d = sminK(d, dEye, std::fmin(eyeK, 0.1f * an.skinBlendK));
     // fine detail modulated directly into the field: simplex fBm folds + worley scale cones
     if (an.detailAmp != 0.f)
         d += an.detailAmp * nz.fbm3(p.x * an.detailFreq, p.y * an.detailFreq, p.z * an.detailFreq,
@@ -338,8 +364,10 @@ float anatomySdf(const Skeleton& skel, const Anatomy& an, const Vec3& p) {
 
 // --- 3. surface extraction & masks --------------------------------------------------
 
-SurfaceMasks extractSurface(const Skeleton& skel, const Anatomy& an, int resolution,
-                            const Vec3& baseColor) {
+namespace {
+
+SurfaceMasks extractSurfaceImpl(const Skeleton& skel, const Anatomy& an, int resolution,
+                                const Vec3& baseColor, const Vec3* rMin, const Vec3* rMax) {
     SurfaceMasks out;
     if (!skel.finalized() || resolution < 8) return out;
     skel.bounds(out.bmin, out.bmax);
@@ -348,14 +376,22 @@ SurfaceMasks extractSurface(const Skeleton& skel, const Anatomy& an, int resolut
     out.bmax = out.bmax + Vec3{margin, margin, margin};
     const Noise nz(an.seed);
     const auto field = [&](const Vec3& p) { return anatomySdfImpl(skel, an, p, nz); };
-    // cubic voxels: the grid resolution applies to the longest side of the bounds
-    const Vec3 ext = out.bmax - out.bmin;
+    // the sampled box: whole body, or the detail region clipped to it (uvs keep the body's
+    // frame/bounds, so baked/painted colors match the full-body mesh)
+    Vec3 gmin = out.bmin, gmax = out.bmax;
+    if (rMin && rMax) {
+        gmin = {std::fmax(gmin.x, rMin->x), std::fmax(gmin.y, rMin->y), std::fmax(gmin.z, rMin->z)};
+        gmax = {std::fmin(gmax.x, rMax->x), std::fmin(gmax.y, rMax->y), std::fmin(gmax.z, rMax->z)};
+        if (gmax.x <= gmin.x || gmax.y <= gmin.y || gmax.z <= gmin.z) return out;
+    }
+    // cubic voxels: the grid resolution applies to the longest side of the sampled box
+    const Vec3 ext = gmax - gmin;
     const float maxExt = std::fmax(ext.x, std::fmax(ext.y, ext.z));
     const auto cells = [&](float e) {
         return std::max(8, static_cast<int>(std::ceil(resolution * e / maxExt)));
     };
     const VolumeGrid grid =
-        sampleField(field, out.bmin, out.bmax, cells(ext.x), cells(ext.y), cells(ext.z));
+        sampleField(field, gmin, gmax, cells(ext.x), cells(ext.y), cells(ext.z));
     out.mesh = marchingCubes(grid, 0.f, baseColor);
     if (out.mesh.indices.empty()) return out;
 
@@ -386,6 +422,18 @@ SurfaceMasks extractSurface(const Skeleton& skel, const Anatomy& an, int resolut
         out.material[i] = np >= 0 ? static_cast<std::uint8_t>(materialOf(skel.prims()[np].part)) : 0;
     }
     return out;
+}
+
+} // namespace
+
+SurfaceMasks extractSurface(const Skeleton& skel, const Anatomy& an, int resolution,
+                            const Vec3& baseColor) {
+    return extractSurfaceImpl(skel, an, resolution, baseColor, nullptr, nullptr);
+}
+
+SurfaceMasks extractSurfaceRegion(const Skeleton& skel, const Anatomy& an, int resolution,
+                                  const Vec3& regionMin, const Vec3& regionMax, const Vec3& baseColor) {
+    return extractSurfaceImpl(skel, an, resolution, baseColor, &regionMin, &regionMax);
 }
 
 // --- 4. UV-free texturing & materiality ---------------------------------------------
