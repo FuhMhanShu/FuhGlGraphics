@@ -6,7 +6,8 @@
 /// with its own local offset, material parameters, textures, castShadow flag and material
 /// ID), LightComponent, CameraComponent, ParticleEmitterComponent (G5),
 /// AnimationComponent (G6), LightProbeComponent (G7), DecalComponent (G8),
-/// WaterComponent (G13), TerrainComponent (G20), WeatherComponent (G38).
+/// WaterComponent (G13), TerrainComponent (G20), WeatherComponent (G38), FireComponent (G43),
+/// GlassComponent (G44).
 
 #include "../anim/animation.hpp"
 #include "../anim/gpu_skinner.hpp"
@@ -14,6 +15,8 @@
 #include "../probes/light_probes.hpp"
 #include "../water/water_surface.hpp"
 #include "../render/decals.hpp"
+#include "../render/fire.hpp"
+#include "../render/glass.hpp"
 #include "../weather/weather.hpp"
 
 #include <fuhgl/cam/camera.hpp>
@@ -178,6 +181,33 @@ public:
 class WaterComponent : public Component {
 public:
     water::WaterSurface surface;
+
+    void fill(const Node& node, FrameData& frame) const override; // defined in component.cpp
+};
+
+/// @brief G43 fire component: one render::FireSource whose `position` is local to the node.
+/// fill() transforms it into world space, appends it to FrameData::fires (Effect::Fire
+/// volume + Effect::HeatHaze plume) and — when `emitLight` — adds a flickering blackbody
+/// point light (render::fireLight). Advance the animation per frame with update(dt).
+class FireComponent : public Component {
+public:
+    render::FireSource fire;
+    bool emitLight = true;
+    float lightIntensity = 60.f; ///< base intensity of the fire light (flickers around it)
+    float lightRange = 14.f;     ///< light range cutoff
+
+    void update(float dt) { fire.time += dt; }
+    void fill(const Node& node, FrameData& frame) const override; // defined in component.cpp
+};
+
+/// @brief G44 glass component: a mesh rendered as glass (render::GlassMaterial) by the
+/// Effect::Glass forward pass. It is NOT written into the G-buffer — fill() appends a
+/// render::GlassItem to FrameData::glass (pass it with DeferredRenderer::setGlass()).
+class GlassComponent : public Component {
+public:
+    const fuhgl::render::Mesh* mesh = nullptr;
+    fuhgl::math::Mat4 localOffset{};
+    render::GlassMaterial material;
 
     void fill(const Node& node, FrameData& frame) const override; // defined in component.cpp
 };

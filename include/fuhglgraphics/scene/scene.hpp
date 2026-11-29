@@ -13,6 +13,8 @@
 ///   renderer.render(frame.view, &frame.materialIds, &frame.castShadow);
 
 #include "../render/decals.hpp"
+#include "../render/fire.hpp"
+#include "../render/glass.hpp"
 #include "effects.hpp"
 #include "node.hpp"
 
@@ -62,6 +64,8 @@ struct FrameData {
     std::vector<const anim::GpuSkinner*> skins;                    ///< G14 GPU skinning, parallel to view.items (MeshEntry::gpuSkin)
     std::vector<float> subsurface;                                 ///< G33 SSS factors, parallel to view.items (MeshEntry::subsurface)
     const weather::WeatherSystem* weather = nullptr;               ///< G38 weather state (first WeatherComponent in the graph wins)
+    std::vector<render::FireSource> fires;                         ///< G43 fires (FireComponent) -> DeferredRenderer::setFires
+    std::vector<render::GlassItem> glass;                          ///< G44 glass items (GlassComponent) -> DeferredRenderer::setGlass
 };
 
 /// @brief The G9 scene graph (root node + frame filling with frustum culling).

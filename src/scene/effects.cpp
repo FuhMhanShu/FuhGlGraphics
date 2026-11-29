@@ -58,6 +58,7 @@ void Effects::applyTo(render::DeferredRenderer& renderer) const {
     renderer.volumetricMaxDist = params.volumetricMaxDist;
     renderer.volumetricStrength = params.volumetricStrength;
     renderer.volumetricSteps = params.volumetricSteps;
+    renderer.volumetricPointLights = params.volumetricPointLights; // G43
     // G22 wetness
     renderer.wetnessAmount = params.wetnessAmount;
     renderer.wetnessPuddle = params.wetnessPuddle;

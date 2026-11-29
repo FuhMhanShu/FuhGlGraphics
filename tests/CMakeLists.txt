@@ -9,6 +9,7 @@ add_executable(fuhglgraphics_tests
     test_anim.cpp
     test_probes.cpp
     test_water.cpp
+    test_fx_physics.cpp
     test_ssao.cpp
     test_ssr.cpp
     test_bloom.cpp
@@ -289,3 +290,11 @@ add_executable(fuhglgraphics_gl_smoke_ui gl_smoke_ui.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_ui PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_ui COMMAND fuhglgraphics_gl_smoke_ui)
 set_tests_properties(fuhglgraphics_gl_smoke_ui PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# Headless GL smoke test for G42-G44 (label "gl_context"): Effect::Fire makes the fire
+# region warm and bright, Effect::HeatHaze displaces only pixels behind the plume,
+# Effect::Glass changes only the glass region, and the sea-state water pass renders.
+add_executable(fuhglgraphics_gl_smoke_fx gl_smoke_fx.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_fx PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_fx COMMAND fuhglgraphics_gl_smoke_fx)
+set_tests_properties(fuhglgraphics_gl_smoke_fx PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)

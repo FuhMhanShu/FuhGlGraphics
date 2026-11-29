@@ -40,6 +40,8 @@ add_library(fuhglgraphics STATIC
     src/render/deferred_renderer.cpp
     src/render/debug_hud.cpp
     src/render/ssao.cpp
+    src/render/fire.cpp
+    src/render/glass.cpp
     src/scene/component.cpp
     src/scene/effects.cpp
     src/scene/node.cpp
@@ -59,6 +61,7 @@ add_library(fuhglgraphics STATIC
     src/anim/gpu_skinner.cpp
     src/probes/light_probes.cpp
     src/water/water_surface.cpp
+    src/water/sea_state.cpp
     src/procedural/marching_cubes.cpp
     src/procedural/lsystem.cpp
     src/procedural/wfc.cpp

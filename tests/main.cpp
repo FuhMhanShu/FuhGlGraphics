@@ -13,6 +13,7 @@ int main() {
     runAnimTests();
     runProbesTests();
     runWaterTests();
+    runFxPhysicsTests();
     runSsaoTests();
     runSsrTests();
     runBloomTests();

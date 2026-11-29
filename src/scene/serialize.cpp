@@ -112,6 +112,7 @@ io::Json effectsToJsonImpl(const Effects& fx) {
     p.obj["volumetricMaxDist"] = numJson(q.volumetricMaxDist);
     p.obj["volumetricStrength"] = numJson(q.volumetricStrength);
     p.obj["volumetricSteps"] = numJson(q.volumetricSteps);
+    p.obj["volumetricPointLights"] = numJson(q.volumetricPointLights);
     p.obj["wetnessAmount"] = numJson(q.wetnessAmount);
     p.obj["wetnessPuddle"] = numJson(q.wetnessPuddle);
     p.obj["wetnessNoiseScale"] = numJson(q.wetnessNoiseScale);
@@ -145,7 +146,7 @@ bool setParamField(EffectParams& q, const std::string& name, const io::Json& v) 
     P_NUM(bloomThreshold) P_NUM(bloomStrength) P_NUM(bloomRadius)
     P_NUM(volumetricDensity) P_NUM(volumetricCloudiness) P_NUM(volumetricHeightFalloff)
     P_NUM(volumetricNoiseScale) P_NUM(volumetricAnisotropy) P_NUM(volumetricMaxDist)
-    P_NUM(volumetricStrength) P_INT(volumetricSteps)
+    P_NUM(volumetricStrength) P_INT(volumetricSteps) P_NUM(volumetricPointLights)
     P_NUM(wetnessAmount) P_NUM(wetnessPuddle) P_NUM(wetnessNoiseScale)
     P_NUM(comicLevels) P_NUM(comicEdgeStrength) P_NUM(comicEdgeThreshold) P_NUM(comicSaturation)
     P_VEC3(comicInkColor)
@@ -584,7 +585,7 @@ std::vector<std::string> effectParamNames() {
             "ssrMaxDist", "ssrStrength", "bloomThreshold", "bloomStrength", "bloomRadius",
             "volumetricDensity", "volumetricCloudiness", "volumetricHeightFalloff",
             "volumetricNoiseScale", "volumetricAnisotropy", "volumetricMaxDist",
-            "volumetricStrength", "volumetricSteps", "wetnessAmount", "wetnessPuddle",
+            "volumetricStrength", "volumetricSteps", "volumetricPointLights", "wetnessAmount", "wetnessPuddle",
             "wetnessNoiseScale", "tonemapOperator",
             "comicLevels", "comicEdgeStrength", "comicEdgeThreshold", "comicSaturation",
             "comicInkColor"};

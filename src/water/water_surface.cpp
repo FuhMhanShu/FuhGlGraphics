@@ -24,7 +24,7 @@ void evalGerstner(const GerstnerWave* waves, int count, float time,
         const float a = waves[i].amplitude;
         // standard normalization: Q_i = steepness / (k * A * numWaves)
         const float q = waves[i].steepness / std::max(k * a * static_cast<float>(n), 1e-6f);
-        const float phase = k * (d.x * xz.x + d.y * xz.y) - omega * time;
+        const float phase = k * (d.x * xz.x + d.y * xz.y) - omega * time + waves[i].phase;
         const float s = std::sin(phase), c = std::cos(phase);
         p.x += q * a * d.x * c;
         p.z += q * a * d.y * c;
@@ -88,6 +88,7 @@ bool WaterSurface::create(int resolution, float size) {
     }
     if (!mesh_.create()) return false;
     mesh_.setMeshData(data);
+    gridSpacing_ = size / static_cast<float>(n - 1);
     ready_ = true;
     return true;
 }
@@ -105,6 +106,38 @@ void WaterSurface::setDefaultWaves() {
         {{-0.4f, 0.9f}, 0.10f, 4.2f, 0.9f, 0.45f},
         {{0.2f, -1.f}, 0.06f, 2.6f, 0.7f, 0.35f},
     };
+}
+
+float WaterSurface::sampleHeight(const fuhgl::math::Vec2& xz, fuhgl::math::Vec3* normal) const {
+    // Gerstner moves surface points horizontally: find the undisplaced grid position p0 whose
+    // displaced position lands on xz (fixed-point iteration, converges for steepness < 1)
+    fuhgl::math::Vec2 p0 = xz;
+    fuhgl::math::Vec3 pos{xz.x, 0.f, xz.y};
+    const int n = static_cast<int>(waves.size());
+    for (int it = 0; it < 6; ++it) {
+        evalGerstner(waves.data(), n, time, p0, pos, nullptr);
+        p0 = p0 - fuhgl::math::Vec2{pos.x - xz.x, pos.z - xz.y};
+    }
+    evalGerstner(waves.data(), n, time, p0, pos, normal);
+    return pos.y;
+}
+
+float WaterSurface::jacobianAt(const fuhgl::math::Vec2& xz) const {
+    // J = (1 + dDx/dx)(1 + dDz/dz) - (dDx/dz)(dDz/dx) of the horizontal displacement D
+    float jxx = 1.f, jzz = 1.f, jxz = 0.f;
+    const int n = std::min(static_cast<int>(waves.size()), kMaxWaves);
+    for (int i = 0; i < n; ++i) {
+        const GerstnerWave& w = waves[static_cast<std::size_t>(i)];
+        const fuhgl::math::Vec2 d = fuhgl::math::normalize(w.direction);
+        const float k = 2.f * fuhgl::math::kPi / std::max(w.wavelength, 1e-3f);
+        const float q = w.steepness / std::max(k * w.amplitude * static_cast<float>(n), 1e-6f);
+        const float ph = k * (d.x * xz.x + d.y * xz.y) - k * w.speed * time + w.phase;
+        const float wa = q * k * w.amplitude * std::sin(ph);
+        jxx -= wa * d.x * d.x;
+        jzz -= wa * d.y * d.y;
+        jxz -= wa * d.x * d.y;
+    }
+    return jxx * jzz - jxz * jxz;
 }
 
 } // namespace fuhglgraphics::water

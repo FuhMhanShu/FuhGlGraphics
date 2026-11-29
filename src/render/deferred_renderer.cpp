@@ -10,6 +10,7 @@
 #include <fuhglgraphics/weather/weather.hpp>
 
 #include "deferred_glsl.hpp"
+#include "fx_glsl.hpp"
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/render/lod.hpp>
@@ -54,6 +55,9 @@ struct DeferredRenderer::Impl {
     fuhgl::Texture texOutput{fuhgl::Texture::Target::Tex2D};
 
     fuhgl::render::Material gbufferMat, gbufferSkinMat, lightingMat, ssaoMat, hbaoMat, ssrMat, bloomMat, flareMat, volumetricMat, taaMat, upscaleMat, dofMat, tonemapMat, copyMat, decalMat, giMat, caMat, comicMat;
+    fuhgl::render::Material glassMat, fireMat, hazeMat; // G43/G44
+    fuhgl::math::Vec3 bbColor[32]; // G43 blackbody LUT (500 K .. 2600 K), luminance-normalized
+    float bbLum[32] = {};          // relative luminance, 1 at 1500 K
     std::vector<fuhgl::math::Vec3> ssaoKernel; ///< G15: generated once per createInternal
     bool skinProgramReady = false; ///< G14: the GLSL 430 skinning G-buffer program (GL >= 4.3)
     fuhgl::render::Mesh decalBox; ///< G8: unit box for the decal projection pass
@@ -293,7 +297,9 @@ bool DeferredRenderer::createInternal() {
         !compilePostFs(im.dofMat, kDofFrag, "dof") ||
         !compilePostFs(im.tonemapMat, kTonemapFrag, "tonemap") ||
         !compilePostFs(im.comicMat, kComicFrag, "comic") ||
-        !compilePostFs(im.copyMat, kCopyFrag, "copy")) {
+        !compilePostFs(im.copyMat, kCopyFrag, "copy") ||
+        !compilePostFs(im.fireMat, kFireFrag, "fire") ||
+        !compilePostFs(im.hazeMat, kHazeFrag, "heat haze")) {
         return false;
     }
     // G13 water shaders: reflection background/geometry (fullscreen + mesh) + water surface
@@ -318,6 +324,31 @@ bool DeferredRenderer::createInternal() {
     if (!compilePostFs(im.reflSkyMat, kReflSkyFrag, "reflection sky") ||
         !compileWaterMat(im.waterMat)) {
         return false;
+    }
+    // G44 glass mesh shader
+    {
+        fuhgl::Shader vs(fuhgl::Shader::Type::Vertex), fs(fuhgl::Shader::Type::Fragment);
+        if (!im.glassMat.create()) return false;
+        if (!vs.compile(kGlassVert)) {
+            std::fprintf(stderr, "DeferredRenderer: glass VS: %s\n", vs.infoLog().c_str());
+            return false;
+        }
+        if (!fs.compile(kGlassFrag)) {
+            std::fprintf(stderr, "DeferredRenderer: glass FS: %s\n", fs.infoLog().c_str());
+            return false;
+        }
+        im.glassMat.program().attach(vs);
+        im.glassMat.program().attach(fs);
+        if (!im.glassMat.program().link()) {
+            std::fprintf(stderr, "DeferredRenderer: glass link: %s\n", im.glassMat.program().infoLog().c_str());
+            return false;
+        }
+    }
+    // G43 blackbody LUT (CPU Planck x CIE integration, once per create)
+    for (int i = 0; i < 32; ++i) {
+        const float T = 500.f + 2100.f * static_cast<float>(i) / 31.f;
+        im.bbColor[i] = blackbodyRgb(T);
+        im.bbLum[i] = blackbodyLuminance(T, 1500.f);
     }
     hud_.create(); // G10 HUD (best effort — the hud pass checks isCreated())
     im.lightingMat.program().bindUniformBlock("LightBlock", 0);
@@ -417,6 +448,9 @@ bool DeferredRenderer::buildPostGraph() {
     im.post.addResource("hdrS", iw, ih, fuhgl::gl::GL_RGBA16F); // G16: hdrG + screen-space reflections
     im.post.addResource("hdrW", iw, ih, fuhgl::gl::GL_RGBA16F); // hdr + G13 water
     im.post.addResource("hdrP", iw, ih, fuhgl::gl::GL_RGBA16F); // hdrW + G5 particles
+    im.post.addResource("hdrFi", iw, ih, fuhgl::gl::GL_RGBA16F); // G43: hdrP + volumetric fire
+    im.post.addResource("hdrH", iw, ih, fuhgl::gl::GL_RGBA16F);  // G43: + heat haze
+    im.post.addResource("hdrGl", iw, ih, fuhgl::gl::GL_RGBA16F); // G44: + glass
     im.post.addResource("hdrV", iw, ih, fuhgl::gl::GL_RGBA16F); // G21: hdrP + volumetric fog
     im.post.addResource("hdrB", iw, ih, fuhgl::gl::GL_RGBA16F); // G17: hdrV + bloom
     im.post.addResource("hdrF", iw, ih, fuhgl::gl::GL_RGBA16F); // G30: hdrB + lens flare/anamorphic
@@ -440,7 +474,15 @@ bool DeferredRenderer::buildPostGraph() {
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawWater(ctx); });
     im.post.addPass("particles", {"hdrW", "gDepth"}, {"hdrP"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawParticles(ctx); });
-    im.post.addPass("volumetric", {"hdrP", "gDepth"}, {"hdrV"}, // G21, after particles, before bloom
+    im.post.addPass("fire", {"hdrP", "gDepth"}, {"hdrFi"}, // G43 volumetric flames after the particles
+                    [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawFire(ctx); });
+    im.post.addPass("haze", {"hdrFi", "gDepth"}, {"hdrH"}, // G43 heat haze distorts everything behind the plume
+                    [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawHaze(ctx); });
+    // G44 glass last among the transparents: it refracts the lit scene incl. water, particles,
+    // flames and haze behind it (transparents in front of a glass item are covered by it)
+    im.post.addPass("glass", {"hdrH", "gDepth"}, {"hdrGl"},
+                    [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawGlass(ctx); });
+    im.post.addPass("volumetric", {"hdrGl", "gDepth"}, {"hdrV"}, // G21, after the transparents, before bloom
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawVolumetric(ctx); });
     im.post.addPass("bloom", {"hdrV"}, {"hdrB"}, // G17, after volumetric fog, before TAA
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawBloom(ctx); });
@@ -988,6 +1030,18 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     prevViewProj_ = fuhgl::math::jitterViewProj(s.camera->viewProj(s.aspect), s.jitter);
     // G32/G34: skip the ca/gi passes entirely when off (the consumers then read the
     // upstream resource directly) — a fullscreen copy pass still costs frame time
+    // G43/G44: skip the glass/fire/haze passes entirely when nothing uses them this frame
+    glassActive_ = effectEnabled(Effect::Glass) && glass_ && !glass_->empty();
+    {
+        bool anyVisible = false;
+        if (fires_)
+            for (const FireSource& f : *fires_) anyVisible = anyVisible || f.visible;
+        fireActive_ = effectEnabled(Effect::Fire) && anyVisible;
+        hazeActive_ = effectEnabled(Effect::HeatHaze) && fires_ && !fires_->empty();
+    }
+    impl_->post.setPassEnabled("glass", glassActive_);
+    impl_->post.setPassEnabled("fire", fireActive_);
+    impl_->post.setPassEnabled("haze", hazeActive_);
     impl_->post.setPassEnabled("ca", effectEnabled(Effect::ChromaticAberration));
     impl_->post.setPassEnabled("gi", effectEnabled(Effect::Gi));
     impl_->post.setPassEnabled("comic", effectEnabled(Effect::ComicLook)); // G40
@@ -1065,6 +1119,28 @@ void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
     p.setUniform("uFoamStrength", w.foamStrength);
     p.setUniform("uGlintPower", w.glintPower);
     p.setUniform("uDetailScale", w.detailNormalScale);
+    // G42 sea state shading: whitecaps from the folding Jacobian + crest transmission
+    p.setUniform("uWhitecap", w.whitecapCoverage);
+    p.setUniform("uBottomlessDepth", w.bottomlessDepth);
+    p.setUniform("uDetailFade", w.detailFadeDistance);
+    p.setUniform("uFoamJStart", w.foamJacobianStart);
+    p.setUniform("uSssStrength", w.sssStrength);
+    p.setUniform("uSssColor", w.sssColor);
+    {
+        int pc = 0;
+        for (const fuhgl::render::Light& l : s.lights) {
+            if (w.pointLightGlitter <= 0.f) break;
+            if (pc >= 4) break;
+            if (l.type != fuhgl::render::LightType::Point) continue;
+            char nP[32], nC[32];
+            std::snprintf(nP, sizeof(nP), "uPointPos[%d]", pc);
+            std::snprintf(nC, sizeof(nC), "uPointCol[%d]", pc);
+            p.setUniform(p.uniformLocation(nP), l.position);
+            p.setUniform(p.uniformLocation(nC), l.color * (l.intensity * w.pointLightGlitter));
+            ++pc;
+        }
+        p.setUniform(p.uniformLocation("uPointCount"), pc);
+    }
     p.setUniform("uSunDir", s.sunDirection);
     p.setUniform("uSunColor", s.sunColor);
     p.setUniform("uFogColor", s.fogColor);
@@ -1081,13 +1157,162 @@ void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
             const float k = 2.f * fuhgl::math::kPi / std::max(g.wavelength, 1e-3f);
             const float q = g.steepness / std::max(k * g.amplitude * static_cast<float>(waveCount), 1e-6f);
             p.setUniform(p.uniformLocation(nameA), fuhgl::math::Vec4{d.x, d.y, g.amplitude, k});
-            p.setUniform(p.uniformLocation(nameB), fuhgl::math::Vec4{k * g.speed, q, 0.f, 0.f});
+            p.setUniform(p.uniformLocation(nameB), fuhgl::math::Vec4{k * g.speed, q, g.phase, 0.f});
         } else {
             p.setUniform(p.uniformLocation(nameA), fuhgl::math::Vec4{0.f, 0.f, 0.f, 0.f});
             p.setUniform(p.uniformLocation(nameB), fuhgl::math::Vec4{0.f, 0.f, 0.f, 0.f});
         }
     }
     w.mesh().draw();
+}
+
+// G44 glass pass: (hdrH | hdrFi | hdrP) -> hdrGl. Copies the lit scene (+ water, particles,
+// fire, haze), then shades every glass item (back to front) on top: refraction samples the
+// copy, so glass refracts everything behind it. Manual depth test against gDepth like the water pass (the post FBO has no depth).
+const char* DeferredRenderer::transparentsOutput() const {
+    return hazeActive_ ? "hdrH" : (fireActive_ ? "hdrFi" : "hdrP");
+}
+
+void DeferredRenderer::drawGlass(fuhgl::render::RenderGraph::PassContext& ctx) {
+    ctx.bindInput(0, transparentsOutput()); // scene + water + particles + fire + haze
+    ctx.bindInput(1, "gDepth");
+    Impl& im = *impl_;
+    drawFs(im.copyMat, [&](fuhgl::Program& p) { p.setUniform(p.uniformLocation("uSrc"), 0); });
+    if (!glassActive_ || !curScene_) return;
+    auto& f = fuhgl::gl::functions();
+    const fuhgl::render::SceneView& s = *curScene_;
+    fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + kTextureUnitSkyCube);
+    f.glBindTexture(fuhgl::gl::GL_TEXTURE_CUBE_MAP, skyCube_ ? skyCube_->id() : im.dummyCube.id());
+    fuhgl::gl::disable(fuhgl::gl::Cap::DepthTest);
+    fuhgl::gl::disable(fuhgl::gl::Cap::Blend);
+    fuhgl::gl::disable(fuhgl::gl::Cap::CullFace); // the FS culls by the normal (winding-independent)
+    fuhgl::Program& p = im.glassMat.program();
+    p.use();
+    p.setUniform(p.uniformLocation("uSceneHdr"), 0);
+    p.setUniform(p.uniformLocation("uGDepth"), 1);
+    p.setUniform(p.uniformLocation("uSkyCube"), kTextureUnitSkyCube);
+    p.setUniform(p.uniformLocation("uUseSkyCube"), skyCube_ ? 1 : 0);
+    p.setUniform("uSkyTop", skyTop);
+    p.setUniform("uSkyBottom", skyBottom);
+    p.setUniform("uAmbient", s.ambient);
+    p.setUniform("uViewProj", fuhgl::math::jitterViewProj(s.camera->viewProj(s.aspect), s.jitter));
+    p.setUniform("uViewProjPlain", s.camera->viewProj(s.aspect));
+    p.setUniform("uInvViewProj", s.camera->viewProj(s.aspect).inverse());
+    const fuhgl::math::Vec3 eye = s.camera->eye();
+    p.setUniform("uCamPos", eye);
+    p.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
+                                                   static_cast<float>(internalHeight_)));
+    p.setUniform("uSunDir", s.sunDirection);
+    p.setUniform("uSunColor", s.sunColor);
+    int lc = 0;
+    for (const fuhgl::render::Light& l : s.lights) {
+        if (lc >= 8) break;
+        if (l.type == fuhgl::render::LightType::Directional) continue;
+        char nP[32], nC[32];
+        std::snprintf(nP, sizeof(nP), "uLightPos[%d]", lc);
+        std::snprintf(nC, sizeof(nC), "uLightCol[%d]", lc);
+        p.setUniform(p.uniformLocation(nP), l.position);
+        p.setUniform(p.uniformLocation(nC), l.color * l.intensity);
+        ++lc;
+    }
+    p.setUniform(p.uniformLocation("uLightCount"), lc);
+    // back to front by the distance of the item origin
+    std::vector<const GlassItem*> order;
+    for (const GlassItem& g : *glass_)
+        if (g.mesh) order.push_back(&g);
+    auto dist2 = [&](const GlassItem* g) {
+        const fuhgl::math::Vec3 o{g->model(3, 0), g->model(3, 1), g->model(3, 2)};
+        const fuhgl::math::Vec3 d = o - eye;
+        return fuhgl::math::dot(d, d);
+    };
+    std::sort(order.begin(), order.end(),
+              [&](const GlassItem* a, const GlassItem* b) { return dist2(a) > dist2(b); });
+    for (const GlassItem* g : order) {
+        const GlassMaterial& m = g->material;
+        p.setUniform("uModel", g->model);
+        p.setUniform("uNormalMat", fuhgl::math::Mat3{g->model}.inverse().transpose());
+        p.setUniform("uIor", dispersionIors(m));
+        p.setUniform(p.uniformLocation("uSolid"), m.solid ? 1 : 0);
+        p.setUniform("uThickness", m.thickness);
+        p.setUniform("uCenter", fuhgl::math::Vec3{g->model(3, 0), g->model(3, 1), g->model(3, 2)});
+        const fuhgl::math::Vec3 t1 = glassTransmittance(m, 1.f); // transmittance per meter
+        p.setUniform("uSigma", fuhgl::math::Vec3{-std::log(std::max(t1.x, 1e-30f)),
+                                                 -std::log(std::max(t1.y, 1e-30f)),
+                                                 -std::log(std::max(t1.z, 1e-30f))});
+        p.setUniform("uRoughness", m.roughness);
+        p.setUniform("uTint", m.tint);
+        p.setUniform("uEmissive", m.emissive);
+        g->mesh->draw();
+    }
+}
+
+// G43: fire uniforms shared by the fire volume and the heat-haze pass (first 4 fires)
+void DeferredRenderer::setFireUniforms(fuhgl::Program& p, bool haze) const {
+    int n = 0;
+    if (fires_) {
+        for (const FireSource& f : *fires_) {
+            if (n >= 4) break;
+            if (!haze && !f.visible) continue;
+            char a[32], b[32], c[32];
+            std::snprintf(a, sizeof(a), "uFirePos[%d]", n);
+            std::snprintf(b, sizeof(b), "uFireA[%d]", n);
+            std::snprintf(c, sizeof(c), "uFireB[%d]", n);
+            p.setUniform(p.uniformLocation(a), fuhgl::math::Vec4{f.position.x, f.position.y, f.position.z, f.radius});
+            const float seed = static_cast<float>(f.seed % 101u);
+            if (haze) {
+                p.setUniform(p.uniformLocation(b), fuhgl::math::Vec4{f.height, f.temperature, f.ambient, f.plumeHeight});
+                p.setUniform(p.uniformLocation(c), fuhgl::math::Vec4{f.hazeStrength, std::max(f.eddyScale, 0.005f), f.time, seed});
+            } else {
+                p.setUniform(p.uniformLocation(b), fuhgl::math::Vec4{f.height, f.temperature, f.ambient, f.intensity});
+                p.setUniform(p.uniformLocation(c), fuhgl::math::Vec4{f.turbulence, f.soot, f.time, seed});
+            }
+            ++n;
+        }
+    }
+    p.setUniform(p.uniformLocation("uFireCount"), n);
+    p.setUniform("uFrame", static_cast<float>(frameIndex_ % 64));
+}
+
+// G43 volumetric fire: hdrP -> hdrFi (raymarched blackbody emission, see fx_glsl.hpp)
+void DeferredRenderer::drawFire(fuhgl::render::RenderGraph::PassContext& ctx) {
+    ctx.bindInput(0, "hdrP");
+    ctx.bindInput(1, "gDepth");
+    const fuhgl::render::SceneView& s = *curScene_;
+    Impl& im = *impl_;
+    drawFs(im.fireMat, [&](fuhgl::Program& p) {
+        p.setUniform(p.uniformLocation("uHdr"), 0);
+        p.setUniform(p.uniformLocation("uGDepth"), 1);
+        p.setUniform("uInvViewProj", s.camera->viewProj(s.aspect).inverse());
+        p.setUniform("uCamPos", s.camera->eye());
+        for (int i = 0; i < 32; ++i) {
+            char a[32], b[32];
+            std::snprintf(a, sizeof(a), "uBBColor[%d]", i);
+            std::snprintf(b, sizeof(b), "uBBLum[%d]", i);
+            p.setUniform(p.uniformLocation(a), im.bbColor[i]);
+            p.setUniform(p.uniformLocation(b), im.bbLum[i]);
+        }
+        setFireUniforms(p, false);
+    });
+}
+
+// G43 heat haze: (hdrFi | hdrP) -> hdrH, refraction by the turbulent plume of every fire
+void DeferredRenderer::drawHaze(fuhgl::render::RenderGraph::PassContext& ctx) {
+    ctx.bindInput(0, fireActive_ ? "hdrFi" : "hdrP");
+    ctx.bindInput(1, "gDepth");
+    const fuhgl::render::SceneView& s = *curScene_;
+    const fuhgl::math::Mat4 invView = s.camera->view().inverse();
+    const fuhgl::math::Mat4 proj = s.camera->projection(s.aspect);
+    drawFs(impl_->hazeMat, [&](fuhgl::Program& p) {
+        p.setUniform(p.uniformLocation("uHdr"), 0);
+        p.setUniform(p.uniformLocation("uGDepth"), 1);
+        p.setUniform("uInvViewProj", s.camera->viewProj(s.aspect).inverse());
+        p.setUniform("uCamPos", s.camera->eye());
+        p.setUniform("uCamRight", fuhgl::math::normalize(fuhgl::math::Vec3{invView(0, 0), invView(0, 1), invView(0, 2)}));
+        p.setUniform("uCamUp", fuhgl::math::normalize(fuhgl::math::Vec3{invView(1, 0), invView(1, 1), invView(1, 2)}));
+        p.setUniform("uTanHalfFov", 1.f / std::max(proj(1, 1), 1e-4f));
+        p.setUniform("uAspect", s.aspect);
+        setFireUniforms(p, true);
+    });
 }
 
 void DeferredRenderer::drawParticles(fuhgl::render::RenderGraph::PassContext& ctx) {
@@ -1325,6 +1550,21 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
             p.setUniform(p.uniformLocation("uLightningEnabled"), effectEnabled(Effect::Lightning) ? 1 : 0);
             p.setUniform("uLightningFlash", flash);
             p.setUniform("uFlashTint", fuhgl::math::Vec3{0.75f, 0.82f, 1.0f});
+        { // G43: the first 4 point lights scatter in the volume
+            int pc = 0;
+            for (const fuhgl::render::Light& l : s.lights) {
+                if (volumetricPointLights <= 0.f) break;
+                if (pc >= 4) break;
+                if (l.type != fuhgl::render::LightType::Point) continue;
+                char nP[32], nC[32];
+                std::snprintf(nP, sizeof(nP), "uPointPos[%d]", pc);
+                std::snprintf(nC, sizeof(nC), "uPointCol[%d]", pc);
+                p.setUniform(p.uniformLocation(nP), l.position);
+                p.setUniform(p.uniformLocation(nC), l.color * (l.intensity * volumetricPointLights));
+                ++pc;
+            }
+            p.setUniform(p.uniformLocation("uPointCount"), pc);
+        }
             // night sky: moon + stars from the weather state (none without a weather system)
             p.setUniform("uMoonDir", curWeather_ ? curWeather_->moonDirection() : fuhgl::math::Vec3{0.f, -1.f, 0.f});
             p.setUniform("uMoonIllum", curWeather_ ? curWeather_->moonIllumination() * curWeather_->nightFactor() : 0.f);
@@ -1481,7 +1721,7 @@ void DeferredRenderer::drawSsr(fuhgl::render::RenderGraph::PassContext& ctx) {
 // ambient, output hdr * T + inscatter (hdrP -> hdrV, which bloom then consumes). Plain copy
 // when Effect::VolumetricFog is off.
 void DeferredRenderer::drawVolumetric(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, "hdrP");
+    ctx.bindInput(0, glassActive_ ? "hdrGl" : transparentsOutput()); // G43/G44
     ctx.bindInput(1, "gDepth");
     const fuhgl::render::SceneView& s = *curScene_;
     const bool on = effectEnabled(Effect::VolumetricFog);
@@ -1517,6 +1757,20 @@ void DeferredRenderer::drawVolumetric(fuhgl::render::RenderGraph::PassContext& c
                                 ? curWeather_->lightningFlash() : 0.f;
         p.setUniform("uLightningFlash", flash);
         p.setUniform("uFlashTint", fuhgl::math::Vec3{0.75f, 0.82f, 1.0f});
+        { // G43: the first 4 point lights scatter in the volume
+            int pc = 0;
+            for (const fuhgl::render::Light& l : s.lights) {
+                if (pc >= 4) break;
+                if (l.type != fuhgl::render::LightType::Point) continue;
+                char nP[32], nC[32];
+                std::snprintf(nP, sizeof(nP), "uPointPos[%d]", pc);
+                std::snprintf(nC, sizeof(nC), "uPointCol[%d]", pc);
+                p.setUniform(p.uniformLocation(nP), l.position);
+                p.setUniform(p.uniformLocation(nC), l.color * l.intensity);
+                ++pc;
+            }
+            p.setUniform(p.uniformLocation("uPointCount"), pc);
+        }
         p.setUniform("uZNear", s.camera->zNear());
         p.setUniform("uZFar", s.camera->zFar());
     });
@@ -1895,6 +2149,9 @@ void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
         case Effect::Sky: skyEnabled_ = on; break;
         case Effect::Lightning: lightningEnabled_ = on; break;
         case Effect::ComicLook: comicEnabled_ = on; break;
+        case Effect::Glass: glassEnabled_ = on; break;
+        case Effect::Fire: fireEnabled_ = on; break;
+        case Effect::HeatHaze: hazeEnabled_ = on; break;
         case Effect::Msaa:
             // MSAA is a create() parameter (multisampled G-buffer), not runtime-toggleable
             if (on != (msaa_ > 0))
@@ -1942,6 +2199,9 @@ bool DeferredRenderer::effectEnabled(Effect e) const {
         case Effect::Sky: return skyEnabled_;
         case Effect::Lightning: return lightningEnabled_;
         case Effect::ComicLook: return comicEnabled_;
+        case Effect::Glass: return glassEnabled_;
+        case Effect::Fire: return fireEnabled_;
+        case Effect::HeatHaze: return hazeEnabled_;
     }
     return false;
 }

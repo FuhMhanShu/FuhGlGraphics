@@ -121,6 +121,8 @@ struct EffectParams {
     int giSteps = 12;            ///< march steps per cone (clamped 1..32)
     float giMaxDist = 8.f;       ///< cone length in world units
     float giThickness = 0.3f;    ///< hit band in world units
+    // --- G43 volumetric fog: point-light in-scatter (fire glow in the air) ---
+    float volumetricPointLights = 0.f; ///< 0 = off, 1 = physical
     // --- G40 comic look (Effect::ComicLook, final post pass after the tonemap) ---
     float comicLevels = 6.f;          ///< posterize color levels (>= 2)
     float comicEdgeStrength = 1.4f;   ///< ink edge intensity (Sobel response scale)
