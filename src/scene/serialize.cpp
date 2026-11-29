@@ -349,7 +349,7 @@ io::Json nodeToJson(const Node& n) {
             comps.arr.push_back(m);
         } else if (const WeatherComponent* wc = dynamic_cast<const WeatherComponent*>(c.get())) {
             // G38: weather state (pure CPU, no GL) round-trips fully: seed, target type,
-            // current params, time of day, day length, latitude
+            // current params, time of day, day length, latitude, day of year, moon phase
             io::Json m;
             m.type = io::Json::Type::Object;
             m.obj["type"] = strJson("weather");
@@ -358,6 +358,8 @@ io::Json nodeToJson(const Node& n) {
             m.obj["timeOfDay"] = numJson(wc->system.timeOfDay());
             m.obj["dayLengthSeconds"] = numJson(wc->system.dayLengthSeconds());
             m.obj["latitudeDeg"] = numJson(wc->system.latitudeDeg());
+            m.obj["dayOfYear"] = numJson(wc->system.dayOfYear());
+            m.obj["moonPhase"] = numJson(wc->system.moonPhase());
             const weather::WeatherParams& wp = wc->system.params();
             io::Json p;
             p.type = io::Json::Type::Object;
@@ -530,6 +532,8 @@ bool nodeFromJson(Node& n, const io::Json& j, const MeshResolver& resolveMesh,
                 wc.system.setTimeOfDay(static_cast<float>(c.at("timeOfDay").asNumber(12)));
                 wc.system.setDayLengthSeconds(static_cast<float>(c.at("dayLengthSeconds").asNumber(600)));
                 wc.system.setLatitudeDeg(static_cast<float>(c.at("latitudeDeg").asNumber(45)));
+                wc.system.setDayOfYear(static_cast<int>(c.at("dayOfYear").asNumber(80)));
+                wc.system.setMoonPhase(static_cast<float>(c.at("moonPhase").asNumber(0.5)));
             }
         }
     }

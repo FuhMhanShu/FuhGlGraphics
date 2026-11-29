@@ -121,6 +121,8 @@ void runSerializeTests() {
         wcomp.system.setTimeOfDay(17.5f);
         wcomp.system.setDayLengthSeconds(300.f);
         wcomp.system.setLatitudeDeg(52.f);
+        wcomp.system.setDayOfYear(200);
+        wcomp.system.setMoonPhase(0.25f);
         weather::WeatherParams wp = wcomp.system.params();
         wp.rainIntensity = 0.65f;
         wp.cloudCoverage = 0.9f;
@@ -198,6 +200,8 @@ void runSerializeTests() {
         CHECK_NEAR(wc2->system.timeOfDay(), 17.5, 1e-4);
         CHECK_NEAR(wc2->system.dayLengthSeconds(), 300.f, 1e-4);
         CHECK_NEAR(wc2->system.latitudeDeg(), 52.f, 1e-4);
+        CHECK(wc2->system.dayOfYear() == 200);
+        CHECK_NEAR(wc2->system.moonPhase(), 0.25f, 1e-6);
         CHECK_NEAR(wc2->system.params().rainIntensity, 0.65, 1e-6);
         CHECK_NEAR(wc2->system.params().cloudCoverage, 0.9, 1e-6);
         CHECK_NEAR(wc2->system.params().windSpeed, 9.f, 1e-5);

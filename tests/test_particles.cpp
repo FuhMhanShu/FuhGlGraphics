@@ -76,7 +76,37 @@ void testCpuSimIntegrate() {
 
 } // namespace
 
+void testCpuSimSpawnBox() {
+    // G38: particles spawn uniformly inside the box around the position (rain volume)
+    EmitterConfig cfg;
+    cfg.position = {10.f, 20.f, -5.f};
+    cfg.spawnBox = {4.f, 1.f, 2.f};
+    cfg.rate = 400.f;
+    CpuSim sim(7u);
+    sim.emit(cfg, 1.f);
+    CHECK(sim.alive() == 400);
+    float minX = 1e9f, maxX = -1e9f;
+    bool inside = true;
+    for (const auto& p : sim.particles) {
+        inside = inside && std::fabs(p.pos.x - 10.f) <= 4.f + 1e-4f && std::fabs(p.pos.y - 20.f) <= 1.f + 1e-4f &&
+                 std::fabs(p.pos.z + 5.f) <= 2.f + 1e-4f;
+        minX = std::min(minX, p.pos.x);
+        maxX = std::max(maxX, p.pos.x);
+    }
+    CHECK(inside);
+    CHECK(maxX - minX > 6.f); // actually spread over the box
+    // default (no box) keeps the point emitter and its random sequence
+    EmitterConfig point;
+    point.rate = 10.f;
+    CpuSim a(3u), b(3u);
+    a.emit(point, 1.f);
+    b.emit(point, 1.f);
+    CHECK(a.alive() == b.alive());
+    CHECK_NEAR(a.particles[0].vel.x, b.particles[0].vel.x, 1e-7f);
+}
+
 void runParticlesTests() {
     testCpuSimEmit();
+    testCpuSimSpawnBox();
     testCpuSimIntegrate();
 }

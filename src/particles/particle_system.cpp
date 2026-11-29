@@ -30,6 +30,11 @@ void CpuSim::emit(const EmitterConfig& cfg, float dt) {
         const fuhgl::math::Vec3 jitter{(r1 - 0.5f) * 2.f, (r2 - 0.5f) * 2.f, (r3 - 0.5f) * 2.f};
         Particle p;
         p.pos = cfg.position;
+        if (cfg.spawnBox.x > 0.f || cfg.spawnBox.y > 0.f || cfg.spawnBox.z > 0.f) {
+            const float b1 = nextRand(), b2 = nextRand(), b3 = nextRand();
+            p.pos = p.pos + fuhgl::math::Vec3{(b1 * 2.f - 1.f) * cfg.spawnBox.x, (b2 * 2.f - 1.f) * cfg.spawnBox.y,
+                                              (b3 * 2.f - 1.f) * cfg.spawnBox.z};
+        }
         p.vel = dir * cfg.speed + jitter * (cfg.spread * cfg.speed);
         p.maxLife = cfg.lifetime * (0.5f + r4);
         p.life = p.maxLife;
@@ -203,6 +208,7 @@ void ParticleSystem::update(float dt) {
         im.emitProg.setUniform("uEmitCount", n);
         im.emitProg.setUniform("uMax", static_cast<unsigned>(maxParticles_));
         im.emitProg.setUniform("uPos", emitter_.position);
+        im.emitProg.setUniform("uSpawnBox", emitter_.spawnBox);
         im.emitProg.setUniform("uDir", fuhgl::math::normalize(emitter_.direction));
         im.emitProg.setUniform("uSpeed", emitter_.speed);
         im.emitProg.setUniform("uSpread", emitter_.spread);
@@ -272,6 +278,7 @@ void ParticleSystem::beginPass(const fuhgl::Camera& camera, float aspect, int vi
     p.setUniform("uCsZFar", camera.zFar());
     p.setUniform("uBlendMode", emitter_.blend == BlendMode::Additive ? 0 : 1);
     p.setUniform("uFlame", emitter_.flame ? 1 : 0); // G35 flame mode
+    p.setUniform("uStreak", emitter_.flame ? 0.f : emitter_.streak); // G38 rain streaks
     p.setUniform("uTime", time_);
 }
 

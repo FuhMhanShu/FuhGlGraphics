@@ -34,6 +34,9 @@ enum class BlendMode {
 /// @brief Emitter parameters (all in world units / seconds).
 struct EmitterConfig {
     fuhgl::math::Vec3 position{0.f, 1.f, 0.f};   ///< emitter origin
+    fuhgl::math::Vec3 spawnBox{0.f, 0.f, 0.f};   ///< G38: half extents of a box around `position`
+                                                 ///< particles spawn uniformly in (0 = point emitter);
+                                                 ///< e.g. a rain volume around the camera
     fuhgl::math::Vec3 direction{0.f, 1.f, 0.f};  ///< emission cone axis (normalized on use)
     float speed = 2.f;        ///< initial speed along the cone
     float spread = 0.4f;      ///< random velocity offset (cone width factor)
@@ -52,6 +55,9 @@ struct EmitterConfig {
                               ///< (fbm-flicker + white->orange->red heat ramp in the FS)
                               ///< instead of round soft sprites; the VS stretches them
                               ///< vertically. Embers/sparks stay plain additive sprites.
+    float streak = 0.f;       ///< G38: > 0 renders velocity-aligned streaks of length
+                              ///< |velocity| * streak (a camera exposure time in seconds,
+                              ///< e.g. 0.02 for rain); `size` is then the streak width.
 };
 
 /// @brief Pure CPU simulation core — the same math as the integrate/emit compute shaders,

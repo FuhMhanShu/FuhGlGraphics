@@ -82,6 +82,16 @@ public:
     float dayLengthSeconds() const { return dayLength_; }
     void setLatitudeDeg(float latitudeDeg);    ///< tilts the sun path (default 45)
     float latitudeDeg() const { return latitude_; }
+    /// @brief Day of the year 1..365 (seasons): the solar declination
+    /// (23.44 deg * sin(2 pi (284 + day) / 365)) lifts the summer sun and lowers the winter
+    /// sun; default 80 (equinox — the classic equator-symmetric path).
+    void setDayOfYear(int day);
+    int dayOfYear() const { return dayOfYear_; }
+    /// @brief Moon phase 0..1 (0 = new moon, 0.5 = full moon). The moon trails the sun by
+    /// phase * 24 h, so a full moon rises at sunset; its illuminated fraction scales the
+    /// moonlight. Default 0.5.
+    void setMoonPhase(float phase);
+    float moonPhase() const { return moonPhase_; }
     /// @brief Optional seeded auto-progression: every [minSeconds, maxSeconds] of game
     /// time a new random target state is chosen and blended over `transitionSeconds`.
     void setAutoAdvance(bool on, float minSeconds = 60.f, float maxSeconds = 180.f,
@@ -97,21 +107,45 @@ public:
     fuhgl::math::Vec3 ambientColor() const;  ///< sky ambient for SceneView::ambient
     fuhgl::math::Vec3 fogColor() const;      ///< horizon color for SceneView::fogColor
     fuhgl::render::Light sunLight() const;   ///< directional light for SceneView::lights
+    /// @brief 0 at day, 1 in full night (smooth over civil twilight).
+    float nightFactor() const;
+    fuhgl::math::Vec3 moonDirection() const; ///< direction TO the moon, normalized
+    /// @brief Illuminated fraction of the moon disc 0..1 (0.5 (1 - cos(2 pi phase))).
+    float moonIllumination() const;
+    /// @brief Moonlight irradiance scale (0 when the moon is down / new / by day; ~0.12 for a
+    /// high full moon), attenuated by the clouds.
+    float moonIntensity() const;
+    fuhgl::math::Vec3 moonColor() const;     ///< cool silver-blue moonlight
+    /// @brief The directional light of the current time: the sun by day, the moon by night
+    /// (whichever is brighter) — shadows and shading continue through the night.
+    fuhgl::render::Light keyLight() const;
+    /// @brief Star visibility 0..1 (night, clear sky) for the procedural sky.
+    float starVisibility() const;
+    /// @brief Crepuscular-ray (god ray) strength for the renderer: strong at low sun with
+    /// broken clouds, weak at noon, 0 behind a closed deck / at night.
+    float godRayStrength() const;
     /// @brief Current lightning flash envelope 0..1 (0 = no flash); stormIntensity drives
     /// the seeded flash schedule. Consumed by the renderer's Effect::Lightning pass.
     float lightningFlash() const { return flash_; }
     /// @brief Direction of the current lightning bolt (from cloud toward ground), normalized.
     fuhgl::math::Vec3 lightningDirection() const { return flashDir_; }
 
-    /// @brief Pushes sun/fog/ambient + the sun directional light into a SceneView.
+    /// @brief Pushes sun/fog/ambient + the key directional light (sun by day, moon by night)
+    /// into a SceneView.
     void applyTo(fuhgl::render::SceneView& view) const;
     /// @brief Maps the weather onto renderer effect params: volumetric clouds (G21),
-    /// wetness (G22), exposure. Call per frame after update().
+    /// wetness (G22), god-ray / lens-flare / anamorphic strength. The exposure is left alone:
+    /// the tonemap pass applies exposureScale() when the weather is passed to render().
+    /// Call per frame after update().
     void applyTo(fuhglgraphics::scene::EffectParams& params) const;
 
-    /// @brief Exposure scale of the current state (storms darken the frame) — used by
-    /// applyTo(EffectParams&) and by the G3 tonemap pass when a WeatherSystem is active.
+    /// @brief Exposure scale of the current state (storms darken the frame, night adaptation
+    /// brightens it) — applied by the G3 tonemap pass when a WeatherSystem is active.
     float exposureScale() const;
+    /// @brief Scale for image-based (environment) light from a static sky cubemap: 1 on a
+    /// clear day, dimmed by the cloud deck, ~0.03 + moonlight at night — so a daytime IBL
+    /// probe does not light up a night scene. Applied by the lighting pass.
+    float environmentLightScale() const;
     /// @brief Maps the weather onto the G21 volumetric params (single source of truth for
     /// applyTo(EffectParams&) and DeferredRenderer::drawVolumetric): cloud coverage drives
     /// the cloudiness, density*coverage drives the volume density, plus the distance fog.
@@ -129,6 +163,8 @@ private:
     float blendT_ = 1.f;          ///< transition progress 0..1
     float blendDur_ = 1.f;        ///< transition duration in seconds
     float timeOfDay_ = 10.f;      ///< hours 0..24
+    int dayOfYear_ = 80;          ///< 1..365 (80 = March equinox)
+    float moonPhase_ = 0.5f;      ///< 0 new .. 0.5 full .. 1 new
     float dayLength_ = 600.f;     ///< real seconds per 24 h
     float latitude_ = 45.f;       ///< degrees
     bool auto_ = false;
@@ -149,6 +185,11 @@ private:
 /// along -Y + wind, spawn rate proportional to rainIntensity, alpha-blended bluish-white
 /// streaks, short lifetime, strong drag. Deterministic per params; no GL.
 particles::EmitterConfig rainEmitterConfig(const WeatherParams& w);
+/// @brief G38: rain volume around a point (usually the camera): drops spawn in a box of
+/// `radius` x 6 m x `radius` half extents 14 m above `center`, fall at ~9 m/s (terminal
+/// velocity) and are drawn as motion-blurred streaks (EmitterConfig::streak); the spawn rate
+/// scales with the box area so the density matches the rain intensity.
+particles::EmitterConfig rainVolumeConfig(const WeatherParams& w, const fuhgl::math::Vec3& center, float radius = 18.f);
 
 /// @brief Configures an existing G5 particle system as the rain emitter of `w`
 /// (calls system.setEmitter(rainEmitterConfig(w))). The system still needs create() once

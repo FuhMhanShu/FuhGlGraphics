@@ -138,6 +138,28 @@ derived:     sunDirection/sunColor/sunIntensity, ambient*, EffectParams mapping,
       `docs/de/tutorials/g38_weather.md`, entries in USER_GUIDE.md, README.md /
       README.de.md, CHANGELOG.md and the G38 status line in REQUIREMENTS.md;
       Doxygen comments in the new headers (N3/N6).
+- [x] **A10 — Day/night + realism pass** (review: "does it work at all?"). Fixed: the
+      renderer replaced the weather sun with the first directional light (at night = the
+      moon → a day sky at night); exposureScale was applied twice (EffectParams + tonemap,
+      x10 at night); the volume scattered the static day sky gradient at night; a static
+      daytime IBL probe lit the night; the lightning light was color x60 on top of its
+      intensity; volumetric base density gave ~300 m visibility on a clear day (wash-out);
+      wind direction blended the long way round; TAA ghosted the previous shot on a time
+      jump (`DeferredRenderer::resetTemporalHistory()`). Added: seasons
+      (`setDayOfYear`, solar declination), moon (`setMoonPhase`, path, illumination,
+      moonlight as key light with shadows), star field + moon disc in `Effect::Sky` (+ CPU
+      twins), warm low-sun / dark night clouds, eye adaptation in `exposureScale()`,
+      `environmentLightScale()` for IBL, weather-scaled god rays / lens flare / anamorphic
+      (`EffectParams::godRays`), G19 serialization of day of year + moon phase,
+      `worldgen_screenshot --mode daycycle` (dawn / noon / sunset / night with lit windows
+      and lanterns) and `weather_screenshot --doy --moon --yaw` + night / moonrise / dawn
+      references.
+- [x] **A11 — Rain / storm realism**: volumetric cloud layer in `Effect::Sky`, rain volume
+      around the camera with motion-blurred streaks (`spawnBox`, `streak`,
+      `rainVolumeConfig`), surface-dependent wetness (`WetSurface` per material ID +
+      vegetation by albedo, puddles with flat normals, SSR with wet roughness), fixed the
+      normalized material-ID decode (weathering / waterline / wetness gates), worldgen
+      `--mode rain` (street / village / storm / after the rain).
 
 ## 5. Definition of done (per N5)
 
