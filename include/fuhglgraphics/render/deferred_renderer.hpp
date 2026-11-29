@@ -25,6 +25,7 @@
 #include "glass.hpp"
 #include "gbuffer.hpp"
 #include "gpu_profiler.hpp"
+#include "../gpu/gpu_resources.hpp"
 #include "render_graph_info.hpp"
 #include "tonemap.hpp"
 #include "wetness.hpp"
@@ -495,6 +496,12 @@ public:
     /// are reused within the frame. No-op (always off) with a FuhGLCore without F48.
     void setTransientAliasing(bool on);
     bool transientAliasing() const;
+    /// @brief A4: registry all GPU resources of this renderer are registered in (debug label,
+    /// category, size; see gpu/gpu_resources.hpp). Default: GpuResourceRegistry::shared().
+    /// Registrations follow the GL objects (recreated on resize, removed on destruction);
+    /// shadow maps and the post-graph pool are size-tracked aggregates refreshed per frame.
+    void setGpuRegistry(fuhglgraphics::gpu::GpuResourceRegistry* registry);
+    fuhglgraphics::gpu::GpuResourceRegistry& gpuRegistry() const { return *gpuRegistry_; }
 
     int glMajor() const { return glMajor_; }
     int glMinor() const { return glMinor_; }
@@ -513,6 +520,8 @@ private:
     std::unique_ptr<Impl> impl_;
 
     bool createInternal(); ///< (re)builds all GL resources at the current sizes
+    void registerGpuResources(); ///< A4: registers the Impl's textures/renderbuffers
+    void refreshGpuTracking();   ///< A4: sizes of the shadow / post-graph aggregates
     /// @brief G40: (re)declares all post-graph resources + passes (built-in chain + custom
     /// passes + comic + present) and compiles the graph. Called from createInternal().
     bool buildPostGraph();
@@ -628,6 +637,7 @@ private:
     std::unordered_map<std::string, std::string> chainAlias_; ///< bypassed output -> source
     bool ssaoNeutral_ = false, hbaoNeutral_ = false; ///< AO targets hold 1.0 (off) already
     bool transientAliasing_ = true; ///< A3 (needs FuhGLCore F48)
+    fuhglgraphics::gpu::GpuResourceRegistry* gpuRegistry_ = &fuhglgraphics::gpu::GpuResourceRegistry::shared(); ///< A4
     bool shadows_ = false;
     bool csmEnabled_ = false;
     int shadowSize_ = 0;   ///< map size of the single ShadowMap (recreated on resize/scale change)

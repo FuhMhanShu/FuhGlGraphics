@@ -19,6 +19,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `DeferredRenderer` routes the post graph per frame: every pass has a rule (active? / pass-through?); inactive pass-through passes (gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom, flare, taa, upscale at render scale 1, ca, dof) are no longer executed as full-screen copies — readers are redirected to the upstream resource (`chainSource()`, also for custom `PostPass` inputs). SSAO/HBAO write their neutral 1.0 once after being switched off and are skipped afterwards. Default scene: 6 instead of 14 post passes, frame GPU time −35 % (llvmpipe). Replaces the hand-written bypass ternaries (`transparentsOutput()` removed).
 - Behaviour change: the output texture of a bypassed pass is not written any more; use `DeferredRenderer::chainResource(name)` / `postGraphInfo()` (`Resource::aliasOf`, `Pass::passthrough`, dotted alias edges in the DOT export) instead of reading e.g. `postGraph().texture("hdrB")` directly. Images differ from before by ≤ 1 LSB almost everywhere (the old copies were not lossless).
 
+### Added (Milestone A4 — GPU resource registry)
+
+- New module `gpu/` (`gpu/gpu_resources.hpp`): thread-safe `GpuResourceRegistry` (name, category, kind, lifetime, GL name, extent/format/samples, bytes; live + peak per category; `shared()` default), move-only RAII `TrackedResource`, `trackTexture()` / `trackRenderbuffer()` (with KHR_debug object labels) / `trackBytes()`, `textureBytes()`, `formatGpuMemory()`, `gpuMemoryToJson()`.
+- `DeferredRenderer` registers all its textures/renderbuffers (`FGG.gbuffer.*`, `FGG.reflection.*`, `FGG.output.ldr`, dummies) and size-tracks the post-graph allocation and the shadow maps; `setGpuRegistry()` / `gpuRegistry()`.
+- Tests `tests/test_gpu_resources.cpp` (unit incl. thread safety), `tests/gl_smoke_gpu_resources.cpp` (exact per-category bytes, labels, resize/MSAA re-registration, registry empty after destruction).
+
 ### Changed (Milestone A3 — transient aliasing, needs FuhGLCore F48)
 
 - The post graph shares textures between resources with disjoint lifetimes (FuhGLCore F48 `setAliasingEnabled`): at 1920×1080 300.6 MiB / 20 textures → 94.9 MiB / 7 textures, frames bit-identical. Pass-through passes are declared to the graph (`setPassThrough`), `hdr`/`ssao`/`hbao` are persistent; no undeclared reads in any test. `DeferredRenderer::setTransientAliasing()` (default on), `RenderGraphInfo::{aliasing, allocatedTextures, allocatedBytes, undeclaredReads}`. Guarded by `FUHGL_RENDER_GRAPH_F48` — with an older FuhGLCore the renderer behaves as before.
@@ -26,6 +32,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ### Fixed
 
+- **MSAA G-buffer had no colour attachments** (`DeferredRenderer::create(w, h, samples > 0)`): the multisampled textures were attached with `glFramebufferTexture2D(GL_TEXTURE_2D)` → `GL_INVALID_OPERATION`, every MSAA frame rendered dark/unlit. Now attached with `glFramebufferTexture`; `gl_smoke_render` asserts no GL error and a matching frame on all drivers (it previously excused the error on software rasterizers).
 - Build warnings: unused `puddleStrength` parameter in `wetnessFactor()`, unused `cross2()` / `polyArea()` in the Voronoi generator.
 - **G44 volumetric point lights were always on**: the merge put the `volumetricPointLights` gate into the lighting pass (which has no such uniforms) while the volumetric fog pass scattered the first 4 point lights unconditionally — every scene with torches/point lights + volumetric fog got bright halos (docs-screenshots G27/G28/G29/G31 life+birds/G32 showcase failed the PSNR gate). The fog pass now honours the opt-in factor again.
 - **docs-screenshots**: `g31_worldgen_{birds,life,world_meadow,world_village}.png` were checked in from local renders, but the world generator is compiler-dependent (same seed, different world under the CI's GCC 15), so they never matched CI. Replaced by the CI renders (PR #69 run 46305245974), like the other g31 references.

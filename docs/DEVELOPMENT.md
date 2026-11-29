@@ -17,6 +17,8 @@ the agreed requirements are in [REQUIREMENTS.md](REQUIREMENTS.md).
 include/fuhglgraphics/   public API (headers)
   version.hpp             version constants + versionString()
   graphics.hpp            umbrella header (module map)
+  gpu/                    A4 GPU resource registry (gpu_resources.hpp: registry, TrackedResource,
+                          trackTexture/trackBytes, memory reports)
   render/                 G3 deferred renderer + G8 decals + G10 (DoF bokeh, debug HUD)
                           (implemented: deferred_renderer.hpp, effects.hpp, gbuffer.hpp,
                           decals.hpp, debug_hud.hpp)
@@ -189,6 +191,9 @@ nothing on some Qt6 qmake versions).
   snapshot + DOT/JSON) and `gl_smoke_profiler.cpp` (GL: profiler scopes incl. GPU
   timestamps, draw/triangle/pass counters, post-graph order/ran flags/VRAM estimate, image
   unchanged by the profiler; prints the per-pass baseline timings).
+  A4: `test_gpu_resources.cpp` (unit: registry, RAII handles, peaks, thread safety) and
+  `gl_smoke_gpu_resources.cpp` (GL: renderer registrations per category, labels,
+  resize/MSAA, empty registry after destruction).
 
 Run: `ctest --test-dir build --output-on-failure` (add `-L gl_context` where a GL
 implementation is installed, e.g. `libegl1 libgl1 libgl1-mesa-dri` + Mesa llvmpipe,

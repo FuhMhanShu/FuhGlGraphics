@@ -175,12 +175,42 @@ Results:
 Not done yet (follow-ups): G-buffer, shadow maps and the water reflection still live outside
 the graph (own FBOs); moving them in lets the planner see the whole frame (A4/B).
 
-### A4 — GPU resource registry
+### A4 — GPU resource registry (done)
 
-`GpuDevice`-style registry layered on the FuhGLCore RAII types (no rewrite): handles with
-debug names, persistent vs. transient (frame-scoped) resources, VRAM tracking per category
-(G-buffer, post graph, shadows, probes, meshes, textures) reported through the profiler.
-The render graph's transient pool (A3) is its first client.
+New Qt-free module `gpu/` (`include/fuhglgraphics/gpu/gpu_resources.hpp`):
+
+* `GpuResourceRegistry` — thread-safe record of every GPU allocation: debug name,
+  category (gbuffer, postgraph, shadow, reflection, output, probe, particle, skinning,
+  geometry, texture, ui, internal, other), kind (texture / renderbuffer / buffer /
+  aggregate), lifetime (persistent / transient), GL name, extent, format, samples, bytes;
+  live and peak bytes per category and in total; `shared()` = process-wide default;
+* `TrackedResource` — move-only RAII registration: lives next to the FuhGLCore object it
+  describes and unregisters with it, so ownership/lifetime of the record follow the
+  resource (no rewrite of the RAII wrappers); `trackTexture()` / `trackRenderbuffer()` also
+  set the KHR_debug object label (RenderDoc/Nsight show `FGG.gbuffer.albedo` etc.),
+  `trackBytes()` covers memory owned elsewhere (FuhGLCore shadow maps, graph pool);
+* `textureBytes()` (mips, layers/cube faces, MSAA samples), `formatGpuMemory()` (text table
+  + largest resources), `gpuMemoryToJson()` (editor/MCP).
+
+`DeferredRenderer` registers all 30 textures/renderbuffers it creates (re-registered on
+resize/scale/MSAA change, removed on destruction) plus four size-tracked aggregates
+(post-graph allocation from F48, single/cascade/cube shadow maps incl. VSM moments),
+refreshed once per frame. `setGpuRegistry()` / `gpuRegistry()`.
+
+Baseline at 320×180, 512² shadow map: 5.99 MiB in 23 records (post graph 2.64, G-buffer
+1.76, shadow 1.00, reflection 0.37, output 0.22). Rule from here on: new GPU allocations come
+with a `TrackedResource`; the systems the scene hands to the renderer (particles, probes,
+skinning, water, UI, meshes/material textures) are migrated as they are touched.
+
+**Bug found by the registry tests**: with MSAA the multisampled G-buffer textures were
+attached via `glFramebufferTexture2D(GL_TEXTURE_2D, …)` → `GL_INVALID_OPERATION`; the MSAA
+G-buffer had no colour attachments and every MSAA frame was dark/unlit (PSNR 8 dB to the
+non-MSAA frame; `gl_smoke_render` excused it as a software-rasterizer quirk). Now attached
+with `glFramebufferTexture` (GL 3.2 core): 41 dB, anti-aliased; the smoke test asserts no GL
+error and a matching centre pixel on every driver.
+
+Milestone A (A1–A4) complete: profiling, generic pass bypass, transient aliasing with read
+validation, resource registry. Images unchanged except the MSAA fix.
 
 ## 4. Order after Milestone A
 

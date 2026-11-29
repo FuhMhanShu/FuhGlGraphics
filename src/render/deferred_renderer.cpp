@@ -1,4 +1,5 @@
 #include "fuhglgraphics/render/deferred_renderer.hpp"
+#include "fuhglgraphics/gpu/gpu_resources.hpp"
 
 #include <fuhglgraphics/anim/gpu_skinner.hpp>
 #include <fuhglgraphics/render/bloom.hpp>
@@ -82,6 +83,10 @@ struct DeferredRenderer::Impl {
     fuhgl::Texture dummyShadowCubeTex{fuhgl::Texture::Target::Cube};       // depth cube (unit 13)
     fuhgl::Texture dummyCubeMomentsTex{fuhgl::Texture::Target::Cube};      // RGBA32F cube (unit 14)
     fuhgl::Texture dummy3D{fuhgl::Texture::Target::Tex3D};                 // G7 probe dummy (units 17..23)
+    // A4: registrations of every GPU resource owned here (removed with the Impl) + the
+    // size-tracked aggregates whose memory lives in FuhGLCore objects / the graph pool
+    std::vector<fuhglgraphics::gpu::TrackedResource> tracked;
+    fuhglgraphics::gpu::TrackedResource trackPost, trackShadow, trackCsm, trackPointShadow;
 };
 
 DeferredRenderer::DeferredRenderer() : impl_(std::make_unique<Impl>()) {}
@@ -148,12 +153,20 @@ bool DeferredRenderer::createInternal() {
     im.gbuffer.create();
     im.gbuffer.setSize(iw, ih);
     im.gbuffer.bind();
-    im.gbuffer.attachTexture2D(0, im.texAlbedo);
-    im.gbuffer.attachTexture2D(1, im.texNormal);
-    im.gbuffer.attachTexture2D(2, im.texPbr);
-    im.gbuffer.attachTexture2D(3, im.texEmissive);
-    im.gbuffer.attachTexture2D(4, im.texMotion);
-    im.gbuffer.attachTexture2D(5, im.texMatId);
+    {
+        // multisampled targets need a target-agnostic attach (glFramebufferTexture, GL 3.2):
+        // glFramebufferTexture2D(GL_TEXTURE_2D, <2D-multisample>) is GL_INVALID_OPERATION and
+        // left the MSAA G-buffer without colour attachments (found by the A4 GPU registry test)
+        const fuhgl::Texture* colour[6] = {&im.texAlbedo, &im.texNormal, &im.texPbr,
+                                           &im.texEmissive, &im.texMotion, &im.texMatId};
+        for (unsigned i = 0; i < 6; ++i) {
+            if (msaa_ > 0)
+                im.gbuffer.attachTexture(static_cast<fuhgl::Framebuffer::Attachment>(fuhgl::gl::GL_COLOR_ATTACHMENT0 + i),
+                                         *colour[i]);
+            else
+                im.gbuffer.attachTexture2D(i, *colour[i]);
+        }
+    }
     if (msaa_ > 0) {
         im.depthMsaa.create();
         im.depthMsaa.bind();
@@ -418,7 +431,90 @@ bool DeferredRenderer::createInternal() {
     im.dummy3D.setParameteri(fuhgl::gl::GL_TEXTURE_MIN_FILTER, fuhgl::gl::GL_LINEAR);
     im.dummy3D.setParameteri(fuhgl::gl::GL_TEXTURE_MAG_FILTER, fuhgl::gl::GL_LINEAR);
 
-    return buildPostGraph();
+    registerGpuResources();
+    if (!buildPostGraph()) return false;
+    refreshGpuTracking();
+    return true;
+}
+
+// A4: every texture/renderbuffer created in createInternal() is registered (debug label +
+// category + size) in the GPU resource registry; the registrations die with the Impl, i.e.
+// exactly when the GL objects do.
+void DeferredRenderer::registerGpuResources() {
+    namespace gpu = fuhglgraphics::gpu;
+    Impl& im = *impl_;
+    gpu::GpuResourceRegistry& reg = *gpuRegistry_;
+    using C = gpu::ResourceCategory;
+    namespace g = fuhgl::gl;
+    const int iw = internalWidth_, ih = internalHeight_;
+    auto tex = [&](const fuhgl::Texture& t, const char* name, C c, g::GLenum fmt, int w, int h, int d = 1, int samples = 0) {
+        im.tracked.push_back(gpu::trackTexture(reg, t, std::string("FGG.") + name, c, fmt, w, h, d, 1, samples));
+    };
+    tex(im.texAlbedo, "gbuffer.albedo", C::GBuffer, g::GL_RGBA8, iw, ih, 1, msaa_);
+    tex(im.texNormal, "gbuffer.normal", C::GBuffer, g::GL_RGBA8, iw, ih, 1, msaa_);
+    tex(im.texPbr, "gbuffer.pbr", C::GBuffer, g::GL_RGBA8, iw, ih, 1, msaa_);
+    tex(im.texEmissive, "gbuffer.emissive", C::GBuffer, g::GL_RGBA16F, iw, ih, 1, msaa_);
+    tex(im.texMotion, "gbuffer.motion", C::GBuffer, g::GL_RG16F, iw, ih, 1, msaa_);
+    tex(im.texMatId, "gbuffer.matid", C::GBuffer, g::GL_RGBA8, iw, ih, 1, msaa_);
+    tex(im.texDepth, "gbuffer.depth", C::GBuffer, g::GL_DEPTH_COMPONENT24, iw, ih);
+    if (msaa_ > 0) {
+        im.tracked.push_back(gpu::trackRenderbuffer(reg, im.depthMsaa, "FGG.gbuffer.depth_msaa", C::GBuffer,
+                                                    g::GL_DEPTH24_STENCIL8, iw, ih, msaa_));
+        tex(im.rAlbedo, "gbuffer.resolve.albedo", C::GBuffer, g::GL_RGBA8, iw, ih);
+        tex(im.rNormal, "gbuffer.resolve.normal", C::GBuffer, g::GL_RGBA8, iw, ih);
+        tex(im.rPbr, "gbuffer.resolve.pbr", C::GBuffer, g::GL_RGBA8, iw, ih);
+        tex(im.rEmissive, "gbuffer.resolve.emissive", C::GBuffer, g::GL_RGBA16F, iw, ih);
+        tex(im.rMotion, "gbuffer.resolve.motion", C::GBuffer, g::GL_RG16F, iw, ih);
+        tex(im.rMatId, "gbuffer.resolve.matid", C::GBuffer, g::GL_RGBA8, iw, ih);
+    }
+    tex(im.reflColor, "reflection.color", C::Reflection, g::GL_RGBA16F, im.reflW, im.reflH);
+    tex(im.reflDepth, "reflection.depth", C::Reflection, g::GL_DEPTH_COMPONENT24, im.reflW, im.reflH);
+    tex(im.texOutput, "output.ldr", C::Output, g::GL_RGBA8, width_, height_);
+    tex(im.dummyShadowTex, "dummy.shadow", C::Internal, g::GL_DEPTH_COMPONENT24, 1, 1);
+    tex(im.dummyShadowArrayTex, "dummy.shadow_array", C::Internal, g::GL_DEPTH_COMPONENT24, 1, 1);
+    tex(im.dummyCube, "dummy.cube", C::Internal, g::GL_RGBA8, 1, 1, 6);
+    tex(im.dummy2D, "dummy.2d", C::Internal, g::GL_RG16F, 1, 1);
+    tex(im.dummyMomentsTex, "dummy.moments", C::Internal, g::GL_RGBA32F, 1, 1);
+    tex(im.dummyMomentsArrayTex, "dummy.moments_array", C::Internal, g::GL_RGBA32F, 1, 1);
+    tex(im.dummyShadowCubeTex, "dummy.shadow_cube", C::Internal, g::GL_DEPTH_COMPONENT24, 1, 1, 6);
+    tex(im.dummyCubeMomentsTex, "dummy.moments_cube", C::Internal, g::GL_RGBA32F, 1, 1, 6);
+    tex(im.dummy3D, "dummy.3d", C::Internal, g::GL_RGBA16F, 1, 1);
+    // memory owned by FuhGLCore objects / the render-graph pool: size-tracked aggregates
+    im.trackPost = gpu::trackBytes(reg, "FGG.postgraph", C::PostGraph, 0, gpu::ResourceKind::Aggregate,
+                                   gpu::Lifetime::Transient);
+    im.trackShadow = gpu::trackBytes(reg, "FGG.shadow.map", C::Shadow, 0);
+    im.trackCsm = gpu::trackBytes(reg, "FGG.shadow.cascades", C::Shadow, 0);
+    im.trackPointShadow = gpu::trackBytes(reg, "FGG.shadow.point_cube", C::Shadow, 0);
+}
+
+// A4: sizes of the aggregates — called after createInternal() and once per frame (cheap:
+// unchanged sizes are a no-op in the registry).
+void DeferredRenderer::refreshGpuTracking() {
+    if (!impl_) return;
+    Impl& im = *impl_;
+    namespace gpu = fuhglgraphics::gpu;
+    // depth = DEPTH_COMPONENT24 (4 B/texel), VSM moments = RGBA32F (16 B/texel)
+    auto shadowBytes = [](int size, int layers, bool moments) {
+        return static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * static_cast<std::size_t>(layers) *
+               (4u + (moments ? 16u : 0u));
+    };
+#ifdef FUHGL_RENDER_GRAPH_F48
+    im.trackPost.setBytes(im.post.allocatedTextureBytes());
+#else
+    im.trackPost.setBytes(graphDecl_.ownedBytes());
+#endif
+    im.trackShadow.setBytes(im.shadowMap.size() > 0 ? shadowBytes(im.shadowMap.size(), 1, im.shadowMap.moments()) : 0u);
+    im.trackCsm.setBytes(im.csm.cascadeCount() > 0 ? shadowBytes(im.csm.size(), im.csm.cascadeCount(), im.csm.moments()) : 0u);
+    im.trackPointShadow.setBytes(pointShadowMap_.size() > 0 ? shadowBytes(pointShadowMap_.size(), 6, pointShadowMap_.moments()) : 0u);
+}
+
+void DeferredRenderer::setGpuRegistry(fuhglgraphics::gpu::GpuResourceRegistry* registry) {
+    gpuRegistry_ = registry ? registry : &fuhglgraphics::gpu::GpuResourceRegistry::shared();
+    if (impl_ && width_ > 0) { // re-register the live resources in the new registry
+        impl_->tracked.clear();
+        registerGpuResources();
+        refreshGpuTracking();
+    }
 }
 
 // G40: declares the whole post graph and compiles it: the built-in chain
@@ -1144,6 +1240,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     profiler_.push("post");
     impl_->post.execute();
     profiler_.pop(); // post
+    refreshGpuTracking(); // A4: graph pool re-plans / shadow map (re)creation
     {
         FrameCounters& c = profiler_.counters();
         const std::uint32_t total = static_cast<std::uint32_t>(graphDecl_.passes.size());
