@@ -1550,21 +1550,6 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
             p.setUniform(p.uniformLocation("uLightningEnabled"), effectEnabled(Effect::Lightning) ? 1 : 0);
             p.setUniform("uLightningFlash", flash);
             p.setUniform("uFlashTint", fuhgl::math::Vec3{0.75f, 0.82f, 1.0f});
-        { // G44: the first 4 point lights scatter in the volume
-            int pc = 0;
-            for (const fuhgl::render::Light& l : s.lights) {
-                if (volumetricPointLights <= 0.f) break;
-                if (pc >= 4) break;
-                if (l.type != fuhgl::render::LightType::Point) continue;
-                char nP[32], nC[32];
-                std::snprintf(nP, sizeof(nP), "uPointPos[%d]", pc);
-                std::snprintf(nC, sizeof(nC), "uPointCol[%d]", pc);
-                p.setUniform(p.uniformLocation(nP), l.position);
-                p.setUniform(p.uniformLocation(nC), l.color * (l.intensity * volumetricPointLights));
-                ++pc;
-            }
-            p.setUniform(p.uniformLocation("uPointCount"), pc);
-        }
             // night sky: moon + stars from the weather state (none without a weather system)
             p.setUniform("uMoonDir", curWeather_ ? curWeather_->moonDirection() : fuhgl::math::Vec3{0.f, -1.f, 0.f});
             p.setUniform("uMoonIllum", curWeather_ ? curWeather_->moonIllumination() * curWeather_->nightFactor() : 0.f);
@@ -1757,16 +1742,17 @@ void DeferredRenderer::drawVolumetric(fuhgl::render::RenderGraph::PassContext& c
                                 ? curWeather_->lightningFlash() : 0.f;
         p.setUniform("uLightningFlash", flash);
         p.setUniform("uFlashTint", fuhgl::math::Vec3{0.75f, 0.82f, 1.0f});
-        { // G44: the first 4 point lights scatter in the volume
+        { // G44: the first 4 point lights scatter in the volume (opt-in: volumetricPointLights > 0)
             int pc = 0;
             for (const fuhgl::render::Light& l : s.lights) {
+                if (volumetricPointLights <= 0.f) break;
                 if (pc >= 4) break;
                 if (l.type != fuhgl::render::LightType::Point) continue;
                 char nP[32], nC[32];
                 std::snprintf(nP, sizeof(nP), "uPointPos[%d]", pc);
                 std::snprintf(nC, sizeof(nC), "uPointCol[%d]", pc);
                 p.setUniform(p.uniformLocation(nP), l.position);
-                p.setUniform(p.uniformLocation(nC), l.color * l.intensity);
+                p.setUniform(p.uniformLocation(nC), l.color * (l.intensity * volumetricPointLights));
                 ++pc;
             }
             p.setUniform(p.uniformLocation("uPointCount"), pc);

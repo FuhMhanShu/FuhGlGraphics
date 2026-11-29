@@ -42,7 +42,7 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFUHGLGRAPHICS_WITH_QT=${{ matrix.with_qt }}
 
       - name: Build
-        run: cmake --build build --config Release -j
+        run: cmake --build build --config Release -j 4
 
       - name: Unit tests (label "unit" — no GL context required)
         run: ctest --test-dir build -C Release --output-on-failure -L unit
@@ -94,7 +94,7 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFUHGLGRAPHICS_WITH_QT=OFF -DFUHGL_LINUX_BACKEND=EGL
 
       - name: Build
-        run: cmake --build build -j
+        run: cmake --build build -j 4
 
       - name: Unit tests (label "unit")
         run: ctest --test-dir build --output-on-failure -L unit
@@ -118,7 +118,7 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFUHGLGRAPHICS_WITH_QT=OFF -DFUHGL_LINUX_BACKEND=EGL
 
       - name: Build screenshot tools
-        run: cmake --build build -j --target fuhglgraphics_screenshot fuhglgraphics_scene_screenshot fuhglgraphics_landscape_screenshot
+        run: cmake --build build -j 4 --target fuhglgraphics_screenshot fuhglgraphics_scene_screenshot fuhglgraphics_landscape_screenshot
 
       - name: Render G3 reference screenshots
         run: |
@@ -149,7 +149,7 @@ jobs:
 
       - name: Build + render G5 particle screenshots (compute path on GL >= 4.3)
         run: |
-          cmake --build build -j --target fuhglgraphics_particles_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_particles_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_particles_screenshot --out docs/images/ci/g5_particles_fire.png --kind fire --width 1280 --height 720 --frames 24
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_particles_screenshot --out docs/images/ci/g5_particles_smoke.png --kind smoke --width 1280 --height 720 --frames 24
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_particles_screenshot --out docs/images/ci/g5_particles_pollen.png --kind pollen --width 1280 --height 720 --frames 24
@@ -157,135 +157,135 @@ jobs:
 
       - name: Build + render G6 animation screenshots (skinned arm + waving flag)
         run: |
-          cmake --build build -j --target fuhglgraphics_animation_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_animation_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_animation_screenshot --out docs/images/ci/g6_animation_bend.png --time 0.55 --width 1280 --height 720 --frames 16
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_animation_screenshot --out docs/images/ci/g6_animation_straight.png --time 1.2 --frames 1 --width 1280 --height 720
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_animation_screenshot --out docs/images/ci/g6_animation_nofx.png --time 0.55 --width 1280 --height 720 --frames 16 --no-shadows --no-rays
 
       - name: Build + render G7 light-probe screenshots (SH grid, color bleeding)
         run: |
-          cmake --build build -j --target fuhglgraphics_probes_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_probes_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_probes_screenshot --out docs/images/ci/g7_probes_on.png --width 1280 --height 720 --frames 16
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_probes_screenshot --out docs/images/ci/g7_probes_off.png --width 1280 --height 720 --frames 16 --no-probes
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_probes_screenshot --out docs/images/ci/g7_probes_nofx.png --width 1280 --height 720 --frames 16 --no-probes --no-shadows --no-rays
 
       - name: Build + render G8 decal screenshots (bullet holes + marking, material-ID gated)
         run: |
-          cmake --build build -j --target fuhglgraphics_decals_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_decals_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_decals_screenshot --out docs/images/ci/g8_decals_on.png --width 1280 --height 720 --frames 16
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_decals_screenshot --out docs/images/ci/g8_decals_off.png --width 1280 --height 720 --frames 16 --no-decals
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_decals_screenshot --out docs/images/ci/g8_decals_nofx.png --width 1280 --height 720 --frames 16 --no-decals --no-shadows --no-rays
 
       - name: Build + render G10 screenshots (DoF bokeh + debug HUD)
         run: |
-          cmake --build build -j --target fuhglgraphics_dof_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_dof_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_dof_screenshot --out docs/images/ci/g10_dof_on.png --width 1280 --height 720 --frames 16 --focus 9
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_dof_screenshot --out docs/images/ci/g10_dof_off.png --width 1280 --height 720 --frames 16 --focus 9 --no-dof
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_dof_screenshot --out docs/images/ci/g10_hud.png --width 1280 --height 720 --frames 16 --focus 9 --hud
 
       - name: Build + render G14 GPU-skinning screenshots (palette SSBO path on GL >= 4.3)
         run: |
-          cmake --build build -j --target fuhglgraphics_gpu_skinning_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_gpu_skinning_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_gpu_skinning_screenshot --out docs/images/ci/g14_gpu_skinning_on.png --width 1280 --height 720 --frames 16 --bend 1.05
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_gpu_skinning_screenshot --out docs/images/ci/g14_gpu_skinning_off.png --width 1280 --height 720 --frames 16 --bend 1.05 --cpu
 
       - name: Build + render G15 SSAO screenshots (ssao pass before lighting)
         run: |
-          cmake --build build -j --target fuhglgraphics_ssao_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_ssao_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_ssao_screenshot --out docs/images/ci/g15_ssao_on.png --width 1280 --height 720 --frames 16
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_ssao_screenshot --out docs/images/ci/g15_ssao_off.png --width 1280 --height 720 --frames 16 --no-ssao
 
       - name: Build + render G16 SSR screenshots (ssr pass after lighting)
         run: |
-          cmake --build build -j --target fuhglgraphics_ssr_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_ssr_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_ssr_screenshot --out docs/images/ci/g16_ssr_on.png --width 1280 --height 720 --frames 16
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_ssr_screenshot --out docs/images/ci/g16_ssr_off.png --width 1280 --height 720 --frames 16 --no-ssr
 
       - name: Build + render G17 bloom screenshots (bloom pass before TAA, adjustable threshold)
         run: |
-          cmake --build build -j --target fuhglgraphics_bloom_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_bloom_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_bloom_screenshot --out docs/images/ci/g17_bloom_on.png --width 1280 --height 720 --frames 16
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_bloom_screenshot --out docs/images/ci/g17_bloom_off.png --width 1280 --height 720 --frames 16 --no-bloom
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_bloom_screenshot --out docs/images/ci/g17_bloom_thr4.png --width 1280 --height 720 --frames 16 --threshold 4
 
       - name: Build + render G18 picking screenshots (marker at the picked point)
         run: |
-          cmake --build build -j --target fuhglgraphics_picking_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_picking_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_picking_screenshot --out docs/images/ci/g18_picking_marker.png --width 1280 --height 720 --frames 16 --px 560 --py 400
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_picking_screenshot --out docs/images/ci/g18_picking_nomarker.png --width 1280 --height 720 --frames 16 --px 560 --py 400 --no-marker
 
       - name: Build + render G19 serialization screenshots (original vs. loaded from .json)
         run: |
-          cmake --build build -j --target fuhglgraphics_serialization_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_serialization_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_serialization_screenshot --prefix docs/images/ci/g19_serialization --width 1280 --height 720 --frames 16
 
       - name: Build + render G20 terrain+LOD screenshots (near = LOD 0, far = higher LOD)
         run: |
-          cmake --build build -j --target fuhglgraphics_terrain_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_terrain_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_terrain_screenshot --prefix docs/images/ci/g20_terrain --width 1280 --height 720 --frames 16
 
       - name: Build + render G21 volumetric fog screenshots (off / on / dense)
         run: |
-          cmake --build build -j --target fuhglgraphics_volumetric_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_volumetric_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_volumetric_screenshot --prefix docs/images/ci/g21_volumetric --width 1280 --height 720 --frames 16
 
       - name: Build + render G22 wetness screenshots (dry / wet / puddles, SSR on)
         run: |
-          cmake --build build -j --target fuhglgraphics_wetness_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_wetness_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_wetness_screenshot --prefix docs/images/ci/g22_wetness --width 1280 --height 720 --frames 16
 
       - name: Build + render G23 tonemap screenshots (aces / reinhard / uncharted2 / linear / bloom-thr4)
         run: |
-          cmake --build build -j --target fuhglgraphics_tonemap_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_tonemap_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_tonemap_screenshot --prefix docs/images/ci/g23_tonemap --width 1280 --height 720 --frames 16
 
       - name: Build + render G24 procedural-noise screenshots (noise-carved terrain + lake, noise cloud sky + IBL, sun/CSM/god rays, SSAO/volumetric/wetness/bloom)
         run: |
-          cmake --build build -j --target fuhglgraphics_noise_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_noise_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_noise_screenshot --prefix docs/images/ci/g24_noise --width 1280 --height 720 --frames 16
 
       - name: Build + render G25 marching-cubes screenshots (noise-volume cave terrain, chunked; emissive crystals + bloom; dusk sky + IBL, sun/CSM/god rays, SSAO/volumetric)
         run: |
-          cmake --build build -j --target fuhglgraphics_marching_cubes_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_marching_cubes_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_marching_cubes_screenshot --prefix docs/images/ci/g25_marching_cubes --width 1280 --height 720 --frames 16
 
       - name: Build + render G26 L-system screenshots (forest of L-system trees + ferns + instanced grass on noise terrain; sun/CSM/god rays, sky+IBL, SSAO/volumetric)
         run: |
-          cmake --build build -j --target fuhglgraphics_lsystem_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_lsystem_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_lsystem_screenshot --prefix docs/images/ci/g26_lsystem --width 1280 --height 720 --frames 16
       - name: Build + render G27 WFC screenshots (WFC dungeon — torches+bloom, wear decals, CSM shadows, SSAO, volumetric fog; interior + top-down overview)
         run: |
-          cmake --build build -j --target fuhglgraphics_wfc_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_wfc_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_wfc_screenshot --prefix docs/images/ci/g27_wfc --width 1280 --height 720 --frames 16
 
       - name: Build + render G28 Voronoi screenshots (shattered plaza with glowing cracks + bloom, crystal cluster; sunset sky + IBL, sun/CSM/god rays, SSAO/volumetric)
         run: |
-          cmake --build build -j --target fuhglgraphics_voronoi_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_voronoi_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_voronoi_screenshot --prefix docs/images/ci/g28_voronoi --width 1280 --height 720 --frames 16
       - name: Build + render G29 SDF-mandelbulb screenshots (fractal sculpture meshed via marching cubes, emissive + bloom, core point light, sun/CSM/god rays, SSAO/volumetric)
         run: |
-          cmake --build build -j --target fuhglgraphics_mandelbulb_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_mandelbulb_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_mandelbulb_screenshot --prefix docs/images/ci/g29_mandelbulb --width 1280 --height 720 --frames 16
       - name: Build + render G30 creature screenshots (skeleton+SDF creatures with curvature vertex colors and baked scale maps, dusk sun/CSM/god rays, SSAO/bloom/volumetric)
         run: |
-          cmake --build build -j --target fuhglgraphics_creature_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_creature_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_creature_screenshot --prefix docs/images/ci/g30_creature --width 1280 --height 720 --frames 16
       - name: Build + render G32 creature-showcase screenshots (three G32 blueprint creatures on procedural Corinthian columns, pitch-dark scene lit only by flickering torch point lights with G35 flame particles, SSAO/bloom/volumetric)
         run: |
-          cmake --build build -j --target fuhglgraphics_creature_showcase
+          cmake --build build -j 4 --target fuhglgraphics_creature_showcase
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_creature_showcase --prefix docs/images/ci/g32_creature_showcase --width 1280 --height 720 --frames 16
       - name: Build + render G32 lineup screenshots (fixed creature generator, humans of different sex and age, zombie mode on humans + creatures, re-meshed walk-cycle poses; daylight meadow, CSM shadows, sky IBL)
         run: |
-          cmake --build build -j --target fuhglgraphics_creature_lineup
+          cmake --build build -j 4 --target fuhglgraphics_creature_lineup
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_creature_lineup --prefix docs/images/ci/g32_lineup --width 1280 --height 720 --frames 16
       - name: Build + render G37 vegetation-showcase screenshots (six eco-driven plants — meadow oak, dense-forest column, tropical drip-tip, desert succulent, wind-flagged coastal tree, autumn tree — with G33 SSS backlighting on the leaves, CSM shadows, sky IBL)
         run: |
-          cmake --build build -j --target fuhglgraphics_vegetation_showcase
+          cmake --build build -j 4 --target fuhglgraphics_vegetation_showcase
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_vegetation_showcase --prefix docs/images/ci/g37_vegetation --width 1280 --height 720 --frames 16
 
       - name: Build + render G38 weather screenshots (procedural sky + clouds per state, rain + wetness, storm with lightning flash + bolt, transition sequence, night sky with moon + stars, dawn)
         run: |
-          cmake --build build -j --target fuhglgraphics_weather_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_weather_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_weather_screenshot --out docs/images/ci/g38_weather_clear.png --weather clear --tod 10 --width 1280 --height 720 --frames 16
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_weather_screenshot --out docs/images/ci/g38_weather_partly.png --weather partly --tod 16 --width 1280 --height 720 --frames 16
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_weather_screenshot --out docs/images/ci/g38_weather_overcast.png --weather overcast --tod 12 --width 1280 --height 720 --frames 16
@@ -298,7 +298,7 @@ jobs:
 
       - name: Build + render G40 screenshots (custom post passes + comic/cel look, on vs off)
         run: |
-          cmake --build build -j --target fuhglgraphics_comic_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_comic_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_comic_screenshot --out docs/images/ci/g40_comic_on.png --width 1280 --height 720 --frames 24
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_comic_screenshot --out docs/images/ci/g40_comic_off.png --width 1280 --height 720 --frames 24 --no-comic
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_comic_screenshot --out docs/images/ci/g40_comic_levels3.png --width 1280 --height 720 --frames 24 --levels 3 --edge 2.0
@@ -309,7 +309,7 @@ jobs:
       # docs/images/ci); good runs are copied into docs/images/g31_pipeline{,_street}.png by hand.
       - name: Build + render G31 world-generator screenshots (generateWorld landscape heightmap+trees, WFC city + district plates, composed Mode::World map/panorama/gate/village; landscape/city overview + street level)
         run: |
-          cmake --build build -j --target fuhglgraphics_worldgen_screenshot
+          cmake --build build -j 4 --target fuhglgraphics_worldgen_screenshot
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot --prefix docs/images/ci/g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode both
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot --prefix docs/images/ci/g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode village
           # HouseGenerator material/climate showcase (metric UVs + POM texture sets per material)
@@ -346,7 +346,7 @@ jobs:
         run: cmake -S . -B build-qt -DCMAKE_BUILD_TYPE=Release -DFUHGLGRAPHICS_WITH_QT=ON -DFUHGL_LINUX_BACKEND=EGL
 
       - name: Build glTF demo
-        run: cmake --build build-qt -j --target fuhglgraphics_gltf_demo
+        run: cmake --build build-qt -j 4 --target fuhglgraphics_gltf_demo
 
       - name: Render G4 glTF screenshots
         run: |
