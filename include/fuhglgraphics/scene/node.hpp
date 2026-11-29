@@ -21,6 +21,7 @@ namespace fuhglgraphics::scene {
 enum class InstanceLayout {
     Grid,   ///< regular grid in the local XZ plane over `extent`
     Random, ///< seeded random positions inside the local box `extent`
+    Explicit, ///< the given `transforms` (e.g. G37 grass tufts from procedural::scatterGrass)
 };
 
 /// @brief Instancing property of a node (G9): when enabled, the node's MeshComponent is
@@ -36,10 +37,17 @@ struct Instancing {
     /// heightmap terrain). Return a very low y to hide an instance. Runtime-only —
     /// not serialized (callbacks are not JSON-representable).
     std::function<float(float, float)> heightFn = nullptr;
+    /// @brief Explicit layout: one local transform per instance (`count` is ignored, the size
+    /// of this list is the instance count). Runtime-only — not serialized.
+    std::vector<fuhgl::math::Mat4> transforms;
 
     /// @brief The `count` local-space instance offset matrices (deterministic for Grid
     /// and for Random with a fixed seed). Pure — unit-testable without GL.
     std::vector<fuhgl::math::Mat4> makeLocalInstances() const;
+    /// @brief Number of instances this property produces (Explicit: transforms.size()).
+    int instanceCount() const {
+        return layout == InstanceLayout::Explicit ? static_cast<int>(transforms.size()) : (count > 0 ? count : 0);
+    }
 };
 
 /// @brief One node of the G9 scene graph.

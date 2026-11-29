@@ -23,6 +23,10 @@
 ///    of a parent branch equals the sum of the cross-sections of its children
 ///    (R^n = r1^n + r2^n + ..., n ~ 2), so trunks and branches taper at every fork with
 ///    statically plausible proportions.
+/// 3b. Life forms & species: `PlantHabit` (tree / multi-stem shrub / palm) and `CrownShape`
+///    (round, oval, columnar, conical, umbrella, weeping, emergent, dome) are picked from the
+///    same environment + seed, so one climate zone shows a mix of plausible species instead of
+///    one clone; foliage sits on all young twigs (clusters, double-sided), not only on the tips.
 /// 4. Procedural leaf & bark texturing: the generator emits per-vertex growth attributes in the
 ///    standard MeshData layout (uv.x = age/radius, uv.y = wet-side factor) and a
 ///    `VegetationMaterial` with the shader parameters — leaf age & sun (young outer shoots
@@ -59,7 +63,29 @@ struct EcoEnvironment {
     fuhgl::math::Vec3 windDir{1.f, 0.f, 0.f}; ///< normalized: direction the wind blows toward
     float standDensity = 0.f;                 ///< [0,1]: 0 = single tree/meadow, 1 = dense forest
     float season = 0.f;                       ///< [0,1]: 0 = summer, 1 = late autumn
-    unsigned seed = 1;                        ///< variant seed (attractor jitter, branching)
+    unsigned seed = 1;                        ///< variant seed (attractor jitter, branching, species pick)
+    // (appended after `seed` so positional aggregate initializers stay valid)
+    float waterProximity = 0.f;               ///< [0,1]: 1 = lake/river/sea shore (willows, palms)
+    float shade = 0.f;                        ///< [0,1]: canopy shade at the site (understory shrubs: shade-tolerant, lanky)
+};
+
+/// @brief Life form of a plant (Wuchsform): one environment, three architectures.
+enum class PlantHabit {
+    Tree = 0,  ///< single trunk + crown (species / crown shape from the climate)
+    Shrub,     ///< multi-stemmed bush from the ground (0.4..2.5 m), dense foliage
+    Palm,      ///< unbranched curved trunk + crown of fronds (hot, wet, near water)
+};
+
+/// @brief Crown architecture (the envelope the light attractors fill + branch behavior).
+enum class CrownShape {
+    Round = 0, ///< broad round crown (oak / beech, open temperate site)
+    Oval,      ///< taller egg-shaped crown (lime / maple)
+    Columnar,  ///< narrow upright crown (poplar / cypress)
+    Conical,   ///< cone (spruce / fir): cold climate
+    Umbrella,  ///< flat spreading top on a bare trunk (acacia / stone pine): dry + hot
+    Weeping,   ///< drooping branch curtains (willow): water's edge
+    Emergent,  ///< very tall bare trunk with a crown only at the top (rainforest emergent)
+    Dome,      ///< shrub: hemisphere from the ground
 };
 
 // --- 1. climate-to-geometry rules ----------------------------------------------------------
@@ -75,6 +101,9 @@ enum class LeafMorphology {
 
 /// @brief Growth form derived from the environment (the "climate -> geometry" rule table).
 struct GrowthForm {
+    PlantHabit habit = PlantHabit::Tree; ///< life form
+    CrownShape crown = CrownShape::Round; ///< crown architecture (species family)
+    int stems = 1;                ///< shrubs: stems from the ground
     float maxHeight = 6.f;        ///< max tree height in local units (wind reduces it)
     float crownBase = 1.f;        ///< y where the crown envelope starts (rises with density)
     float crownRadius = 2.2f;     ///< crown envelope radius (shrinks with density)
@@ -89,6 +118,9 @@ struct GrowthForm {
     float succulence = 0.f;       ///< trunk radius multiplier (succulent)
     bool selfPrune = false;       ///< dense stand: shaded lower branches die off
     float pruneBelow = 0.f;       ///< branches below this height are pruned (dense stand)
+    int leavesPerTwig = 3;        ///< foliage density: leaves per young twig node (lush = more)
+    float foliageReach = 0.35f;   ///< young twigs (age above 1 - reach) carry leaves, not only the tips
+    fuhgl::math::Vec3 leafHue{1.f, 1.f, 1.f}; ///< species tint multiplied into the leaf colors
 };
 
 /// @brief Maps the environment to a growth form: temperature/snow -> needle tree with conical
@@ -96,6 +128,13 @@ struct GrowthForm {
 /// leaves (wet) vs. small waxy leaves / thorns / succulent (dry); wind -> lean vector + reduced
 /// height + ground cover at high exposure; stand density -> high crown base + self-pruning.
 GrowthForm deriveGrowthForm(const EcoEnvironment& eco);
+
+/// @brief Growth form for a life form: Tree -> species family (crown shape) from climate +
+/// water + seed (spruce/fir cold; poplar/oak/lime/birch temperate; willow at the water;
+/// acacia umbrella dry-hot; emergent / palm in the wet tropics), Shrub -> dome-shaped
+/// multi-stem bush (dwarf conifer cold, thorn shrub dry, broadleaf lush, lanky in shade),
+/// Palm -> palm. The single-argument overload is the Tree habit.
+GrowthForm deriveGrowthForm(const EcoEnvironment& eco, PlantHabit habit);
 
 // --- 2. space colonization (light & space competition) --------------------------------------
 
@@ -184,6 +223,7 @@ float wetSideFactor(const fuhgl::math::Vec3& normal, const fuhgl::math::Vec3& wi
 /// @brief Generator input: environment + overall scale + SCA tuning.
 struct VegetationParams {
     EcoEnvironment eco;
+    PlantHabit habit = PlantHabit::Tree; ///< tree / shrub / palm (palms are also picked for Tree in the wet tropics by the shore)
     float scale = 1.f;      ///< overall size multiplier (local units -> world units)
     ScaParams sca;
 };
@@ -210,6 +250,8 @@ public:
 
     /// @brief Random-but-deterministic params for an environment (scale/attractor jitter).
     static VegetationParams randomParams(const EcoEnvironment& eco, unsigned seed);
+    /// @brief Same, for a life form (shrubs: smaller scale, fewer attractors).
+    static VegetationParams randomParams(const EcoEnvironment& eco, unsigned seed, PlantHabit habit);
 };
 
 } // namespace fuhglgraphics::procedural

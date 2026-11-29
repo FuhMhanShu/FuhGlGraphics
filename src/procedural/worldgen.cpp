@@ -1377,74 +1377,102 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
         return w.splatmap[idx + 1] / 255.f * (1.f - roadMaskAt(x, z));
     };
     // bushes additionally grow as weeds (Unkraut) at the frayed road edges
+    // --- G37 ecophysiological vegetation: ONE environment vector per plant site drives the
+    //     life form, species family, crown architecture, leaf morphology and colors. The inputs
+    //     come from the world itself (no per-plant dice): climate maps (temperature/humidity),
+    //     the world's prevailing wind (WorldGenParams::wind, same field the app's shaders use)
+    //     + exposure from slope/altitude, the LOCAL stand density (neighbours of the scatter),
+    //     water proximity (willows / palms at the shore) and canopy shade (understory shrubs).
+    const fuhgl::math::Vec3 worldWind = [&] {
+        fuhgl::math::Vec3 wd{p.wind.baseDir.x, 0.f, p.wind.baseDir.z};
+        return fuhgl::math::length(wd) > 1e-4f ? fuhgl::math::normalize(wd) : fuhgl::math::Vec3{1.f, 0.f, 0.f};
+    }();
+    auto ecoAt = [&](float x, float z) {
+        EcoEnvironment eco;
+        const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
+        const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
+        const std::size_t idx = static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v);
+        eco.temperature = w.temperature.empty() ? 0.6f : w.temperature[idx];
+        eco.humidity = w.humidity.empty() ? 0.5f : w.humidity[idx];
+        const float hRel = w.heightAt(x, z) / std::max(1e-3f, w.heightScale);
+        eco.windExposure = std::min(1.f, std::max(0.f, slopeMap[idx] * 1.8f + std::max(0.f, hRel - 0.6f) * 2.0f));
+        eco.windDir = worldWind;
+        eco.season = std::min(1.f, std::max(0.f, p.season));
+        // water within ~6 / 12 m (8 directions)
+        float wp = 0.f;
+        if (w.waterLevelWorld > 0.f)
+            for (int k = 0; k < 8 && wp < 1.f; ++k) {
+                const float a = k * fuhgl::math::kPi * 0.25f;
+                if (w.heightAt(x + std::cos(a) * 6.f, z + std::sin(a) * 6.f) < w.waterLevelWorld) wp = 1.f;
+                else if (w.heightAt(x + std::cos(a) * 12.f, z + std::sin(a) * 12.f) < w.waterLevelWorld) wp = std::max(wp, 0.5f);
+            }
+        eco.waterProximity = wp;
+        return eco;
+    };
+    // bushes: grassland + forest edges / understory (near trees) + weeds at the road rim
     auto bushWeight = [&](float x, float z) {
         float wgt = grassWeight(x, z);
         const float m = roadMaskAt(x, z);
         if (m > 0.02f && m < 0.55f && !blocked(x, z, 0.6f)) wgt += 0.20f;
+        if (wgt > 0.f) {
+            float nearest = 1e9f;
+            for (const auto& t : w.trees)
+                nearest = std::min(nearest, std::hypot(t.position.x - x, t.position.z - z));
+            if (nearest < 1.6f) return 0.f;                         // not inside a trunk
+            if (nearest < 9.f) wgt = std::min(1.f, wgt * 1.6f + 0.1f); // forest edge / understory
+        }
         return wgt;
     };
-    // trees: G37 ecophysiological VegetationGenerator — the same environmental parameters as
-    // the terrain (temperature/humidity climate maps) plus slope/altitude (wind exposure) and
-    // the scatter spacing (stand density) drive the growth form: cold taiga -> needle trees
-    // with conical crowns, wet tropics -> broad drip-tip leaves, dry -> thorns/succulents,
-    // windy ridges -> leaning flagged trees, dense stands -> tall pruned trunks; bushes likewise
-    PlantGenerator plantGen;
     VegetationGenerator vegGen;
-    auto climateAt = [&](float x, float z, float& temp, float& hum, float& slope) {
-        const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
-        const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
-        const std::size_t idx = static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v);
-        temp = w.temperature.empty() ? 0.6f : w.temperature[idx];
-        hum = w.humidity.empty() ? 0.5f : w.humidity[idx];
-        slope = slopeMap[idx];
-    };
-    for (const auto& s : poissonScatter(half, p.treeMinDist, p.treeCount, grassWeight, rng)) {
-        // NOTE: the shared `rng` draws below stay in the exact order/count of the previous
-        // PlantGenerator loop (seed, [kindRoll if not taiga/tundra], scale, rotY), so the
-        // downstream bush/rock scatter stream — and with it the worldgen tests — is unchanged;
-        // all new per-tree jitter (wind angle, attractor count) comes from a local Rng
-        const std::uint32_t treeSeed = p.seed ^ (rng.next() * 2654435761u);
-        const int tb = biomeAt(s.x, s.y);
-        if (tb != static_cast<int>(Biome::Taiga) && tb != static_cast<int>(Biome::Tundra))
-            (void)rng.nextf(); // was the kind roll
-        const float scaleDraw = rng.nextf();
+    {
+        const auto treePts = poissonScatter(half, p.treeMinDist, p.treeCount, grassWeight, rng);
+        // local stand density: neighbours within 3x the min spacing (open meadow tree ~0,
+        // closed forest ~1) — drives self-pruning, crown base and crown width per tree
+        const float nr = p.treeMinDist * 3.f;
+        for (std::size_t ti = 0; ti < treePts.size(); ++ti) {
+            const auto& s = treePts[ti];
+            int nb = 0;
+            for (const auto& o : treePts)
+                if (std::hypot(o.x - s.x, o.y - s.y) < nr) ++nb;
+            const std::uint32_t treeSeed = p.seed ^ (rng.next() * 2654435761u);
+            const float rotYDraw = rng.nextf();
+            Rng local(treeSeed);
+            EcoEnvironment eco = ecoAt(s.x, s.y);
+            eco.standDensity = std::min(1.f, std::max(0.f, (nb - 1) / 6.f));
+            eco.seed = treeSeed;
+            VegetationParams vp = VegetationGenerator::randomParams(eco, eco.seed, PlantHabit::Tree);
+            vp.scale = 0.6f + 0.5f * local.nextf();
+            // world-scale trees: fewer attractors/nodes keep the mesh budget sane
+            vp.sca.attractors = 600 + static_cast<int>(local.nextf() * 300.f);
+            vp.sca.maxNodes = 1200;
+            vp.sca.maxIterations = 34;
+            const VegetationMesh vm = vegGen.generate(vp);
+            PlacedMesh pm;
+            pm.mesh = vm.branches;
+            appendMeshData(pm.mesh, vm.leaves); // one vertex-colored mesh per tree
+            pm.position = {s.x, w.heightAt(s.x, s.y), s.y};
+            pm.rotY = rotYDraw * 2.f * fuhgl::math::kPi;
+            pm.scale = 1.f; // scale is already baked into the generated mesh
+            w.trees.push_back(std::move(pm));
+        }
+    }
+    for (const auto& s : poissonScatter(half, p.treeMinDist * 0.5f, p.bushCount, bushWeight, rng)) {
+        const std::uint32_t bushSeed = p.seed ^ (rng.next() * 40503u);
         const float rotYDraw = rng.nextf();
-        Rng local(treeSeed);
-        float temp = 0.6f, hum = 0.5f, slope = 0.f;
-        climateAt(s.x, s.y, temp, hum, slope);
-        EcoEnvironment eco;
-        eco.temperature = temp;
-        eco.humidity = hum;
-        eco.windExposure = std::min(1.f, std::max(0.f, slope * 1.8f + std::max(0.f, w.heightAt(s.x, s.y) / w.heightScale - 0.7f) * 1.5f));
-        const float wa = local.nextf() * 2.f * fuhgl::math::kPi; // prevailing wind direction
-        eco.windDir = {std::cos(wa), 0.f, std::sin(wa)};
-        eco.standDensity = std::min(1.f, std::max(0.f, 1.f - p.treeMinDist / 14.f));
-        eco.seed = treeSeed;
-        VegetationParams vp = VegetationGenerator::randomParams(eco, eco.seed);
-        vp.scale = 0.45f + 0.5f * scaleDraw;
-        // world-scale trees are small: fewer attractors/nodes keep the mesh budget sane
-        vp.sca.attractors = 140 + static_cast<int>(local.nextf() * 120.f);
-        vp.sca.maxNodes = 1200;
-        vp.sca.maxIterations = 32;
+        EcoEnvironment eco = ecoAt(s.x, s.y);
+        float nearest = 1e9f;
+        for (const auto& t : w.trees)
+            nearest = std::min(nearest, std::hypot(t.position.x - s.x, t.position.z - s.y));
+        eco.shade = std::max(0.f, 1.f - nearest / 6.f); // under / beside a crown
+        eco.seed = bushSeed;
+        const VegetationParams vp = VegetationGenerator::randomParams(eco, bushSeed, PlantHabit::Shrub);
         const VegetationMesh vm = vegGen.generate(vp);
         PlacedMesh pm;
         pm.mesh = vm.branches;
-        appendMeshData(pm.mesh, vm.leaves); // one vertex-colored mesh per tree
+        appendMeshData(pm.mesh, vm.leaves);
         pm.position = {s.x, w.heightAt(s.x, s.y), s.y};
         pm.rotY = rotYDraw * 2.f * fuhgl::math::kPi;
-        pm.scale = 1.f; // scale is already baked into the generated mesh
-        w.trees.push_back(std::move(pm));
-    }
-    for (const auto& s : poissonScatter(half, p.treeMinDist * 0.5f, p.bushCount, bushWeight, rng)) {
-        PlantParams pp;
-        pp.kind = PlantKind::Bush;
-        pp.seed = p.seed ^ (rng.next() * 40503u);
-        pp.scale = 0.5f + 0.7f * rng.nextf();
-        PlacedMesh pm;
-        pm.mesh = plantGen.generate(pp).mesh;
-        pm.position = {s.x, w.heightAt(s.x, s.y), s.y};
-        pm.rotY = rng.nextf() * 2.f * fuhgl::math::kPi;
-        pm.scale = pp.scale;
+        pm.scale = 1.f;
         w.bushes.push_back(std::move(pm));
     }
     for (const auto& s : poissonScatter(half, p.treeMinDist * 0.8f, p.rockCount, rockWeight, rng)) {
@@ -1658,7 +1686,7 @@ bool isRoadCell(const WfcCell& c, const std::vector<WfcTile>& tiles) {
 void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClimate* climate,
                      const std::vector<int>& gateCells) {
     HouseGenerator houseGen;
-    PlantGenerator plantGen;
+    VegetationGenerator vegGen;
     const int gw = w.cityW;
     const float size = gw * p.cellSize;
     w.cityGround = fuhgl::render::shapes::boxData({size * 0.5f, 0.1f, size * 0.5f}, {0.32f, 0.33f, 0.35f});
@@ -1692,12 +1720,23 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                     pp.kind = PlantKind::Bush;
                     pp.seed = p.seed ^ rng.next();
                     pp.scale = 0.5f + 0.5f * rng.nextf();
+                    // park shrubs from the G37 vegetation system (site climate; open park
+                    // light, sheltered between the blocks)
+                    EcoEnvironment eco;
+                    eco.temperature = climate ? climate->temperature : 0.55f;
+                    eco.humidity = climate ? climate->humidity : 0.55f;
+                    eco.windDir = {1.f, 0.f, 0.25f};
+                    eco.seed = pp.seed;
+                    const VegetationMesh vm = vegGen.generate(
+                        VegetationGenerator::randomParams(eco, pp.seed, PlantHabit::Shrub));
                     PlacedMesh pm;
-                    pm.mesh = plantGen.generate(pp).mesh;
+                    pm.mesh = vm.branches;
+                    appendMeshData(pm.mesh, vm.leaves);
                     pm.position = {wx + (rng.nextf() - 0.5f) * p.cellSize * 0.6f, 0.06f,
                                    wz + (rng.nextf() - 0.5f) * p.cellSize * 0.6f};
                     pm.rotY = rng.nextf() * 2.f * fuhgl::math::kPi;
-                    pm.scale = 0.5f + 0.5f * rng.nextf();
+                    (void)rng.nextf(); // keeps the stream of the old scale draw
+                    pm.scale = 1.f;    // size comes from the climate-driven growth form
                     w.bushes.push_back(std::move(pm));
                 }
             } else if (name == "block") {

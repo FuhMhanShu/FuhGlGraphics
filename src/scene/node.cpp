@@ -8,6 +8,7 @@ namespace fuhglgraphics::scene {
 // --- Instancing -----------------------------------------------------------------------
 
 std::vector<fuhgl::math::Mat4> Instancing::makeLocalInstances() const {
+    if (layout == InstanceLayout::Explicit) return transforms;
     std::vector<fuhgl::math::Mat4> out;
     const int n = count > 0 ? count : 0;
     out.reserve(static_cast<std::size_t>(n));
@@ -144,7 +145,14 @@ void Node::computeAabb() {
     }
     // instanced nodes: the instance area (extent) matters for culling, not the single
     // mesh bounding sphere; with heightFn the ground height is sampled at the corners
-    if (instancing.enabled && instancing.count > 0) {
+    if (instancing.enabled && instancing.layout == InstanceLayout::Explicit) {
+        // explicit transforms: the instance origins (+ a margin for the mesh size) bound it
+        for (const fuhgl::math::Mat4& m : instancing.transforms) {
+            const fuhgl::math::Vec4 w = worldMatrix_ * fuhgl::math::Vec4{m.m[12], m.m[13], m.m[14], 1.f};
+            unionPoint({w.x - 1.f, w.y - 1.f, w.z - 1.f});
+            unionPoint({w.x + 1.f, w.y + 1.f, w.z + 1.f});
+        }
+    } else if (instancing.enabled && instancing.count > 0) {
         const fuhgl::math::Vec3& e = instancing.extent;
         for (int i = 0; i < 8; ++i) {
             const float cx = (i & 1) ? e.x * 0.5f : -e.x * 0.5f;

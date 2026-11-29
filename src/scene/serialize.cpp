@@ -287,7 +287,9 @@ io::Json nodeToJson(const Node& n) {
         in.type = io::Json::Type::Object;
         in.obj["enabled"] = boolJson(n.instancing.enabled);
         in.obj["count"] = numJson(n.instancing.count);
-        in.obj["layout"] = strJson(n.instancing.layout == InstanceLayout::Grid ? "grid" : "random");
+        in.obj["layout"] = strJson(n.instancing.layout == InstanceLayout::Grid     ? "grid"
+                                   : n.instancing.layout == InstanceLayout::Random ? "random"
+                                                                                   : "explicit");
         in.obj["extent"] = vec3Json(n.instancing.extent);
         in.obj["seed"] = numJson(n.instancing.seed);
         j.obj["instancing"] = in;
@@ -408,8 +410,10 @@ bool nodeFromJson(Node& n, const io::Json& j, const MeshResolver& resolveMesh,
         if (in.type == io::Json::Type::Object) {
             n.instancing.enabled = in.at("enabled").asBool(false);
             n.instancing.count = in.at("count").asInt(0);
-            n.instancing.layout = in.at("layout").asString() == "random" ? InstanceLayout::Random
-                                                                          : InstanceLayout::Grid;
+            const std::string lay = in.at("layout").asString();
+            n.instancing.layout = lay == "random"     ? InstanceLayout::Random
+                                  : lay == "explicit" ? InstanceLayout::Explicit
+                                                      : InstanceLayout::Grid;
             n.instancing.extent = vec3Of(in.at("extent"), n.instancing.extent);
             n.instancing.seed = static_cast<unsigned>(in.at("seed").asNumber(1));
         }

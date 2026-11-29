@@ -43,6 +43,8 @@
 #include <fuhglgraphics/graphics.hpp>
 #include <fuhglgraphics/procedural/building_materials.hpp>
 #include <fuhglgraphics/procedural/citygen.hpp>
+#include <fuhglgraphics/procedural/grass.hpp>
+#include <fuhglgraphics/procedural/vegetation.hpp>
 #include <fuhglgraphics/procedural/plant.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
 
@@ -694,6 +696,69 @@ void attachHouseParts(fuhglgraphics::scene::MeshComponent& mc, MeshArena& arena,
     if (roof.vertexCount() > 0) setupTexturedEntry(mc.addMesh(arena.add(roof)), tex.roof[roofMaterial], 6);
 }
 
+
+// G37 grass: procedural::scatterGrass() over the generated world — eco-driven tuft kinds
+// (meadow / lush / dry / alpine), one instanced draw per kind (InstanceLayout::Explicit).
+// Generated around every settlement + the world center (the camera views), thinned to the cap.
+void attachGrass(fuhglgraphics::scene::Scene& scene, MeshArena& arena,
+                 const fuhglgraphics::procedural::GeneratedWorld& world, unsigned seed) {
+    namespace pr = fuhglgraphics::procedural;
+    pr::GrassParams gp;
+    gp.seed = seed;
+    gp.density = 3.f;
+    gp.maxTufts = 70000;
+    for (const auto& s : world.settlements) gp.focus.push_back({s.center, s.radius + 45.f});
+    if (!gp.focus.empty()) gp.focus.push_back({{0.f, 0.f}, world.sizeX * 0.3f});
+    const pr::GrassField field = pr::scatterGrass(world, gp);
+    for (const auto& layer : field.layers) {
+        fuhglgraphics::scene::Node& gn = scene.root().createChild("grass_" + layer.name);
+        gn.instancing.enabled = true;
+        gn.instancing.layout = fuhglgraphics::scene::InstanceLayout::Explicit;
+        gn.instancing.transforms = layer.transforms;
+        fuhglgraphics::scene::MeshEntry& ge = gn.attach<fuhglgraphics::scene::MeshComponent>().addMesh(arena.add(layer.tuft));
+        ge.albedo = {1.f, 1.f, 1.f};
+        ge.roughness = 0.95f;
+        ge.castShadow = false;
+        ge.materialId = 2;
+    }
+    std::fprintf(stderr, "worldgen_screenshot: grass: %zu tufts in %zu layers\n", field.total, field.layers.size());
+}
+
+
+// G37 plant for a site of a generated world: the environment vector comes from the world
+// (temperature / humidity maps, prevailing wind, water within ~8 m), the life form from the
+// caller (tree / shrub). Returns branches + leaves merged into one vertex-colored mesh.
+fuhgl::render::MeshData ecoPlantMesh(const fuhglgraphics::procedural::GeneratedWorld& world, float x, float z,
+                                     fuhglgraphics::procedural::PlantHabit habit, unsigned seed,
+                                     float standDensity = 0.3f) {
+    namespace pr = fuhglgraphics::procedural;
+    const int g = world.gridW;
+    const float u = std::min(1.f, std::max(0.f, x / world.sizeX + 0.5f)) * (g - 1);
+    const float v = std::min(1.f, std::max(0.f, z / world.sizeZ + 0.5f)) * (g - 1);
+    const std::size_t idx = static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v);
+    pr::EcoEnvironment eco;
+    eco.temperature = world.temperature.empty() ? 0.6f : world.temperature[idx];
+    eco.humidity = world.humidity.empty() ? 0.5f : world.humidity[idx];
+    eco.windDir = fuhgl::math::normalize(fuhgl::math::Vec3{world.windParams.baseDir.x, 0.f, world.windParams.baseDir.z});
+    eco.standDensity = standDensity;
+    for (int k = 0; k < 8; ++k) {
+        const float a = k * fuhgl::math::kPi * 0.25f;
+        if (world.heightAt(x + std::cos(a) * 8.f, z + std::sin(a) * 8.f) < world.waterLevelWorld) eco.waterProximity = 1.f;
+    }
+    eco.seed = seed;
+    pr::VegetationParams vp = pr::VegetationGenerator::randomParams(eco, seed, habit);
+    if (habit == pr::PlantHabit::Tree) {
+        vp.sca.attractors = 700;
+        vp.sca.maxNodes = 1200;
+    }
+    const pr::VegetationMesh vm = pr::VegetationGenerator().generate(vp);
+    fuhgl::render::MeshData md = vm.branches;
+    const std::uint32_t base = static_cast<std::uint32_t>(md.vertexCount());
+    md.vertices.insert(md.vertices.end(), vm.leaves.vertices.begin(), vm.leaves.vertices.end());
+    for (const std::uint32_t i : vm.leaves.indices) md.indices.push_back(base + i);
+    return md;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -998,34 +1063,7 @@ int main(int argc, char** argv) {
             water->surface.shallowColor = {0.06f, 0.30f, 0.38f};
         }
 
-        // GPU-instanced grass blades snapped onto the terrain; the heightFn hides blades
-        // under water and on non-grass splatmap texels (rock/snow/sand) — a density mask
-        if (p.grassBlades > 0) {
-            scene::Node& grass = scene.root().createChild("grass");
-            grass.instancing.enabled = true;
-            grass.instancing.count = p.grassBlades;
-            grass.instancing.layout = scene::InstanceLayout::Random;
-            grass.instancing.extent = {p.worldSize - 8.f, 4.f, p.worldSize - 8.f};
-            grass.instancing.seed = 7u;
-            grass.instancing.heightFn = [&world](float x, float z) {
-                const float h = world.heightAt(x, z);
-                if (h < world.waterLevelWorld + 0.15f) return -1000.f;
-                const int g = world.gridW;
-                const float u = std::min(1.f, std::max(0.f, x / world.sizeX + 0.5f)) * (g - 1);
-                const float v = std::min(1.f, std::max(0.f, z / world.sizeZ + 0.5f)) * (g - 1);
-                const std::size_t idx =
-                    (static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v)) * 4;
-                if (world.splatmap[idx + 0] < 110) return -1000.f; // grass weight too low
-                return h + 0.22f;
-            };
-            // arena-owned: the MeshEntry must not point at a stack Mesh whose scope ends here
-            scene::MeshEntry& ge = grass.attach<scene::MeshComponent>().addMesh(
-                arena.add(fuhgl::render::shapes::boxData({0.015f, 0.22f, 0.015f}, {0.25f, 0.45f, 0.18f})));
-            ge.albedo = {0.55f, 0.75f, 0.35f};
-            ge.roughness = 1.f;
-            ge.castShadow = false;
-            ge.materialId = 2;
-        }
+        attachGrass(scene, arena, world, 0x6A55u + 1u); // G37 eco grass (instanced tufts)
 
         auto addPlant = [&](const std::string& prefix, const std::vector<procedural::PlacedMesh>& plants,
                             std::uint32_t materialId) {
@@ -1251,31 +1289,7 @@ int main(int argc, char** argv) {
         water->surface.foamStrength = 1.f;
         water->surface.deepColor = {0.004f, 0.05f, 0.11f};
         water->surface.shallowColor = {0.06f, 0.30f, 0.38f};
-        if (p.grassBlades > 0) {
-            scene::Node& grass = scene.root().createChild("grass");
-            grass.instancing.enabled = true;
-            grass.instancing.count = p.grassBlades;
-            grass.instancing.layout = scene::InstanceLayout::Random;
-            grass.instancing.extent = {p.worldSize - 8.f, 4.f, p.worldSize - 8.f};
-            grass.instancing.seed = 7u;
-            grass.instancing.heightFn = [&world](float x, float z) {
-                const float h = world.heightAt(x, z);
-                if (h < world.waterLevelWorld + 0.15f) return -1000.f;
-                const int gg = world.gridW;
-                const float u = std::min(1.f, std::max(0.f, x / world.sizeX + 0.5f)) * (gg - 1);
-                const float v = std::min(1.f, std::max(0.f, z / world.sizeZ + 0.5f)) * (gg - 1);
-                const std::size_t idx = (static_cast<std::size_t>(u) + gg * static_cast<std::size_t>(v)) * 4;
-                if (world.splatmap[idx + 0] < 110) return -1000.f;
-                return h + 0.22f;
-            };
-            // arena-owned: the MeshEntry must not point at a stack Mesh whose scope ends here
-            scene::MeshEntry& ge = grass.attach<scene::MeshComponent>().addMesh(
-                arena.add(fuhgl::render::shapes::boxData({0.015f, 0.22f, 0.015f}, {0.25f, 0.45f, 0.18f})));
-            ge.albedo = {0.55f, 0.75f, 0.35f};
-            ge.roughness = 1.f;
-            ge.castShadow = false;
-            ge.materialId = 2;
-        }
+        attachGrass(scene, arena, world, 0x6A55u + 2u); // G37 eco grass (instanced tufts)
         auto addPlant = [&](const std::string& prefix, const std::vector<procedural::PlacedMesh>& plants,
                             std::uint32_t materialId) {
             for (std::size_t i = 0; i < plants.size(); ++i) {
@@ -1362,23 +1376,20 @@ int main(int argc, char** argv) {
                 ++houseCount;
             }
         // a ring of trees around the village clearing
-        procedural::PlantGenerator plantGen;
         for (int t = 0; t < 14; ++t) {
             const float ang = nextr() * 2.f * fuhgl::math::kPi;
             const float rad = vr + 3.f + nextr() * 6.f;
             const float tx = vc.x + std::cos(ang) * rad, tz = vc.y + std::sin(ang) * rad;
             const float th = world.heightAt(tx, tz);
             if (th < world.waterLevelWorld + 0.3f) continue;
-            procedural::PlantParams pp;
-            pp.kind = static_cast<procedural::PlantKind>(static_cast<int>(nextr() * 3.f)); // deciduous/fir/birch
-            pp.seed = args.seed ^ (0x7EAFu + static_cast<std::uint32_t>(t) * 131u);
-            pp.scale = 0.5f + 0.5f * nextr();
-            const auto pm = plantGen.generate(pp);
+            // G37 eco tree: species/crown from the site climate (cold tundra shore -> conifers)
+            const unsigned tseed = args.seed ^ (0x7EAFu + static_cast<std::uint32_t>(t) * 131u);
+            (void)nextr(); (void)nextr(); // keeps the village rng stream of the old kind/scale draws
+            const fuhgl::render::MeshData pmesh = ecoPlantMesh(world, tx, tz, procedural::PlantHabit::Tree, tseed);
             scene::Node& n = scene.root().createChild("villageTree" + std::to_string(t));
             n.translation = {tx, th, tz};
             n.rotation = fuhgl::math::fromAxisAngle(nextr() * 2.f * fuhgl::math::kPi, {0.f, 1.f, 0.f});
-            n.scale = {pp.scale, pp.scale, pp.scale};
-            scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(pm.mesh));
+            scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(pmesh));
             e.albedo = {0.9f, 1.f, 0.9f};
             e.roughness = 0.9f;
             e.castShadow = true;
@@ -1571,31 +1582,7 @@ int main(int argc, char** argv) {
         water->surface.deepColor = {0.004f, 0.10f, 0.16f};
         water->surface.shallowColor = {0.06f, 0.45f, 0.48f};
 
-        // instanced grass, tropical green, masked by the splatmap like the other shots
-        {
-            scene::Node& grass = scene.root().createChild("grass");
-            grass.instancing.enabled = true;
-            grass.instancing.count = p.grassBlades;
-            grass.instancing.layout = scene::InstanceLayout::Random;
-            grass.instancing.extent = {p.worldSize - 8.f, 4.f, p.worldSize - 8.f};
-            grass.instancing.seed = 7u;
-            grass.instancing.heightFn = [&world](float x, float z) {
-                const float h = world.heightAt(x, z);
-                if (h < world.waterLevelWorld + 0.15f) return -1000.f;
-                const int gg = world.gridW;
-                const float u = std::min(1.f, std::max(0.f, x / world.sizeX + 0.5f)) * (gg - 1);
-                const float v = std::min(1.f, std::max(0.f, z / world.sizeZ + 0.5f)) * (gg - 1);
-                const std::size_t idx = (static_cast<std::size_t>(u) + gg * static_cast<std::size_t>(v)) * 4;
-                if (world.splatmap[idx + 0] < 110) return -1000.f;
-                return h + 0.22f;
-            };
-            scene::MeshEntry& ge = grass.attach<scene::MeshComponent>().addMesh(
-                arena.add(fuhgl::render::shapes::boxData({0.015f, 0.22f, 0.015f}, {0.30f, 0.55f, 0.20f})));
-            ge.albedo = {0.50f, 0.78f, 0.28f};
-            ge.roughness = 1.f;
-            ge.castShadow = false;
-            ge.materialId = 2;
-        }
+        attachGrass(scene, arena, world, 0x6A55u + 3u); // G37 eco grass (instanced tufts)
 
         auto addPlant = [&](const std::string& prefix, const std::vector<procedural::PlacedMesh>& plants,
                             std::uint32_t materialId) {
@@ -1682,21 +1669,18 @@ int main(int argc, char** argv) {
         // dense tropical planting around the village: a broadleaf tree ring around the
         // clearing plus garden plants (bushes/small trees) between and around the houses,
         // kept 2.5 wu clear of the house spots
-        procedural::PlantGenerator plantGen;
+        // G37 eco plants: the tropical site climate grows palms by the water, rainforest
+        // crowns and lush broadleaf shrubs — the same generator as the world scatter
         int plantCount = 0;
-        auto placePlant = [&](procedural::PlantKind kind, float x, float z, float scale) {
+        auto placePlant = [&](procedural::PlantHabit habit, float x, float z, float /*scale*/) {
             const float th = world.heightAt(x, z);
             if (th < world.waterLevelWorld + 0.15f) return;
-            procedural::PlantParams pp;
-            pp.kind = kind;
-            pp.seed = args.seed ^ (0x7EAFu + static_cast<std::uint32_t>(plantCount) * 131u);
-            pp.scale = scale;
-            const auto pm = plantGen.generate(pp);
+            const unsigned pseed = args.seed ^ (0x7EAFu + static_cast<std::uint32_t>(plantCount) * 131u);
+            const fuhgl::render::MeshData pmesh = ecoPlantMesh(world, x, z, habit, pseed, 0.5f);
             scene::Node& n = scene.root().createChild("vplant" + std::to_string(plantCount++));
             n.translation = {x, th, z};
             n.rotation = fuhgl::math::fromAxisAngle(nextr() * 2.f * fuhgl::math::kPi, {0.f, 1.f, 0.f});
-            n.scale = {scale, scale, scale};
-            scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(pm.mesh));
+            scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(pmesh));
             e.albedo = {0.85f, 1.f, 0.85f};
             e.roughness = 0.9f;
             e.castShadow = true;
@@ -1707,7 +1691,7 @@ int main(int argc, char** argv) {
             const float rad = vr + 2.f + nextr() * 9.f;
             const float tx = vc.x + std::cos(ang) * rad, tz = vc.y + std::sin(ang) * rad;
             if (tx > vc.x + vr * 0.6f) continue; // keep the sea view (sun) open on the east
-            placePlant(procedural::PlantKind::Deciduous, tx, tz, 0.7f + 0.6f * nextr());
+            placePlant(procedural::PlantHabit::Tree, tx, tz, 0.7f + 0.6f * nextr());
         }
         for (int t = 0; t < 60; ++t) { // garden plants in the village disc, clear of houses
             const float ang = nextr() * 2.f * fuhgl::math::kPi;
@@ -1717,7 +1701,7 @@ int main(int argc, char** argv) {
             for (const auto& hs : houseSpots)
                 if (std::hypot(bx - hs.x, bz - hs.y) < 2.5f) { nearHouse = true; break; }
             if (nearHouse) continue;
-            placePlant(nextr() < 0.75f ? procedural::PlantKind::Bush : procedural::PlantKind::Deciduous,
+            placePlant(nextr() < 0.75f ? procedural::PlantHabit::Shrub : procedural::PlantHabit::Tree,
                        bx, bz, 0.4f + 0.5f * nextr());
         }
         std::fprintf(stderr, "worldgen_screenshot: tropical seed %u: %d garden plants around %d houses\n",
@@ -1871,30 +1855,7 @@ int main(int argc, char** argv) {
         water->surface.foamStrength = 0.8f;
         water->surface.deepColor = {0.004f, 0.05f, 0.11f};
         water->surface.shallowColor = {0.06f, 0.30f, 0.38f};
-        {
-            scene::Node& grass = scene.root().createChild("grass");
-            grass.instancing.enabled = true;
-            grass.instancing.count = p.grassBlades;
-            grass.instancing.layout = scene::InstanceLayout::Random;
-            grass.instancing.extent = {p.worldSize - 8.f, 4.f, p.worldSize - 8.f};
-            grass.instancing.seed = 7u;
-            grass.instancing.heightFn = [&world](float x, float z) {
-                const float h = world.heightAt(x, z);
-                if (h < world.waterLevelWorld + 0.15f) return -1000.f;
-                const int gg = world.gridW;
-                const float u = std::min(1.f, std::max(0.f, x / world.sizeX + 0.5f)) * (gg - 1);
-                const float v = std::min(1.f, std::max(0.f, z / world.sizeZ + 0.5f)) * (gg - 1);
-                const std::size_t idx = (static_cast<std::size_t>(u) + gg * static_cast<std::size_t>(v)) * 4;
-                if (world.splatmap[idx + 0] < 110) return -1000.f; // no grass on roads/plates/rock
-                return h + 0.22f;
-            };
-            scene::MeshEntry& ge = grass.attach<scene::MeshComponent>().addMesh(
-                arena.add(fuhgl::render::shapes::boxData({0.015f, 0.22f, 0.015f}, {0.25f, 0.45f, 0.18f})));
-            ge.albedo = {0.55f, 0.75f, 0.35f};
-            ge.roughness = 1.f;
-            ge.castShadow = false;
-            ge.materialId = 2;
-        }
+        attachGrass(scene, arena, world, 0x6A55u + 4u); // G37 eco grass (instanced tufts)
         auto addPlaced = [&](scene::Node& parent, const std::string& prefix,
                              const std::vector<procedural::PlacedMesh>& v, const fuhgl::math::Vec3& albedo,
                              std::uint32_t materialId) {

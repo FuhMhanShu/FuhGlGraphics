@@ -69,6 +69,7 @@ struct WorldGenParams {
     int rockCount = 40;           ///< scattered rocks on steep/rocky splatmask areas (0 = off)
     int grassBlades = 4000;       ///< hint for the app: instanced grass blades over the terrain (scene-side)
     float treeMinDist = 6.f;      ///< min distance between scatter points (poisson disk)
+    float season = 0.f;           ///< [0,1] 0 = summer .. 1 = late autumn (G37 leaf colors of trees/shrubs)
 
     // --- landscape shape shaping: spline-mapped noise layers + terracing ---
     float contOcean = 0.40f;      ///< continentalness spline knot: below = deep ocean (h -> 0)
@@ -242,8 +243,8 @@ struct GeneratedWorld {
     bool wetRoads = false;                 ///< echo of WorldGenParams::wetRoads
 
     // --- placed objects ---
-    std::vector<PlacedMesh> trees;         ///< landscape: scattered G37 vegetation trees (branches+leaves merged)
-    std::vector<PlacedMesh> bushes;        ///< landscape: bushes; city: park greenery
+    std::vector<PlacedMesh> trees;         ///< landscape: G37 vegetation trees (branches+leaves merged; species/crown from the site environment)
+    std::vector<PlacedMesh> bushes;        ///< G37 multi-stem shrubs (landscape: grassland, forest edges, understory, road rims; city: parks)
     std::vector<PlacedMesh> rocks;         ///< landscape: scattered rocks (splatmap rock/slope)
     std::vector<PlacedMesh> buildings;     ///< city: one procedural house per non-park "block" cell (mesh = walls+door+windows, roofMesh = gabled roof)
     int parkCellCount = 0;                 ///< city: number of cells turned into parks (plaza + converted blocks)

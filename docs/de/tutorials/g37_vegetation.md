@@ -65,12 +65,52 @@ Die Space-Colonization-Stufe (`spaceColonization`) und das Pipe-Model (`applyPip
 R² = Σ rᵢ² pro Gabelung) sind auch einzeln nutzbar — mit einer `GrowthForm` aus
 `deriveGrowthForm(eco)`.
 
+## Wuchsformen, Arten, Laub und Gras
+
+Der Umweltvektor biegt nicht nur einen Baum — er entscheidet, **was** wächst:
+
+- **Wuchsform** (`VegetationParams::habit`, `PlantHabit`): `Tree`, `Shrub` (mehrstämmiger
+  Busch aus dem Wurzelstock, 0,4–2,5 m, Kuppelkrone; Zwergkonifere in der Kälte, Dornbusch bei
+  Trockenheit, üppiges Laub bei Nässe, licht und hochgeschossen im Kronen-`shade`) und `Palm`
+  (gebogener, unverzweigter Stamm mit Blattnarben-Ringen + Krone aus bogigen Wedeln). Ein `Tree`
+  in den feuchten Tropen am Wasser (`EcoEnvironment::waterProximity`) wird zur Palme.
+- **Artengruppe / Kronenarchitektur** (`GrowthForm::crown`, `CrownShape`), aus Klima + Seed
+  gewählt, damit eine Zone eine *Mischung* zeigt: kalt → kegelförmige Fichte / säulenförmige
+  Kiefer; trocken + heiß → Schirmakazie / runder Ölbaum; am Wasser → Trauerweide; feuchte Tropen →
+  Urwaldriesen / rund / oval; gemäßigt → rund (Eiche), oval (Linde), säulenförmig (Pappel). Jede
+  Gruppe hat ihre eigene Attraktor-Hülle (Kegel, Säule, flaches Schirmdach, Ellipsoid,
+  Halbkugel) und eine Arttönung (`leafHue`).
+- **Klassische Space Colonization** (korrigiert): jeder Licht-Attraktor wählt den nächsten
+  Knoten im Einflussradius, jeder gewählte Knoten wächst einen Schritt in die mittlere Richtung
+  seiner Attraktoren, Attraktoren im Kill-Abstand werden verbraucht; Verzweigung entsteht dort,
+  wo Licht ist. (Die alte Schleife ließ eine Spitze pro Iteration einen Attraktor fressen,
+  *ohne zu wachsen* — schmale Kronen blieben bei einer Handvoll Knoten stecken — und schnitt
+  einen Stammknoten ab, den ein Seitenzweig überholt hatte, wodurch der ganze Baum starb.)
+- **Volles Laub**: Blätter sitzen in Büscheln (`leavesPerTwig`, 2 trocken … 5 üppig) an allen
+  jungen Zweigen (`foliageReach`), nicht nur an den äußersten Spitzen, und jedes Blatt / jede
+  Nadel / jeder Dorn ist zweiseitig (der Renderer verwirft Rückseiten — einseitige Blätter
+  machten die halbe Krone unsichtbar).
+- **Gras** (`procedural/grass.hpp`): `makeGrassTuft(GrassKind)` baut ein Büschel gebogener,
+  spitz zulaufender, zweiseitiger Halme (Wiese mit Blüten, üppig hoch dunkelgrün, kurz
+  strohgelb trocken, kurz blaugrün alpin; `grassKindFor(eco)` wählt die Art),
+  `scatterGrass(world, params)` setzt Büschel auf das Grasland der Welt (Splatmap-Grasgewicht,
+  über Wasser, nicht auf Straßen / Pads / Stadtplatten, ausgedünnt unter Baumkronen, Größe nach
+  Feuchte) innerhalb von Fokus-Kreisen und liefert eine Lage pro Art — jede mit EINEM
+  instanzierten Aufruf zeichnen über `scene::InstanceLayout::Explicit` (`Instancing::transforms`).
+
+In der G31-Welt kommen die Eingaben aus der Welt selbst: Klimakarten, der vorherrschende
+Weltwind (`WorldGenParams::wind`) + Exposition aus Hang/Höhe, die *lokale* Bestandsdichte
+(Nachbarn im Baum-Scatter), Wassernähe und Kronenschatten (Büsche unter/neben Kronen);
+`WorldGenParams::season` färbt die ganze Welt herbstlich. Büsche (Landschaft: Grasland,
+Waldränder, Unterholz, Straßenränder; Stadtparks) sind `PlantHabit::Shrub`-Pflanzen.
+
 ## Demo + Ergebnis
 
-`examples/vegetation_showcase` — sechs Pflanzen aus sechs Umgebungen nebeneinander auf einem
-G24-Noise-Terrain (Wiesen-Eiche, dichter Wald, Tropenbaum mit Träufelspitzen, Wüsten-Sukkulente,
-Küsten-Windflüchter, Herbstbaum), tiefstehende Sonne, CSM-Schatten, Sky-Cubemap + IBL und
-`Effect::Subsurface`, damit die Blätter im Gegenlicht leuchten:
+`examples/vegetation_showcase` — der Pflanzenzoo auf einem G24-Noise-Terrain: Bäume (gemäßigt
+rund / oval, dichter Wald, borealer Nadelbaum, Weide am Wasser, Savannen-Schirmbaum, Regenwald,
+Strandpalme, Herbst), Büsche (gemäßigt, Zwergkonifere, Dornbusch, tropisch, Herbst) und Teppiche
+der vier Grasarten (instanzierte Büschel); tiefe Sonne, CSM-Schatten, Sky-Cubemap + IBL,
+`Effect::Subsurface`:
 
 ```bash
 cmake --build build --target fuhglgraphics_vegetation_showcase
@@ -80,8 +120,10 @@ FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_vegetation_showcase \
 ```
 
 Unit-Tests: `tests/test_procedural_vegetation.cpp` (Klima→Geometrie-Regeltabelle, Konkurrenz
-offen vs. dicht, Pipe-Model-Identität, Wind-Lean, Determinismus, Mesh-Gültigkeit).
+offen vs. dicht, Pipe-Model-Identität, Wind-Lean, Determinismus, Mesh-Gültigkeit, klassisches
+SCA-Wachstum jeder Kronenform, Artenvielfalt je Klima, Büsche/Palmen, zweiseitiges Laub,
+Grasbüschel + Scatter).
 
-![G37 Vegetations-Showcase — sechs ökogesteuerte Pflanzen nebeneinander](../../images/g37_vegetation_wide.png)
+![G37 Vegetations-Showcase — Bäume, Büsche und Grasarten aus verschiedenen Umgebungen](../../images/g37_vegetation_wide.png)
 
-![Tropenbaum mit Träufelspitzen im Closeup, Blätter im Gegenlicht (G33-SSS)](../../images/g37_vegetation_driptip_closeup.png)
+![Tropen im Closeup: Regenwaldkrone, Palme, üppiger Busch und Gras (G33-SSS)](../../images/g37_vegetation_driptip_closeup.png)
