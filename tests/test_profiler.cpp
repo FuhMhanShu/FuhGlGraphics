@@ -170,6 +170,13 @@ void graphInfo() {
     CHECK(js.find("\"ran\":true") != std::string::npos);
     CHECK(js.find("\"ownedBytes\":120000") != std::string::npos);
 
+    // A2: alias of a bypassed writer shows up in DOT + JSON
+    g.resources[2].aliasOf = "hdr";
+    g.passes[1].passthrough = true;
+    CHECK(renderGraphToDot(g).find("\"res:ldr\" -> \"res:hdr\" [style=dotted,label=\"alias\"]") != std::string::npos);
+    CHECK(renderGraphToJson(g).find("\"aliasOf\":\"hdr\"") != std::string::npos);
+    CHECK(renderGraphToJson(g).find("\"passthrough\":true") != std::string::npos);
+
     g.passes[1].inputs.push_back("missing");
     CHECK(!g.referencesValid());
 

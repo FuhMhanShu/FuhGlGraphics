@@ -437,11 +437,11 @@ bool DeferredRenderer::buildPostGraph() {
         fuhgl::render::RenderGraph& g;
         void external(const std::string& name, const fuhgl::Texture* tex, int w, int h, fuhgl::gl::GLenum fmt) {
             g.addExternal(name, tex, w, h);
-            r.graphDecl_.resources.push_back({name, w, h, static_cast<std::uint32_t>(fmt), true});
+            r.graphDecl_.resources.push_back({name, w, h, static_cast<std::uint32_t>(fmt), true, {}});
         }
         void resource(const std::string& name, int w, int h, fuhgl::gl::GLenum fmt) {
             g.addResource(name, w, h, fmt);
-            r.graphDecl_.resources.push_back({name, w, h, static_cast<std::uint32_t>(fmt), false});
+            r.graphDecl_.resources.push_back({name, w, h, static_cast<std::uint32_t>(fmt), false, {}});
         }
         void pass(const std::string& name, std::vector<std::string> inputs, std::vector<std::string> outputs,
                   fuhgl::render::RenderGraph::PassFn fn, bool feedback = false) {
@@ -556,7 +556,7 @@ bool DeferredRenderer::buildPostGraph() {
                             while (idx < customPasses_.size() && customPasses_[idx].name != passName) ++idx;
                             for (std::size_t u = 0; u < p->inputs.size(); ++u)
                                 ctx.bindInput(static_cast<int>(u),
-                                              p->inputs[u] == "@chain" ? chainInputBefore(idx) : p->inputs[u]);
+                                              p->inputs[u] == "@chain" ? chainInputBefore(idx) : chainSource(p->inputs[u]));
                             p->fn(ctx);
                         });
         im.post.setPassEnabled(cp.name, cp.enabled);
@@ -581,6 +581,42 @@ bool DeferredRenderer::buildPostGraph() {
     // NOTE: the G10 HUD is NOT a graph pass — resolvePassOrder() is LIFO for independent
     // passes, so a no-output pass would run before tonemap and be overwritten. render()
     // draws it directly after post.execute() instead.
+    // A2 pass routing: when a rule says "inactive" the pass is not executed; a pass-through
+    // pass's output then aliases its first declared input (its off-path is an exact copy),
+    // so consumers read the upstream resource directly via chainSource().
+    passRules_.assign(graphDecl_.passes.size(), PassRule{});
+    auto rule = [this](const char* name, std::function<bool()> active, bool passthrough) {
+        for (std::size_t k = 0; k < graphDecl_.passes.size(); ++k)
+            if (graphDecl_.passes[k].name == name) {
+                passRules_[k].active = std::move(active);
+                passRules_[k].passthrough = passthrough;
+                graphDecl_.passes[k].passthrough = passthrough;
+            }
+    };
+    ssaoNeutral_ = hbaoNeutral_ = false; // fresh targets: write them once even when off
+    rule("ssao", [this] { return effectEnabled(Effect::Ssao) || !ssaoNeutral_; }, false);
+    rule("hbao", [this] { return effectEnabled(Effect::Hbao) || !hbaoNeutral_; }, false);
+    rule("gi", [this] { return effectEnabled(Effect::Gi); }, true);
+    rule("ssr", [this] { return effectEnabled(Effect::Ssr); }, true);
+    rule("water", [this] { return curWater_ != nullptr; }, true);
+    rule("particles", [this] {
+        return effectEnabled(Effect::Particles) && curParticles_ && !curParticles_->empty();
+    }, true);
+    rule("fire", [this] { return fireActive_; }, true);
+    rule("haze", [this] { return hazeActive_; }, true);
+    rule("glass", [this] { return glassActive_; }, true);
+    rule("volumetric", [this] { return effectEnabled(Effect::VolumetricFog); }, true);
+    rule("bloom", [this] { return effectEnabled(Effect::Bloom); }, true);
+    rule("flare", [this] { return effectEnabled(Effect::LensFlare) || effectEnabled(Effect::Anamorphic); }, true);
+    rule("taa", [this] { return effectEnabled(Effect::Taa); }, true);
+    rule("upscale", [this] { return internalWidth_ != width_ || internalHeight_ != height_; }, true);
+    rule("ca", [this] { return effectEnabled(Effect::ChromaticAberration); }, true);
+    rule("dof", [this] { return effectEnabled(Effect::Dof); }, true);
+    rule("comic", [this] { return effectEnabled(Effect::ComicLook); }, false); // G40 (present picks the chain end)
+    for (const PostPass& cp : customPasses_) { // user passes keep their own enabled flag
+        const std::string n = cp.name;
+        rule(n.c_str(), [this, n] { const PostPass* p = postPass(n); return p && p->enabled; }, false);
+    }
     if (!im.post.compile()) {
         std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: post graph compile failed\n");
         return false;
@@ -1094,12 +1130,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         fireActive_ = effectEnabled(Effect::Fire) && anyVisible;
         hazeActive_ = effectEnabled(Effect::HeatHaze) && fires_ && !fires_->empty();
     }
-    impl_->post.setPassEnabled("glass", glassActive_);
-    impl_->post.setPassEnabled("fire", fireActive_);
-    impl_->post.setPassEnabled("haze", hazeActive_);
-    impl_->post.setPassEnabled("ca", effectEnabled(Effect::ChromaticAberration));
-    impl_->post.setPassEnabled("gi", effectEnabled(Effect::Gi));
-    impl_->post.setPassEnabled("comic", effectEnabled(Effect::ComicLook)); // G40
+    updatePassRouting(); // A2: enable/bypass every post pass + resolve the chain aliases
     profiler_.push("post");
     impl_->post.execute();
     profiler_.pop(); // post
@@ -1134,7 +1165,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
 // foam). The post FBO has no depth attachment, so the fragment shader does the occlusion
 // test manually against the G-buffer depth (uGDepth).
 void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, "hdrS"); // G16: lighting + screen-space reflections
+    ctx.bindInput(0, chainSource("hdrS")); // G16: lighting + screen-space reflections
     ctx.bindInput(1, "gDepth");
     Impl& im = *impl_;
     drawFs(im.copyMat, [&](fuhgl::Program& p) { p.setUniform(p.uniformLocation("uSrc"), 0); });
@@ -1235,12 +1266,8 @@ void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
 // G45 glass pass: (hdrH | hdrFi | hdrP) -> hdrGl. Copies the lit scene (+ water, particles,
 // fire, haze), then shades every glass item (back to front) on top: refraction samples the
 // copy, so glass refracts everything behind it. Manual depth test against gDepth like the water pass (the post FBO has no depth).
-const char* DeferredRenderer::transparentsOutput() const {
-    return hazeActive_ ? "hdrH" : (fireActive_ ? "hdrFi" : "hdrP");
-}
-
 void DeferredRenderer::drawGlass(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, transparentsOutput()); // scene + water + particles + fire + haze
+    ctx.bindInput(0, chainSource("hdrH")); // scene + water + particles + fire + haze
     ctx.bindInput(1, "gDepth");
     Impl& im = *impl_;
     drawFs(im.copyMat, [&](fuhgl::Program& p) { p.setUniform(p.uniformLocation("uSrc"), 0); });
@@ -1341,7 +1368,7 @@ void DeferredRenderer::setFireUniforms(fuhgl::Program& p, bool haze) const {
 
 // G44 volumetric fire: hdrP -> hdrFi (raymarched blackbody emission, see fx_glsl.hpp)
 void DeferredRenderer::drawFire(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, "hdrP");
+    ctx.bindInput(0, chainSource("hdrP"));
     ctx.bindInput(1, "gDepth");
     const fuhgl::render::SceneView& s = *curScene_;
     Impl& im = *impl_;
@@ -1363,7 +1390,7 @@ void DeferredRenderer::drawFire(fuhgl::render::RenderGraph::PassContext& ctx) {
 
 // G44 heat haze: (hdrFi | hdrP) -> hdrH, refraction by the turbulent plume of every fire
 void DeferredRenderer::drawHaze(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, fireActive_ ? "hdrFi" : "hdrP");
+    ctx.bindInput(0, chainSource("hdrFi"));
     ctx.bindInput(1, "gDepth");
     const fuhgl::render::SceneView& s = *curScene_;
     const fuhgl::math::Mat4 invView = s.camera->view().inverse();
@@ -1382,7 +1409,7 @@ void DeferredRenderer::drawHaze(fuhgl::render::RenderGraph::PassContext& ctx) {
 }
 
 void DeferredRenderer::drawParticles(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, "hdrW"); // lighting + G13 water
+    ctx.bindInput(0, chainSource("hdrW")); // lighting + G13 water
     ctx.bindInput(1, "gDepth");
     Impl& im = *impl_;
     drawFs(im.copyMat, [&](fuhgl::Program& p) { p.setUniform(p.uniformLocation("uSrc"), 0); });
@@ -1427,6 +1454,7 @@ void DeferredRenderer::drawSsao(fuhgl::render::RenderGraph::PassContext& ctx) {
         p.setUniform(p.uniformLocation("uGNormal"), 0);
         p.setUniform(p.uniformLocation("uGDepth"), 1);
         p.setUniform(p.uniformLocation("uSsaoEnabled"), on ? 1 : 0);
+        ssaoNeutral_ = !on; // A2: the target now holds 1.0 -> later off-frames skip the pass
         p.setUniform("uInvViewProj", s.camera->viewProj(s.aspect).inverse());
         p.setUniform("uViewProj", s.camera->viewProj(s.aspect)); // non-jittered
         p.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
@@ -1461,6 +1489,7 @@ void DeferredRenderer::drawHbao(fuhgl::render::RenderGraph::PassContext& ctx) {
         p.setUniform(p.uniformLocation("uGNormal"), 0);
         p.setUniform(p.uniformLocation("uGDepth"), 1);
         p.setUniform(p.uniformLocation("uHbaoEnabled"), on ? 1 : 0);
+        hbaoNeutral_ = !on;
         p.setUniform("uInvViewProj", s.camera->viewProj(s.aspect).inverse());
         p.setUniform("uViewProj", s.camera->viewProj(s.aspect)); // non-jittered
         p.setUniform("uRadius", hbaoRadius);
@@ -1733,7 +1762,7 @@ void DeferredRenderer::setWetnessUniforms(fuhgl::Program& p) const {
 }
 
 void DeferredRenderer::drawSsr(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, effectEnabled(Effect::Gi) ? "hdrG" : "hdr"); // G34: hdr + GI when the gi pass ran
+    ctx.bindInput(0, chainSource("hdrG")); // G34: hdr + GI (or hdr when the gi pass was bypassed)
     ctx.bindInput(1, "gNormal");
     ctx.bindInput(2, "gDepth");
     ctx.bindInput(3, "gPbr");
@@ -1772,7 +1801,7 @@ void DeferredRenderer::drawSsr(fuhgl::render::RenderGraph::PassContext& ctx) {
 // ambient, output hdr * T + inscatter (hdrP -> hdrV, which bloom then consumes). Plain copy
 // when Effect::VolumetricFog is off.
 void DeferredRenderer::drawVolumetric(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, glassActive_ ? "hdrGl" : transparentsOutput()); // G44/G45
+    ctx.bindInput(0, chainSource("hdrGl")); // G44/G45 transparents
     ctx.bindInput(1, "gDepth");
     const fuhgl::render::SceneView& s = *curScene_;
     const bool on = effectEnabled(Effect::VolumetricFog);
@@ -1831,7 +1860,7 @@ void DeferredRenderer::drawVolumetric(fuhgl::render::RenderGraph::PassContext& c
 // G17 bloom pass: bright-pass + 9-tap blur + add on the HDR image (hdrV -> hdrB, which the
 // TAA pass then blends temporally). Plain copy when Effect::Bloom is off.
 void DeferredRenderer::drawBloom(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, "hdrV");
+    ctx.bindInput(0, chainSource("hdrV"));
     const bool on = effectEnabled(Effect::Bloom);
     drawFs(impl_->bloomMat, [&](fuhgl::Program& p) {
         p.setUniform(p.uniformLocation("uSrc"), 0);
@@ -1849,7 +1878,7 @@ void DeferredRenderer::drawBloom(fuhgl::render::RenderGraph::PassContext& ctx) {
 // (w = 0 direction; valid when the sun is in front of the camera). Plain copy when both
 // Effect::LensFlare and Effect::Anamorphic are off.
 void DeferredRenderer::drawFlare(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, "hdrB");
+    ctx.bindInput(0, chainSource("hdrB"));
     const fuhgl::render::SceneView& s = *curScene_;
     const fuhgl::math::Mat4 vp = s.camera->viewProj(s.aspect); // non-jittered
     const fuhgl::math::Vec4 clip = vp * fuhgl::math::Vec4(s.sunDirection, 0.f);
@@ -1875,7 +1904,7 @@ void DeferredRenderer::drawFlare(fuhgl::render::RenderGraph::PassContext& ctx) {
 }
 
 void DeferredRenderer::drawTaa(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, "hdrF"); // lighting + water + particles + G17 bloom + G30 flare/anamorphic
+    ctx.bindInput(0, chainSource("hdrF")); // lighting + water + particles + G17 bloom + G30 flare/anamorphic
     ctx.bindInput(1, "gMotion");
     ctx.bindInput(2, "taa");
     const bool taaOn = effectEnabled(Effect::Taa);
@@ -1891,7 +1920,7 @@ void DeferredRenderer::drawTaa(fuhgl::render::RenderGraph::PassContext& ctx) {
 }
 
 void DeferredRenderer::drawUpscale(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, "taa");
+    ctx.bindInput(0, chainSource("taa"));
     const bool active = effectEnabled(Effect::Upscale) && renderScale_ < 1.f;
     drawFs(impl_->upscaleMat, [&](fuhgl::Program& p) {
         p.setUniform(p.uniformLocation("uSrc"), 0);
@@ -1907,7 +1936,7 @@ void DeferredRenderer::drawUpscale(fuhgl::render::RenderGraph::PassContext& ctx)
 // G32 chromatic aberration pass: upscaled HDR -> ca (output resolution, feeds DoF).
 // Radial R/B split around caCenter. Plain copy when Effect::ChromaticAberration is off.
 void DeferredRenderer::drawCa(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, "up");
+    ctx.bindInput(0, chainSource("up"));
     const bool on = effectEnabled(Effect::ChromaticAberration);
     drawFs(impl_->caMat, [&](fuhgl::Program& p) {
         p.setUniform(p.uniformLocation("uSrc"), 0);
@@ -1918,7 +1947,7 @@ void DeferredRenderer::drawCa(fuhgl::render::RenderGraph::PassContext& ctx) {
 }
 
 void DeferredRenderer::drawDof(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, effectEnabled(Effect::ChromaticAberration) ? "ca" : "up"); // G32 output when the ca pass ran
+    ctx.bindInput(0, chainSource("ca")); // G32 output (or up when the ca pass was bypassed)
     ctx.bindInput(1, "gDepth");
     const bool on = effectEnabled(Effect::Dof);
     drawFs(impl_->dofMat, [&](fuhgl::Program& p) {
@@ -1958,7 +1987,7 @@ void DeferredRenderer::drawHud() {
 // the pass FBO + viewport, so this callback only binds inputs and draws the fullscreen pass.
 // The "present" pass copies the final chain end (usually "ldr") into output().
 void DeferredRenderer::drawTonemap(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, "dof"); // upscaled + G10 DoF
+    ctx.bindInput(0, chainSource("dof")); // upscaled + G10 DoF
     ctx.bindInput(1, "gDepth"); // for the god-ray occlusion
     // sun screen position for the god rays (behind the camera -> rays off)
     float rayStrength = 0.f;
@@ -2109,6 +2138,40 @@ std::vector<std::string> DeferredRenderer::postPassNames() const {
     names.reserve(customPasses_.size());
     for (const PostPass& p : customPasses_) names.push_back(p.name);
     return names;
+}
+
+void DeferredRenderer::updatePassRouting() {
+    chainAlias_.clear();
+    for (RenderGraphInfo::Resource& r : graphDecl_.resources) r.aliasOf.clear();
+    if (!impl_ || passRules_.size() != graphDecl_.passes.size()) return;
+    for (int pi : impl_->post.order()) { // execution order: upstream aliases exist already
+        const std::size_t k = static_cast<std::size_t>(pi);
+        const PassRule& rule = passRules_[k];
+        const bool on = !rule.active || rule.active();
+        const RenderGraphInfo::Pass& p = graphDecl_.passes[k];
+        impl_->post.setPassEnabled(p.name, on);
+        if (!on && rule.passthrough && !p.outputs.empty() && !p.inputs.empty()) {
+            const std::string src = chainSource(p.inputs[0]);
+            chainAlias_[p.outputs[0]] = src;
+            if (RenderGraphInfo::Resource* r = findDeclaredResource(p.outputs[0])) r->aliasOf = src;
+        }
+    }
+}
+
+std::string DeferredRenderer::chainSource(const std::string& name) const {
+    std::string cur = name;
+    for (int guard = 0; guard < 64; ++guard) { // alias chains are acyclic (built in order)
+        const auto it = chainAlias_.find(cur);
+        if (it == chainAlias_.end()) break;
+        cur = it->second;
+    }
+    return cur;
+}
+
+RenderGraphInfo::Resource* DeferredRenderer::findDeclaredResource(const std::string& name) {
+    for (RenderGraphInfo::Resource& r : graphDecl_.resources)
+        if (r.name == name) return &r;
+    return nullptr;
 }
 
 std::string DeferredRenderer::chainInputBefore(std::size_t index) const {

@@ -149,6 +149,51 @@ int main() {
                      p.cpuMs, p.gpuMs);
     }
 
+    // --- A2 pass routing: passes whose effect is off / without content are bypassed and
+    // their outputs alias the upstream resource ---
+    for (const char* n : {"hbao", "gi", "ssr", "water", "particles", "volumetric", "flare", "upscale", "ca", "dof"}) {
+        const RenderGraphInfo::Pass* p = g.findPass(n);
+        expect(p && !p->ranLastFrame && p->passthrough == (std::string(n) != "hbao"), n);
+    }
+    for (const char* n : {"ssao", "lighting", "bloom", "taa", "tonemap", "present"}) {
+        const RenderGraphInfo::Pass* p = g.findPass(n);
+        expect(p && p->ranLastFrame, n);
+    }
+    {
+        const RenderGraphInfo::Resource* hdrS = g.findResource("hdrS");
+        const RenderGraphInfo::Resource* hdrV = g.findResource("hdrV");
+        const RenderGraphInfo::Resource* dof = g.findResource("dof");
+        const RenderGraphInfo::Resource* hdrB = g.findResource("hdrB");
+        expect(hdrS && hdrS->aliasOf == "hdr", "hdrS aliases hdr (gi + ssr bypassed)");
+        expect(hdrV && hdrV->aliasOf == "hdr", "hdrV aliases hdr (transparents + fog bypassed)");
+        expect(dof && dof->aliasOf == "taa", "dof aliases taa (upscale + ca + dof bypassed)");
+        expect(hdrB && hdrB->aliasOf.empty(), "bloom output is real");
+        expect(dot.find("[style=dotted,label=\"alias\"]") != std::string::npos, "DOT alias edge");
+    }
+    // AO: turning SSAO off writes the neutral 1.0 once, then the pass is skipped and the
+    // target keeps 1.0 (texSsao() contract unchanged)
+    {
+        renderer.setEffectEnabled(Effect::Ssao, false);
+        renderer.render(scene);
+        expect(renderer.postGraphInfo().findPass("ssao")->ranLastFrame, "ssao runs once to neutralize");
+        renderer.render(scene);
+        expect(!renderer.postGraphInfo().findPass("ssao")->ranLastFrame, "ssao skipped afterwards");
+        fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0);
+        fuhgl::gl::functions().glBindTexture(fuhgl::gl::GL_TEXTURE_2D, renderer.texSsao().id());
+        std::vector<float> ao(static_cast<std::size_t>(W) * H * 2, 0.f);
+        fuhgl::gl::getTexImage(fuhgl::gl::GL_TEXTURE_2D, 0, fuhgl::gl::GL_RG, fuhgl::gl::GL_FLOAT, ao.data());
+        expect(ao[(static_cast<std::size_t>(H / 2) * W + W / 2) * 2] == 1.f, "ssao target holds 1.0 when off");
+        renderer.setEffectEnabled(Effect::Ssao, true);
+        renderer.render(scene);
+        expect(renderer.postGraphInfo().findPass("ssao")->ranLastFrame, "ssao runs again when on");
+    }
+    // render scale < 1: the upscale pass must run (sizes differ)
+    renderer.setRenderScale(0.5f);
+    renderer.render(scene);
+    expect(renderer.postGraphInfo().findPass("upscale")->ranLastFrame, "upscale runs at scale 0.5");
+    renderer.setRenderScale(1.f);
+    renderer.render(scene);
+
     // --- the profiler must not change the image ---
     auto center = [&]() {
         renderer.output().bind();

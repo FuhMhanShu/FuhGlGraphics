@@ -14,6 +14,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `docs/ARCHITECTURE.md`: module layering, phase-0 baseline, measured findings (7 of 14 executed post passes are no-op copies when their effect is off; 17 full-res RGBA16F chain targets), Milestone A/B/C plan.
 - Tests `tests/test_profiler.cpp`, `tests/gl_smoke_profiler.cpp`.
 
+### Changed (Milestone A2 — generic post-pass bypass)
+
+- `DeferredRenderer` routes the post graph per frame: every pass has a rule (active? / pass-through?); inactive pass-through passes (gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom, flare, taa, upscale at render scale 1, ca, dof) are no longer executed as full-screen copies — readers are redirected to the upstream resource (`chainSource()`, also for custom `PostPass` inputs). SSAO/HBAO write their neutral 1.0 once after being switched off and are skipped afterwards. Default scene: 6 instead of 14 post passes, frame GPU time −35 % (llvmpipe). Replaces the hand-written bypass ternaries (`transparentsOutput()` removed).
+- Behaviour change: the output texture of a bypassed pass is not written any more; use `DeferredRenderer::chainResource(name)` / `postGraphInfo()` (`Resource::aliasOf`, `Pass::passthrough`, dotted alias edges in the DOT export) instead of reading e.g. `postGraph().texture("hdrB")` directly. Images differ from before by ≤ 1 LSB almost everywhere (the old copies were not lossless).
+
 ### Fixed
 
 - Build warnings: unused `puddleStrength` parameter in `wetnessFactor()`, unused `cross2()` / `polyArea()` in the Voronoi generator.

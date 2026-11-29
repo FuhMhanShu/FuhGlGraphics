@@ -106,17 +106,39 @@ times are CPU rasterizer times — only relative numbers matter):
 * first frame: ≈ 0.5 s in `lighting` = driver shader compile/link on first use (phase 3:
   warm-up / program binary cache).
 
-### A2 — Pass-through elimination (next)
+### A2 — Pass-through elimination (done)
 
-Make "effect off ⇒ pass skipped" generic instead of the hand-written ternaries
-(`effectEnabled(Effect::Gi) ? "hdrG" : "hdr"`, `transparentsOutput()`, …):
+The hand-written bypass ternaries (`effectEnabled(Effect::Gi) ? "hdrG" : "hdr"`,
+`transparentsOutput()`, …) are replaced by one generic routing step:
 
-1. a pass may declare itself *pass-through* (output = input 0 when inactive); the
-   renderer resolves every chain input through an alias table rebuilt per frame;
-2. passes that write constants when off (`ssao`/`hbao` → 1.0) get a shared 1×1 default
-   texture instead of a full-screen write;
-3. verify image equality per effect combination with the existing gl smoke tests + the
-   docs-screenshots PSNR gate, and the saving with `gl_smoke_profiler`.
+* every post pass has a rule (`PassRule`: *active?* + *pass-through?*), declared next to the
+  graph in `buildPostGraph()`; `updatePassRouting()` evaluates them once per frame in
+  execution order, enables/disables the passes and builds an alias table
+  (bypassed output → resolved first input);
+* all chain reads go through `chainSource(name)` (also custom `PostPass` inputs), so a
+  consumer reads whatever really holds the data — no pass knows its neighbours any more;
+* only passes whose *off* path is an exact copy of input 0 are pass-through (checked per
+  shader: gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom,
+  flare, taa, upscale at scale 1, ca, dof). Alpha differs (copies keep it, the old off
+  paths wrote 1) but no pass before the tonemap reads it and the tonemap writes 1;
+* `ssao`/`hbao` are not pass-through (they write a constant): they run once after being
+  switched off (target = 1.0, `texSsao()` contract kept), then are skipped;
+* introspection: `RenderGraphInfo::Pass::passthrough`, `Resource::aliasOf`, dotted alias
+  edges in the DOT export; `DeferredRenderer::chainResource()` for external readers.
+
+Result (same 320×180 scene as `gl_smoke_profiler`, llvmpipe, 3 runs each, A1 vs A2 build):
+6 instead of 14 post passes run, frame GPU time ≈ 8.0 ms → ≈ 5.2 ms (−35 %).
+
+Image check: the 76 CI reference commands (112 shots, 480×270) rendered with both builds.
+All deterministic shots stay ≥ 52 dB PSNR to the A1 build (gate: 28 dB); nearly all differ
+by at most 1 LSB. Cause verified: the old off-path "copies" sample with `texture()` +
+linear filtering and are *not* lossless on llvmpipe (≈ 1 fp16 ULP per copy) — bypassing is
+the more exact result. Larger local differences: comic-look edge pixels flipping at the
+threshold (≤ 14 px), and `g10_hud` / `g38_weather_rain` / `g38_weather_storm`, which are
+already non-deterministic run-to-run in the A1 build (frame-time text, rain streaks) —
+a determinism finding for the weather particles to fix later.
+Behaviour change: a bypassed pass's output texture is no longer written —
+external code that read e.g. `postGraph().texture("hdrB")` must use `chainResource()`.
 
 ### A3 — Declared reads + transient aliasing (FuhGLCore `RenderGraph`)
 

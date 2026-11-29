@@ -66,12 +66,14 @@ struct RenderGraphInfo {
         int width = 0, height = 0;
         std::uint32_t format = 0; ///< GL internal format (0 = unknown)
         bool external = false;    ///< borrowed (e.g. G-buffer) vs. owned by the graph
+        std::string aliasOf;      ///< last frame: its writer was bypassed, readers got this one
         std::size_t bytes() const { return static_cast<std::size_t>(width) * height * bytesPerTexel(format); }
     };
     struct Pass {
         std::string name;
         std::vector<std::string> inputs, outputs;
         bool feedback = false;     ///< reads its own output (previous frame, TAA)
+        bool passthrough = false;  ///< may be bypassed: output then aliases input 0
         bool ranLastFrame = false; ///< executed in the most recent render()
         double cpuMs = -1.0;       ///< rolling average, -1 = no sample yet
         double gpuMs = -1.0;       ///< rolling average, -1 = unavailable
@@ -123,6 +125,8 @@ inline std::string renderGraphToDot(const RenderGraphInfo& g) {
         std::snprintf(buf, sizeof buf, "%s\\n%dx%d %s", r.name.c_str(), r.width, r.height, formatName(r.format));
         o += "  " + q("res:" + r.name) + " [shape=ellipse,label=" + q(buf) +
              (r.external ? ",style=dashed" : "") + "];\n";
+        if (!r.aliasOf.empty()) // bypassed writer: readers were redirected to the source
+            o += "  " + q("res:" + r.name) + " -> " + q("res:" + r.aliasOf) + " [style=dotted,label=\"alias\"];\n";
     }
     for (std::size_t k = 0; k < g.order.size(); ++k) {
         const int pi = g.order[k];
@@ -166,7 +170,7 @@ inline std::string renderGraphToJson(const RenderGraphInfo& g) {
         o += (first ? "" : ",");
         first = false;
         o += "{\"name\":" + str(p.name) + ",\"inputs\":" + list(p.inputs) + ",\"outputs\":" + list(p.outputs) +
-             ",\"feedback\":" + (p.feedback ? "true" : "false") + ",\"ran\":" + (p.ranLastFrame ? "true" : "false") +
+             ",\"feedback\":" + (p.feedback ? "true" : "false") + ",\"passthrough\":" + (p.passthrough ? "true" : "false") + ",\"ran\":" + (p.ranLastFrame ? "true" : "false") +
              ",\"cpuMs\":" + num(p.cpuMs) + ",\"gpuMs\":" + num(p.gpuMs) + "}";
     }
     o += "],\"resources\":[";
@@ -175,7 +179,7 @@ inline std::string renderGraphToJson(const RenderGraphInfo& g) {
         o += (i ? "," : "");
         o += "{\"name\":" + str(r.name) + ",\"width\":" + std::to_string(r.width) + ",\"height\":" +
              std::to_string(r.height) + ",\"format\":" + str(formatName(r.format)) + ",\"external\":" +
-             (r.external ? "true" : "false") + ",\"bytes\":" + std::to_string(r.bytes()) + "}";
+             (r.external ? "true" : "false") + ",\"aliasOf\":" + str(r.aliasOf) + ",\"bytes\":" + std::to_string(r.bytes()) + "}";
     }
     o += "],\"ownedBytes\":" + std::to_string(g.ownedBytes()) + ",\"externalBytes\":" + std::to_string(g.externalBytes()) + "}";
     return o;
