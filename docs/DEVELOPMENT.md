@@ -77,6 +77,9 @@ docs/                     README.md (language picker), USER_GUIDE.md, DEVELOPMEN
 
 ## Architecture & conventions
 
+Engine layering, the measured baseline and the consolidation roadmap (render graph, GPU
+resources, profiling, shaders, materials, …) are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 - **C++17.** English comments/Doxygen, compact code, descriptive variable names.
 - **MVC pattern** where it applies (editor: model = scene/asset data, view = viewport/
   panels, controller = gizmo/camera/selection input).
@@ -178,6 +181,11 @@ nothing on some Qt6 qmake versions).
   headless to PNG
   (all used for the reference images in `docs/images/`, locally and by the CI
   `docs-screenshots` job, which also runs `docs/screenshot_diff.py` over them).
+
+  Milestone A: `test_profiler.cpp` (unit: CPU profiler path, windowed averages, graph
+  snapshot + DOT/JSON) and `gl_smoke_profiler.cpp` (GL: profiler scopes incl. GPU
+  timestamps, draw/triangle/pass counters, post-graph order/ran flags/VRAM estimate, image
+  unchanged by the profiler; prints the per-pass baseline timings).
 
 Run: `ctest --test-dir build --output-on-failure` (add `-L gl_context` where a GL
 implementation is installed, e.g. `libegl1 libgl1 libgl1-mesa-dri` + Mesa llvmpipe,

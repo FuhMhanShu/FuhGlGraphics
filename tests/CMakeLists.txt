@@ -41,6 +41,7 @@ add_executable(fuhglgraphics_tests
     test_procedural_vegetation.cpp
     test_weather.cpp
     test_ui.cpp
+    test_profiler.cpp
 )
 target_link_libraries(fuhglgraphics_tests PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_tests COMMAND fuhglgraphics_tests)
@@ -306,3 +307,12 @@ add_executable(fuhglgraphics_gl_smoke_fx gl_smoke_fx.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_fx PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_fx COMMAND fuhglgraphics_gl_smoke_fx)
 set_tests_properties(fuhglgraphics_gl_smoke_fx PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# Milestone A profiler + render-graph introspection smoke test (label "gl_context"):
+# renders frames through the DeferredRenderer, checks the profiler scopes (GPU timestamps
+# when available), draw/triangle/pass counters and the post-graph snapshot (order, ran
+# flags, VRAM estimate, DOT export). Prints the per-pass timings as a measurement baseline.
+add_executable(fuhglgraphics_gl_smoke_profiler gl_smoke_profiler.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_profiler PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_profiler COMMAND fuhglgraphics_gl_smoke_profiler)
+set_tests_properties(fuhglgraphics_gl_smoke_profiler PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)

@@ -26,8 +26,6 @@ struct Rng {
     float uniform() { return next() * (1.f / 4294967296.f); }
 };
 
-float cross2(const fuhgl::math::Vec2& a, const fuhgl::math::Vec2& b) { return a.x * b.y - a.y * b.x; }
-
 // clip polygon (CCW) by the half-plane dot(p - mid, q - seed) <= 0 (points closer to seed)
 std::vector<fuhgl::math::Vec2> clipBisector(const std::vector<fuhgl::math::Vec2>& poly,
                                              const fuhgl::math::Vec2& seed,
@@ -49,17 +47,6 @@ std::vector<fuhgl::math::Vec2> clipBisector(const std::vector<fuhgl::math::Vec2>
         }
     }
     return out;
-}
-
-double polyArea(const std::vector<fuhgl::math::Vec2>& poly) {
-    double a = 0;
-    const int m = static_cast<int>(poly.size());
-    for (int i = 0; i < m; ++i) {
-        const auto& p = poly[i];
-        const auto& q = poly[(i + 1) % m];
-        a += static_cast<double>(p.x) * q.y - static_cast<double>(q.x) * p.y;
-    }
-    return std::fabs(a) * 0.5;
 }
 
 } // namespace

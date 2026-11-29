@@ -50,7 +50,7 @@ inline float wetnessPuddleMask(fuhgl::math::Vec2 xz, float noiseScale, float pud
 
 /// @brief Combined wetness factor in [0, 1]: rain `amount` acts on up-facing surfaces
 /// (`ndotUp` = clamp(N.y, 0, 1)); the puddle mask deepens it locally.
-inline float wetnessFactor(float amount, float puddleStrength, float ndotUp, float puddle) {
+inline float wetnessFactor(float amount, float /*puddleStrength*/, float ndotUp, float puddle) {
     const float a = amount < 0.f ? 0.f : (amount > 1.f ? 1.f : amount);
     const float up = ndotUp < 0.f ? 0.f : (ndotUp > 1.f ? 1.f : ndotUp);
     return a * up * puddle;

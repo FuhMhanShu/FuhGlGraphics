@@ -24,6 +24,8 @@
 #include "fire.hpp"
 #include "glass.hpp"
 #include "gbuffer.hpp"
+#include "gpu_profiler.hpp"
+#include "render_graph_info.hpp"
 #include "tonemap.hpp"
 #include "wetness.hpp"
 
@@ -40,6 +42,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace fuhglgraphics::anim {
@@ -154,7 +157,15 @@ public:
     const fuhgl::Texture& reflectionTexture() const;
     /// @brief The post-processing render graph (passes "lighting", "taa", "upscale", "tonemap",
     /// plus the final chain "tonemap" -> [custom passes] -> "comic" -> "present").
+    /// A2: passes whose effect is off (or that have nothing to draw) are bypassed each frame
+    /// and their output resource is NOT written — readers are redirected to the upstream
+    /// resource (see postGraphInfo(): Resource::aliasOf). Read chain resources through
+    /// postGraphInfo() or chainResource(); custom PostPass inputs are redirected automatically.
+    /// Pass enables set directly on this graph are overridden by render().
     fuhgl::render::RenderGraph& postGraph();
+    /// @brief A2: name of the resource that actually holds chain resource `name` in the last
+    /// frame (`name` itself when its writer ran, else the upstream source it aliases).
+    std::string chainResource(const std::string& name) const { return chainSource(name); }
 
     // --- G40: custom post passes (user-defined final passes after the tonemap) ------------
     /// @brief A user-defined post pass appended to the final chain of the post graph
@@ -467,6 +478,18 @@ public:
     /// @brief Measured duration of the last render() call in milliseconds (for the HUD).
     float lastFrameMs() const { return lastFrameMs_; }
 
+    // --- Milestone A: profiling + render-graph introspection ------------------------------
+    /// @brief Frame profiler: scopes "reflection", "shadows", "gbuffer", "post" (one child per
+    /// executed post-graph pass) and "hud", GPU times via timestamp queries when available,
+    /// draw/triangle/pass counters. Created by create(); enabled by default (setEnabled(false)
+    /// turns it into a no-op). Results lag up to two frames (non-blocking readback).
+    GpuProfiler& profiler() { return profiler_; }
+    const GpuProfiler& profiler() const { return profiler_; }
+    /// @brief Snapshot of the post graph: declared resources (size/format/VRAM), passes with
+    /// inputs/outputs, whether they ran last frame and their averaged CPU/GPU time, plus the
+    /// compiled execution order. See renderGraphToDot()/renderGraphToJson().
+    RenderGraphInfo postGraphInfo() const;
+
     int glMajor() const { return glMajor_; }
     int glMinor() const { return glMinor_; }
 
@@ -515,7 +538,13 @@ private:
     void drawWater(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawParticles(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawGlass(fuhgl::render::RenderGraph::PassContext& ctx); ///< G45, after particles/fire/haze
-    const char* transparentsOutput() const; ///< G44: last written of hdrH / hdrFi / hdrP this frame
+    /// @brief A2: decides per frame which post passes run; bypassed pass-through passes
+    /// alias their output to their (resolved) first input in chainAlias_.
+    void updatePassRouting();
+    /// @brief A2: the resource that really holds `name` this frame (follows the aliases of
+    /// bypassed passes; `name` itself when it was written).
+    std::string chainSource(const std::string& name) const;
+    RenderGraphInfo::Resource* findDeclaredResource(const std::string& name);
     void drawFire(fuhgl::render::RenderGraph::PassContext& ctx);  ///< G44, after particles
     void drawHaze(fuhgl::render::RenderGraph::PassContext& ctx);  ///< G44, after fire, before volumetric
     void setFireUniforms(fuhgl::Program& p, bool haze) const;
@@ -581,6 +610,17 @@ private:
     bool hudEnabled_ = false;    ///< Effect::DebugHud (off by default)
     DebugHud hud_;               ///< G10 HUD (created in createInternal)
     float lastFrameMs_ = 0.f;    ///< measured render() duration (HUD)
+    GpuProfiler profiler_;       ///< Milestone A frame profiler (survives createInternal)
+    RenderGraphInfo graphDecl_;  ///< post-graph declarations recorded by buildPostGraph()
+    /// @brief A2 routing rule of one post pass (parallel to graphDecl_.passes): `active`
+    /// empty = always runs; `passthrough` = its off-path is an exact copy of input 0.
+    struct PassRule {
+        std::function<bool()> active;
+        bool passthrough = false;
+    };
+    std::vector<PassRule> passRules_;
+    std::unordered_map<std::string, std::string> chainAlias_; ///< bypassed output -> source
+    bool ssaoNeutral_ = false, hbaoNeutral_ = false; ///< AO targets hold 1.0 (off) already
     bool shadows_ = false;
     bool csmEnabled_ = false;
     int shadowSize_ = 0;   ///< map size of the single ShadowMap (recreated on resize/scale change)
