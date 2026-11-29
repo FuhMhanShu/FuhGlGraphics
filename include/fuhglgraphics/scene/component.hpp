@@ -103,6 +103,22 @@ public:
         return meshes.back();
     }
 
+    /// @brief Adds a mesh entry drawn through a LodMesh (F41): `mesh` = level 0, `lod` = the
+    /// levels, so the renderer switches the level by camera distance. Typical source:
+    /// fuhgl::render::makeLodMesh(meshData, levels) (FuhGLCore F47 mesh simplification) for generated
+    /// props/buildings/rocks. The LodMesh must outlive the component. Returns nullptr-mesh
+    /// entry when the LodMesh is empty.
+    MeshEntry& addLodMesh(fuhgl::render::LodMesh& lod) {
+        meshes.push_back(MeshEntry{});
+        MeshEntry& e = meshes.back();
+        if (lod.levelCount() > 0) {
+            // LodMesh only hands out const levels; the object itself is non-const here
+            e.mesh = const_cast<fuhgl::render::Mesh*>(&lod.level(0));
+            e.lod = &lod;
+        }
+        return e;
+    }
+
     void fill(const Node& node, FrameData& frame) const override;
 
 private:

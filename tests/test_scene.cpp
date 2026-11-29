@@ -11,6 +11,7 @@
 
 #include <fuhgl/cam/first_person.hpp>
 #include <fuhgl/render/materials.hpp>
+#include <fuhgl/render/lod.hpp>
 #include <fuhgl/render/mesh.hpp>
 
 #include <cmath>
@@ -30,6 +31,20 @@ bool matNear(const fuhgl::math::Mat4& a, const fuhgl::math::Mat4& b) {
 } // namespace
 
 void runSceneTests() {
+    // MeshComponent::addLodMesh: entry draws level 0 + points at the LodMesh (no GL needed)
+    {
+        std::vector<fuhgl::render::Mesh> lv(2);
+        fuhgl::render::LodMesh lod;
+        CHECK(lod.create(std::move(lv), {10.f}));
+        Scene scene;
+        MeshComponent& mc = scene.root().createChild("rock").attach<MeshComponent>();
+        MeshEntry& e = mc.addLodMesh(lod);
+        CHECK(e.mesh == &lod.level(0));
+        CHECK(e.lod == &lod);
+        fuhgl::render::LodMesh empty;
+        MeshEntry& e0 = mc.addLodMesh(empty);
+        CHECK(e0.mesh == nullptr && e0.lod == nullptr);
+    }
     // --- TRS: local matrix = translate * rotate * scale ---
     {
         Node n("n");
