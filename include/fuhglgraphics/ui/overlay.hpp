@@ -40,6 +40,7 @@ public:
 
     /// @brief Creates the RGBA8 texture + FBO (needs a current GL context).
     bool create(int width, int height);
+    /// @brief Reallocates the texture (no-op for the same size or before create()).
     void resize(int width, int height);
     bool isCreated() const { return created_; }
 
@@ -55,6 +56,20 @@ public:
     /// `scene` is non-const because scene::pick updates the world transforms.
     static bool pickUv(scene::Scene& scene, const fuhgl::Camera& cam, int viewportW, int viewportH,
                        float px, float py, const scene::Node* surfaceNode, float& u, float& v);
+
+    /// @brief Surface UV -> UI pixel position (framebuffer pixels of the surface; divide by
+    /// UiRoot::scale for a scaled UI). The UI's y axis points down while the texture's v
+    /// axis points up (GL convention, v = 1 at the top of the quad): y = (1 - v) * height.
+    fuhgl::math::Vec2 uvToPixel(float u, float v) const {
+        return {u * static_cast<float>(width_), (1.f - v) * static_cast<float>(height_)};
+    }
+
+    /// @brief Convenience: picks the surface at the viewport position (e.x, e.y), maps the
+    /// hit onto the UI and dispatches `e` there (MouseMove / MouseButton / Wheel). A mouse
+    /// release that misses the surface is still delivered (off-surface) so a captured
+    /// widget never stays pressed. Returns true when the UI consumed the event.
+    bool dispatchPointer(UiRoot& ui, scene::Scene& scene, const fuhgl::Camera& cam, int viewportW, int viewportH,
+                         const scene::Node* surfaceNode, Event e) const;
 
 private:
     fuhgl::Texture tex_{fuhgl::Texture::Target::Tex2D};

@@ -3,6 +3,9 @@
 //     "monitor" quad in the scene (world-space UI; clicks reach it via pickUv), and
 //  2) a screen-space HUD drawn as a G40 custom post pass (makeOverlayPass) after tonemap.
 // A slider in the world menu is bound to the renderer exposure (backend <-> GUI demo).
+// The HUD also shows the rest of the widget set: a movable settings panel with combo box
+// (popup open), radio group, checkbox, stepped slider, password field with placeholder,
+// scroll area, progress bar with text, separators, buttons and a tooltip.
 // Headless to PNG for docs/images/.
 //
 // Usage: fuhglgraphics_ui_screenshot --out shot.png [--width 1280] [--height 720]
@@ -123,24 +126,14 @@ int main(int argc, char** argv) {
     lb.items = {"level_01", "level_02", "level_03"};
     lb.sizeHint.prefH = 3 * lb.itemHeight + 4;
 
-    // backend <-> GUI binding: the slider drives the renderer exposure
-    sl.value.onChanged().connect([&] { /* applied per frame below */ });
+    // backend <-> GUI binding: the slider drives the renderer exposure (applied per frame below)
     ui::Property<float> exposure{1.0f};
     ui::bindTwoWay(exposure, sl.value);
     exposure.set(0.55f);
 
     // show some interaction state in the shot: toggle the checkbox, select a list entry
     menu.layout();
-    std::function<ui::Widget*(ui::Container&, const std::string&)> findBy =
-        [&findBy](ui::Container& c, const std::string& n) -> ui::Widget* {
-        for (auto& ch : c.children) {
-            if (ch->name == n) return ch.get();
-            if (auto* cc = dynamic_cast<ui::Container*>(ch.get()))
-                if (ui::Widget* w = findBy(*cc, n)) return w;
-        }
-        return nullptr;
-    };
-    if (auto* cbw = dynamic_cast<ui::Checkbox*>(findBy(menu.root, "cb"))) {
+    if (auto* cbw = menu.root.find<ui::Checkbox>("cb")) {
         ui::Event down;
         down.type = ui::EventType::MouseButton;
         down.button = ui::MouseButton::Left;
@@ -152,7 +145,7 @@ int main(int argc, char** argv) {
         menu.dispatch(down);
         menu.dispatch(up);
     }
-    if (auto* lbw = dynamic_cast<ui::ListBox*>(findBy(menu.root, "levels")))
+    if (auto* lbw = menu.root.find<ui::ListBox>("levels"))
         lbw->selected.set(1);
 
     ui::WorldSurface surface;
@@ -172,7 +165,7 @@ int main(int argc, char** argv) {
     auto& se = screenNode.attach<scene::MeshComponent>().addMesh(&screenMesh);
     se.albedoTexture = &surface.texture(); // the UI texture on the 3D screen model
     se.meshData = &screenData;               // enables WorldSurface::pickUv on this node
-    se.roughness = 0.15f;
+    se.roughness = 0.75f;                // matte screen: no sun hotspot washing out the menu
     se.emissive = {0.10f, 0.10f, 0.12f}; // slight self-glow so the screen reads as "on"
     se.castShadow = false;
 
@@ -215,13 +208,99 @@ int main(int argc, char** argv) {
     }
     hud.setSize(args.width, args.height);
     auto& hudPanel = hud.root.add<ui::Panel>();
-    hudPanel.rect = {10.f, 10.f, 300.f, 64.f};
+    hudPanel.rect = {10.f, 10.f, 340.f, 72.f};
     hudPanel.title = "G41 overlay";
     hudPanel.setLayout(std::make_unique<ui::VBoxLayout>());
     auto& hudLabel = hudPanel.add<ui::Label>();
     hudLabel.text = "screen-space post-pass UI";
     auto& bar = hudPanel.add<ui::ProgressBar>();
     bar.value = 0.65f;
+    bar.showText = true;
+
+    // a movable settings window showing the rest of the widget set
+    auto& win = hud.root.add<ui::Panel>();
+    win.rect = {static_cast<float>(args.width) - 390.f, 10.f, 380.f, 470.f};
+    win.title = "Settings (drag me)";
+    win.movable = true;
+    win.setLayout(std::make_unique<ui::VBoxLayout>());
+    auto& qLabel = win.add<ui::Label>();
+    qLabel.text = "Shadow quality";
+    auto& radios = win.add<ui::Container>();
+    radios.padding = 0.f;
+    radios.sizeHint.prefH = 20.f;
+    auto radioRow = std::make_unique<ui::HBoxLayout>();
+    radioRow->spacing = 18.f;
+    radios.setLayout(std::move(radioRow));
+    static ui::RadioGroup quality; // must outlive the buttons' signal connections
+    for (const char* q : {"Low", "Medium", "High"}) {
+        auto& rb = radios.add<ui::RadioButton>();
+        rb.label = q;
+        quality.add(rb);
+    }
+    quality.selected = 2;
+    auto& vsync = win.add<ui::Checkbox>();
+    vsync.label = "V-Sync";
+    vsync.checked = true;
+    vsync.tooltip = "Synchronize to the display refresh";
+    auto& fov = win.add<ui::Slider>();
+    fov.min = 60.f;
+    fov.max = 110.f;
+    fov.step = 5.f;
+    fov.setValue(90.f);
+    win.add<ui::Separator>();
+    auto& pw = win.add<ui::LineEdit>();
+    pw.placeholder = "server password";
+    pw.password = true;
+    auto& nameEdit = win.add<ui::LineEdit>();
+    nameEdit.text = "Player One";
+    nameEdit.maxLength = 16;
+    auto& log = win.add<ui::ScrollArea>();
+    log.sizeHint.prefH = 92.f;
+    log.background = {0.f, 0.f, 0.f, 0.25f};
+    log.padding = 4.f;
+    for (int i = 1; i <= 12; ++i) {
+        auto& l = log.add<ui::Label>();
+        l.text = "log line " + std::to_string(i) + ": shader cache warm";
+    }
+    log.scrollY = 40.f;
+    win.add<ui::Separator>();
+    auto& buttons = win.add<ui::Container>();
+    buttons.padding = 0.f;
+    buttons.sizeHint.prefH = 24.f;
+    buttons.setLayout(std::make_unique<ui::HBoxLayout>());
+    auto& apply = buttons.add<ui::Button>();
+    apply.text = "Apply";
+    apply.sizeHint.stretch = 1.f;
+    apply.tooltip = "Apply and save the settings";
+    auto& cancel = buttons.add<ui::Button>();
+    cancel.text = "Cancel";
+    cancel.sizeHint.stretch = 1.f;
+    auto& resLabel = win.add<ui::Label>();
+    resLabel.text = "Resolution";
+    auto& res = win.add<ui::ComboBox>();
+    res.items = {"1280 x 720", "1600 x 900", "1920 x 1080", "2560 x 1440", "3840 x 2160"};
+    res.selected = 2;
+
+    // interaction state for the shot: open the combo popup, hover the checkbox (tooltip)
+    hud.layout();
+    {
+        ui::Event click;
+        click.type = ui::EventType::MouseButton;
+        click.button = ui::MouseButton::Left;
+        click.x = res.abs.center().x;
+        click.y = res.abs.center().y;
+        click.down = true;
+        hud.dispatch(click);
+        click.down = false;
+        hud.dispatch(click);
+        hud.layout();
+        ui::Event hover;
+        hover.type = ui::EventType::MouseMove;
+        hover.x = vsync.abs.x + 30.f;
+        hover.y = vsync.abs.center().y;
+        hud.dispatch(hover);
+        hud.update(1.f); // past the tooltip delay
+    }
     if (!renderer.addPostPass(ui::makeOverlayPass(hud))) {
         std::fprintf(stderr, "ui_screenshot: addPostPass(ui) failed\n");
         return 1;

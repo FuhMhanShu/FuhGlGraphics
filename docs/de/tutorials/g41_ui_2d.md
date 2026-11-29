@@ -33,27 +33,34 @@ Event (input.hpp) ──▶ UiRoot::dispatch ──▶ Widget::onEvent (Hit-Test
 ## 1. Batch2D — der Renderer
 
 Ein dynamisches VBO, ein GLSL-330-Programm; alles wird pro Frame gequeued und mit so wenig
-Draw Calls gezeichnet, wie Textur-Wechsel erlauben. Koordinaten in Pixeln, (0,0) links oben,
-y nach unten.
+Draw Calls gezeichnet, wie Textur-/Scissor-Wechsel erlauben. Koordinaten in logischen
+Pixeln, (0,0) links oben, y nach unten (`begin(w, h, scale)` mit `scale > 1` für HiDPI).
 
 ```cpp
 fuhglgraphics::ui::Batch2D batch;
 batch.create();                       // braucht aktuellen GL-Kontext
 batch.begin(1280, 720);               // Viewport + Ortho (y down) + Blending
 batch.fillRect({10, 10, 200, 100}, {0.2f, 0.2f, 0.25f, 1.f}, nullptr, {}, 6.f); // gerundet
-batch.outlineRect({10, 10, 200, 100}, {1, 1, 1, 1}, 1.f);
+batch.outlineRect({10, 10, 200, 100}, {1, 1, 1, 1}, 1.f, 6.f);  // gerundete AA-Kontur
+batch.fillCircle(300, 60, 12, {0.3f, 0.6f, 1.f, 1.f});
 batch.line(0, 0, 100, 50, {1, 0, 0, 1}, 2.f);
 fuhglgraphics::ui::Font font{1.5f};   // 8-px-Zellen * 1.5 = 12 px Zeilenhöhe
 batch.text(font, "Hallo", 20, 20, {1, 1, 1, 1});
 batch.pushScissor({10, 10, 200, 100}); // Clipping (Stack, geschnitten)
 batch.fillRect({0, 0, 500, 500}, {0, 1, 0, 0.5f});
 batch.popScissor();
-batch.end();                          // Flush + GL-State wiederherstellen
+batch.end();                          // Flush + GL-State wiederherstellen (Enables, Blend-Func, Viewport, Scissor-Box)
 ```
 
+Scissors werden pro Draw-Segment gespeichert: ein `pushScissor()` clippt genau die
+Primitive, die bis zum passenden `popScissor()` gequeued werden.
+
 Text nutzt den eingebetteten Public-Domain-8x8-Font-Atlas (`fuhgl::render::font8x8Glyph`,
-von `Batch2D::create()` hochgeladen); `Font::measure()` / `Font::wrap()` liefern Metriken
-und Wortumbruch (pure CPU, unit-getestet).
+von `Batch2D::create()` hochgeladen, 1 px Rand je Glyph, damit bilineares Filtern nicht in
+die Nachbar-Glyphe blutet, Ursprung auf ganze Pixel gerundet); `Font::measure()` /
+`Font::wrap()` liefern Metriken und Wortumbruch (pure CPU, unit-getestet). `'\n'` beginnt
+eine neue Zeile; der Font ist ASCII, jeder Nicht-ASCII-UTF-8-Codepoint wird als ein `'?'`
+gezeichnet (`Font::toGlyphs`).
 
 ## 2. Eingabe + UiRoot — Event-Dispatch, Fokus, Capture
 
@@ -78,8 +85,18 @@ ui.render();                          // Layout + batch.begin/render/end
 ```
 
 `UiRoot` behandelt Hover, Mouse-Capture (das Widget mit Mouse-Down bekommt Move/Up —
-Slider-Drag), Klick-Fokus, Tab-Wechsel zwischen `focusable`-Widgets, Escape (Fokus weg)
-und routet Tasten/Zeichen an das fokussierte Widget.
+Slider-Drag), Klick-Fokus, Tab / Shift+Tab zwischen `focusable`-Widgets, Popups (über dem
+Baum gezeichnet, zuerst hit-getestet, Klick außerhalb schließt), Tooltips
+(`widget.tooltip`, nach `theme.tooltipDelay`), Escape (erst Popup schließen, dann Fokus weg)
+und routet Tasten/Zeichen an das fokussierte Widget. Nicht behandelte Key/Char/Wheel-Events
+**blubbern** zu den Parents hoch (Mausrad über einem Button in einer `ScrollArea` scrollt die
+Area). `dispatch()` liefert `true`, wenn die UI das Event verbraucht hat — bei `false` darf
+die App / 3D-Ansicht es nutzen.
+
+Widgets entfernen: `ui.remove(widget)` (oder `ui.forget(widget)` vor anderweitigem Löschen),
+damit Fokus/Hover/Capture nie ins Leere zeigen; `layout()` verwirft zusätzlich Referenzen auf
+Widgets, die den Baum verlassen haben oder versteckt/deaktiviert wurden. `ui.scale = 2`
+layoutet in logischen Pixeln (Framebuffer / 2) für HiDPI — Events dann in logischen Pixeln.
 
 ## 3. Widgets + Layouts
 
@@ -92,11 +109,33 @@ auto& sl    = panel.add<ui::Slider>();  // sl.value: Property<float> in [0,1]
 auto& le    = panel.add<ui::LineEdit>(); // Caret, Selektion, Zwischenablage, Validator, committed
 auto& lb    = panel.add<ui::ListBox>(); lb.items = {"a", "b", "c"}; // Wheel-Scroll, lb.selected
 auto& btn   = panel.add<ui::Button>();  btn.text = "OK"; btn.clicked.connect([]{ ... });
+auto& combo = panel.add<ui::ComboBox>(); combo.items = {"Niedrig", "Hoch"}; // Popup-Liste, combo.selected
+panel.add<ui::Separator>();
+auto& area  = panel.add<ui::ScrollArea>(); area.sizeHint.prefH = 120;  // Mausrad + ziehbare Scrollbar
+ui::RadioGroup quality;                    // gegenseitiger Ausschluss als bindbarer Index
+quality.add(panel.add<ui::RadioButton>()); quality.add(panel.add<ui::RadioButton>());
 ```
 
-`rect` ist relativ zum Content-Bereich des Parents; Layouts berechnen sie jeden Frame
-(`sizeHint.prefW/prefH/minW/minH/stretch`). `Panel` zeichnet Hintergrund + Titelleiste und
-layed out darunter aus. Farben/Metriken kommen aus `ui.theme` (`Theme`, Default = Dark).
+| Widget | Maus | Tastatur | Bindbarer Zustand |
+|---|---|---|---|
+| `Button` | Klick | Leertaste / Enter | `text`, Signal `clicked` |
+| `Checkbox` / `RadioButton` (+`RadioGroup`) | Klick | Leertaste | `checked` / `group.selected` |
+| `Slider` (`min`, `max`, `step`) | Ziehen, Mausrad | Pfeile, Bild↑/↓, Pos1/Ende | `value` |
+| `LineEdit` (`placeholder`, `maxLength`, `password`, `validator`) | Klick / Ziehen markiert | Shift/Strg+Pfeile, Strg+Backspace, Strg+A/C/X/V, Enter | `text`, Signal `committed` |
+| `ListBox` | Klick, Doppelklick, Mausrad, Scrollbar ziehen | Pfeile, Bild↑/↓, Pos1/Ende, Enter | `selected`, Signal `activated` |
+| `ComboBox` | Klick öffnet Popup | Leertaste/Enter, ↑/↓, Escape | `selected` |
+| `ScrollArea` | Mausrad (auch von Kindern), Scrollbar ziehen | Bild↑/↓ | `scrollY` |
+| `Panel` (`movable`) | Titelleiste ziehen (nach vorn geholt) | — | — |
+| `Label` (`wrap`, `align`), `ProgressBar` (`showText`), `Image` (Tint, UV, 9-Slice), `Separator` | — | — | `text` / `value` |
+
+`ui.root.find<ui::Slider>("volume")` findet ein Widget per Name im ganzen Baum.
+
+`rect` ist relativ zum **Content-Ursprung** des Parents (innerhalb von `padding`, unter
+einer `Panel`-Titelleiste); Layouts berechnen sie jeden Frame
+(`sizeHint.prefW/prefH/minW/minH/stretch`; versteckte Kinder belegen keinen Platz; Layout-
+`padding` ist per Default 0, weil der Container schon einrückt). Schriftgröße:
+`widget.fontScale` (0 = `theme.fontScale`). Farben/Metriken aus `ui.theme`
+(`defaultTheme()` dunkel, `lightTheme()`).
 
 ## 4. Backend ↔ GUI Datenbindung (Qt-frei)
 
@@ -128,7 +167,8 @@ renderer.addPostPass(fuhglgraphics::ui::makeOverlayPass(hudUi)); // hudUi: ui::U
 ```
 
 **World-Space-UI** (Menü auf einem 3D-Bildschirm-Modell) — UI in eine Textur rendern und als
-Albedo des Screen-Meshes binden; Klicks mit `WorldSurface::pickUv` mappen:
+Albedo des Screen-Meshes binden; Zeiger-Events mit `WorldSurface::dispatchPointer` routen
+(oder selbst mit `pickUv` + `uvToPixel` mappen):
 
 ```cpp
 fuhglgraphics::ui::WorldSurface surface;
@@ -138,14 +178,19 @@ surface.render(menuUi);                                   // UI → Surface-Text
 auto& se = screenNode.attach<scene::MeshComponent>().addMesh(&screenMesh);
 se.albedoTexture = &surface.texture();
 se.meshData = &screenData;                                // CPU-Dreiecke fürs Picking
-// bei Mausklick auf Viewport-Pixel (px, py):
+// Maus-Event auf Viewport-Pixel (e.x, e.y): Pick -> Surface-UV -> UI-Pixel -> Dispatch
+surface.dispatchPointer(menuUi, scene, cam, vpW, vpH, &screenNode, e);
+// manuelle Variante — Achtung, v ist gespiegelt (Textur-v = 1 ist oben am Quad, UI-y = 0):
 float u, v;
 if (ui::WorldSurface::pickUv(scene, cam, vpW, vpH, px, py, &screenNode, u, v)) {
-    ui::Event e; e.type = ui::EventType::MouseButton; e.button = ui::MouseButton::Left;
-    e.down = true; e.x = u * surface.width(); e.y = v * surface.height();
-    menuUi.dispatch(e);                                   // ... und das Release-Event ebenso
+    const auto p = surface.uvToPixel(u, v);               // {u * w, (1 - v) * h}
+    e.x = p.x; e.y = p.y;
+    menuUi.dispatch(e);
 }
 ```
+
+`dispatchPointer` liefert ein Maus-Release, das die Surface verfehlt, trotzdem aus (außerhalb),
+damit ein auf dem Bildschirm gecaptures Widget nie gedrückt hängen bleibt.
 
 `pickUv` nutzt das G18-`scene::pick`, führt den Möller–Trumbore-Test am getroffenen Dreieck
 in Weltkoordinaten erneut aus (baryzentrische Koordinaten) und interpoliert die Mesh-UVs.
@@ -153,15 +198,21 @@ in Weltkoordinaten erneut aus (baryzentrische Koordinaten) und interpoliert die 
 ## 6. Beispiel + Tests
 
 - `examples/ui_screenshot` (`fuhglgraphics_ui_screenshot --out ui.png`): 3D-Szene mit Monitor,
-  dessen Bildschirm das Menü zeigt (WorldSurface), einem HUD-Overlay-Pass und einem Menü-Slider,
-  der an die Renderer-Exposure gebunden ist. Headless → PNG (`docs/images/g41_ui.png`).
-- `tests/test_ui.cpp`: pure-CPU-Unit-Tests (Rect, Font-Wrap, Property/Binding-Schleifenfreiheit,
-  Layouts, Hit-Testing, Dispatch, alle Widgets) — laufen über `fuhglgraphics_tests`.
+  dessen Bildschirm das Menü zeigt (WorldSurface), einem HUD-Overlay-Pass mit verschiebbarem
+  Einstellungsfenster (Radio-Gruppe, ComboBox mit offenem Popup, Passwortfeld, ScrollArea,
+  Tooltip, …) und einem Menü-Slider, der an die Renderer-Exposure gebunden ist. Headless → PNG.
+
+![G41 UI](../../images/g41_ui.png)
+- `tests/test_ui.cpp`: pure-CPU-Unit-Tests (Rect, Font-Wrap + UTF-8, Property/Binding-
+  Schleifenfreiheit, reentrante Signale, Layouts, Hit-Testing, Dispatch/Bubbling, Popups,
+  Tooltips, Scale, alle Widgets) — laufen über `fuhglgraphics_tests`.
 - `tests/gl_smoke_ui.cpp`: headless GL-Smoke-Test (WorldSurface-Pixel, Overlay-Pass-Pixel in
-  `output()`, `pickUv` in der Mitte → UV ≈ (0.5, 0.5)); skippt mit Exit-Code 77 ohne GL.
+  `output()`, `pickUv` in der Mitte → UV ≈ (0.5, 0.5), Scissor pro Segment, GL-State-Restore);
+  skippt mit Exit-Code 77 ohne GL.
 
 ## Erweiterungsideen
 
-TTF-Atlas-Backend hinter `ui::Font` (über Qt rasterisieren bei `FUHGLGRAPHICS_WITH_QT=ON`),
-Scrollbars/verschiebhare Fenster, UI-Layout-Serialisierung über `io::json` (G19), MCP-Tools,
-die UI-Zustand treiben (`mcp::ToolHost` → `Property` → Widgets).
+TTF-Atlas-Backend hinter `ui::Font` (über Qt rasterisieren bei `FUHGLGRAPHICS_WITH_QT=ON`;
+brächte auch echte Unicode-Glyphen), mehrzeiliges Textfeld, Tab-Widget,
+UI-Layout-Serialisierung über `io::json` (G19), MCP-Tools, die UI-Zustand treiben
+(`mcp::ToolHost` → `Property` → Widgets).

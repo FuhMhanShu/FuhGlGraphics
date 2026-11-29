@@ -9,6 +9,7 @@
 /// property's onChanged() directly). Property::set() fires only on an actual change and
 /// guards against re-entrant loops, so two-way bindings cannot ping-pong.
 
+#include <algorithm>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -16,6 +17,9 @@
 namespace fuhglgraphics::ui {
 
 /// @brief Simple multicast signal (no arguments). connect() returns a handle for disconnect().
+/// Re-entrancy safe: slots may connect/disconnect (also themselves) while the signal is
+/// being emitted — slots connected during an emission first fire on the next emit(),
+/// slots disconnected during an emission do not fire any more.
 class Signal {
 public:
     using Slot = std::function<void()>;
@@ -29,20 +33,51 @@ public:
     void disconnect(int handle) {
         for (std::size_t i = 0; i < slots_.size(); ++i)
             if (slots_[i].first == handle) {
-                slots_.erase(slots_.begin() + static_cast<std::ptrdiff_t>(i));
+                if (emitting_ > 0) {
+                    slots_[i].first = 0; // tombstone; compacted after the outermost emit()
+                    slots_[i].second = nullptr;
+                    dirty_ = true;
+                } else {
+                    slots_.erase(slots_.begin() + static_cast<std::ptrdiff_t>(i));
+                }
                 return;
             }
     }
+    /// @brief Removes all slots.
+    void disconnectAll() {
+        if (emitting_ > 0) {
+            for (auto& s : slots_) s = {0, nullptr};
+            dirty_ = true;
+        } else {
+            slots_.clear();
+        }
+    }
     /// @brief Fires all slots (in subscription order).
     void emit() {
-        for (const auto& s : slots_)
-            if (s.second) s.second();
+        ++emitting_;
+        const std::size_t n = slots_.size(); // slots added by a slot fire next time
+        for (std::size_t i = 0; i < n && i < slots_.size(); ++i) {
+            if (slots_[i].first == 0) continue;
+            Slot s = slots_[i].second; // copy: the slot may disconnect itself
+            if (s) s();
+        }
+        if (--emitting_ == 0 && dirty_) {
+            slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [](const auto& s) { return s.first == 0; }),
+                         slots_.end());
+            dirty_ = false;
+        }
     }
-    std::size_t slotCount() const { return slots_.size(); }
+    std::size_t slotCount() const {
+        std::size_t n = 0;
+        for (const auto& s : slots_) n += s.first != 0 ? 1u : 0u;
+        return n;
+    }
 
 private:
     std::vector<std::pair<int, Slot>> slots_;
     int nextId_ = 0;
+    int emitting_ = 0;
+    bool dirty_ = false;
 };
 
 /// @brief Observable value: set() stores and fires changed() only when the value actually
@@ -76,14 +111,16 @@ public:
         set(v);
         return *this;
     }
+    /// @brief Implicit read access (`float x = slider.value;`).
+    operator const T&() const { return value_; }
 
     /// @brief Change signal; connect a slot to get notified on every actual change.
-    Signal& onChanged() { return changed_; }
-    const Signal& onChanged() const { return changed_; }
+    /// (const access is allowed: subscribing does not change the value.)
+    Signal& onChanged() const { return changed_; }
 
 private:
     T value_{};
-    Signal changed_;
+    mutable Signal changed_;
     bool setting_ = false;
     bool queued_ = false;
     T queuedValue_{};
@@ -103,7 +140,7 @@ std::pair<int, int> bindTwoWay(Property<T>& a, Property<T>& b) {
 template <typename T>
 int bindOneWay(const Property<T>& source, Property<T>& target) {
     target.set(source.get());
-    return const_cast<Property<T>&>(source).onChanged().connect([&source, &target] { target.set(source.get()); });
+    return source.onChanged().connect([&source, &target] { target.set(source.get()); });
 }
 
 } // namespace fuhglgraphics::ui

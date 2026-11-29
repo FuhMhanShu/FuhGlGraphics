@@ -60,6 +60,19 @@ void buildUi(fuhglgraphics::ui::UiRoot& ui, int w, int h) {
     lb.items = {"one", "two", "three"};
 }
 
+// Draws red everywhere, green clipped to the left half, then blue (unclipped) in the
+// bottom-right corner. Regression: scissors used to be applied at flush time only, so the
+// green quad covered the whole target.
+struct ScissorProbe : fuhglgraphics::ui::Widget {
+    void render(fuhglgraphics::ui::Batch2D& b, const fuhglgraphics::ui::Theme&, float, float) const override {
+        b.fillRect({0.f, 0.f, 64.f, 64.f}, {1.f, 0.f, 0.f, 1.f});
+        b.pushScissor({0.f, 0.f, 32.f, 64.f});
+        b.fillRect({0.f, 0.f, 64.f, 64.f}, {0.f, 1.f, 0.f, 1.f});
+        b.popScissor();
+        b.fillRect({48.f, 48.f, 16.f, 16.f}, {0.f, 0.f, 1.f, 1.f});
+    }
+};
+
 std::vector<unsigned char> readTex(const fuhgl::Texture& tex, int w, int h) {
     std::vector<unsigned char> buf(static_cast<std::size_t>(w) * h * 4, 0);
     fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0);
@@ -235,6 +248,45 @@ int main() {
     // a pick near the frame corner is outside the quad -> must miss
     float u3 = 0.f, v3 = 0.f;
     CHECK(!ui::WorldSurface::pickUv(sc, pickCam, 128, 128, 2.f, 2.f, &node, u3, v3));
+
+    // --- 4) Batch2D: per-segment scissor + GL state restore ---
+    {
+        ui::UiRoot probeUi;
+        if (!probeUi.create()) return 1;
+        probeUi.setSize(64, 64);
+        probeUi.root.add<ScissorProbe>().rect = {0.f, 0.f, 64.f, 64.f};
+        ui::WorldSurface ps;
+        if (!ps.create(64, 64)) return 1;
+        ps.render(probeUi);
+        fuhgl::gl::flush();
+        const std::vector<unsigned char> pp = readTex(ps.texture(), 64, 64);
+        const auto pat = [&](int x, int yTop) { return pp.data() + (static_cast<std::size_t>(63 - yTop) * 64 + x) * 4; };
+        const unsigned char* left = pat(10, 10);
+        const unsigned char* right = pat(54, 10);
+        const unsigned char* corner = pat(56, 56);
+        std::fprintf(stderr, "gl_smoke_ui: scissor left=(%d,%d,%d) right=(%d,%d,%d) corner=(%d,%d,%d)\n", left[0],
+                     left[1], left[2], right[0], right[1], right[2], corner[0], corner[1], corner[2]);
+        CHECK(left[1] > 200 && left[0] < 50);    // green inside the scissor
+        CHECK(right[0] > 200 && right[1] < 50);  // red outside: the scissor did clip
+        CHECK(corner[2] > 200 && corner[1] < 50); // blue after popScissor: unclipped again
+
+        // begin()/end() restore viewport, scissor box and blend func
+        fuhgl::gl::viewport(1, 2, 30, 40);
+        fuhgl::gl::scissor(3, 4, 5, 6);
+        fuhgl::gl::blendFuncSeparate(fuhgl::gl::BlendFactor::One, fuhgl::gl::BlendFactor::Zero,
+                                     fuhgl::gl::BlendFactor::One, fuhgl::gl::BlendFactor::Zero);
+        probeUi.batch.begin(64, 64);
+        probeUi.batch.fillRect({0.f, 0.f, 8.f, 8.f}, {1.f, 1.f, 1.f, 1.f});
+        probeUi.batch.end();
+        fuhgl::gl::GLint vp[4] = {0, 0, 0, 0}, sb[4] = {0, 0, 0, 0}, src = 0;
+        fuhgl::gl::functions().glGetIntegerv(fuhgl::gl::GL_VIEWPORT, vp);
+        fuhgl::gl::functions().glGetIntegerv(fuhgl::gl::GL_SCISSOR_BOX, sb);
+        fuhgl::gl::functions().glGetIntegerv(fuhgl::gl::GL_BLEND_SRC_RGB, &src);
+        CHECK(vp[0] == 1 && vp[1] == 2 && vp[2] == 30 && vp[3] == 40);
+        CHECK(sb[0] == 3 && sb[1] == 4 && sb[2] == 5 && sb[3] == 6);
+        CHECK(src == static_cast<fuhgl::gl::GLint>(fuhgl::gl::GL_ONE));
+        CHECK(probeUi.batch.drawCalls() == 1);
+    }
 
     std::fprintf(stderr, "gl_smoke_ui: OK\n");
     return fuhglgraphicstest::failures() > 0 ? 1 : 0;

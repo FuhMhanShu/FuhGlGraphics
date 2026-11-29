@@ -10,6 +10,7 @@
 #include <fuhgl/render/graph.hpp>
 
 #include <cstdio>
+#include <memory>
 
 namespace fuhglgraphics::ui {
 
@@ -65,17 +66,19 @@ struct Blitter {
 } // namespace
 
 render::DeferredRenderer::PostPass makeOverlayPass(UiRoot& ui, const std::string& name) {
-    static Blitter blitter; // shared; GL objects are created lazily inside the pass (GL context current)
+    // owned by the pass (no function-local static: its GL objects would outlive the
+    // context at program exit); created lazily inside the pass with the context current
+    auto blitter = std::make_shared<Blitter>();
     render::DeferredRenderer::PostPass pass;
     pass.name = name;
     pass.inputs = {"@chain"};
     pass.output = name + "Out";
     pass.atOutputSize = true;
-    pass.fn = [&ui](fuhgl::render::RenderGraph::PassContext& ctx) {
+    pass.fn = [&ui, blitter](fuhgl::render::RenderGraph::PassContext& ctx) {
         // copy the previous chain output (bound at unit 0) into this pass's FBO ...
         const bool blend = fuhgl::gl::isEnabled(fuhgl::gl::Cap::Blend);
         fuhgl::gl::disable(fuhgl::gl::Cap::Blend);
-        if (blitter.ensure()) blitter.draw();
+        if (blitter->ensure()) blitter->draw();
         if (blend) fuhgl::gl::enable(fuhgl::gl::Cap::Blend);
         // ... then draw the UI over it (batch.begin re-enables blending itself)
         ui.render(ctx.width, ctx.height);
@@ -109,7 +112,7 @@ bool WorldSurface::create(int width, int height) {
 }
 
 void WorldSurface::resize(int width, int height) {
-    if (!created_) return;
+    if (!created_ || (width == width_ && height == height_) || width <= 0 || height <= 0) return;
     tex_.bind();
     tex_.setImage2D(0, fuhgl::gl::GL_RGBA8, width, height, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, nullptr);
     width_ = width;
@@ -177,6 +180,24 @@ bool WorldSurface::pickUv(scene::Scene& scene, const fuhgl::Camera& cam, int vie
     u = w0 * uv0.x + bu * uv1.x + bv * uv2.x;
     v = w0 * uv0.y + bu * uv1.y + bv * uv2.y;
     return true;
+}
+
+bool WorldSurface::dispatchPointer(UiRoot& ui, scene::Scene& scene, const fuhgl::Camera& cam, int viewportW,
+                                   int viewportH, const scene::Node* surfaceNode, Event e) const {
+    if (e.type != EventType::MouseMove && e.type != EventType::MouseButton && e.type != EventType::Wheel) return false;
+    float u = 0.f, v = 0.f;
+    if (!pickUv(scene, cam, viewportW, viewportH, e.x, e.y, surfaceNode, u, v)) {
+        if (e.type == EventType::MouseButton && !e.down && ui.captured()) {
+            e.x = e.y = -1.f; // release off-surface: ends the capture without a click
+            return ui.dispatch(e);
+        }
+        return false;
+    }
+    const fuhgl::math::Vec2 p = uvToPixel(u, v);
+    const float s = ui.scale > 0.f ? ui.scale : 1.f;
+    e.x = p.x / s;
+    e.y = p.y / s;
+    return ui.dispatch(e);
 }
 
 } // namespace fuhglgraphics::ui
