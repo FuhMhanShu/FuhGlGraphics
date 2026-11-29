@@ -1,5 +1,7 @@
 #include "tool_catalog_internal.hpp"
 
+#include "fuhglgraphics/water/sea_state.hpp"
+
 #include <fuhgl/render/light.hpp>
 
 namespace fuhglgraphics::mcp {
@@ -251,6 +253,30 @@ io::Json tWaterSetParams(const io::Json& a, ToolHost& host, std::string* err) {
     return waterToJson(w);
 }
 
+// G43: physically based sea state -> Gerstner waves (JONSWAP + dispersion + whitecaps)
+io::Json tWaterSetSeaState(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.water) { if (err) *err = "no water surface in host (use water_add_to_scene first)"; return jsonNull(); }
+    water::SeaState ss;
+    if (a.contains("beaufort")) ss.windSpeed = water::beaufortToWindSpeed(static_cast<float>(argNum(a, "beaufort", 4.0)));
+    if (a.contains("windSpeed")) ss.windSpeed = clampFloat(static_cast<float>(argNum(a, "windSpeed", ss.windSpeed)), 0.f, 60.f);
+    ss.windDirection = argVec2(a, "windDirection", ss.windDirection);
+    ss.fetchKm = clampFloat(static_cast<float>(argNum(a, "fetchKm", ss.fetchKm)), 0.01f, 1e5f);
+    ss.depth = clampFloat(static_cast<float>(argNum(a, "depth", 0.0)), 0.f, 1e4f);
+    ss.swellHeight = clampFloat(static_cast<float>(argNum(a, "swellHeight", 0.0)), 0.f, 20.f);
+    ss.swellPeriod = clampFloat(static_cast<float>(argNum(a, "swellPeriod", ss.swellPeriod)), 2.f, 30.f);
+    ss.seed = static_cast<unsigned>(clampInt(argInt(a, "seed", 1), 0, 1 << 30));
+    const int count = clampInt(argInt(a, "waves", water::WaterSurface::kMaxWaves), 1, water::WaterSurface::kMaxWaves);
+    const water::SeaStateStats st = water::applySeaState(*host.water, ss, count);
+    return payload({{"significantHeight", jsonNumber(st.significantHeight)},
+                    {"peakPeriod", jsonNumber(st.peakPeriod)},
+                    {"peakWavelength", jsonNumber(st.peakWavelength)},
+                    {"whitecapCoverage", jsonNumber(st.whitecapCoverage)},
+                    {"douglas", jsonNumber(st.douglas)},
+                    {"douglasName", jsonString(water::douglasName(st.douglas))},
+                    {"fullyDeveloped", jsonBool(st.fullyDeveloped)},
+                    {"water", waterToJson(*host.water)}});
+}
+
 io::Json tWaterAddToScene(const io::Json& a, ToolHost& host, std::string* err) {
     if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
     scene::Node* parent = findNode(*host.scene, argStr(a, "parent", "root"));
@@ -332,7 +358,7 @@ const std::vector<ToolDef>& catalog() {
          tRenderSetParams, schema({{"params", prop("object", "name -> value map")}}, {"params"})},
         {"water_get_params", "G13: get all water-surface parameters (Gerstner waves, colors, foam, reflection).",
          tWaterGetParams, schema({})},
-        {"water_set_params", "G13: set water-surface parameters; `waves` replaces the Gerstner wave list (max 8).",
+        {"water_set_params", "G13: set water-surface parameters; `waves` replaces the Gerstner wave list (max 32).",
          tWaterSetParams, schema({{"waves", arrProp("object", "[{direction:[x,z],amplitude,wavelength,speed,steepness}]")},
                                   {"deepColor", arrProp("number", "[r,g,b]")},
                                   {"shallowColor", arrProp("number", "[r,g,b]")},
@@ -348,6 +374,16 @@ const std::vector<ToolDef>& catalog() {
                                   {"glintPower", prop("number", "sun glint exponent")},
                                   {"detailNormalScale", prop("number", "ripple detail normal strength")},
                                   {"time", prop("number", "wave animation time, seconds")}})},
+        {"water_set_sea_state", "G43: compute the waves from a sea state (Beaufort or wind speed + fetch + depth + swell): JONSWAP spectrum, dispersion, whitecaps; returns Hs, Tp, Douglas code.",
+         tWaterSetSeaState, schema({{"beaufort", prop("number", "wind force 0..12 (or use windSpeed)")},
+                                    {"windSpeed", prop("number", "U10 wind speed in m/s")},
+                                    {"windDirection", arrProp("number", "[x,z] direction the wind blows to")},
+                                    {"fetchKm", prop("number", "open-water distance the wind blows over, km")},
+                                    {"depth", prop("number", "water depth in m (0 = deep)")},
+                                    {"swellHeight", prop("number", "extra swell height in m")},
+                                    {"swellPeriod", prop("number", "swell period in s")},
+                                    {"waves", prop("integer", "number of Gerstner components (1..32)")},
+                                    {"seed", prop("integer", "phase/direction seed")}})},
         {"water_add_to_scene", "G13: add a water surface node (WaterComponent) to the scene and make it the active water target; needs a GL waterCreate in the host.",
          tWaterAddToScene, schema({{"name", prop("string", "node name")},
                                    {"parent", prop("string", "parent node")},

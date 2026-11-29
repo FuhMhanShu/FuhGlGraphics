@@ -1,4 +1,5 @@
 #include "fuhglgraphics/particles/particle_system.hpp"
+#include "fuhglgraphics/render/fire.hpp"
 
 #include "particle_glsl.hpp"
 
@@ -280,6 +281,26 @@ void ParticleSystem::beginPass(const fuhgl::Camera& camera, float aspect, int vi
     p.setUniform("uFlame", emitter_.flame ? 1 : 0); // G35 flame mode
     p.setUniform("uStreak", emitter_.flame ? 0.f : emitter_.streak); // G38 rain streaks
     p.setUniform("uTime", time_);
+    // G44 blackbody coloring (LUT computed once per process from the Planck integral)
+    p.setUniform("uTemperature", emitter_.temperature);
+    if (emitter_.temperature > 0.f) {
+        static const auto lut = [] {
+            struct L { fuhgl::math::Vec3 c[16]; float l[16]; } t{};
+            for (int i = 0; i < 16; ++i) {
+                const float T = 500.f + 2100.f * static_cast<float>(i) / 15.f;
+                t.c[i] = render::blackbodyRgb(T);
+                t.l[i] = render::blackbodyLuminance(T, 1500.f);
+            }
+            return t;
+        }();
+        for (int i = 0; i < 16; ++i) {
+            char a[32], b[32];
+            std::snprintf(a, sizeof(a), "uBBColor[%d]", i);
+            std::snprintf(b, sizeof(b), "uBBLum[%d]", i);
+            p.setUniform(p.uniformLocation(a), lut.c[i]);
+            p.setUniform(p.uniformLocation(b), lut.l[i]);
+        }
+    }
 }
 
 void ParticleSystem::drawPass() const {

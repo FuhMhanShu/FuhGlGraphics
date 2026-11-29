@@ -12,6 +12,7 @@ void runParticlesTests();
 void runAnimTests();
 void runProbesTests();
 void runWaterTests();
+void runFxPhysicsTests();
 void runSsaoTests();
 void runSsrTests();
 void runBloomTests();

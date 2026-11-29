@@ -48,10 +48,13 @@ enum class Effect {
     Sky,            ///< G38 weather sky: procedural sky (gradient + sun disc + wind-scrolled fBm cloud layer) replaces the sky cubemap/gradient for background pixels, driven by the weather uniform block
     Lightning,      ///< G38 thunderstorm: lightning flash — sky-flash uniform + a temporary point light at the bolt for 1-2 frames (seeded schedule in weather::WeatherSystem)
     ComicLook,      ///< G40 comic/cel look: final post pass after tonemap (posterized colors + Sobel ink edges from the G-buffer); also gates the custom-post-pass chain
+    Glass,          ///< G45 glass: forward pass over the lit HDR image — dielectric Fresnel, dispersive refraction (Cauchy/Abbe), Beer-Lambert absorption, frosted blur (DeferredRenderer::setGlass)
+    Fire,           ///< G44 volumetric fire: raymarched blackbody emission of a turbulent temperature field + soot absorption (DeferredRenderer::setFires)
+    HeatHaze,       ///< G44 heat haze: refraction by the turbulent hot plume above each fire (Gladstone-Dale n(T), physically scaled deflection)
 };
 
 /// @brief Number of Effect values.
-constexpr int kEffectCount = 31;
+constexpr int kEffectCount = 34;
 
 /// @brief Human-readable name of an Effect (for logs/warnings).
 inline const char* effectName(Effect e) {
@@ -87,6 +90,9 @@ inline const char* effectName(Effect e) {
         case Effect::Sky: return "sky";
         case Effect::Lightning: return "lightning";
         case Effect::ComicLook: return "comic look";
+        case Effect::Glass: return "glass";
+        case Effect::Fire: return "fire";
+        case Effect::HeatHaze: return "heat haze";
     }
     return "unknown";
 }

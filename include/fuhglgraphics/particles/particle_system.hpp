@@ -55,6 +55,11 @@ struct EmitterConfig {
                               ///< (fbm-flicker + white->orange->red heat ramp in the FS)
                               ///< instead of round soft sprites; the VS stretches them
                               ///< vertically. Embers/sparks stay plain additive sprites.
+    float temperature = 0.f;  ///< G44: > 0 = physically colored by blackbody radiation (K):
+                              ///< embers/sparks cool from `temperature` to ~45 % of it over
+                              ///< their life (color + brightness from render::blackbodyRgb /
+                              ///< blackbodyLuminance, `color` becomes a gain); flame sprites map
+                              ///< their heat ramp onto ambient..temperature instead of a fixed palette
     float streak = 0.f;       ///< G38: > 0 renders velocity-aligned streaks of length
                               ///< |velocity| * streak (a camera exposure time in seconds,
                               ///< e.g. 0.02 for rain); `size` is then the streak width.

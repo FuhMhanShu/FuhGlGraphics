@@ -36,6 +36,8 @@
 #include <fuhglgraphics/render/effects.hpp>
 #include <fuhglgraphics/render/gbuffer.hpp>
 #include <fuhglgraphics/render/decals.hpp>
+#include <fuhglgraphics/render/fire.hpp>
+#include <fuhglgraphics/render/glass.hpp>
 #include <fuhglgraphics/render/debug_hud.hpp>
 #include <fuhglgraphics/render/deferred_renderer.hpp>
 #include <fuhglgraphics/render/ssao.hpp>
@@ -71,6 +73,7 @@
 #include <fuhglgraphics/probes/light_probes.hpp>
 
 #include <fuhglgraphics/water/water_surface.hpp>
+#include <fuhglgraphics/water/sea_state.hpp>
 
 #include <fuhglgraphics/procedural/noise.hpp>
 #include <fuhglgraphics/procedural/marching_cubes.hpp>

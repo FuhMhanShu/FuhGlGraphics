@@ -76,6 +76,21 @@ void WeatherComponent::fill(const Node& /*node*/, FrameData& frame) const {
     if (!frame.weather) frame.weather = &system; // the first weather component in the graph wins
 }
 
+void FireComponent::fill(const Node& node, FrameData& frame) const {
+    render::FireSource f = fire;
+    const fuhgl::math::Mat4 m = node.worldMatrix();
+    const fuhgl::math::Vec4 wp = m * fuhgl::math::Vec4{fire.position.x, fire.position.y, fire.position.z, 1.f};
+    f.position = {wp.x, wp.y, wp.z};
+    frame.fires.push_back(f);
+    if (emitLight && frame.view.lights.size() < static_cast<std::size_t>(fuhgl::render::kMaxLights))
+        frame.view.lights.push_back(render::fireLight(f, lightIntensity, lightRange));
+}
+
+void GlassComponent::fill(const Node& node, FrameData& frame) const {
+    if (!mesh) return;
+    frame.glass.push_back(render::GlassItem{mesh, node.worldMatrix() * localOffset, material});
+}
+
 void WaterComponent::fill(const Node& node, FrameData& frame) const {
     frame.view.items.push_back(fuhgl::render::DrawItem{&surface.mesh(), nullptr, node.worldMatrix()});
     frame.materialIds.push_back(0);

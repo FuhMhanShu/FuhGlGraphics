@@ -257,6 +257,15 @@ void testWaterTools() {
     r = mcp::callTool("water_get_params", jsonObject({}), host, &err);
     CHECK(r.at("waves").arr.size() == 1);
     CHECK(r.at("waves").arr[0].at("wavelength").asNumber() == 8.0);
+    { // G43 sea state through MCP
+        io::Json ss = mcp::callTool("water_set_sea_state",
+                                    jsonObject({{"beaufort", jsonNumber(7)}, {"fetchKm", jsonNumber(500)}, {"waves", jsonNumber(12)}}),
+                                    host, &err);
+        CHECK(ss.isObject());
+        CHECK(ss.at("significantHeight").asNumber() > 2.0);
+        CHECK(ss.at("douglas").asNumber() >= 5.0);
+        CHECK(ss.at("water").at("waves").arr.size() == 12);
+    }
     (void)defaultWaves;
 }
 
