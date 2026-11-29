@@ -23,6 +23,7 @@
 #include "effects.hpp"
 #include "gbuffer.hpp"
 #include "tonemap.hpp"
+#include "wetness.hpp"
 
 #include <fuhgl/math.hpp>
 #include <fuhgl/gl/framebuffer.hpp>
@@ -349,6 +350,11 @@ public:
     /// @brief G38 Effect::Sky: cloud-field drift time in seconds (advance per frame; the
     /// wind itself scrolls via the weather block).
     float skyTime = 0.f;
+    /// @brief G38 cloud model of Effect::Sky: true = raymarched volumetric cloud layer
+    /// (1.2-2.6 km slab, thunderstorms tower to ~6 km, self-shadowed, wind-driven), false = the
+    /// flat 2D fBm layer (cheaper; CPU twin render/sky.hpp).
+    bool volumetricClouds = true;
+    int volumetricCloudSteps = 28; ///< primary raymarch steps (8..64)
 
     /// @brief G22 wetness / rain (Effect::Wetness): modulates the PBR inputs in the lighting
     /// pass — up-facing surfaces get a glossy film (roughness toward 0.06), the albedo
@@ -357,6 +363,19 @@ public:
     float wetnessAmount = 0.8f;    ///< global rain amount 0..1
     float wetnessPuddle = 0.7f;    ///< puddle mask strength (0 = flat film, 1 = depressions only)
     float wetnessNoiseScale = 3.5f; ///< world units per puddle-noise cell
+    /// @brief Surface-dependent wetness (G38): the rain response per G-buffer material ID
+    /// (0..kWetSurfaceSlots-1; default WetSurface{} = the classic film everywhere). Sealed
+    /// ground (cobble, asphalt) mirrors, porous ground darkens, vegetation stays matte.
+    static constexpr int kWetSurfaceSlots = 32;
+    void setWetSurface(std::uint32_t materialId, const WetSurface& s) {
+        if (materialId < static_cast<std::uint32_t>(kWetSurfaceSlots)) wetSurfaces_[materialId] = s;
+    }
+    const WetSurface& wetSurface(std::uint32_t materialId) const {
+        return wetSurfaces_[materialId < static_cast<std::uint32_t>(kWetSurfaceSlots) ? materialId : 0];
+    }
+    /// @brief Green-dominant albedo (grass, leaves on a splat-textured terrain) gets no film /
+    /// puddles regardless of its material ID (render/wetness.hpp wetnessVegetation()).
+    bool wetnessVegetationFromAlbedo = true;
 
     /// @brief G31 building weathering (Effect::Weathering): in the lighting pass, building
     /// materials (G-buffer material IDs 5..8: walls/roof/details) get moss/lichen on
@@ -440,6 +459,12 @@ public:
 
     /// @brief Frames rendered with TAA so far (0 after reset) — introspection/tests.
     unsigned frameIndex() const { return frameIndex_; }
+    /// @brief Drops the TAA history (next frame starts fresh): call on a camera cut or a jump
+    /// in lighting (e.g. switching the time of day), else the old image ghosts in for a while.
+    void resetTemporalHistory() {
+        frameIndex_ = 0;
+        prevViewProj_ = fuhgl::math::Mat4{};
+    }
 
 private:
     struct Impl;
@@ -467,6 +492,7 @@ private:
     void drawSsao(fuhgl::render::RenderGraph::PassContext& ctx); ///< G15, runs before lighting
     void drawHbao(fuhgl::render::RenderGraph::PassContext& ctx); ///< G31, runs before lighting (next to SSAO)
     void drawGi(fuhgl::render::RenderGraph::PassContext& ctx);   ///< G34, runs after lighting (hdr -> hdrG)
+    void setWetnessUniforms(fuhgl::Program& p) const;
     void drawSsr(fuhgl::render::RenderGraph::PassContext& ctx);   ///< G16, runs after lighting
     void drawBloom(fuhgl::render::RenderGraph::PassContext& ctx); ///< G17, after particles, before TAA
     void drawFlare(fuhgl::render::RenderGraph::PassContext& ctx); ///< G30, after bloom, before TAA
@@ -490,6 +516,7 @@ private:
     float renderScale_ = 1.f;
     unsigned frameIndex_ = 0;
     fuhgl::math::Mat4 prevViewProj_{};
+    WetSurface wetSurfaces_[kWetSurfaceSlots]{};
     const fuhgl::render::SceneView* curScene_ = nullptr;
 
     bool taaEnabled_ = true;

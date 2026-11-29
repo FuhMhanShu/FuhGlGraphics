@@ -275,11 +275,14 @@ bool DeferredRenderer::createInternal() {
     im.decalBox.setMeshData(fuhgl::render::shapes::boxData({1.f, 1.f, 1.f}, {1.f, 1.f, 1.f}));
     const std::string lightFrag = std::string(kLightFragHead) + kLightFragKit +
                                   fuhgl::render::kSkFuncs + kLightFragProbes + kLightFragSsao + kLightFragWetness + kLightFragWeathering + kLightFragBridgeWaterline + kLightFragPbr + kLightFragSky + kLightFragTail;
+    // G38: the SSR pass shades the same wet roughness as the lighting pass
+    std::string ssrFrag = kSsrFrag;
+    ssrFrag.insert(ssrFrag.find('\n') + 1, kLightFragWetness);
     im.ssaoKernel = ssaoKernel(std::min(ssaoSamples > 0 ? ssaoSamples : 24, 64), 1337u);
     if (!compilePostFs(im.lightingMat, lightFrag, "lighting") ||
         !compilePostFs(im.ssaoMat, kSsaoFrag, "ssao") ||
         !compilePostFs(im.hbaoMat, kHbaoFrag, "hbao") ||
-        !compilePostFs(im.ssrMat, kSsrFrag, "ssr") ||
+        !compilePostFs(im.ssrMat, ssrFrag, "ssr") ||
         !compilePostFs(im.bloomMat, kBloomFrag, "bloom") ||
         !compilePostFs(im.flareMat, kFlareFrag, "flare") ||
         !compilePostFs(im.giMat, kGiFrag, "gi") ||
@@ -863,7 +866,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
             const fuhgl::math::Vec3 boltDir = curWeather_->lightningDirection();
             const fuhgl::math::Vec3 boltPos = s.camera->eye() - boltDir * 55.f;
             s.lights.push_back(fuhgl::render::Light::point(
-                boltPos, fuhgl::math::Vec3{0.75f, 0.82f, 1.0f} * (flash * 60.f), flash * 420.f, 220.f));
+                // tint x intensity (the old color * 60 on top of the intensity blew the frame white)
+                boltPos, fuhgl::math::Vec3{0.75f, 0.82f, 1.0f}, flash * 220.f, 220.f));
         }
     }
     curParticles_ = particleSystems;
@@ -953,8 +957,11 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         }
     }
 
-    // sky sun disk from the first directional light
+    // sky sun disk from the first directional light — unless a WeatherSystem drives the sky:
+    // it already set the sun (and at night the directional key light is the MOON, which
+    // would otherwise put a "sun" in the night sky and render a day sky)
     for (const fuhgl::render::Light& l : s.lights) {
+        if (curWeather_) break;
         if (l.type == fuhgl::render::LightType::Directional) {
             s.sunDirection = -fuhgl::math::normalize(l.direction);
             s.sunColor = l.color * (l.intensity * 4.f);
@@ -1245,13 +1252,7 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         p.setUniform("uSssPower", sssPower);
         p.setUniform("uSssScale", sssScale);
         p.setUniform("uSssThickness", sssThickness);
-        // G22 wetness (G38: the lagged ground wetness of the weather state wins when set)
-        float wetAmt = wetnessAmount;
-        if (curWeather_) wetAmt = std::max(wetAmt, curWeather_->params().wetness);
-        p.setUniform(p.uniformLocation("uWetnessEnabled"), effectEnabled(Effect::Wetness) ? 1 : 0);
-        p.setUniform("uWetness", wetAmt);
-        p.setUniform("uWetnessPuddle", wetnessPuddle);
-        p.setUniform("uWetnessNoiseScale", wetnessNoiseScale);
+        setWetnessUniforms(p); // G22 / G38 surface-dependent wetness
         // G31 weathering
         p.setUniform(p.uniformLocation("uGMatId"), 25);
         p.setUniform(p.uniformLocation("uWeatheringEnabled"), effectEnabled(Effect::Weathering) ? 1 : 0);
@@ -1324,10 +1325,18 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
             p.setUniform(p.uniformLocation("uLightningEnabled"), effectEnabled(Effect::Lightning) ? 1 : 0);
             p.setUniform("uLightningFlash", flash);
             p.setUniform("uFlashTint", fuhgl::math::Vec3{0.75f, 0.82f, 1.0f});
+            // night sky: moon + stars from the weather state (none without a weather system)
+            p.setUniform("uMoonDir", curWeather_ ? curWeather_->moonDirection() : fuhgl::math::Vec3{0.f, -1.f, 0.f});
+            p.setUniform("uMoonIllum", curWeather_ ? curWeather_->moonIllumination() * curWeather_->nightFactor() : 0.f);
+            p.setUniform("uStarVis", curWeather_ ? curWeather_->starVisibility() : 0.f);
+            p.setUniform(p.uniformLocation("uCloudVolumetric"), volumetricClouds ? 1 : 0);
+            p.setUniform(p.uniformLocation("uCloudSteps"), volumetricCloudSteps);
         }
         p.setUniform(p.uniformLocation("uEnvEnabled"), (s.env && effectEnabled(Effect::Ibl)) ? 1 : 0);
         p.setUniform("uPrefilterMaxLod", s.env ? static_cast<float>(s.env->prefilterMaxLod()) : 0.f);
-        p.setUniform("uEnvIntensity", s.env ? s.env->intensity : 1.f);
+        // G38: a static (daytime) sky probe follows the weather's sky brightness (night, clouds)
+        p.setUniform("uEnvIntensity", (s.env ? s.env->intensity : 1.f) *
+                                          (curWeather_ ? curWeather_->environmentLightScale() : 1.f));
         const bool csm = s.cascades && s.cascades->cascadeCount() > 0;
         if (s.shadowMap || csm) {
             p.setUniform(p.uniformLocation("uShadowEnabled"), 1);
@@ -1410,11 +1419,35 @@ void DeferredRenderer::drawGi(fuhgl::render::RenderGraph::PassContext& ctx) {
     });
 }
 
+// G22 / G38 wetness uniforms (kLightFragWetness) — shared by the lighting and the SSR pass, so
+// the reflections see the same wet roughness / puddles as the shading
+void DeferredRenderer::setWetnessUniforms(fuhgl::Program& p) const {
+    // G22 wetness (G38: the lagged ground wetness of the weather state wins when set)
+    float wetAmt = wetnessAmount;
+    if (curWeather_) wetAmt = std::max(wetAmt, curWeather_->params().wetness);
+    p.setUniform(p.uniformLocation("uWetnessEnabled"), effectEnabled(Effect::Wetness) ? 1 : 0);
+    p.setUniform("uWetness", wetAmt);
+    p.setUniform("uWetnessPuddle", wetnessPuddle);
+    p.setUniform("uWetnessNoiseScale", wetnessNoiseScale);
+    {
+        float ws[kWetSurfaceSlots * 3];
+        for (int i = 0; i < kWetSurfaceSlots; ++i) {
+            ws[i * 3] = wetSurfaces_[i].gloss;
+            ws[i * 3 + 1] = wetSurfaces_[i].darken;
+            ws[i * 3 + 2] = wetSurfaces_[i].puddle;
+        }
+        p.setUniform(p.uniformLocation("uWetSurf"), kWetSurfaceSlots * 3, ws);
+        p.setUniform(p.uniformLocation("uWetVegAuto"), wetnessVegetationFromAlbedo ? 1 : 0);
+    }
+}
+
 void DeferredRenderer::drawSsr(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(0, effectEnabled(Effect::Gi) ? "hdrG" : "hdr"); // G34: hdr + GI when the gi pass ran
     ctx.bindInput(1, "gNormal");
     ctx.bindInput(2, "gDepth");
     ctx.bindInput(3, "gPbr");
+    ctx.bindInput(4, "gAlbedo"); // G38: wetness (vegetation by albedo)
+    ctx.bindInput(5, "gMatId");  // G38: wetness per material ID
     const fuhgl::render::SceneView& s = *curScene_;
     const bool on = effectEnabled(Effect::Ssr);
     drawFs(impl_->ssrMat, [&](fuhgl::Program& p) {
@@ -1422,6 +1455,9 @@ void DeferredRenderer::drawSsr(fuhgl::render::RenderGraph::PassContext& ctx) {
         p.setUniform(p.uniformLocation("uGNormal"), 1);
         p.setUniform(p.uniformLocation("uGDepth"), 2);
         p.setUniform(p.uniformLocation("uGPbr"), 3);
+        p.setUniform(p.uniformLocation("uGAlbedoW"), 4);
+        p.setUniform(p.uniformLocation("uGMatIdW"), 5);
+        setWetnessUniforms(p);
         p.setUniform(p.uniformLocation("uSsrEnabled"), on ? 1 : 0);
         p.setUniform("uInvViewProj", s.camera->viewProj(s.aspect).inverse());
         p.setUniform("uViewProj", s.camera->viewProj(s.aspect)); // non-jittered
@@ -1430,7 +1466,10 @@ void DeferredRenderer::drawSsr(fuhgl::render::RenderGraph::PassContext& ctx) {
         p.setUniform("uThickness", ssrThickness);
         p.setUniform("uMaxDist", ssrMaxDist);
         // G22: wetness adds reflection strength on top of the manual ssrWetnessBoost
-        const float wetBoost = ssrWetnessBoost + (effectEnabled(Effect::Wetness) ? wetnessAmount : 0.f);
+        // (G38: the weather's lagged ground wetness counts too)
+        float wetAmtSsr = wetnessAmount;
+        if (curWeather_) wetAmtSsr = std::max(wetAmtSsr, curWeather_->params().wetness);
+        const float wetBoost = ssrWetnessBoost + (effectEnabled(Effect::Wetness) ? wetAmtSsr : 0.f);
         p.setUniform("uStrength", ssrStrength * (1.f + wetBoost));
         p.setUniform("uZNear", s.camera->zNear());
         p.setUniform("uZFar", s.camera->zFar());
@@ -1446,7 +1485,9 @@ void DeferredRenderer::drawVolumetric(fuhgl::render::RenderGraph::PassContext& c
     ctx.bindInput(1, "gDepth");
     const fuhgl::render::SceneView& s = *curScene_;
     const bool on = effectEnabled(Effect::VolumetricFog);
-    const fuhgl::math::Vec3 ambient = (skyTop + skyBottom) * 0.25f;
+    // the volume scatters the sky ambient: the weather's (day/dusk/night) when one is active,
+    // else the static sky gradient
+    const fuhgl::math::Vec3 ambient = curWeather_ ? s.ambient : (skyTop + skyBottom) * 0.25f;
     // G38: an active WeatherSystem drives the volume coverage/density (storm clouds build
     // up in the volume too) via the same mapping as WeatherSystem::applyTo(EffectParams)
     float weatherDensity = volumetricDensity;

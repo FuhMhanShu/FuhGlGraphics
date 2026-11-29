@@ -102,4 +102,32 @@ void runWetnessTests() {
         CHECK_NEAR(bridgeWaterlineAlbedoScale(1.f, 1.f), 0.55f, 1e-6f);
         CHECK_NEAR(bridgeWaterlineAlbedoScale(0.f, 1.f), 1.f, 1e-6f);
     }
+    // --- G38 surface-dependent wetness: sealed ground mirrors, grass stays matte ---
+    {
+        const fuhgl::math::Vec3 grey{0.35f, 0.33f, 0.31f};   // cobblestone
+        const fuhgl::math::Vec3 grass{0.18f, 0.32f, 0.10f};  // meadow
+        const fuhgl::math::Vec3 soil{0.32f, 0.24f, 0.16f};   // dirt road
+        CHECK(wetnessVegetation(grass) > 0.9f);
+        CHECK(wetnessVegetation(grey) < 0.01f);
+        CHECK(wetnessVegetation(soil) < 0.01f);
+        // heavy rain on flat ground, inside a puddle hollow (noise 0.9) and outside (0.2)
+        const WetResult cobblePud = wetSurfaceResponse(grey, 0.85f, WetSurface::sealed(), 1.f, 1.f, 0.9f, 1.f);
+        const WetResult cobble = wetSurfaceResponse(grey, 0.85f, WetSurface::sealed(), 1.f, 1.f, 0.2f, 1.f);
+        const WetResult meadow = wetSurfaceResponse(grass, 0.9f, WetSurface::sealed(), 1.f, 1.f, 0.9f, 1.f);
+        const WetResult dirt = wetSurfaceResponse(soil, 0.9f, WetSurface::porous(), 1.f, 1.f, 0.2f, 1.f);
+        CHECK(cobblePud.puddle > 0.9f && cobblePud.roughness < 0.05f); // standing water = mirror
+        CHECK(cobble.puddle < 0.01f && cobble.roughness < 0.15f);      // wet film = glossy
+        CHECK(meadow.puddle == 0.f);                                    // vegetation: no puddles
+        CHECK(meadow.roughness > 0.6f);                                 // ... and stays matte
+        CHECK(dirt.roughness > 0.5f);                                   // porous: soaks up
+        CHECK(dirt.albedo.x < soil.x * 0.5f);                           // ... but darkens strongly
+        // drizzle: no puddles yet; dry slot: no change; walls (N.y = 0): no film
+        CHECK(wetSurfaceResponse(grey, 0.85f, WetSurface::sealed(), 0.2f, 1.f, 0.9f, 1.f).puddle == 0.f);
+        const WetResult dryR = wetSurfaceResponse(grey, 0.85f, WetSurface::dry(), 1.f, 1.f, 0.9f, 1.f);
+        CHECK_NEAR(dryR.roughness, 0.85f, 1e-6f);
+        CHECK_NEAR(dryR.albedo.x, grey.x, 1e-6f);
+        CHECK(wetSurfaceResponse(grey, 0.85f, WetSurface::sealed(), 1.f, 0.f, 0.9f, 1.f).film == 0.f);
+        // default slot = the classic film (gloss 1)
+        CHECK(WetSurface{}.gloss == 1.f && WetSurface{}.puddle == 1.f);
+    }
 }
