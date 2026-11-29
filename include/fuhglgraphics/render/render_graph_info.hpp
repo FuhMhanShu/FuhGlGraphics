@@ -81,6 +81,11 @@ struct RenderGraphInfo {
     std::vector<Resource> resources;
     std::vector<Pass> passes;  ///< declaration order
     std::vector<int> order;    ///< execution order (indices into passes)
+    // A3 (FuhGLCore F48; zero/false without it)
+    bool aliasing = false;           ///< transient aliasing active
+    int allocatedTextures = 0;       ///< textures really allocated for owned resources
+    std::size_t allocatedBytes = 0;  ///< their size (compare with ownedBytes())
+    int undeclaredReads = 0;         ///< distinct undeclared (pass, resource) reads seen
 
     const Pass* findPass(const std::string& n) const {
         for (const Pass& p : passes) if (p.name == n) return &p;
@@ -181,7 +186,9 @@ inline std::string renderGraphToJson(const RenderGraphInfo& g) {
              std::to_string(r.height) + ",\"format\":" + str(formatName(r.format)) + ",\"external\":" +
              (r.external ? "true" : "false") + ",\"aliasOf\":" + str(r.aliasOf) + ",\"bytes\":" + std::to_string(r.bytes()) + "}";
     }
-    o += "],\"ownedBytes\":" + std::to_string(g.ownedBytes()) + ",\"externalBytes\":" + std::to_string(g.externalBytes()) + "}";
+    o += "],\"ownedBytes\":" + std::to_string(g.ownedBytes()) + ",\"externalBytes\":" + std::to_string(g.externalBytes()) +
+         ",\"aliasing\":" + (g.aliasing ? "true" : "false") + ",\"allocatedTextures\":" + std::to_string(g.allocatedTextures) +
+         ",\"allocatedBytes\":" + std::to_string(g.allocatedBytes) + ",\"undeclaredReads\":" + std::to_string(g.undeclaredReads) + "}";
     return o;
 }
 

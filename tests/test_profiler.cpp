@@ -176,6 +176,9 @@ void graphInfo() {
     CHECK(renderGraphToDot(g).find("\"res:ldr\" -> \"res:hdr\" [style=dotted,label=\"alias\"]") != std::string::npos);
     CHECK(renderGraphToJson(g).find("\"aliasOf\":\"hdr\"") != std::string::npos);
     CHECK(renderGraphToJson(g).find("\"passthrough\":true") != std::string::npos);
+    g.aliasing = true;
+    g.allocatedTextures = 3;
+    CHECK(renderGraphToJson(g).find("\"aliasing\":true,\"allocatedTextures\":3") != std::string::npos);
 
     g.passes[1].inputs.push_back("missing");
     CHECK(!g.referencesValid());

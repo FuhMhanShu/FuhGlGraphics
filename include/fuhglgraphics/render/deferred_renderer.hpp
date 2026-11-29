@@ -489,6 +489,12 @@ public:
     /// inputs/outputs, whether they ran last frame and their averaged CPU/GPU time, plus the
     /// compiled execution order. See renderGraphToDot()/renderGraphToJson().
     RenderGraphInfo postGraphInfo() const;
+    /// @brief A3: share post-graph textures between resources whose lifetimes in the frame
+    /// do not overlap (FuhGLCore F48 transient aliasing; default on). Only hdrTexture(),
+    /// texSsao() and the "hbao" target stay readable after render(); other chain textures
+    /// are reused within the frame. No-op (always off) with a FuhGLCore without F48.
+    void setTransientAliasing(bool on);
+    bool transientAliasing() const;
 
     int glMajor() const { return glMajor_; }
     int glMinor() const { return glMinor_; }
@@ -621,6 +627,7 @@ private:
     std::vector<PassRule> passRules_;
     std::unordered_map<std::string, std::string> chainAlias_; ///< bypassed output -> source
     bool ssaoNeutral_ = false, hbaoNeutral_ = false; ///< AO targets hold 1.0 (off) already
+    bool transientAliasing_ = true; ///< A3 (needs FuhGLCore F48)
     bool shadows_ = false;
     bool csmEnabled_ = false;
     int shadowSize_ = 0;   ///< map size of the single ShadowMap (recreated on resize/scale change)

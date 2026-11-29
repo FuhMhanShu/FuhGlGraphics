@@ -140,17 +140,40 @@ a determinism finding for the weather particles to fix later.
 Behaviour change: a bypassed pass's output texture is no longer written —
 external code that read e.g. `postGraph().texture("hdrB")` must use `chainResource()`.
 
-### A3 — Declared reads + transient aliasing (FuhGLCore `RenderGraph`)
+### A3 — Declared reads + transient aliasing (done; FuhGLCore F48)
 
-* validate that a pass binds only declared inputs (today e.g. `ssr` reads `hdr` while it
-  declares only `hdrG`) — prerequisite for any lifetime analysis;
-* lifetime-based aliasing of owned textures with equal size/format (greedy interval
-  coloring over the compiled order; feedback/history resources excluded) → the HDR chain
-  needs ~3 physical targets instead of 17;
-* pass `outputs` beyond FBO creation: clear/load intent, debug labels (`glObjectLabel`).
+In FuhGLCore (`render/graph.hpp`, all opt-in, F31 default behavior unchanged):
 
-This touches FuhGLCore (separate repo, consumed via FetchContent `main`), so it lands there
-first behind backwards-compatible API, then FuhGlGraphics switches over.
+* `setPassThrough()` — the graph itself knows bypassable passes: a disabled pass-through
+  pass aliases its first output to its resolved first input; `resolve()`, `texture()` and
+  `PassContext` follow the alias;
+* read validation — a `PassContext` read of an owned resource the pass did not declare
+  (directly or via an alias) is reported once and counted (`undeclaredReadCount()`);
+* transient aliasing — pure, unit-tested planner `planTransientAliasing()`: live interval =
+  first write .. last read in the *effective* frame graph (enabled passes, aliases resolved),
+  greedy slot reuse per size/format, a pass never reads and writes one texture; persistent,
+  feedback and read-before-write resources stay dedicated. Pool textures are re-planned when
+  the set of enabled passes changes (rare: effect toggles), FBOs re-attached;
+* fix: `compile()` duplicated the feedback scratch textures on every resize.
+
+In FuhGlGraphics: the renderer declares its pass-through passes to the graph, marks `hdr`,
+`ssao`, `hbao` persistent (read via `hdrTexture()`/`texSsao()` or kept across frames) and
+enables aliasing by default (`DeferredRenderer::setTransientAliasing()`). Guarded by
+`FUHGL_RENDER_GRAPH_F48`: against a FuhGLCore without F48 it builds and behaves like A2.
+`RenderGraphInfo` reports `aliasing`, `allocatedTextures`, `allocatedBytes`, `undeclaredReads`.
+
+Results:
+
+* undeclared reads: 0 in all 33 FuhGlGraphics and 31 FuhGLCore GL smoke tests;
+* post-graph VRAM at 1920×1080 (default effects): 20 textures / 300.6 MiB → 7 textures /
+  94.9 MiB (−68 %); with SSR, fog, DoF, flare and HBAO on: 8 textures / 110.7 MiB;
+* images: 109/112 CI reference shots bit-identical to A2; the other 3 (`g10_hud`,
+  `g38_weather_rain`, `g38_weather_storm`) are non-deterministic run-to-run already;
+* contract: with aliasing on, only `hdrTexture()`, `texSsao()` and the `hbao` target stay
+  valid after `render()`; other chain textures are reused within the frame.
+
+Not done yet (follow-ups): G-buffer, shadow maps and the water reflection still live outside
+the graph (own FBOs); moving them in lets the planner see the whole frame (A4/B).
 
 ### A4 — GPU resource registry
 

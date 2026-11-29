@@ -3,6 +3,9 @@
 FuhGLCore must be `main` at commit `9fc991c` or newer (F45 shadow kit — the G3
 renderer's shadows use `ShadowTarget`/`CubeShadowMap` and the `shadow_glsl.hpp`
 snippets; `FUHGLGRAPHICS_FUHGLCORE_GIT_TAG` defaults to `main`).
+Optional: FuhGLCore with **F48** (render graph pass-through / aliasing, feature macro
+`FUHGL_RENDER_GRAPH_F48`) enables the post-graph transient aliasing (Milestone A3); without
+it the renderer builds and runs unchanged.
 
 This is the *development-technical* part: layout, conventions, build, tests, CI.
 The descriptive part is the [README](../README.md) and [USER_GUIDE.md](USER_GUIDE.md);

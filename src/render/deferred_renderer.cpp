@@ -617,6 +617,16 @@ bool DeferredRenderer::buildPostGraph() {
         const std::string n = cp.name;
         rule(n.c_str(), [this, n] { const PostPass* p = postPass(n); return p && p->enabled; }, false);
     }
+#ifdef FUHGL_RENDER_GRAPH_F48
+    // A3 (FuhGLCore F48): the graph knows the pass-through passes (bypass aliases, declared-read
+    // validation) and shares textures between resources with disjoint lifetimes. Resources read
+    // outside the graph (hdrTexture(), texSsao(), the "hbao" target) or kept across frames by
+    // the AO-neutral logic stay dedicated.
+    for (std::size_t k = 0; k < graphDecl_.passes.size(); ++k)
+        if (passRules_[k].passthrough) im.post.setPassThrough(graphDecl_.passes[k].name);
+    for (const char* n : {"hdr", "ssao", "hbao"}) im.post.setResourcePersistent(n);
+    im.post.setAliasingEnabled(transientAliasing_);
+#endif
     if (!im.post.compile()) {
         std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: post graph compile failed\n");
         return false;
@@ -2071,9 +2081,32 @@ const fuhgl::Texture& DeferredRenderer::reflectionTexture() const { return impl_
 fuhgl::render::RenderGraph& DeferredRenderer::postGraph() { return impl_->post; }
 
 // --- G40: custom post passes -----------------------------------------------------------
+void DeferredRenderer::setTransientAliasing(bool on) {
+    transientAliasing_ = on;
+#ifdef FUHGL_RENDER_GRAPH_F48
+    if (impl_ && width_ > 0) impl_->post.setAliasingEnabled(on); // re-planned at the next frame
+#endif
+}
+
+bool DeferredRenderer::transientAliasing() const {
+#ifdef FUHGL_RENDER_GRAPH_F48
+    return transientAliasing_;
+#else
+    return false; // FuhGLCore without F48: one texture per resource
+#endif
+}
+
 RenderGraphInfo DeferredRenderer::postGraphInfo() const {
     RenderGraphInfo info = graphDecl_;
     info.order = impl_ ? impl_->post.order() : std::vector<int>{};
+#ifdef FUHGL_RENDER_GRAPH_F48
+    if (impl_ && !info.passes.empty()) {
+        info.allocatedTextures = impl_->post.allocatedTextureCount();
+        info.allocatedBytes = impl_->post.allocatedTextureBytes();
+        info.undeclaredReads = impl_->post.undeclaredReadCount();
+        info.aliasing = impl_->post.aliasingEnabled();
+    }
+#endif
     const ProfileAccumulator& avg = profiler_.averages();
     for (RenderGraphInfo::Pass& p : info.passes) {
         if (const ScopeAverage* a = avg.find(p.name)) {
