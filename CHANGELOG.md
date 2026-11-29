@@ -7,8 +7,16 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (engine consolidation, Milestone A1 — see docs/ARCHITECTURE.md)
+
+- **Frame profiler** `render/gpu_profiler.hpp`: `GpuProfiler` with nested CPU + GPU scopes (`GL_TIMESTAMP` query pairs, non-blocking 3-frame ring, KHR_debug group per scope), `FrameCounters` (draw calls, triangles, instances, passes run/skipped), `ProfileAccumulator` (32-frame window mean/max), `formatFrameProfile()` / `frameProfileToJson()`. `DeferredRenderer::profiler()` records `reflection` / `shadows` / `gbuffer` / `post` (+ one child per executed post pass) / `hud`.
+- **Render-graph introspection** `render/render_graph_info.hpp`: `DeferredRenderer::postGraphInfo()` (resources with size/format/VRAM estimate, passes with inputs/outputs/ran-last-frame/averaged timings, compiled order), `renderGraphToDot()`, `renderGraphToJson()`.
+- `docs/ARCHITECTURE.md`: module layering, phase-0 baseline, measured findings (7 of 14 executed post passes are no-op copies when their effect is off; 17 full-res RGBA16F chain targets), Milestone A/B/C plan.
+- Tests `tests/test_profiler.cpp`, `tests/gl_smoke_profiler.cpp`.
+
 ### Fixed
 
+- Build warnings: unused `puddleStrength` parameter in `wetnessFactor()`, unused `cross2()` / `polyArea()` in the Voronoi generator.
 - **G44 volumetric point lights were always on**: the merge put the `volumetricPointLights` gate into the lighting pass (which has no such uniforms) while the volumetric fog pass scattered the first 4 point lights unconditionally — every scene with torches/point lights + volumetric fog got bright halos (docs-screenshots G27/G28/G29/G31 life+birds/G32 showcase failed the PSNR gate). The fog pass now honours the opt-in factor again.
 - **docs-screenshots**: `g31_worldgen_{birds,life,world_meadow,world_village}.png` were checked in from local renders, but the world generator is compiler-dependent (same seed, different world under the CI's GCC 15), so they never matched CI. Replaced by the CI renders (PR #69 run 46305245974), like the other g31 references.
 - **CI**: `cmake --build -j` without a job count let make start every compile at once; the Linux runners ran out of memory and died mid-build (gl-smoke, ubuntu build). All builds now use `-j 4`.

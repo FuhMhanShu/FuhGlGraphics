@@ -40,6 +40,8 @@
 #include <fuhglgraphics/render/glass.hpp>
 #include <fuhglgraphics/render/debug_hud.hpp>
 #include <fuhglgraphics/render/deferred_renderer.hpp>
+#include <fuhglgraphics/render/gpu_profiler.hpp>
+#include <fuhglgraphics/render/render_graph_info.hpp>
 #include <fuhglgraphics/render/ssao.hpp>
 #include <fuhglgraphics/render/ssr.hpp>
 #include <fuhglgraphics/render/bloom.hpp>

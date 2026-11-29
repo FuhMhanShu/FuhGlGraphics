@@ -24,6 +24,8 @@
 #include "fire.hpp"
 #include "glass.hpp"
 #include "gbuffer.hpp"
+#include "gpu_profiler.hpp"
+#include "render_graph_info.hpp"
 #include "tonemap.hpp"
 #include "wetness.hpp"
 
@@ -467,6 +469,18 @@ public:
     /// @brief Measured duration of the last render() call in milliseconds (for the HUD).
     float lastFrameMs() const { return lastFrameMs_; }
 
+    // --- Milestone A: profiling + render-graph introspection ------------------------------
+    /// @brief Frame profiler: scopes "reflection", "shadows", "gbuffer", "post" (one child per
+    /// executed post-graph pass) and "hud", GPU times via timestamp queries when available,
+    /// draw/triangle/pass counters. Created by create(); enabled by default (setEnabled(false)
+    /// turns it into a no-op). Results lag up to two frames (non-blocking readback).
+    GpuProfiler& profiler() { return profiler_; }
+    const GpuProfiler& profiler() const { return profiler_; }
+    /// @brief Snapshot of the post graph: declared resources (size/format/VRAM), passes with
+    /// inputs/outputs, whether they ran last frame and their averaged CPU/GPU time, plus the
+    /// compiled execution order. See renderGraphToDot()/renderGraphToJson().
+    RenderGraphInfo postGraphInfo() const;
+
     int glMajor() const { return glMajor_; }
     int glMinor() const { return glMinor_; }
 
@@ -581,6 +595,8 @@ private:
     bool hudEnabled_ = false;    ///< Effect::DebugHud (off by default)
     DebugHud hud_;               ///< G10 HUD (created in createInternal)
     float lastFrameMs_ = 0.f;    ///< measured render() duration (HUD)
+    GpuProfiler profiler_;       ///< Milestone A frame profiler (survives createInternal)
+    RenderGraphInfo graphDecl_;  ///< post-graph declarations recorded by buildPostGraph()
     bool shadows_ = false;
     bool csmEnabled_ = false;
     int shadowSize_ = 0;   ///< map size of the single ShadowMap (recreated on resize/scale change)

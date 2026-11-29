@@ -98,6 +98,7 @@ bool DeferredRenderer::create(int width, int height, int msaaSamples) {
     glMinor_ = v.minor;
     frameIndex_ = 0;
     prevViewProj_ = fuhgl::math::Mat4{};
+    profiler_.create(/*useGl=*/true); // Milestone A: GPU timestamps when available
     return createInternal();
 }
 
@@ -427,6 +428,42 @@ bool DeferredRenderer::createInternal() {
 bool DeferredRenderer::buildPostGraph() {
     Impl& im = *impl_;
     const int iw = internalWidth_, ih = internalHeight_;
+    // Milestone A: every declaration is recorded in graphDecl_ (introspection/visualization),
+    // every pass callback runs inside a profiler scope (+ KHR_debug group) and marks itself
+    // as run for postGraphInfo().
+    graphDecl_ = RenderGraphInfo{};
+    struct Recorder {
+        DeferredRenderer& r;
+        fuhgl::render::RenderGraph& g;
+        void external(const std::string& name, const fuhgl::Texture* tex, int w, int h, fuhgl::gl::GLenum fmt) {
+            g.addExternal(name, tex, w, h);
+            r.graphDecl_.resources.push_back({name, w, h, static_cast<std::uint32_t>(fmt), true});
+        }
+        void resource(const std::string& name, int w, int h, fuhgl::gl::GLenum fmt) {
+            g.addResource(name, w, h, fmt);
+            r.graphDecl_.resources.push_back({name, w, h, static_cast<std::uint32_t>(fmt), false});
+        }
+        void pass(const std::string& name, std::vector<std::string> inputs, std::vector<std::string> outputs,
+                  fuhgl::render::RenderGraph::PassFn fn, bool feedback = false) {
+            RenderGraphInfo::Pass info;
+            info.name = name;
+            info.inputs = inputs;
+            info.outputs = outputs;
+            info.feedback = feedback;
+            const std::size_t idx = r.graphDecl_.passes.size();
+            r.graphDecl_.passes.push_back(std::move(info));
+            DeferredRenderer* self = &r;
+            g.addPass(name, std::move(inputs), std::move(outputs),
+                      [self, idx, fn = std::move(fn)](fuhgl::render::RenderGraph::PassContext& ctx) {
+                          RenderGraphInfo::Pass& p = self->graphDecl_.passes[idx];
+                          p.ranLastFrame = true;
+                          ++self->profiler_.counters().passesRun;
+                          ProfileScopeGuard scope(&self->profiler_, p.name.c_str());
+                          fn(ctx);
+                      },
+                      feedback);
+        }
+    } rg{*this, im.post};
 
     // --- post graph: lighting -> TAA -> upscale -> tonemap -> [custom] -> comic -> present ---
     const fuhgl::Texture& gAlbedo = msaa_ > 0 ? im.rAlbedo : im.texAlbedo;
@@ -434,69 +471,69 @@ bool DeferredRenderer::buildPostGraph() {
     const fuhgl::Texture& gPbr = msaa_ > 0 ? im.rPbr : im.texPbr;
     const fuhgl::Texture& gEmissive = msaa_ > 0 ? im.rEmissive : im.texEmissive;
     const fuhgl::Texture& gMotion = msaa_ > 0 ? im.rMotion : im.texMotion;
-    im.post.addExternal("gAlbedo", &gAlbedo, iw, ih);
-    im.post.addExternal("gNormal", &gNormal, iw, ih);
-    im.post.addExternal("gPbr", &gPbr, iw, ih);
-    im.post.addExternal("gEmissive", &gEmissive, iw, ih);
-    im.post.addExternal("gMotion", &gMotion, iw, ih);
-    im.post.addExternal("gMatId", &(msaa_ > 0 ? im.rMatId : im.texMatId), iw, ih);
-    im.post.addExternal("gDepth", &im.texDepth, iw, ih);
-    im.post.addResource("ssao", iw, ih, fuhgl::gl::GL_RG16F); // G15 AO factor in .r
-    im.post.addResource("hbao", iw, ih, fuhgl::gl::GL_RG16F); // G31 horizon-based AO factor in .r
-    im.post.addResource("hdr", iw, ih, fuhgl::gl::GL_RGBA16F);
-    im.post.addResource("hdrG", iw, ih, fuhgl::gl::GL_RGBA16F); // G34: hdr + screen-space GI
-    im.post.addResource("hdrS", iw, ih, fuhgl::gl::GL_RGBA16F); // G16: hdrG + screen-space reflections
-    im.post.addResource("hdrW", iw, ih, fuhgl::gl::GL_RGBA16F); // hdr + G13 water
-    im.post.addResource("hdrP", iw, ih, fuhgl::gl::GL_RGBA16F); // hdrW + G5 particles
-    im.post.addResource("hdrFi", iw, ih, fuhgl::gl::GL_RGBA16F); // G44: hdrP + volumetric fire
-    im.post.addResource("hdrH", iw, ih, fuhgl::gl::GL_RGBA16F);  // G44: + heat haze
-    im.post.addResource("hdrGl", iw, ih, fuhgl::gl::GL_RGBA16F); // G45: + glass
-    im.post.addResource("hdrV", iw, ih, fuhgl::gl::GL_RGBA16F); // G21: hdrP + volumetric fog
-    im.post.addResource("hdrB", iw, ih, fuhgl::gl::GL_RGBA16F); // G17: hdrV + bloom
-    im.post.addResource("hdrF", iw, ih, fuhgl::gl::GL_RGBA16F); // G30: hdrB + lens flare/anamorphic
-    im.post.addResource("taa", iw, ih, fuhgl::gl::GL_RGBA16F);
-    im.post.addResource("up", width_, height_, fuhgl::gl::GL_RGBA16F);
-    im.post.addResource("ca", width_, height_, fuhgl::gl::GL_RGBA16F);  // G32 chromatic aberration at output res
-    im.post.addResource("dof", width_, height_, fuhgl::gl::GL_RGBA16F); // G10 DoF at output res
-    im.post.addResource("ldr", width_, height_, fuhgl::gl::GL_RGBA16F);  // G40: tonemapped LDR at output res
-    im.post.addResource("comic", width_, height_, fuhgl::gl::GL_RGBA16F); // G40 comic look at output res
-    im.post.addPass("ssao", {"gNormal", "gDepth"}, {"ssao"}, // G15, runs before lighting
+    rg.external("gAlbedo", &gAlbedo, iw, ih, fuhgl::gl::GL_RGBA8);
+    rg.external("gNormal", &gNormal, iw, ih, fuhgl::gl::GL_RGBA8);
+    rg.external("gPbr", &gPbr, iw, ih, fuhgl::gl::GL_RGBA8);
+    rg.external("gEmissive", &gEmissive, iw, ih, fuhgl::gl::GL_RGBA16F);
+    rg.external("gMotion", &gMotion, iw, ih, fuhgl::gl::GL_RG16F);
+    rg.external("gMatId", &(msaa_ > 0 ? im.rMatId : im.texMatId), iw, ih, fuhgl::gl::GL_RGBA8);
+    rg.external("gDepth", &im.texDepth, iw, ih, fuhgl::gl::GL_DEPTH_COMPONENT24);
+    rg.resource("ssao", iw, ih, fuhgl::gl::GL_RG16F); // G15 AO factor in .r
+    rg.resource("hbao", iw, ih, fuhgl::gl::GL_RG16F); // G31 horizon-based AO factor in .r
+    rg.resource("hdr", iw, ih, fuhgl::gl::GL_RGBA16F);
+    rg.resource("hdrG", iw, ih, fuhgl::gl::GL_RGBA16F); // G34: hdr + screen-space GI
+    rg.resource("hdrS", iw, ih, fuhgl::gl::GL_RGBA16F); // G16: hdrG + screen-space reflections
+    rg.resource("hdrW", iw, ih, fuhgl::gl::GL_RGBA16F); // hdr + G13 water
+    rg.resource("hdrP", iw, ih, fuhgl::gl::GL_RGBA16F); // hdrW + G5 particles
+    rg.resource("hdrFi", iw, ih, fuhgl::gl::GL_RGBA16F); // G44: hdrP + volumetric fire
+    rg.resource("hdrH", iw, ih, fuhgl::gl::GL_RGBA16F);  // G44: + heat haze
+    rg.resource("hdrGl", iw, ih, fuhgl::gl::GL_RGBA16F); // G45: + glass
+    rg.resource("hdrV", iw, ih, fuhgl::gl::GL_RGBA16F); // G21: hdrP + volumetric fog
+    rg.resource("hdrB", iw, ih, fuhgl::gl::GL_RGBA16F); // G17: hdrV + bloom
+    rg.resource("hdrF", iw, ih, fuhgl::gl::GL_RGBA16F); // G30: hdrB + lens flare/anamorphic
+    rg.resource("taa", iw, ih, fuhgl::gl::GL_RGBA16F);
+    rg.resource("up", width_, height_, fuhgl::gl::GL_RGBA16F);
+    rg.resource("ca", width_, height_, fuhgl::gl::GL_RGBA16F);  // G32 chromatic aberration at output res
+    rg.resource("dof", width_, height_, fuhgl::gl::GL_RGBA16F); // G10 DoF at output res
+    rg.resource("ldr", width_, height_, fuhgl::gl::GL_RGBA16F);  // G40: tonemapped LDR at output res
+    rg.resource("comic", width_, height_, fuhgl::gl::GL_RGBA16F); // G40 comic look at output res
+    rg.pass("ssao", {"gNormal", "gDepth"}, {"ssao"}, // G15, runs before lighting
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawSsao(ctx); });
-    im.post.addPass("hbao", {"gNormal", "gDepth"}, {"hbao"}, // G31, runs before lighting (next to SSAO)
+    rg.pass("hbao", {"gNormal", "gDepth"}, {"hbao"}, // G31, runs before lighting (next to SSAO)
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawHbao(ctx); });
-    im.post.addPass("lighting", {"gAlbedo", "gNormal", "gPbr", "gEmissive", "gDepth", "ssao", "hbao"}, {"hdr"},
+    rg.pass("lighting", {"gAlbedo", "gNormal", "gPbr", "gEmissive", "gDepth", "ssao", "hbao"}, {"hdr"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawLighting(ctx); });
-    im.post.addPass("gi", {"hdr", "gAlbedo", "gNormal", "gDepth"}, {"hdrG"}, // G34, after lighting
+    rg.pass("gi", {"hdr", "gAlbedo", "gNormal", "gDepth"}, {"hdrG"}, // G34, after lighting
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawGi(ctx); });
-    im.post.addPass("ssr", {"hdrG", "gNormal", "gDepth", "gPbr"}, {"hdrS"}, // G16, after GI
+    rg.pass("ssr", {"hdrG", "gNormal", "gDepth", "gPbr"}, {"hdrS"}, // G16, after GI
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawSsr(ctx); });
-    im.post.addPass("water", {"hdrS", "gDepth"}, {"hdrW"}, // G13 water shades the SSR result
+    rg.pass("water", {"hdrS", "gDepth"}, {"hdrW"}, // G13 water shades the SSR result
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawWater(ctx); });
-    im.post.addPass("particles", {"hdrW", "gDepth"}, {"hdrP"},
+    rg.pass("particles", {"hdrW", "gDepth"}, {"hdrP"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawParticles(ctx); });
-    im.post.addPass("fire", {"hdrP", "gDepth"}, {"hdrFi"}, // G44 volumetric flames after the particles
+    rg.pass("fire", {"hdrP", "gDepth"}, {"hdrFi"}, // G44 volumetric flames after the particles
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawFire(ctx); });
-    im.post.addPass("haze", {"hdrFi", "gDepth"}, {"hdrH"}, // G44 heat haze distorts everything behind the plume
+    rg.pass("haze", {"hdrFi", "gDepth"}, {"hdrH"}, // G44 heat haze distorts everything behind the plume
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawHaze(ctx); });
     // G45 glass last among the transparents: it refracts the lit scene incl. water, particles,
     // flames and haze behind it (transparents in front of a glass item are covered by it)
-    im.post.addPass("glass", {"hdrH", "gDepth"}, {"hdrGl"},
+    rg.pass("glass", {"hdrH", "gDepth"}, {"hdrGl"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawGlass(ctx); });
-    im.post.addPass("volumetric", {"hdrGl", "gDepth"}, {"hdrV"}, // G21, after the transparents, before bloom
+    rg.pass("volumetric", {"hdrGl", "gDepth"}, {"hdrV"}, // G21, after the transparents, before bloom
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawVolumetric(ctx); });
-    im.post.addPass("bloom", {"hdrV"}, {"hdrB"}, // G17, after volumetric fog, before TAA
+    rg.pass("bloom", {"hdrV"}, {"hdrB"}, // G17, after volumetric fog, before TAA
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawBloom(ctx); });
-    im.post.addPass("flare", {"hdrB"}, {"hdrF"}, // G30 lens flare + anamorphic, after bloom, before TAA
+    rg.pass("flare", {"hdrB"}, {"hdrF"}, // G30 lens flare + anamorphic, after bloom, before TAA
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawFlare(ctx); });
-    im.post.addPass("taa", {"hdrF", "gMotion", "taa"}, {"taa"},
+    rg.pass("taa", {"hdrF", "gMotion", "taa"}, {"taa"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawTaa(ctx); }, /*feedback=*/true);
-    im.post.addPass("upscale", {"taa"}, {"up"},
+    rg.pass("upscale", {"taa"}, {"up"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawUpscale(ctx); });
-    im.post.addPass("ca", {"up"}, {"ca"}, // G32 chromatic aberration, after upscale, before DoF
+    rg.pass("ca", {"up"}, {"ca"}, // G32 chromatic aberration, after upscale, before DoF
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawCa(ctx); });
-    im.post.addPass("dof", {"ca", "gDepth"}, {"dof"},
+    rg.pass("dof", {"ca", "gDepth"}, {"dof"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawDof(ctx); });
-    im.post.addPass("tonemap", {"dof", "gDepth"}, {"ldr"}, // G40: writes the "ldr" resource now
+    rg.pass("tonemap", {"dof", "gDepth"}, {"ldr"}, // G40: writes the "ldr" resource now
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawTonemap(ctx); });
     // G40: custom post passes, chained after the tonemap. The declared "@chain" input is the
     // previous pass's output (ordering edge); at runtime the wrapper re-resolves "@chain" to
@@ -506,12 +543,12 @@ bool DeferredRenderer::buildPostGraph() {
         const int ow = cp.atOutputSize ? width_ : iw;
         const int oh = cp.atOutputSize ? height_ : ih;
         const fuhgl::gl::GLenum fmt = cp.outputFormat ? cp.outputFormat : fuhgl::gl::GL_RGBA16F;
-        im.post.addResource(cp.output, ow, oh, fmt);
+        rg.resource(cp.output, ow, oh, fmt);
         std::vector<std::string> inputs;
         inputs.reserve(cp.inputs.size());
         for (const std::string& in : cp.inputs) inputs.push_back(in == "@chain" ? chain : in);
         const std::string passName = cp.name;
-        im.post.addPass(cp.name, inputs, {cp.output},
+        rg.pass(cp.name, inputs, {cp.output},
                         [this, passName](fuhgl::render::RenderGraph::PassContext& ctx) {
                             const PostPass* p = postPass(passName);
                             if (!p || !p->fn) return;
@@ -526,7 +563,7 @@ bool DeferredRenderer::buildPostGraph() {
         chain = cp.output;
     }
     // G40: built-in comic look pass (Effect::ComicLook) after the custom passes
-    im.post.addPass("comic", {chain, "gNormal", "gDepth"}, {"comic"},
+    rg.pass("comic", {chain, "gNormal", "gDepth"}, {"comic"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawComic(ctx); });
     im.post.setPassEnabled("comic", comicEnabled_ && effectSupported(Effect::ComicLook));
     // G40: "present" pass — no outputs, copies the final chain end into output(). It declares
@@ -538,7 +575,7 @@ bool DeferredRenderer::buildPostGraph() {
         presentInputs.push_back("ldr");
         for (const PostPass& cp : customPasses_) presentInputs.push_back(cp.output);
         presentInputs.push_back("comic");
-        im.post.addPass("present", presentInputs, {},
+        rg.pass("present", presentInputs, {},
                         [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawPresent(ctx); });
     }
     // NOTE: the G10 HUD is NOT a graph pass — resolvePassOrder() is LIFO for independent
@@ -670,6 +707,8 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             setItemUniforms(sp, item, i, 0);
             skin->bindPalette();
             skin->draw();
+            ++profiler_.counters().drawCalls;
+            ++profiler_.counters().instances;
             prog.use(); // restore the plain program for the following items
             prog.setUniform("uViewProj", viewProj);
             prog.setUniform("uPrevViewProj", prevViewProj);
@@ -679,6 +718,14 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         }
         setItemUniforms(prog, item, i, mesh->instanceCount() > 0 ? 1 : 0);
         mesh->draw();
+        {   // Milestone A counters (triangle estimate: indexed or plain triangle lists)
+            FrameCounters& c = profiler_.counters();
+            const std::uint64_t inst = mesh->instanceCount() > 0 ? static_cast<std::uint64_t>(mesh->instanceCount()) : 1u;
+            const std::uint64_t prims = static_cast<std::uint64_t>(mesh->indexCount() > 0 ? mesh->indexCount() : mesh->vertexCount()) / 3u;
+            ++c.drawCalls;
+            c.instances += static_cast<std::uint32_t>(inst);
+            c.triangles += prims * inst;
+        }
     }
 
     // --- MSAA resolve: one blit per color attachment + one depth blit ---
@@ -896,6 +943,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     const auto t0 = std::chrono::steady_clock::now();
     fuhgl::render::SceneView s = scene;
     applyCapabilities();
+    profiler_.beginFrame(); // Milestone A: frame scopes + counters
+    for (RenderGraphInfo::Pass& p : graphDecl_.passes) p.ranLastFrame = false;
 
     // G38 weather: push the state onto the frame copy (sun/ambient/fog/directional light),
     // remember it for the passes below, and add the lightning flash as a temporary point
@@ -934,6 +983,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         const fuhgl::math::Mat4 reflViewProj = s.camera->projection(s.aspect) * s.camera->view() * refl;
         const fuhgl::math::Vec3 eye = s.camera->eye();
         const fuhgl::math::Vec4 reflEye = refl * fuhgl::math::Vec4{eye.x, eye.y, eye.z, 1.f};
+        ProfileScopeGuard reflScope(&profiler_, "reflection");
         renderReflection(s, reflViewProj, waterClipPlane_, {reflEye.x, reflEye.y, reflEye.z});
     }
 
@@ -960,6 +1010,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     // --- shadow depth pass: CSM (first directional light) or single map ---
     // (F45 kit: cascade VPs are texel-snapped when shadowSnapToTexels is set)
     activePointShadowLightIndex_ = -1;
+    profiler_.push("shadows");
     if (csmEnabled_ && impl_->csm.cascadeCount() > 0) {
         impl_->csm.snapToTexels = shadowSnapToTexels;
         for (std::size_t i = 0; i < s.lights.size(); ++i) {
@@ -999,6 +1050,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         }
     }
 
+    profiler_.pop(); // shadows
+
     // sky sun disk from the first directional light — unless a WeatherSystem drives the sky:
     // it already set the sun (and at night the directional key light is the MOON, which
     // would otherwise put a "sun" in the night sky and render a day sky)
@@ -1024,7 +1077,9 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     }
 
     curScene_ = &s;
+    profiler_.push("gbuffer");
     renderGBuffer(s, materialIds, skins, subsurface); // G14 skins + G33 SSS factors forwarded to the G-buffer pass
+    profiler_.pop(); // gbuffer
     scene.lastLodLevel = s.lastLodLevel;  // G20: propagate the resolved LOD level (F41) to the caller
     // remember this frame's (jittered) viewProj for next frame's motion vectors
     prevViewProj_ = fuhgl::math::jitterViewProj(s.camera->viewProj(s.aspect), s.jitter);
@@ -1045,13 +1100,24 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     impl_->post.setPassEnabled("ca", effectEnabled(Effect::ChromaticAberration));
     impl_->post.setPassEnabled("gi", effectEnabled(Effect::Gi));
     impl_->post.setPassEnabled("comic", effectEnabled(Effect::ComicLook)); // G40
+    profiler_.push("post");
     impl_->post.execute();
+    profiler_.pop(); // post
+    {
+        FrameCounters& c = profiler_.counters();
+        const std::uint32_t total = static_cast<std::uint32_t>(graphDecl_.passes.size());
+        c.passesSkipped = total > c.passesRun ? total - c.passesRun : 0u;
+    }
     // G10 HUD: drawn after the post graph (into the output, over the tonemapped frame)
-    if (effectEnabled(Effect::DebugHud) && hud_.isCreated()) drawHud();
+    if (effectEnabled(Effect::DebugHud) && hud_.isCreated()) {
+        ProfileScopeGuard hudScope(&profiler_, "hud");
+        drawHud();
+    }
     if (taaOn) ++frameIndex_;
     const auto t1 = std::chrono::steady_clock::now();
     lastFrameMs_ = std::chrono::duration<float, std::milli>(t1 - t0).count();
     hud_.frame(std::chrono::duration<double>(t1.time_since_epoch()).count());
+    profiler_.endFrame();
     curScene_ = nullptr;
     curParticles_ = nullptr;
     curProbes_ = nullptr;
@@ -1976,6 +2042,19 @@ const fuhgl::Texture& DeferredRenderer::reflectionTexture() const { return impl_
 fuhgl::render::RenderGraph& DeferredRenderer::postGraph() { return impl_->post; }
 
 // --- G40: custom post passes -----------------------------------------------------------
+RenderGraphInfo DeferredRenderer::postGraphInfo() const {
+    RenderGraphInfo info = graphDecl_;
+    info.order = impl_ ? impl_->post.order() : std::vector<int>{};
+    const ProfileAccumulator& avg = profiler_.averages();
+    for (RenderGraphInfo::Pass& p : info.passes) {
+        if (const ScopeAverage* a = avg.find(p.name)) {
+            p.cpuMs = a->cpuMs;
+            p.gpuMs = a->gpuMs;
+        }
+    }
+    return info;
+}
+
 bool DeferredRenderer::addPostPass(const PostPass& pass) {
     if (pass.name.empty() || pass.output.empty() || !pass.fn) {
         std::fprintf(stderr, "fuhglgraphics::DeferredRenderer::addPostPass: needs name, output and fn\n");
