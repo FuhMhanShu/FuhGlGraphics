@@ -1,8 +1,9 @@
 // G32 procedural creature pipeline (design: docs/CREATURE_GENERATION.md): allometric
-// blueprint -> bilateral skeleton graph -> 3-layer anatomy SDF (bone/muscle/skin + gravity
-// sag, simplex + worley detail in the field) -> marching-cubes surface with curvature and
-// material masks -> Gray-Scott Turing pattern + countershading bake (UV-free, object space)
-// -> analytic two-bone IK gait with spine traveling wave and breathing.
+// blueprint -> bilateral skeleton graph -> 3-layer anatomy SDF (bone/muscle/skin + fat +
+// belly sag, simplex + worley detail in the field) -> marching-cubes surface with curvature
+// and material masks -> Gray-Scott Turing pattern + countershading bake (UV-free, object
+// space) -> analytic two-bone IK gait with spine traveling wave and breathing -> optional
+// zombie mode (posture, wounds, decay colors, shuffling gait).
 // Pure CPU, deterministic per seed, no GL.
 
 #include <fuhglgraphics/procedural/creaturegen.hpp>
@@ -10,6 +11,8 @@
 #include <fuhglgraphics/procedural/marching_cubes.hpp>
 #include <fuhglgraphics/procedural/noise.hpp>
 #include <fuhglgraphics/procedural/sdf.hpp>
+
+#include "creature_internal.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,34 +22,22 @@
 namespace fuhglgraphics::procedural {
 
 using fuhgl::math::Vec3;
+using namespace detail;
 
 namespace {
 
-constexpr float kTwoPi = 2.f * fuhgl::math::kPi;
-
-float clamp01(float v) { return fuhgl::math::clamp(v, 0.f, 1.f); }
-
-/// @brief Scalar lerp (fuhgl::math::lerp is vector-only).
-float lerpF(float a, float b, float t) { return a + (b - a) * t; }
-
-/// @brief Keratin parts stay sharp (near-hard min) and get the keratin material.
+/// @brief Keratin parts stay sharp (near-hard min).
 bool isKeratinPart(BodyPart p) {
     return p == BodyPart::Horn || p == BodyPart::Foot || p == BodyPart::Jaw;
 }
 
+/// @brief Material mask: horns and hooves/claws are keratin; the jaw only blends sharply
+/// (teeth line) but keeps the skin material, otherwise the whole muzzle turned bone-white.
 SurfaceMaterial materialOf(BodyPart p) {
-    if (isKeratinPart(p)) return SurfaceMaterial::Keratin;
+    if (p == BodyPart::Horn || p == BodyPart::Foot) return SurfaceMaterial::Keratin;
     if (p == BodyPart::Eye) return SurfaceMaterial::Eye;
+    if (p == BodyPart::Hair) return SurfaceMaterial::Hair;
     return SurfaceMaterial::Skin;
-}
-
-/// @brief Tapered capsule SDF: segment a->b, radius lerp ra->rb.
-float capsuleSdf(const Vec3& p, const Vec3& a, const Vec3& b, float ra, float rb) {
-    const Vec3 ab = b - a;
-    const float l2 = fuhgl::math::dot(ab, ab);
-    const float t = l2 > 1e-9f ? fuhgl::math::clamp(fuhgl::math::dot(p - a, ab) / l2, 0.f, 1.f) : 0.f;
-    const float r = ra + (rb - ra) * t;
-    return fuhgl::math::length((p - a) - ab * t) - r;
 }
 
 /// @brief Muscle strand capsule with a fusiform (spindle) radius profile along the segment:
@@ -58,51 +49,6 @@ float muscleCapsuleSdf(const Vec3& p, const Vec3& a, const Vec3& b, float ra, fl
     const float bell = 0.55f + 0.45f * std::pow(std::fmax(0.f, std::sin(fuhgl::math::kPi * t)), 0.7f);
     const float r = (ra + (rb - ra) * t) * bell;
     return fuhgl::math::length((p - a) - ab * t) - r;
-}
-
-/// @brief Approximate ellipsoid SDF centered at c with radii r*ell (scaled-sphere estimate).
-float ellipsoidSdf(const Vec3& p, const Vec3& c, float r, const Vec3& ell) {
-    const Vec3 q{(p.x - c.x) / (r * ell.x), (p.y - c.y) / (r * ell.y), (p.z - c.z) / (r * ell.z)};
-    const float m = std::fmin(ell.x, std::fmin(ell.y, ell.z));
-    return (fuhgl::math::length(q) - 1.f) * r * m;
-}
-
-float primDistance(const Skeleton::Prim& prim, const Vec3& p) {
-    return prim.capsule ? capsuleSdf(p, prim.a, prim.b, prim.ra, prim.rb)
-                        : ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
-}
-
-/// @brief Deterministic 3D cell hash -> feature point in [0,1]^3.
-Vec3 cellHash(int ix, int iy, int iz, unsigned seed) {
-    auto mix = [](std::uint32_t z) {
-        z = (z ^ (z >> 16)) * 0x21F0AAADu;
-        z = (z ^ (z >> 15)) * 0x735A2D97u;
-        return (z ^ (z >> 15));
-    };
-    std::uint32_t h = seed + 0x9E3779B9u * static_cast<std::uint32_t>(ix * 73856093u ^
-                                 static_cast<std::uint32_t>(iy) * 19349663u ^
-                                 static_cast<std::uint32_t>(iz) * 83492791u);
-    return {static_cast<float>(mix(h)) / 4294967296.f,
-            static_cast<float>(mix(h + 1u)) / 4294967296.f,
-            static_cast<float>(mix(h + 2u)) / 4294967296.f};
-}
-
-/// @brief Worley F1 (distance to nearest feature point).
-float worley3(const Vec3& p, unsigned seed) {
-    const int ix = static_cast<int>(std::floor(p.x));
-    const int iy = static_cast<int>(std::floor(p.y));
-    const int iz = static_cast<int>(std::floor(p.z));
-    float best = 8.f;
-    for (int dz = -1; dz <= 1; ++dz)
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx) {
-                const Vec3 f = cellHash(ix + dx, iy + dy, iz + dz, seed);
-                const Vec3 d{static_cast<float>(dx) + f.x - (p.x - ix),
-                             static_cast<float>(dy) + f.y - (p.y - iy),
-                             static_cast<float>(dz) + f.z - (p.z - iz)};
-                best = std::fmin(best, fuhgl::math::length(d));
-            }
-    return best;
 }
 
 /// @brief Analytic SDF gradient (central differences).
@@ -122,63 +68,16 @@ float sdfLaplacian(const std::function<float(const Vec3&)>& f, const Vec3& p, fl
     return sum / (h * h);
 }
 
-/// @brief HSV color (h in degrees [0, 360), s/v in [0, 1]) — palettes are computed in HSV so
-/// the harmony rules (analogous/complementary hue shifts) never look artificially bright.
-struct Hsv {
-    float h = 0.f, s = 0.f, v = 0.f;
-};
-
-Hsv rgbToHsv(const Vec3& c) {
-    const float mx = std::fmax(c.x, std::fmax(c.y, c.z));
-    const float mn = std::fmin(c.x, std::fmin(c.y, c.z));
-    const float d = mx - mn;
-    Hsv out;
-    out.v = mx;
-    out.s = mx > 1e-6f ? d / mx : 0.f;
-    if (d < 1e-6f) return out;
-    float h = 0.f;
-    if (mx == c.x) h = 60.f * std::fmod((c.y - c.z) / d, 6.f);
-    else if (mx == c.y) h = 60.f * ((c.z - c.x) / d + 2.f);
-    else h = 60.f * ((c.x - c.y) / d + 4.f);
-    if (h < 0.f) h += 360.f;
-    out.h = h;
-    return out;
-}
-
-Vec3 hsvToRgb(const Hsv& c) {
-    const float hh = std::fmod(c.h, 360.f) / 60.f;
-    const float f = hh - std::floor(hh);
-    const float p = c.v * (1.f - c.s);
-    const float q = c.v * (1.f - c.s * f);
-    const float t = c.v * (1.f - c.s * (1.f - f));
-    switch (static_cast<int>(std::floor(hh)) % 6) {
-        case 0: return {c.v, t, p};
-        case 1: return {q, c.v, p};
-        case 2: return {p, c.v, t};
-        case 3: return {p, q, c.v};
-        case 4: return {t, p, c.v};
-        default: return {c.v, p, q};
+/// @brief Lowest point of all node ellipsoids (world y), from the unfinalized offsets.
+float lowestEllipsoidBottom(const Skeleton& s) {
+    std::vector<float> wy(s.nodes.size(), 0.f);
+    float lo = 1e9f;
+    for (std::size_t i = 0; i < s.nodes.size(); ++i) {
+        const SkeletonNode& nd = s.nodes[i];
+        wy[i] = (nd.parent >= 0 ? wy[static_cast<std::size_t>(nd.parent)] : 0.f) + nd.offset.y;
+        lo = std::fmin(lo, wy[i] - nd.radius * nd.ellipsoid.y);
     }
-}
-
-/// @brief Worley ridged (F2 - F1): ~0 at cell borders, larger inside cells — hard cell rims.
-float worleyRidged3(const Vec3& p, unsigned seed) {
-    const int ix = static_cast<int>(std::floor(p.x));
-    const int iy = static_cast<int>(std::floor(p.y));
-    const int iz = static_cast<int>(std::floor(p.z));
-    float f1 = 8.f, f2 = 8.f;
-    for (int dz = -1; dz <= 1; ++dz)
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx) {
-                const Vec3 f = cellHash(ix + dx, iy + dy, iz + dz, seed);
-                const Vec3 d{static_cast<float>(dx) + f.x - (p.x - ix),
-                             static_cast<float>(dy) + f.y - (p.y - iy),
-                             static_cast<float>(dz) + f.z - (p.z - iz)};
-                const float dd = fuhgl::math::length(d);
-                if (dd < f1) { f2 = f1; f1 = dd; }
-                else if (dd < f2) f2 = dd;
-            }
-    return f2 - f1;
+    return lo;
 }
 
 } // namespace
@@ -189,10 +88,13 @@ Blueprint deriveBlueprint(const Ecology& eco, unsigned seed) {
     Blueprint bp;
     bp.seed = seed;
     const float m = fuhgl::math::clamp(eco.bodyMassKg, 0.05f, 5000.f);
+    bp.bodyMassKg = m;
     const float lm = std::log(m); // log-domain keeps the power laws numerically stable
     // size-driven allometric power laws (sub-isometric: real animals grow slimmer)
-    bp.bodyLength = 0.55f * std::exp(0.27f * lm);  // body length ~ M^0.27
-    bp.bodyRadius = 0.19f * std::exp(0.29f * lm);  // body radius ~ M^0.29
+    // (coefficients calibrated on real animals: 1 kg ~ rabbit, 80 kg ~ deer, 5 t ~ elephant;
+    // the former 0.19 m body radius at 1 kg made every animal a ball 3x too fat)
+    bp.bodyLength = 0.42f * std::exp(0.27f * lm);  // body length ~ M^0.27
+    bp.bodyRadius = 0.068f * std::exp(0.29f * lm); // body radius ~ M^0.29
     bp.boneRadius = 0.011f * std::exp(0.36f * lm); // Galileo: bone radius ~ M^0.36
     bp.legLength  = 0.30f * std::exp(0.25f * lm);  // leg length ~ M^0.25
     bp.neckLength = 0.20f * bp.bodyLength;
@@ -204,7 +106,8 @@ Blueprint deriveBlueprint(const Ecology& eco, unsigned seed) {
         case Diet::Herbivore: bp.eyeForward = 0.10f; break;
         case Diet::Omnivore:  bp.eyeForward = 0.45f; break;
     }
-    bp.eyeSize = 0.28f * bp.headSize;
+    // eye size ~ headSize * M^0.05 (relative to a 20 kg reference animal)
+    bp.eyeSize = 0.17f * bp.headSize * std::exp(0.05f * (lm - std::log(20.f)));
     // climate -> Bergmann/Allen: compact body + fat + fur in the cold, large ears in heat
     float earScale = 1.f, fatMul = 1.f, fur = 0.5f, compact = 1.f;
     switch (eco.climate) {
@@ -216,7 +119,7 @@ Blueprint deriveBlueprint(const Ecology& eco, unsigned seed) {
     bp.bodyRadius *= compact;
     bp.fatThickness = 0.03f * bp.bodyRadius * fatMul;
     bp.furDensity = fur;
-    bp.earSize = 0.10f * bp.headSize * earScale;
+    bp.earSize = 0.32f * bp.headSize * earScale;
     // horns on large non-carnivores
     bp.horns = eco.diet != Diet::Carnivore && m > 30.f;
     bp.hornLength = 0.9f * bp.headSize;
@@ -224,11 +127,18 @@ Blueprint deriveBlueprint(const Ecology& eco, unsigned seed) {
     switch (eco.locomotion) {
         case Locomotion::Quadruped:  bp.legPairs = 2; bp.upright = false; break;
         case Locomotion::Biped:      bp.legPairs = 1; bp.upright = true;
+                                     bp.legLength *= 1.25f; // bipeds carry the body on one pair
                                      bp.tailLength = 0.15f * bp.bodyLength; break;
         case Locomotion::Serpentine: bp.legPairs = 0; bp.upright = false;
                                      bp.bodyRadius *= 0.7f;
+                                     bp.headSize = 0.75f * bp.bodyRadius;
+                                     bp.neckLength = 0.08f * bp.bodyLength;
+                                     bp.horns = false;
+                                     bp.earSize *= 0.15f;
                                      bp.tailLength = 1.6f * bp.bodyLength; break;
     }
+    // coupling constraint: the tail never exceeds the length budget of the body plan
+    bp.tailLength = std::fmin(bp.tailLength, 2.f * bp.bodyLength);
     return bp;
 }
 
@@ -242,81 +152,133 @@ Skeleton buildBlueprintSkeleton(const Blueprint& bp) {
         off.y += nz.simplex3(nodeIdx * 2.3f + 9.f, off.x * 3.f, off.z * 3.f) * amp * 0.5f;
     };
     const float R = bp.bodyRadius;
+    const float hs = bp.headSize;
+    const bool serpent = bp.legPairs == 0;
     const float ellZ = std::fmax(1.f, bp.bodyLength / (2.f * R));
-    const Vec3 torsoPos{0.f, bp.legPairs > 0 ? bp.legLength : 0.4f * R, 0.f};
-    const int torso = s.addNode("torso", -1, torsoPos, R,
-                                bp.upright ? Vec3{0.95f, 1.6f, ellZ * 0.6f}
-                                           : Vec3{1.f, 0.85f, ellZ},
-                                BodyPart::Torso);
-    const int neck = s.addNode("neck", torso, {0.f, 0.25f * R, 0.45f * bp.bodyLength},
-                               0.45f * R, {1.f, 1.f, 1.3f}, BodyPart::Neck);
-    const int head = s.addNode("head", neck, {0.f, 0.18f * R, bp.neckLength},
-                               bp.headSize, {0.9f, 0.8f, 1.2f}, BodyPart::Head);
-    s.addNode("jaw", head, {0.f, -0.35f * bp.headSize, 0.7f * bp.headSize},
-              0.55f * bp.headSize, {0.9f, 0.5f, 1.f}, BodyPart::Jaw);
-    // eyes: prey lateral, predator frontal (eyeForward blends the placement)
-    const float ex = lerpF(0.55f, 0.25f, bp.eyeForward) * bp.headSize;
-    const float ez = lerpF(0.05f, 0.60f, bp.eyeForward) * bp.headSize;
-    s.addNode("eyeL", head, {-ex, 0.15f * bp.headSize, ez}, bp.eyeSize, {1.f, 1.f, 1.f}, BodyPart::Eye);
-    s.addNode("eyeR", head, { ex, 0.15f * bp.headSize, ez}, bp.eyeSize, {1.f, 1.f, 1.f}, BodyPart::Eye);
+    // upright bodies carry their length vertically (the old z stretch of 0.6 ellZ made long
+    // bipeds horizontal again)
+    const Vec3 torsoEll = bp.upright ? Vec3{0.95f, std::fmax(1.5f, 0.75f * ellZ), 1.1f}
+                                     : Vec3{1.f, 0.85f, ellZ};
+    // root height is fitted at the end (feet / belly exactly on y = 0)
+    const int torso = s.addNode("torso", -1, {0.f, 0.f, 0.f}, R, torsoEll, BodyPart::Torso);
+    const float torsoTop = R * torsoEll.y;
+    const float torsoFront = R * torsoEll.z;
+    // neck + head: horizontal bodies reach forward, upright bodies carry the head on top
+    const Vec3 neckOff = bp.upright ? Vec3{0.f, 0.85f * torsoTop, 0.35f * torsoFront}
+                                    : Vec3{0.f, 0.25f * R, 0.85f * torsoFront};
+    const Vec3 headOff = bp.upright ? Vec3{0.f, 0.7f * bp.neckLength + 0.4f * hs, 0.5f * bp.neckLength}
+                       : serpent    ? Vec3{0.f, 0.1f * R, bp.neckLength + 0.6f * hs}
+                                    : Vec3{0.f, 0.18f * R + 0.3f * bp.neckLength, bp.neckLength};
+    const int neck = s.addNode("neck", torso, neckOff, (serpent ? 0.8f : 0.45f) * R,
+                               {1.f, 1.f, 1.3f}, BodyPart::Neck);
+    const Vec3 headEll = serpent ? Vec3{0.9f, 0.6f, 1.3f} : Vec3{0.9f, 0.8f, 1.2f};
+    const Vec3 headR = headEll * hs;
+    const int head = s.addNode("head", neck, headOff, hs, headEll, BodyPart::Head);
+    s.addNode("jaw", head, {0.f, -0.35f * hs, 0.7f * hs}, 0.55f * hs, {0.9f, 0.5f, 1.f},
+              BodyPart::Jaw);
+    // eyes on the head surface (they used to sit completely inside the skull): prey lateral,
+    // predator frontal; the eyeball protrudes ~60 % of its radius
+    const Vec3 eyeDir = fuhgl::math::normalize(
+        fuhgl::math::lerp(Vec3{1.f, 0.45f, 0.35f}, Vec3{0.38f, 0.40f, 1.f}, bp.eyeForward));
+    const Vec3 eyeSurf = onEllipsoid(eyeDir, headR);
+    const Vec3 eyePos = eyeSurf - eyeDir * (0.4f * bp.eyeSize);
+    s.addNode("eyeL", head, {-eyePos.x, eyePos.y, eyePos.z}, bp.eyeSize, {1.f, 1.f, 1.f}, BodyPart::Eye);
+    s.addNode("eyeR", head, { eyePos.x, eyePos.y, eyePos.z}, bp.eyeSize, {1.f, 1.f, 1.f}, BodyPart::Eye);
     if (bp.horns) {
-        const float hr = 0.12f * bp.headSize;
-        const Vec3 he{0.5f, std::fmax(1.f, bp.hornLength / (2.f * hr)), 0.5f};
-        s.addNode("hornL", head, {-0.3f * bp.headSize, 0.5f * bp.headSize, -0.2f * bp.headSize},
-                  hr, he, BodyPart::Horn, 0.3f);
-        s.addNode("hornR", head, { 0.3f * bp.headSize, 0.5f * bp.headSize, -0.2f * bp.headSize},
-                  hr, he, BodyPart::Horn, 0.3f);
+        // horn = base on the skull + tip (tapered keratin capsule), curving out and back
+        const float hr = 0.16f * hs;
+        const Vec3 base = onEllipsoid({0.45f, 0.85f, -0.15f}, headR) * 0.92f;
+        const Vec3 tip = fuhgl::math::normalize(Vec3{0.45f, 0.8f, -0.4f}) * bp.hornLength;
+        const int hl = s.addNode("hornL", head, {-base.x, base.y, base.z}, hr, {1.f, 1.f, 1.f},
+                                 BodyPart::Horn, 0.3f);
+        const int hrn = s.addNode("hornR", head, {base.x, base.y, base.z}, hr, {1.f, 1.f, 1.f},
+                                  BodyPart::Horn, 0.3f);
+        s.addNode("hornTipL", hl, {-tip.x, tip.y, tip.z}, 0.3f * hr, {1.f, 1.f, 1.f}, BodyPart::Horn, 0.3f);
+        s.addNode("hornTipR", hrn, {tip.x, tip.y, tip.z}, 0.3f * hr, {1.f, 1.f, 1.f}, BodyPart::Horn, 0.3f);
     }
-    s.addNode("earL", head, {-0.6f * bp.headSize, 0.45f * bp.headSize, -0.3f * bp.headSize},
-              0.5f * bp.earSize, {0.4f, 1.2f, 0.4f}, BodyPart::Head);
-    s.addNode("earR", head, { 0.6f * bp.headSize, 0.45f * bp.headSize, -0.3f * bp.headSize},
-              0.5f * bp.earSize, {0.4f, 1.2f, 0.4f}, BodyPart::Head);
-    // legs: front pair (shoulder) and rear pair (hip); right side is mirrored to the left
+    // ears: flat upright ellipsoids standing on the skull (Allen's rule drives earSize)
+    const float er = 0.5f * bp.earSize;
+    const Vec3 earBase = onEllipsoid({0.55f, 0.8f, -0.35f}, headR) + Vec3{0.f, 0.7f * er, 0.f};
+    s.addNode("earL", head, {-earBase.x, earBase.y, earBase.z}, er, {0.45f, 1.3f, 0.75f}, BodyPart::Head);
+    s.addNode("earR", head, { earBase.x, earBase.y, earBase.z}, er, {0.45f, 1.3f, 0.75f}, BodyPart::Head);
+    // legs: quadrupeds get a front (shoulder) and a hind (hip) pair, bipeds only the hind
+    // pair under the upright torso; the right side is the mirror of the left
     for (int pair = 0; pair < bp.legPairs; ++pair) {
-        const float z = (pair == 0 ? 0.35f : -0.35f) * bp.bodyLength;
+        const bool front = bp.legPairs == 2 && pair == 0;
+        const float z = bp.upright ? 0.f : (front ? 0.35f : -0.35f) * bp.bodyLength;
+        const float y = bp.upright ? -0.8f * torsoTop : -0.15f * R;
+        const float xs = bp.upright ? 0.5f : 0.45f;
         for (int side = 0; side < 2; ++side) {
             const std::string suf = side == 0 ? "L" : "R";
-            Vec3 o1{(side == 0 ? -0.45f : 0.45f) * R, -0.15f * R, z};
-            Vec3 o2{0.f, -0.55f * bp.legLength, 0.03f * bp.legLength};
-            Vec3 o3{0.f, -0.45f * bp.legLength, 0.12f * bp.legLength};
+            Vec3 o1{(side == 0 ? -xs : xs) * R, y, z};
+            Vec3 o2{0.f, -0.55f * bp.legLength, 0.06f * bp.legLength};  // knee/elbow slightly forward
+            Vec3 o3{0.f, -0.45f * bp.legLength, -0.02f * bp.legLength};
             const int base = static_cast<int>(s.nodes.size());
             jitter(o1, R, base);
             jitter(o2, bp.legLength, base + 1);
             jitter(o3, bp.legLength, base + 2);
-            const int upper = s.addNode(std::string(pair == 0 ? "shoulder" : "hip") + suf, torso,
+            const int upper = s.addNode(std::string(front ? "shoulder" : "hip") + suf, torso,
                                         o1, 1.8f * bp.boneRadius, {1.f, 1.f, 1.f},
                                         BodyPart::LegUpper);
-            const int lower = s.addNode(std::string(pair == 0 ? "elbow" : "knee") + suf, upper,
+            const int lower = s.addNode(std::string(front ? "elbow" : "knee") + suf, upper,
                                         o2, 1.3f * bp.boneRadius, {1.f, 1.f, 1.f},
                                         BodyPart::LegLower);
-            s.addNode(std::string(pair == 0 ? "footF" : "footH") + suf, lower,
+            s.addNode(std::string(front ? "footF" : "footH") + suf, lower,
                       o3, bp.boneRadius, {0.9f, 0.4f, 1.4f}, BodyPart::Foot);
         }
     }
-    // tail chain, tapering
+    // tail chain, tapering; serpentine tails lie on the ground, upright tails start low
     const int tailSegs = fuhgl::math::clamp(static_cast<int>(bp.tailLength / (0.25f * R)), 3, 8);
     int prev = torso;
+    float prevY = 0.f; // torso-relative world y of the previous tail node
+    const float torsoCenterY = R * torsoEll.y; // serpentine: belly on the ground
     for (int i = 0; i < tailSegs; ++i) {
         const float t = static_cast<float>(i + 1) / tailSegs;
-        const float r = R * (0.55f - 0.5f * t);
+        const float r = serpent ? R * (0.92f - 0.82f * t) : R * (0.55f - 0.5f * t);
         Vec3 off{0.f, 0.02f * R, -bp.tailLength / tailSegs};
+        if (serpent) {
+            const float y = 0.8f * r - torsoCenterY; // tail underside on the ground
+            off.y = y - prevY;
+            prevY = y;
+        } else if (bp.upright && i == 0) {
+            off = {0.f, -0.7f * torsoTop, -0.6f * R};
+        }
         jitter(off, bp.tailLength / tailSegs, static_cast<int>(s.nodes.size()));
         prev = s.addNode("tail" + std::to_string(i + 1), prev, off, r, {1.f, 0.8f, 1.f},
                          BodyPart::Tail);
     }
+    // ground fit: lift the root so the lowest ellipsoid (feet, or the belly) touches y = 0
+    s.nodes[static_cast<std::size_t>(torso)].offset.y = -lowestEllipsoidBottom(s);
     s.finalize();
     return s;
+}
+
+Anatomy deriveAnatomy(const Blueprint& bp) {
+    Anatomy an;
+    const float R = bp.bodyRadius;
+    an.seed = bp.seed;
+    an.boneBlendK = 0.02f * R;
+    an.muscleBlendK = 0.08f * R;
+    an.skinBlendK = 0.18f * R;
+    an.sagAmp = 0.05f * R;
+    an.sagHeight = 2.f * (bp.legLength + R);
+    an.detailAmp = 0.018f * R;
+    an.detailFreq = 6.f / std::fmax(0.05f, R);
+    // keratin scales only on (nearly) furless bodies (reptile-like); fur stays smooth
+    an.scaleAmp = 0.015f * R * fuhgl::math::smoothstep(0.35f, 0.1f, bp.furDensity);
+    an.scaleFreq = 9.f / std::fmax(0.05f, R);
+    an.fatThickness = bp.fatThickness;
+    return an;
 }
 
 // --- 2. anatomically layered SDF ----------------------------------------------------
 
 namespace {
 
-/// @brief Hot-path layered SDF. `midY`/`bodyR` come from the skeleton bounds (computed once
-/// by the caller): the skin-layer gravity sag uses them for the belly mask.
-float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, const Noise& nz,
-                     float midY, float bodyR) {
-    const float margin = an.skinBlendK + 2.f * (an.detailAmp + an.scaleAmp) + 0.05f;
+/// @brief Hot-path layered SDF (bone / muscle / skin+fat+belly sag, detail, zombie wounds).
+float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, const Noise& nz) {
+    const float margin = an.skinBlendK + an.fatThickness + an.sagAmp +
+                         2.f * (an.detailAmp + an.scaleAmp) + 0.05f;
     float dBone = 1e9f, dMuscle = 1e9f, dSkin = 1e9f;
     for (const Skeleton::Prim& prim : skel.prims()) {
         if (p.x < prim.aabbMin.x - margin || p.x > prim.aabbMax.x + margin ||
@@ -326,40 +288,52 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
         const bool keratin = isKeratinPart(prim.part);
         if (prim.capsule) {
             const float pd = capsuleSdf(p, prim.a, prim.b, prim.ra, prim.rb);
-            dSkin = sdf::smoothMin(dSkin, pd, an.skinBlendK);
+            dSkin = sminK(dSkin, pd, an.skinBlendK);
             const float pm = muscleCapsuleSdf(p, prim.a, prim.b, prim.ra, prim.rb);
             dMuscle = keratin ? std::fmin(dMuscle, pm) // keratin stays sharp (k ~ 0)
-                              : sdf::smoothMin(dMuscle, pm, an.muscleBlendK);
+                              : sminK(dMuscle, pm, an.muscleBlendK);
         } else {
-            const float pd = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
-            dSkin = sdf::smoothMin(dSkin, pd, an.skinBlendK);
+            float pd = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
+            // gravity sag: only the belly of the torso hangs (it used to inflate everything
+            // near the ground -> puddles around the feet)
+            if (prim.part == BodyPart::Torso && an.sagAmp > 0.f) {
+                const float under = fuhgl::math::smoothstep(
+                    0.2f, -0.6f, (p.y - prim.a.y) / std::fmax(1e-4f, prim.ra * prim.ell.y));
+                pd -= an.sagAmp * under *
+                      std::exp(-std::fmax(0.f, p.y) / std::fmax(1e-3f, an.sagHeight));
+            }
+            dSkin = sminK(dSkin, pd, an.skinBlendK);
             const float pb = keratin ? pd // horn/claw anchors at full radius, hard union
                                      : ellipsoidSdf(p, prim.a, prim.ra * an.boneRadiusScale,
                                                     prim.ell);
-            dBone = keratin ? std::fmin(dBone, pb)
-                            : sdf::smoothMin(dBone, pb, an.boneBlendK);
+            dBone = keratin ? std::fmin(dBone, pb) : sminK(dBone, pb, an.boneBlendK);
         }
     }
-    // gravity sag of the skin layer on the underside, decaying with height above ground
-    const float under = fuhgl::math::smoothstep(0.3f, -0.3f, (p.y - midY) / bodyR);
-    dSkin -= an.sagAmp * std::exp(-std::fmax(0.f, p.y) / std::fmax(1e-3f, an.sagHeight)) * under;
-    float d = sdf::smoothMin(dBone, sdf::smoothMin(dMuscle, dSkin, an.muscleBlendK), an.skinBlendK);
+    dSkin -= an.fatThickness; // subcutaneous fat layer
+    float dFlesh = sminK(dMuscle, dSkin, an.muscleBlendK);
+    // zombie mode: rotten wounds carve the flesh layers; the bone layer stays and shows
+    if (an.woundDepth > 0.f) dFlesh += an.woundDepth * woundMask(an, p, nz);
+    float d = sminK(dBone, dFlesh, an.skinBlendK * 0.5f);
     // fine detail modulated directly into the field: simplex fBm folds + worley scale cones
-    d += an.detailAmp * nz.fbm3(p.x * an.detailFreq, p.y * an.detailFreq, p.z * an.detailFreq,
-                                an.detailOctaves, Noise::Base::Simplex);
-    const float w = worley3(p * an.scaleFreq, an.seed);
-    d -= an.scaleAmp * std::pow(clamp01(1.f - w), 2.f);
+    if (an.detailAmp != 0.f)
+        d += an.detailAmp * nz.fbm3(p.x * an.detailFreq, p.y * an.detailFreq, p.z * an.detailFreq,
+                                    an.detailOctaves, Noise::Base::Simplex);
+    if (an.scaleAmp != 0.f) {
+        const float w = worley3(p * an.scaleFreq, an.seed);
+        d -= an.scaleAmp * std::pow(clamp01(1.f - w), 2.f);
+    }
     return d;
+}
+
+float surfaceMargin(const Anatomy& an) {
+    return 0.25f + an.skinBlendK + an.fatThickness + an.sagAmp + 2.f * (an.detailAmp + an.scaleAmp);
 }
 
 } // namespace
 
 float anatomySdf(const Skeleton& skel, const Anatomy& an, const Vec3& p) {
     const Noise nz(an.seed);
-    Vec3 mn, mx;
-    skel.bounds(mn, mx);
-    return anatomySdfImpl(skel, an, p, nz, 0.5f * (mn.y + mx.y),
-                          std::fmax(1e-3f, 0.5f * (mx.x - mn.x)));
+    return anatomySdfImpl(skel, an, p, nz);
 }
 
 // --- 3. surface extraction & masks --------------------------------------------------
@@ -369,24 +343,27 @@ SurfaceMasks extractSurface(const Skeleton& skel, const Anatomy& an, int resolut
     SurfaceMasks out;
     if (!skel.finalized() || resolution < 8) return out;
     skel.bounds(out.bmin, out.bmax);
-    const float margin = 0.25f + an.skinBlendK + 2.f * (an.detailAmp + an.scaleAmp);
+    const float margin = surfaceMargin(an);
     out.bmin = out.bmin - Vec3{margin, margin, margin};
     out.bmax = out.bmax + Vec3{margin, margin, margin};
-    Vec3 bmn, bmx;
-    skel.bounds(bmn, bmx);
-    const float midY = 0.5f * (bmn.y + bmx.y);
-    const float bodyR = std::fmax(1e-3f, 0.5f * (bmx.x - bmn.x));
     const Noise nz(an.seed);
-    const auto field = [&](const Vec3& p) { return anatomySdfImpl(skel, an, p, nz, midY, bodyR); };
+    const auto field = [&](const Vec3& p) { return anatomySdfImpl(skel, an, p, nz); };
+    // cubic voxels: the grid resolution applies to the longest side of the bounds
+    const Vec3 ext = out.bmax - out.bmin;
+    const float maxExt = std::fmax(ext.x, std::fmax(ext.y, ext.z));
+    const auto cells = [&](float e) {
+        return std::max(8, static_cast<int>(std::ceil(resolution * e / maxExt)));
+    };
     const VolumeGrid grid =
-        sampleField(field, out.bmin, out.bmax, resolution, resolution, resolution);
+        sampleField(field, out.bmin, out.bmax, cells(ext.x), cells(ext.y), cells(ext.z));
     out.mesh = marchingCubes(grid, 0.f, baseColor);
     if (out.mesh.indices.empty()) return out;
 
     // per-vertex analytic data: gradient normals, Laplacian curvature, material from the
-    // nearest prim, curvature shading in the color channel, cylindrical UVs (seamless in u)
-    const float h = (out.bmax.x - out.bmin.x) / static_cast<float>(resolution - 1);
-    const float invSpanZ = 1.f / std::fmax(1e-6f, out.bmax.z - out.bmin.z);
+    // nearest prim, curvature shading in the color channel, cylindrical UVs (seamless in u,
+    // around the body axis through the torso — the same mapping bakeMaterial() uses)
+    const BodyFrame frame = bodyFrameOf(skel);
+    const float h = maxExt / static_cast<float>(resolution - 1);
     out.curvature.assign(out.mesh.vertexCount(), 0.f);
     out.material.assign(out.mesh.vertexCount(), 0);
     for (std::uint32_t i = 0; i < out.mesh.vertexCount(); ++i) {
@@ -397,23 +374,16 @@ SurfaceMasks extractSurface(const Skeleton& skel, const Anatomy& an, int resolut
         n = nl > 1e-9f ? n / nl : Vec3{0.f, 1.f, 0.f};
         const float H = 0.5f * sdfLaplacian(field, p, h); // ~mean curvature, <0 concave
         out.curvature[i] = H;
-        const float shade = fuhgl::math::clamp(1.f + 6.f * H * h, 0.05f, 2.f);
+        // concave creases darken; convex areas stay at 1 (thin limbs used to be brightened
+        // up to 2x, which washed every creature out to white and amplified detail noise)
+        const float shade = fuhgl::math::clamp(1.f + 3.f * H * h, 0.35f, 1.f);
         v[3] = n.x; v[4] = n.y; v[5] = n.z;
         v[6] = baseColor.x * shade;
         v[7] = baseColor.y * shade;
         v[8] = baseColor.z * shade;
-        v[9] = std::atan2(p.y, p.x) / kTwoPi + 0.5f;
-        v[10] = (p.z - out.bmin.z) * invSpanZ;
-        float best = 1e9f;
-        std::uint8_t mat = 0;
-        for (const Skeleton::Prim& prim : skel.prims()) {
-            const float pd = primDistance(prim, p);
-            if (pd < best) {
-                best = pd;
-                mat = static_cast<std::uint8_t>(materialOf(prim.part));
-            }
-        }
-        out.material[i] = mat;
+        cylUv(frame, out.bmin, out.bmax, p, v[9], v[10]);
+        const int np = nearestPrim(skel, p);
+        out.material[i] = np >= 0 ? static_cast<std::uint8_t>(materialOf(skel.prims()[np].part)) : 0;
     }
     return out;
 }
@@ -507,6 +477,10 @@ Pattern derivePattern(const Ecology& eco, unsigned seed) {
     const BiomeInfo bi = biomeInfo(eco.biome);
     Pattern pt;
     pt.seed = seed;
+    // grid sized so one Gray-Scott feature (~4 cells) is a readable spot/stripe on the body
+    // (the 96x192 default produced ~25 spots around the body = 1-2 texel speckle)
+    pt.gridU = 40;
+    pt.gridV = 80;
     // body size -> feature size: bigger animals get larger, rarer pattern features
     pt.frequencyScale =
         fuhgl::math::clamp(std::pow(50.f / std::fmax(1.f, eco.bodyMassKg), 0.2f), 0.5f, 2.f);
@@ -518,12 +492,12 @@ Pattern derivePattern(const Ecology& eco, unsigned seed) {
     } else if (bi.vegetation > 0.75f) {
         // dense vegetation, leaf-shadow dappling -> spots/rosettes break up the silhouette
         pt.mode = PatternMode::ReactionDiffusion;
-        pt.feed = 0.035f; pt.kill = 0.065f; // leopard/cheetah spots
+        pt.feed = 0.030f; pt.kill = 0.062f; // leopard/cheetah spots
     } else if (bi.verticalStalks) {
         // tall grass/reeds -> stretch the pattern vertically into stripes
         pt.mode = PatternMode::ReactionDiffusion;
-        pt.feed = 0.025f; pt.kill = 0.050f; // zebra/tiger stripes
-        pt.anisotropy = 5.f;
+        pt.feed = 0.029f; pt.kill = 0.057f; // zebra/tiger stripes
+        pt.anisotropy = 2.5f;
     } else if (bi.vegetation > 0.45f) {
         pt.mode = PatternMode::ReactionDiffusion;
         pt.feed = 0.055f; pt.kill = 0.062f; // coral/labyrinth
@@ -551,15 +525,19 @@ std::vector<float> reactionDiffusion(const Pattern& pt) {
         for (int i = 0; i < W; ++i)
             V[static_cast<std::size_t>(j) * W + i] =
                 clamp01(0.1f * nz.simplex2(i * 0.35f, j * 0.35f));
-    for (int b = 0; b < 3; ++b) {
-        const int bi = static_cast<int>(0.5f * (nz.simplex2(b * 7.1f, 3.3f) + 1.f) * (W - 1));
-        const int bj = static_cast<int>(0.5f * (nz.simplex2(5.1f, b * 9.7f) + 1.f) * (H - 1));
-        for (int dj = -3; dj <= 3; ++dj)
-            for (int di = -3; di <= 3; ++di)
-                if (di * di + dj * dj <= 9) {
-                    const int i = (bi + di + W) % W, j = fuhgl::math::clamp(bj + dj, 0, H - 1);
-                    V[static_cast<std::size_t>(j) * W + i] = 0.5f;
-                }
+    const int blobs = 3 + (W * H) / 300; // enough nuclei for the pattern to fill the grid
+    for (int b = 0; b < blobs; ++b) {
+        // uniformly hashed nuclei (simplex at integer-ish inputs clustered them in the middle)
+        // with the classic Pearson seed U = 0.5, V = 0.25 — a pure V bump on U = 1 lets the
+        // spot regime (f = 0.035, k = 0.065) die out completely
+        const int bi = static_cast<int>(hash01(pt.seed, 2u * b) * W) % W;
+        const int bj = static_cast<int>(hash01(pt.seed, 2u * b + 1u) * H) % H;
+        for (int dj = -2; dj <= 2; ++dj)
+            for (int di = -2; di <= 2; ++di) {
+                const int i = (bi + di + W) % W, j = fuhgl::math::clamp(bj + dj, 0, H - 1);
+                U[static_cast<std::size_t>(j) * W + i] = 0.5f;
+                V[static_cast<std::size_t>(j) * W + i] = 0.25f;
+            }
     }
     // Gray-Scott explicit Euler on the cylindrical domain: periodic in u (seamless wrap),
     // clamped in v; anisotropy > 1 weakens the v-diffusion -> stripes along the body axis
@@ -598,12 +576,158 @@ std::vector<float> reactionDiffusion(const Pattern& pt) {
     return mask;
 }
 
+namespace {
+
+/// @brief Everything the albedo evaluation needs (shared by the texel bake and the
+/// per-vertex paint, so both produce identical colors).
+struct ShadeCtx {
+    const Skeleton* skel = nullptr;
+    const Anatomy* an = nullptr;
+    const Palette* pal = nullptr;
+    const Pattern* pt = nullptr;
+    const Noise* nz = nullptr;
+    std::function<float(const Vec3&)> field;
+    std::vector<float> pat; // Gray-Scott mask (RD mode)
+    int PW = 8, PH = 8;
+    float bodyR = 1.f;      // torso radius (Murray coupling reference)
+    float h = 0.01f;        // finite-difference step
+    bool curvatureTerm = true;
+};
+
+/// @brief Bilinear sample of the pattern grid: periodic in u, mirrored ("ping-pong") in v so
+/// scaled lookups never clamp into a smeared last row.
+float samplePattern(const ShadeCtx& c, float u, float v) {
+    const auto pingpong = [](float x) {
+        const float m = std::fmod(std::fabs(x), 2.f);
+        return m > 1.f ? 2.f - m : m;
+    };
+    const float fu = (u - std::floor(u)) * c.PW - 0.5f;
+    const float fv = pingpong(v) * (c.PH - 1);
+    const int i0 = static_cast<int>(std::floor(fu));
+    const int j0 = std::min(c.PH - 1, static_cast<int>(std::floor(fv)));
+    const float tu = fu - i0, tv = fv - j0;
+    const int ia = (i0 % c.PW + c.PW) % c.PW, ib = (ia + 1) % c.PW;
+    const int ja = j0, jb = std::min(c.PH - 1, j0 + 1);
+    const auto at = [&](int i, int j) { return c.pat[static_cast<std::size_t>(j) * c.PW + i]; };
+    return lerpF(lerpF(at(ia, ja), at(ib, ja), tu), lerpF(at(ia, jb), at(ib, jb), tu), tv);
+}
+
+/// @brief Albedo + material + bump height at surface point ps with cylinder coords (u, v).
+void shadeAt(const ShadeCtx& c, const Vec3& ps, float u, float v, Vec3& colOut,
+             SurfaceMaterial& matOut, float& hgtOut) {
+    const Anatomy& an = *c.an;
+    const Palette& pal = *c.pal;
+    const Pattern& pt = *c.pt;
+    const Noise& nz = *c.nz;
+    // nearest prim: material mask + local part radius (Murray's-law coupling)
+    const int np = nearestPrim(*c.skel, ps);
+    SurfaceMaterial mat = SurfaceMaterial::Skin;
+    BodyPart part = BodyPart::Torso;
+    float localR = c.bodyR;
+    if (np >= 0) {
+        const Skeleton::Prim& prim = c.skel->prims()[np];
+        mat = materialOf(prim.part);
+        part = prim.part;
+        localR = prim.capsule ? 0.5f * (prim.ra + prim.rb) : prim.ra;
+    }
+    // Murray's law: thin parts (tail) sample the pattern faster along the body axis -> rings
+    const float murrayF = pt.murrayCoupling
+                              ? 1.f + 2.5f * std::pow(clamp01(1.f - localR / c.bodyR), 1.5f)
+                              : 1.f;
+    float m = 0.f;
+    if (pt.mode == PatternMode::ReactionDiffusion && !c.pat.empty()) {
+        // integer repeats around the body keep the u seam closed
+        const float kU = std::fmax(1.f, std::round(pt.frequencyScale));
+        m = samplePattern(c, u * kU, v * pt.frequencyScale * murrayF);
+    } else if (pt.mode == PatternMode::VoronoiCells) {
+        m = fuhgl::math::smoothstep(0.f, pt.voronoiContrast,
+                                    worleyRidged3(ps * pt.voronoiFreq, an.seed));
+    }
+    m *= pt.strength;
+    // countershading: dark back, light belly — from the surface normal's up component
+    Vec3 col = pal.dorsal;
+    if (pt.countershading) {
+        Vec3 n = sdfGradient(c.field, ps, c.h);
+        const float nl = fuhgl::math::length(n);
+        const float ny = nl > 1e-9f ? n.y / nl : 0.f;
+        col = fuhgl::math::lerp(pal.ventral, pal.dorsal, fuhgl::math::smoothstep(-0.35f, 0.25f, ny));
+    }
+    col = fuhgl::math::lerp(col, pal.patternColor, m);
+    if (c.curvatureTerm && pt.curvatureDarkening > 0.f) {
+        // coarser stencil: creases between folds, not the per-texel detail noise
+        const float hc = 3.f * c.h;
+        const float H = 0.5f * sdfLaplacian(c.field, ps, hc);
+        col = col * fuhgl::math::clamp(1.f - pt.curvatureDarkening * std::fmax(0.f, -H) * hc,
+                                       0.35f, 1.f);
+    }
+    const float var = 0.88f + 0.24f * nz.fbm3(ps.x * 2.f, ps.y * 2.f, ps.z * 2.f, 2,
+                                              Noise::Base::Simplex);
+    // material transitions: keratin (horns/hooves), accent eyes (<= a few % of the surface)
+    if (mat == SurfaceMaterial::Keratin) col = pal.keratin * (0.9f + 0.2f * var);
+    else if (mat == SurfaceMaterial::Eye) col = pal.accent * (0.9f + 0.2f * var);
+    else col = col * var;
+    // zombie overlays: necrotic blotches, open wounds (raw flesh), dried blood
+    const float lf = an.detailFreq * 0.22f;
+    if (pal.rot > 0.f && mat != SurfaceMaterial::Eye) {
+        const float r = 0.5f + 0.5f * nz.fbm3(ps.x * lf + 3.1f, ps.y * lf, ps.z * lf - 7.7f, 3,
+                                              Noise::Base::Simplex);
+        const float t = 0.62f - 0.3f * pal.rot;
+        const float rm = fuhgl::math::smoothstep(t, t + 0.12f, r);
+        col = fuhgl::math::lerp(col, pal.rotColor * (0.8f + 0.4f * var), 0.85f * rm);
+    }
+    const float wm = woundMask(an, ps, nz);
+    if (wm > 0.f) {
+        const float deep = fuhgl::math::smoothstep(0.55f, 0.95f, wm);
+        Vec3 flesh = fuhgl::math::lerp(pal.woundColor, pal.woundColor * 0.35f, deep);
+        col = fuhgl::math::lerp(col, flesh, fuhgl::math::smoothstep(0.05f, 0.4f, wm));
+    }
+    if (pal.blood > 0.f && mat != SurfaceMaterial::Eye) {
+        float boost = 0.1f;
+        if (part == BodyPart::Jaw || part == BodyPart::Hand) boost = 1.f;
+        else if (part == BodyPart::Head || part == BodyPart::Foot || part == BodyPart::Neck) boost = 0.6f;
+        const float b = 0.5f + 0.5f * nz.fbm3(ps.x * lf * 3.f - 5.3f, ps.y * lf * 3.f + 1.7f,
+                                              ps.z * lf * 3.f, 3, Noise::Base::Simplex);
+        const float t = 0.78f - 0.28f * pal.blood * boost;
+        const float bm = fuhgl::math::smoothstep(t, t + 0.05f, b);
+        col = fuhgl::math::lerp(col, pal.bloodColor * (0.8f + 0.3f * var), 0.9f * bm);
+    }
+    const float w = worley3(ps * an.scaleFreq, an.seed);
+    const float groove = fuhgl::math::smoothstep(0.10f, 0.38f, w);
+    hgtOut = 0.25f * nz.fbm3(ps.x * an.detailFreq * 1.3f, ps.y * an.detailFreq * 1.3f,
+                             ps.z * an.detailFreq * 1.3f, 3, Noise::Base::Simplex) +
+             (an.scaleAmp > 0.f ? 0.5f * groove : 0.f) + // scale grooves only on scaly skin
+             pal.furDensity * 0.15f * nz.fbm3(ps.x * an.detailFreq * 2.f, ps.y * an.detailFreq * 2.f,
+                                              ps.z * an.detailFreq * 2.f, 2, Noise::Base::Simplex) -
+             0.6f * wm;
+    colOut = col;
+    matOut = mat;
+}
+
+ShadeCtx makeShadeCtx(const Skeleton& skel, const Anatomy& an, const Palette& pal,
+                      const Pattern& pt, const Noise& nz, float h) {
+    ShadeCtx c;
+    c.skel = &skel;
+    c.an = &an;
+    c.pal = &pal;
+    c.pt = &pt;
+    c.nz = &nz;
+    c.field = [&skel, &an, &nz](const Vec3& p) { return anatomySdfImpl(skel, an, p, nz); };
+    if (pt.mode == PatternMode::ReactionDiffusion && pt.strength > 0.f) c.pat = reactionDiffusion(pt);
+    c.PW = std::max(8, pt.gridU);
+    c.PH = std::max(8, pt.gridV);
+    c.bodyR = skel.nodes.empty() ? 1.f : std::fmax(1e-3f, skel.nodes[0].radius);
+    c.h = h;
+    return c;
+}
+
+} // namespace
+
 BakedMaps bakeMaterial(const Skeleton& skel, const Anatomy& an, const Palette& pal,
                        const Pattern& pt, int size) {
     BakedMaps out;
     if (!skel.finalized() || size < 8) return out;
     skel.bounds(out.bmin, out.bmax);
-    const float margin = 0.25f + an.skinBlendK + 2.f * (an.detailAmp + an.scaleAmp);
+    const float margin = surfaceMargin(an);
     out.bmin = out.bmin - Vec3{margin, margin, margin};
     out.bmax = out.bmax + Vec3{margin, margin, margin};
     const int S = size;
@@ -614,33 +738,25 @@ BakedMaps bakeMaterial(const Skeleton& skel, const Anatomy& an, const Palette& p
     std::vector<float> height(static_cast<std::size_t>(S) * S, 0.f);
 
     const Noise nz(an.seed);
-    Vec3 bmn, bmx;
-    skel.bounds(bmn, bmx);
-    const float midY = 0.5f * (bmn.y + bmx.y);
-    const float bodyR = std::fmax(1e-3f, 0.5f * (bmx.x - bmn.x));
-    const auto field = [&](const Vec3& p) { return anatomySdfImpl(skel, an, p, nz, midY, bodyR); };
-    const bool useRD = pt.mode == PatternMode::ReactionDiffusion;
-    const std::vector<float> pat = useRD ? reactionDiffusion(pt) : std::vector<float>();
-    const int PW = std::max(8, pt.gridU), PH = std::max(8, pt.gridV);
+    const Vec3 ext = out.bmax - out.bmin;
+    const float maxExt = std::fmax(ext.x, std::fmax(ext.y, ext.z));
+    const ShadeCtx ctx = makeShadeCtx(skel, an, pal, pt, nz, std::fmax(1e-3f, maxExt / S));
+    const BodyFrame frame = bodyFrameOf(skel);
+    const float maxR = 0.75f * maxExt;
 
-    const float maxR = std::sqrt(std::fmax(out.bmax.x * out.bmax.x, out.bmin.x * out.bmin.x) +
-                                 std::fmax(out.bmax.y * out.bmax.y, out.bmin.y * out.bmin.y)) + margin;
-    const float cy = 0.5f * (out.bmin.y + out.bmax.y);
-    const float spanZ = std::fmax(1e-6f, out.bmax.z - out.bmin.z);
-    const float h = std::fmax(1e-3f, (out.bmax.x - out.bmin.x) / S);
-
-    // surface point of texel (u, v): ray from the body axis outward, bisected on the SDF —
-    // all noise below is evaluated at the true 3D object-space point (seamless in u)
+    // surface point of texel (u, v): ray from the body axis (through the torso center —
+    // it used to start at y = 0, below the body, so half the texels missed it) outward,
+    // bisected on the SDF; all noise is evaluated at the true 3D object-space point
     const auto surfacePoint = [&](float u, float v, Vec3& ps) {
-        const float a = (u - 0.5f) * kTwoPi;
-        const Vec3 dir{std::cos(a), std::sin(a), 0.f};
-        const Vec3 o{0.f, 0.f, out.bmin.z + v * spanZ};
+        Vec3 o, dir;
+        cylRay(frame, out.bmin, out.bmax, u, v, o, dir);
         float tIn = -1.f, tOut = -1.f;
-        if (field(o) < 0.f) tIn = 0.f;
-        const float step = maxR / 24.f;
-        for (int s = 1; s <= 24 && tOut < 0.f; ++s) {
+        if (ctx.field(o) < 0.f) tIn = 0.f;
+        const int steps = 48;
+        const float step = maxR / steps;
+        for (int s = 1; s <= steps && tOut < 0.f; ++s) {
             const float t = s * step;
-            const float f = field(o + dir * t);
+            const float f = ctx.field(o + dir * t);
             if (tIn < 0.f && f < 0.f) tIn = t;
             if (tIn >= 0.f && f >= 0.f) tOut = t;
         }
@@ -648,7 +764,7 @@ BakedMaps bakeMaterial(const Skeleton& skel, const Anatomy& an, const Palette& p
         if (tOut < 0.f) tOut = tIn + step;
         for (int it = 0; it < 16; ++it) { // bisection
             const float tm = 0.5f * (tIn + tOut);
-            if (field(o + dir * tm) < 0.f) tIn = tm; else tOut = tm;
+            if (ctx.field(o + dir * tm) < 0.f) tIn = tm; else tOut = tm;
         }
         ps = o + dir * (0.5f * (tIn + tOut));
     };
@@ -659,67 +775,10 @@ BakedMaps bakeMaterial(const Skeleton& skel, const Anatomy& an, const Palette& p
             const float u = (i + 0.5f) / S;
             Vec3 ps;
             surfacePoint(u, v, ps);
-            const float r = std::fmax(1e-3f, std::sqrt(ps.x * ps.x + ps.y * ps.y));
-            const float ny = (ps.y - cy) / r; // -1 belly .. +1 back of the cross-section
-            // nearest prim: material mask + local part radius (Murray's-law coupling)
-            float best = 1e9f;
-            SurfaceMaterial mat = SurfaceMaterial::Skin;
-            float localR = bodyR;
-            for (const Skeleton::Prim& prim : skel.prims()) {
-                const float pd = primDistance(prim, ps);
-                if (pd < best) {
-                    best = pd;
-                    mat = materialOf(prim.part);
-                    localR = prim.capsule ? 0.5f * (prim.ra + prim.rb) : prim.ra;
-                }
-            }
-            // Murray's law: thin parts (tail) sample the pattern faster along the body
-            // axis -> rings; the wide torso keeps the base pattern (spots)
-            const float murrayF = pt.murrayCoupling
-                                      ? 1.f + 2.5f * std::pow(clamp01(1.f - localR / bodyR), 1.5f)
-                                      : 1.f;
-            // pattern mask: Gray-Scott grid (RD), Worley cell rims (Voronoi) or none
-            float m = 0.f;
-            if (pt.mode == PatternMode::ReactionDiffusion) {
-                const float uuw = u * pt.frequencyScale;
-                const float uu = uuw - std::floor(uuw); // seamless wrap in u
-                const float vv = clamp01(v * pt.frequencyScale * murrayF);
-                const int pi = fuhgl::math::clamp(static_cast<int>(uu * PW), 0, PW - 1);
-                const int pj = fuhgl::math::clamp(static_cast<int>(vv * PH), 0, PH - 1);
-                m = pat[static_cast<std::size_t>(pj) * PW + pi];
-            } else if (pt.mode == PatternMode::VoronoiCells) {
-                m = fuhgl::math::smoothstep(0.f, pt.voronoiContrast,
-                                            worleyRidged3(ps * pt.voronoiFreq, an.seed));
-            }
-            m *= pt.strength;
-            // countershading: dark back, light belly
-            Vec3 col = pt.countershading
-                           ? fuhgl::math::lerp(pal.ventral, pal.dorsal,
-                                               fuhgl::math::smoothstep(-0.1f, 0.35f, ny))
-                           : pal.dorsal;
-            // pattern (spots/stripes/cells) blended toward the pattern color
-            col = fuhgl::math::lerp(col, pal.patternColor, m);
-            // curvature darkening in folds (concave creases darken)
-            const float H = 0.5f * sdfLaplacian(field, ps, h);
-            col = col * fuhgl::math::clamp(1.f - pt.curvatureDarkening *
-                                           std::fmax(0.f, -H) * h, 0.2f, 1.f);
-            const float var = 0.88f + 0.24f * nz.fbm3(ps.x * 2.f, ps.y * 2.f, ps.z * 2.f, 2,
-                                                      Noise::Base::Simplex);
-            // material transitions: keratin (horns/claws/hooves/jaw), accent eyes (the
-            // accent color stays limited to the small eye mask ~ a few % of the surface)
-            if (mat == SurfaceMaterial::Keratin)
-                col = pal.keratin * (0.9f + 0.2f * var);
-            else if (mat == SurfaceMaterial::Eye)
-                col = pal.accent * (0.9f + 0.2f * var);
-            else
-                col = col * var;
-            const float w = worley3(ps * an.scaleFreq, an.seed);
-            const float groove = fuhgl::math::smoothstep(0.10f, 0.38f, w);
-            const float hgt = 0.5f * nz.fbm3(ps.x * an.detailFreq * 1.3f, ps.y * an.detailFreq * 1.3f,
-                                             ps.z * an.detailFreq * 1.3f, 3, Noise::Base::Simplex) +
-                              0.5f * groove +
-                              pal.furDensity * 0.3f * nz.fbm3(ps.x * 25.f, ps.y * 25.f, ps.z * 25.f, 2,
-                                                             Noise::Base::Simplex);
+            Vec3 col;
+            SurfaceMaterial mat;
+            float hgt;
+            shadeAt(ctx, ps, u, v, col, mat, hgt);
             const std::size_t idx = static_cast<std::size_t>(j) * S + i;
             height[idx] = hgt;
             unsigned char* o = &out.albedo[idx * 4];
@@ -739,8 +798,10 @@ BakedMaps bakeMaterial(const Skeleton& skel, const Anatomy& an, const Palette& p
             const float hR = height[static_cast<std::size_t>(j) * S + (i + 1) % S];
             const float hD = height[static_cast<std::size_t>(std::max(0, j - 1)) * S + i];
             const float hU = height[static_cast<std::size_t>(std::min(S - 1, j + 1)) * S + i];
-            Vec3 n{-(hR - hL) * 0.5f * S * pt.bumpStrength,
-                   -(hU - hD) * 0.5f * S * pt.bumpStrength, 1.f};
+            // slope per texel scaled to a fixed reference (bump strength independent of the
+            // map size); the former 0.5 * size factor turned every body into crumpled paper
+            const float k = 0.5f * 4.f * pt.bumpStrength;
+            Vec3 n{-(hR - hL) * k, -(hU - hD) * k, 1.f};
             n = n / std::fmax(1e-9f, fuhgl::math::length(n));
             unsigned char* o = &out.normal[idx * 4];
             o[0] = static_cast<unsigned char>(clamp01(n.x * 0.5f + 0.5f) * 255.f);
@@ -749,6 +810,26 @@ BakedMaps bakeMaterial(const Skeleton& skel, const Anatomy& an, const Palette& p
             o[3] = 255;
         }
     return out;
+}
+
+void paintSurface(SurfaceMasks& surf, const Skeleton& skel, const Anatomy& an,
+                  const Palette& pal, const Pattern& pt) {
+    if (!skel.finalized() || surf.mesh.vertexCount() == 0) return;
+    const Noise nz(an.seed);
+    const Vec3 ext = surf.bmax - surf.bmin;
+    const float maxExt = std::fmax(ext.x, std::fmax(ext.y, ext.z));
+    ShadeCtx ctx = makeShadeCtx(skel, an, pal, pt, nz, std::fmax(1e-3f, maxExt / 128.f));
+    ctx.curvatureTerm = false; // the vertex color already carries the curvature shade
+    for (std::uint32_t i = 0; i < surf.mesh.vertexCount(); ++i) {
+        float* v = &surf.mesh.vertices[i * 11];
+        Vec3 col;
+        SurfaceMaterial mat;
+        float hgt;
+        shadeAt(ctx, {v[0], v[1], v[2]}, v[9], v[10], col, mat, hgt);
+        v[6] *= col.x;
+        v[7] *= col.y;
+        v[8] *= col.z;
+    }
 }
 
 // --- 5. procedural locomotion & kinematics ------------------------------------------
@@ -772,6 +853,23 @@ bool solveTwoBoneIk(const Vec3& root, const Vec3& target, float l1, float l2,
     return true;
 }
 
+Gait deriveGait(const Blueprint& bp) {
+    Gait g;
+    const float mr = std::fmax(0.05f, bp.bodyMassKg) / 20.f; // relative to a 20 kg animal
+    g.cycleHz = 1.1f * std::pow(mr, -0.18f);
+    g.strideLength = 0.3f * bp.legLength * std::pow(mr, 0.05f); // ~ M^0.3 overall
+    g.liftHeight = 0.12f * bp.legLength;
+    g.breathHz = 0.35f * std::pow(mr, -0.17f);
+    g.breathAmp = 0.015f;
+    g.spineWaveAmp = 0.04f * bp.bodyRadius;
+    g.spineWaveLength = 1.2f * bp.bodyLength;
+    if (bp.legPairs == 0) { // serpentine: lateral undulation is the locomotion
+        g.spineWaveAmp = 0.45f * bp.bodyRadius;
+        g.spineWaveLength = 0.5f * (bp.bodyLength + bp.tailLength);
+    }
+    return g;
+}
+
 std::vector<Vec3> creatureGaitPose(const Skeleton& skel, const Gait& gait, float time,
                                    const TerrainFn& terrain) {
     const int n = static_cast<int>(skel.nodes.size());
@@ -780,16 +878,22 @@ std::vector<Vec3> creatureGaitPose(const Skeleton& skel, const Gait& gait, float
     Vec3 dir{gait.moveDir.x, 0.f, gait.moveDir.z};
     if (fuhgl::math::length(dir) < 1e-6f) dir = {0.f, 0.f, 1.f};
     dir = fuhgl::math::normalize(dir);
-    std::vector<Vec3> pose(n);
-    for (int i = 0; i < n; ++i) pose[i] = skel.worldPos(i);
+    const Vec3 up{0.f, 1.f, 0.f};
+    std::vector<Vec3> rest(n), pose(n);
+    for (int i = 0; i < n; ++i) rest[i] = pose[i] = skel.worldPos(i);
     std::vector<std::vector<int>> children(n);
     for (int i = 0; i < n; ++i)
         if (skel.nodes[i].parent >= 0) children[skel.nodes[i].parent].push_back(i);
+    const BodyFrame frame = bodyFrameOf(skel);
+
+    // 1. the body follows the terrain under the root (rest pose stands on y = 0)
+    const float rootGround = terr(rest[0].x, rest[0].z);
+    for (int i = 0; i < n; ++i) pose[i].y += rootGround;
 
     const float phase = kTwoPi * gait.cycleHz * time;
 
-    // traveling wave along spine/tail first (arc length from the root along the parent
-    // chain, envelope growing toward the tail tip), then breathing of the thorax
+    // 2. traveling wave along spine/tail (arc length from the root along the parent chain,
+    //    envelope growing toward the tail tip), then breathing of the thorax
     std::vector<float> arc(n, 0.f);
     for (int i = 0; i < n; ++i) {
         const int par = skel.nodes[i].parent;
@@ -802,54 +906,273 @@ std::vector<Vec3> creatureGaitPose(const Skeleton& skel, const Gait& gait, float
             tailEnd = std::fmax(tailEnd, arc[i]);
         }
     const float waveK = kTwoPi / std::fmax(1e-3f, gait.spineWaveLength);
+    const Vec3 side = fuhgl::math::normalize(fuhgl::math::cross(up, dir)); // lateral axis
     for (int i = 0; i < n; ++i) {
         float env = 0.15f; // subtle sway on the spine
         if (skel.nodes[i].part == BodyPart::Tail && tailEnd > tailStart)
             env = std::pow((arc[i] - tailStart) / (tailEnd - tailStart), 1.5f);
-        pose[i].x += gait.spineWaveAmp * env * std::sin(waveK * arc[i] - phase);
+        pose[i] += side * (gait.spineWaveAmp * env * std::sin(waveK * arc[i] - phase));
     }
+    // breathing: the joints attached to the thorax move radially away from the body axis
     const float breath = gait.breathAmp * std::sin(kTwoPi * gait.breathHz * time);
     if (std::fabs(breath) > 1e-6f) {
-        const Vec3 spine = pose[0];
-        for (int i = 0; i < n; ++i) {
-            const BodyPart part = skel.nodes[i].part;
-            if (part == BodyPart::Torso || part == BodyPart::Neck) {
-                pose[i].x = spine.x + (pose[i].x - spine.x) * (1.f + breath);
-                pose[i].z = spine.z + (pose[i].z - spine.z) * (1.f + 0.5f * breath);
-            }
+        for (int c : children[0]) {
+            Vec3 radial = rest[c] - rest[0];
+            if (frame.upright) radial.y = 0.f; else radial.z = 0.f;
+            pose[c] += radial * breath;
         }
     }
 
-    // leg chains (LegUpper -> LegLower -> Foot) IK-solved last, so the feet land exactly on
-    // the terrain footholds (root = posed upper joint, target from the rest foot + stride)
+    // 3. leg chains (LegUpper -> LegLower -> Foot)
+    struct Leg {
+        int up = -1, lo = -1, ft = -1;
+        float l1 = 0.f, l2 = 0.f, ang = 0.f;
+        bool left = false;
+        Vec3 bend, target;
+    };
+    std::vector<Leg> legs;
     int legIdx = 0;
     for (int i = 0; i < n; ++i) {
         if (skel.nodes[i].part != BodyPart::LegUpper) continue;
-        int lower = -1, foot = -1;
+        Leg L;
+        L.up = i;
         for (int c : children[i])
-            if (skel.nodes[c].part == BodyPart::LegLower) { lower = c; break; }
-        if (lower >= 0)
-            for (int c : children[lower])
-                if (skel.nodes[c].part == BodyPart::Foot) { foot = c; break; }
-        if (lower < 0 || foot < 0) continue;
-        // default gait: lateral sequence walk (alternating sides, 90 deg offset)
-        const float ph = !gait.legPhases.empty()
-                             ? gait.legPhases[legIdx % gait.legPhases.size()]
-                             : 0.25f * (legIdx / 2) + 0.5f * (legIdx % 2);
+            if (skel.nodes[c].part == BodyPart::LegLower) { L.lo = c; break; }
+        if (L.lo >= 0)
+            for (int c : children[L.lo])
+                if (skel.nodes[c].part == BodyPart::Foot) { L.ft = c; break; }
+        if (L.lo < 0 || L.ft < 0) continue;
+        L.left = rest[i].x < rest[0].x;
+        const bool hind = rest[i].z <= rest[0].z + 1e-4f;
+        // default gait: lateral-sequence walk (LH 0, LF 0.25, RH 0.5, RF 0.75); bipeds L/R
+        float ph = !gait.legPhases.empty() ? gait.legPhases[legIdx % gait.legPhases.size()]
+                                           : (hind ? 0.f : 0.25f) + (L.left ? 0.f : 0.5f);
         ++legIdx;
-        const float ang = phase + kTwoPi * ph;
-        Vec3 target = skel.worldPos(foot) + dir * (gait.strideLength * std::cos(ang));
-        target.y = terr(target.x, target.z) + gait.liftHeight * std::fmax(0.f, std::sin(ang));
-        const float l1 = fuhgl::math::length(skel.worldPos(lower) - skel.worldPos(i));
-        const float l2 = fuhgl::math::length(skel.worldPos(foot) - skel.worldPos(lower));
-        const float side = skel.worldPos(i).x >= pose[0].x ? 1.f : -1.f;
+        const float limp = L.left ? 0.f : clamp01(gait.limp);
+        ph += 0.08f * limp;
+        L.ang = phase + kTwoPi * ph;
+        L.l1 = fuhgl::math::length(rest[L.lo] - rest[i]);
+        L.l2 = fuhgl::math::length(rest[L.ft] - rest[L.lo]);
+        // bend in the rest-pose plane: knees forward, sprawled reptile elbows sideways
+        const Vec3 a = rest[L.ft] - rest[i];
+        const Vec3 m = rest[L.lo] - rest[i];
+        const float aa = fuhgl::math::dot(a, a);
+        Vec3 bend = aa > 1e-12f ? m - a * (fuhgl::math::dot(m, a) / aa) : Vec3{0.f, 0.f, 0.f};
+        L.bend = fuhgl::math::length(bend) > 1e-5f ? fuhgl::math::normalize(bend) : dir;
+        // foothold: rest foot + stride, on the terrain, keeping the rest clearance of the
+        // foot node (its center sits above the sole)
+        const float stride = gait.strideLength * (1.f - 0.6f * limp);
+        const float lift = gait.liftHeight * (1.f - 0.8f * limp);
+        L.target = rest[L.ft] + dir * (stride * std::cos(L.ang));
+        L.target.y = terr(L.target.x, L.target.z) + rest[L.ft].y +
+                     lift * std::fmax(0.f, std::sin(L.ang));
+        legs.push_back(L);
+    }
+    // lower the body until every foothold is reachable (instead of tearing feet off)
+    float drop = 0.f;
+    for (const Leg& L : legs) {
+        const Vec3 root = pose[L.up];
+        const float reach = 0.995f * (L.l1 + L.l2);
+        const float dx = L.target.x - root.x, dz = L.target.z - root.z;
+        const float horiz2 = dx * dx + dz * dz;
+        const float vert = root.y - L.target.y;
+        const float maxVert = std::sqrt(std::fmax(0.f, reach * reach - horiz2));
+        if (vert > maxVert) drop = std::fmax(drop, vert - maxVert);
+    }
+    if (drop > 0.f)
+        for (int i = 0; i < n; ++i) pose[i].y -= drop;
+
+    // 4. IK per leg; children of moved joints (toes, heels) follow rigidly
+    std::vector<Vec3> delta(n, Vec3{0.f, 0.f, 0.f});
+    std::vector<char> direct(n, 0);
+    for (const Leg& L : legs) {
         Vec3 mid;
-        if (solveTwoBoneIk(pose[i], target, l1, l2, Vec3{side, 0.f, 0.f}, mid)) {
-            pose[lower] = mid;
-            pose[foot] = target;
+        if (!solveTwoBoneIk(pose[L.up], L.target, L.l1, L.l2, L.bend, mid)) continue;
+        Vec3 toT = L.target - mid;
+        const float tl = fuhgl::math::length(toT);
+        const Vec3 foot = tl > 1e-6f ? mid + toT * (L.l2 / tl) : L.target;
+        delta[L.lo] = mid - pose[L.lo];
+        delta[L.ft] = foot - pose[L.ft];
+        pose[L.lo] = mid;
+        pose[L.ft] = foot;
+        direct[L.lo] = direct[L.ft] = 1;
+    }
+
+    // 5. free limbs (arms) swing opposite to the same-side leg, rigidly around the shoulder
+    const Vec3 swingAxis = side;
+    for (int i = 0; i < n; ++i) {
+        if (skel.nodes[i].part != BodyPart::ArmUpper) continue;
+        const int par = skel.nodes[i].parent;
+        if (par >= 0 && skel.nodes[par].part == BodyPart::ArmUpper) continue;
+        const bool left = rest[i].x < rest[0].x;
+        float legAng = phase + (left ? 0.f : fuhgl::math::kPi);
+        for (const Leg& L : legs)
+            if (L.left == left) { legAng = L.ang; break; }
+        const float swing = gait.armSwing * std::cos(legAng); // same-side leg forward -> arm back
+        const fuhgl::math::Quat q = fuhgl::math::fromAxisAngle(swing, swingAxis);
+        for (int k = i + 1; k < n; ++k) {
+            // descendants of the shoulder (parents precede children)
+            int a = skel.nodes[k].parent;
+            while (a > i) a = skel.nodes[a].parent;
+            if (a != i) continue;
+            const Vec3 np = pose[i] + q * (rest[k] - rest[i]);
+            delta[k] = np - pose[k];
+            pose[k] = np;
+            direct[k] = 1;
         }
     }
+    for (int i = 0; i < n; ++i) {
+        const int par = skel.nodes[i].parent;
+        if (direct[i] || par < 0) continue;
+        delta[i] = delta[par];
+        pose[i] += delta[i];
+    }
     return pose;
+}
+
+Skeleton applyPose(const Skeleton& skel, const std::vector<Vec3>& pose) {
+    Skeleton out = skel;
+    if (pose.size() != skel.nodes.size()) return out;
+    for (std::size_t i = 0; i < out.nodes.size(); ++i) {
+        const int par = out.nodes[i].parent;
+        out.nodes[i].offset = par >= 0 ? pose[i] - pose[static_cast<std::size_t>(par)] : pose[i];
+    }
+    out.finalize();
+    return out;
+}
+
+// --- 7. zombie mode -------------------------------------------------------------------
+
+void zombifySkeleton(Skeleton& skel, const ZombieParams& zp) {
+    const int n = static_cast<int>(skel.nodes.size());
+    if (n == 0) return;
+    const float d = clamp01(zp.decay);
+    const unsigned sd = zp.seed;
+    const bool upright = skel.nodes[0].ellipsoid.y > skel.nodes[0].ellipsoid.z;
+    const float sgn = hash01(sd, 1u) < 0.5f ? -1.f : 1.f; // tilt / limp / missing side
+    const char limpSide = sgn < 0.f ? 'L' : 'R';
+    const auto endsWith = [](const std::string& s, char c) { return !s.empty() && s.back() == c; };
+    const auto startsWith = [](const std::string& s, const char* p) { return s.rfind(p, 0) == 0; };
+
+    for (int i = 0; i < n; ++i) {
+        SkeletonNode& nd = skel.nodes[i];
+        // emaciation: wasted limbs, sunken flanks
+        switch (nd.part) {
+            case BodyPart::LegUpper: case BodyPart::LegLower: case BodyPart::ArmUpper:
+            case BodyPart::ArmLower: case BodyPart::Neck: case BodyPart::Tail:
+                nd.radius *= 1.f - 0.18f * d;
+                break;
+            case BodyPart::Torso:
+                nd.ellipsoid.x *= 1.f - 0.08f * d;
+                break;
+            default: break;
+        }
+        if (nd.name == "neck") {
+            if (upright) { // slouch: the neck juts forward and sinks
+                nd.offset.z += 0.45f * d * std::fabs(nd.offset.y);
+                nd.offset.y *= 1.f - 0.12f * d;
+            } else {       // quadrupeds: the head hangs low
+                nd.offset.y -= 0.9f * d * nd.radius;
+            }
+        } else if (nd.name == "head") {
+            nd.offset.x += sgn * 0.3f * d * nd.radius;  // tilted to one side
+            nd.offset.y -= 0.25f * d * nd.radius;
+            if (upright) nd.offset.z += 0.3f * d * nd.radius;
+        } else if (nd.name == "jaw" || nd.name == "chin") {
+            nd.offset.y -= 0.45f * d * nd.radius;        // gaping, slack jaw
+        } else if (nd.part == BodyPart::LegLower && endsWith(nd.name, limpSide)) {
+            nd.offset.x -= sgn * 0.12f * d * std::fabs(nd.offset.y); // knock-kneed limp leg
+        } else if (startsWith(nd.name, "toe") && endsWith(nd.name, limpSide)) {
+            nd.offset = fuhgl::math::fromAxisAngle(sgn * 0.6f * d, {0.f, 1.f, 0.f}) * nd.offset;
+        }
+    }
+    // human arms: the classic outstretched zombie reach (asymmetric), elbows slightly bent
+    if (zp.armRaise > 0.f) {
+        for (int i = 0; i < n; ++i) {
+            const SkeletonNode& nd = skel.nodes[i];
+            if (nd.part != BodyPart::ArmUpper) continue;
+            const int par = nd.parent;
+            if (par >= 0 && skel.nodes[par].part == BodyPart::ArmUpper) continue;
+            const bool high = endsWith(nd.name, 'L') == (hash01(sd, 2u) < 0.5f);
+            const float ang = (high ? 1.45f : 1.1f) * clamp01(zp.armRaise) * (0.6f + 0.4f * d);
+            rotateSubtree(skel, i, fuhgl::math::fromAxisAngle(-ang, {1.f, 0.f, 0.f}));
+        }
+    }
+    // missing / broken parts (seeded, likelier with more decay)
+    if (zp.missingParts && d > 0.f) {
+        const auto shrink = [&](const std::string& name, float f) {
+            for (SkeletonNode& nd : skel.nodes)
+                if (nd.name == name) { nd.radius *= f; nd.ellipsoid = nd.ellipsoid * (0.5f + 0.5f * f); }
+        };
+        const std::string other = sgn < 0.f ? "R" : "L";
+        if (hash01(sd, 3u) < 0.3f + 0.5f * d) shrink("ear" + other, 0.12f);
+        if (hash01(sd, 4u) < 0.15f + 0.4f * d) shrink("hand" + other, 0.15f);
+        if (hash01(sd, 5u) < 0.2f + 0.5f * d)
+            for (SkeletonNode& nd : skel.nodes)
+                if (nd.name == "hornTip" + other) nd.offset = nd.offset * 0.35f;
+        // tail: the last segments rotted away
+        std::vector<int> tail;
+        for (int i = 0; i < n; ++i)
+            if (skel.nodes[i].part == BodyPart::Tail) tail.push_back(i);
+        if (!tail.empty() && hash01(sd, 6u) < 0.25f + 0.6f * d) {
+            const int lose = std::max(1, static_cast<int>(std::round(0.4f * d * tail.size())));
+            for (int k = 0; k < lose && k < static_cast<int>(tail.size()) - 1; ++k) {
+                SkeletonNode& nd = skel.nodes[tail[tail.size() - 1 - k]];
+                nd.radius *= 0.08f;
+                nd.offset = nd.offset * 0.2f;
+            }
+        }
+    }
+    skel.finalize();
+}
+
+Anatomy zombifyAnatomy(const Anatomy& an, const Skeleton& skel, const ZombieParams& zp) {
+    Anatomy z = an;
+    const float d = clamp01(zp.decay);
+    const float R = skel.nodes.empty() ? 0.3f : std::fmax(0.02f, skel.nodes[0].radius);
+    z.woundDepth = 0.22f * R * d;
+    z.woundFreq = 2.6f / R;
+    z.woundCoverage = 0.08f + 0.2f * d;
+    z.detailAmp = an.detailAmp * (1.f + 1.5f * d);
+    z.fatThickness = an.fatThickness * (1.f - 0.8f * d);
+    z.sagAmp = an.sagAmp * (1.f + 0.8f * d);
+    z.seed = an.seed ^ (zp.seed * 0x9E3779B9u);
+    return z;
+}
+
+Palette zombifyPalette(const Palette& pal, const ZombieParams& zp) {
+    Palette z = pal;
+    const float d = clamp01(zp.decay);
+    const auto sicken = [d](const Vec3& c, float hue, float satMul, float valMul) {
+        Hsv h = rgbToHsv(c);
+        h.h = lerpHue(h.h, hue, 0.75f * d);
+        h.s = clamp01(lerpF(h.s, h.s * satMul, d) + 0.08f * d);
+        h.v = clamp01(h.v * lerpF(1.f, valMul, d));
+        return hsvToRgb(h);
+    };
+    z.dorsal = sicken(pal.dorsal, 78.f, 0.4f, 0.8f);
+    z.ventral = sicken(pal.ventral, 70.f, 0.45f, 0.8f);
+    z.patternColor = sicken(pal.patternColor, 30.f, 0.6f, 0.6f);
+    z.accent = fuhgl::math::lerp(pal.accent, Vec3{0.84f, 0.86f, 0.74f}, 0.5f + 0.5f * d); // milky eyes
+    z.keratin = fuhgl::math::lerp(pal.keratin, Vec3{0.52f, 0.45f, 0.28f}, d);
+    z.roughness = lerpF(pal.roughness, 0.72f, d);
+    z.furDensity = pal.furDensity * (1.f - 0.6f * d); // fur falls out
+    z.rot = std::fmax(pal.rot, d);
+    z.blood = std::fmax(pal.blood, 0.8f * d);
+    return z;
+}
+
+Gait zombifyGait(const Gait& g, const ZombieParams& zp) {
+    Gait z = g;
+    const float d = clamp01(zp.decay);
+    z.cycleHz = g.cycleHz * (1.f - 0.45f * d);
+    z.strideLength = g.strideLength * (1.f - 0.4f * d);
+    z.liftHeight = g.liftHeight * (1.f - 0.7f * d);  // shuffling feet
+    z.spineWaveAmp = g.spineWaveAmp * (1.f + 1.5f * d);
+    z.breathAmp = 0.f;                               // the dead don't breathe
+    z.armSwing = g.armSwing * (1.f - 0.85f * d);     // stiff, outstretched arms
+    z.limp = std::fmax(g.limp, 0.6f * d);
+    return z;
 }
 
 } // namespace fuhglgraphics::procedural

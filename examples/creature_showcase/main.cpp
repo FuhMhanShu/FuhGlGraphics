@@ -134,14 +134,10 @@ CreatureActor buildG32Creature(const fuhglgraphics::procedural::Ecology& eco, un
     using namespace fuhglgraphics::procedural;
     const Blueprint bp = deriveBlueprint(eco, seed);
     const Skeleton skel = buildBlueprintSkeleton(bp);
-    Anatomy an;
-    an.seed = seed;
-    an.detailAmp = 0.012f;
-    an.scaleAmp = 0.010f;
-    an.scaleFreq = 10.f;
+    const Anatomy an = deriveAnatomy(bp); // blend radii/detail scale with the body radius
     const Palette pal = derivePalette(eco);
     Pattern pt = derivePattern(eco, seed * 7u + 1u);
-    pt.iterations = 350;
+    pt.iterations = 500;
     const SurfaceMasks surf = extractSurface(skel, an, meshRes, {1.f, 1.f, 1.f});
     CreatureActor a;
     a.mesh.setMeshData(surf.mesh);

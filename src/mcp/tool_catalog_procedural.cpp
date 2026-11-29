@@ -1,6 +1,8 @@
 #include "tool_catalog_internal.hpp"
 
 #include "fuhglgraphics/procedural/creature.hpp"
+#include "fuhglgraphics/procedural/creaturegen.hpp"
+#include "fuhglgraphics/procedural/humangen.hpp"
 #include "fuhglgraphics/procedural/lsystem.hpp"
 #include "fuhglgraphics/procedural/marching_cubes.hpp"
 #include "fuhglgraphics/procedural/noise.hpp"
@@ -231,20 +233,84 @@ io::Json tProceduralSdf(const io::Json& a, ToolHost& host, std::string* err) {
 
 io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err) {
     const std::string preset = argStr(a, "preset", "quadruped");
-    if (preset != "quadruped" && preset != "reptile") {
-        if (err) *err = "unknown preset: " + preset + " (quadruped|reptile)";
+    if (preset != "quadruped" && preset != "reptile" && preset != "g32" && preset != "human") {
+        if (err) *err = "unknown preset: " + preset + " (quadruped|reptile|g32|human)";
         return jsonNull();
     }
-    const int res = clampInt(argInt(a, "resolution", 48), 16, 96);
-    procedural::Skeleton skel = preset == "reptile" ? procedural::makeReptile() : procedural::makeQuadruped();
-    skel.finalize();
-    procedural::CreatureParams pr;
-    if (a.contains("detailAmp"))
-        pr.detailAmp = clampFloat(static_cast<float>(a.at("detailAmp").asNumber(pr.detailAmp)), 0.f, 0.2f);
-    procedural::CreatureMesh cm = procedural::meshCreature(skel, pr, res, Vec3{0.75f, 0.6f, 0.45f});
-    if (cm.mesh.vertexCount() == 0) { if (err) *err = "empty creature mesh"; return jsonNull(); }
-    io::Json r = meshResult(host, a, "creature_" + preset, cm.mesh);
+    const int res = clampInt(argInt(a, "resolution", 48), 16, 160);
+    const unsigned seed = static_cast<unsigned>(argInt(a, "seed", 1));
+    const bool zombie = argBool(a, "zombie", false);
+    procedural::ZombieParams zp;
+    zp.seed = seed;
+    zp.decay = clampFloat(static_cast<float>(argNum(a, "decay", 0.7)), 0.f, 1.f);
+    if (preset == "quadruped" || preset == "reptile") {
+        // G30 presets (zombie mode: posture/emaciation via the shared skeleton rules)
+        procedural::Skeleton skel = preset == "reptile" ? procedural::makeReptile() : procedural::makeQuadruped();
+        skel.finalize();
+        if (zombie) procedural::zombifySkeleton(skel, zp);
+        procedural::CreatureParams pr;
+        if (a.contains("detailAmp"))
+            pr.detailAmp = clampFloat(static_cast<float>(a.at("detailAmp").asNumber(pr.detailAmp)), 0.f, 0.2f);
+        procedural::CreatureMesh cm = procedural::meshCreature(skel, pr, res, Vec3{0.75f, 0.6f, 0.45f});
+        if (cm.mesh.vertexCount() == 0) { if (err) *err = "empty creature mesh"; return jsonNull(); }
+        io::Json r = meshResult(host, a, "creature_" + preset, cm.mesh);
+        r.obj["preset"] = jsonString(preset);
+        r.obj["zombie"] = jsonBool(zombie);
+        return r;
+    }
+    procedural::SurfaceMasks surf;
+    std::map<std::string, io::Json> extra;
+    if (preset == "g32") {
+        // G32 ecology -> blueprint -> layered anatomy, colored per vertex (UV-free)
+        procedural::Ecology eco;
+        eco.bodyMassKg = clampFloat(static_cast<float>(argNum(a, "massKg", 20.0)), 0.05f, 5000.f);
+        const std::string loc = argStr(a, "locomotion", "quadruped");
+        eco.locomotion = loc == "biped" ? procedural::Locomotion::Biped
+                         : loc == "serpentine" ? procedural::Locomotion::Serpentine
+                                               : procedural::Locomotion::Quadruped;
+        const std::string diet = argStr(a, "diet", "omnivore");
+        eco.diet = diet == "herbivore" ? procedural::Diet::Herbivore
+                   : diet == "carnivore" ? procedural::Diet::Carnivore : procedural::Diet::Omnivore;
+        procedural::Blueprint bp = procedural::deriveBlueprint(eco, seed);
+        procedural::Skeleton skel = procedural::buildBlueprintSkeleton(bp);
+        procedural::Anatomy an = procedural::deriveAnatomy(bp);
+        procedural::Palette pal = procedural::derivePalette(eco);
+        procedural::Pattern pt = procedural::derivePattern(eco, seed);
+        pt.iterations = 300;
+        if (zombie) {
+            procedural::zombifySkeleton(skel, zp);
+            an = procedural::zombifyAnatomy(an, skel, zp);
+            pal = procedural::zombifyPalette(pal, zp);
+        }
+        surf = procedural::extractSurface(skel, an, res, Vec3{1.f, 1.f, 1.f});
+        procedural::paintSurface(surf, skel, an, pal, pt);
+        extra["bodyLength"] = jsonNumber(bp.bodyLength);
+    } else {
+        // human of any sex and age
+        procedural::HumanTraits t;
+        t.sex = argStr(a, "sex", "female") == "male" ? procedural::Sex::Male : procedural::Sex::Female;
+        t.ageYears = clampFloat(static_cast<float>(argNum(a, "age", 30.0)), 0.f, 100.f);
+        t.skinTone = clampFloat(static_cast<float>(argNum(a, "skinTone", 0.35)), 0.f, 1.f);
+        t.hairTone = clampFloat(static_cast<float>(argNum(a, "hairTone", 0.5)), 0.f, 1.f);
+        t.bodyFat = clampFloat(static_cast<float>(argNum(a, "bodyFat", 0.35)), 0.f, 1.f);
+        const procedural::HumanBlueprint hb = procedural::deriveHumanBlueprint(t, seed);
+        procedural::Skeleton skel = procedural::buildHumanSkeleton(hb);
+        procedural::Anatomy an = procedural::deriveHumanAnatomy(hb);
+        procedural::HumanLook look = procedural::deriveHumanLook(t, seed);
+        if (zombie) {
+            procedural::zombifySkeleton(skel, zp);
+            an = procedural::zombifyAnatomy(an, skel, zp);
+            look = procedural::zombifyLook(look, zp);
+        }
+        surf = procedural::extractSurface(skel, an, res, Vec3{1.f, 1.f, 1.f});
+        procedural::paintHuman(surf, skel, hb, look, an);
+        extra["stature"] = jsonNumber(hb.stature);
+    }
+    if (surf.mesh.vertexCount() == 0) { if (err) *err = "empty creature mesh"; return jsonNull(); }
+    io::Json r = meshResult(host, a, preset == "human" ? "human" : "creature_g32", surf.mesh);
     r.obj["preset"] = jsonString(preset);
+    r.obj["zombie"] = jsonBool(zombie);
+    for (const auto& kv : extra) r.obj[kv.first] = kv.second;
     return r;
 }
 

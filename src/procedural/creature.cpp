@@ -133,6 +133,7 @@ void Skeleton::finalize() {
         e.ell = nd.ellipsoid;
         e.blend = nd.blend;
         e.part = nd.part;
+        e.node = i;
         const Vec3 ext = Vec3{nd.radius * nd.ellipsoid.x, nd.radius * nd.ellipsoid.y,
                               nd.radius * nd.ellipsoid.z};
         e.aabbMin = c - ext;
@@ -148,7 +149,8 @@ void Skeleton::finalize() {
             cp.capsule = true;
             cp.ell = {1.f, 1.f, 1.f};
             cp.blend = nd.blend;
-            cp.part = nd.part;
+            cp.part = nodes[nd.parent].part; // the link belongs to the parent's segment
+            cp.node = i;
             const float r = std::fmax(cp.ra, cp.rb);
             cp.aabbMin = Vec3{std::fmin(c.x, cp.b.x) - r, std::fmin(c.y, cp.b.y) - r,
                               std::fmin(c.z, cp.b.z) - r};

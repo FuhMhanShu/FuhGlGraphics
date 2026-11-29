@@ -10,6 +10,7 @@
 #include "test_framework.hpp"
 
 #include <fuhglgraphics/procedural/creaturegen.hpp>
+#include <fuhglgraphics/procedural/humangen.hpp>
 
 #include <cmath>
 #include <string>
@@ -327,12 +328,15 @@ void testGaitPose() {
     const auto p2 = creatureGaitPose(s, gait, 0.3f, hilly);
     CHECK(p1.size() == s.nodes.size());
     CHECK(p1 == p2); // deterministic
-    // feet rest on the terrain heightfield (within the swing lift)
+    // feet rest on the terrain heightfield (foot center = ground + rest clearance of the foot
+    // node, within the swing lift) — the sole never sinks into the ground
     for (int i = 0; i < static_cast<int>(s.nodes.size()); ++i) {
         if (s.nodes[i].part != fuhglgraphics::procedural::BodyPart::Foot) continue;
         const float ground = hilly(p1[i].x, p1[i].z);
-        CHECK(p1[i].y >= ground - 1e-4f);
-        CHECK(p1[i].y <= ground + gait.liftHeight + 1e-4f);
+        const float clearance = s.worldPos(i).y;
+        CHECK(clearance > 0.f);
+        CHECK(p1[i].y >= ground + clearance - 1e-4f);
+        CHECK(p1[i].y <= ground + clearance + gait.liftHeight + 1e-4f);
     }
     // legs are out of phase: two different legs at the same time are at different heights
     // or positions (not all feet identical)
@@ -355,7 +359,8 @@ void testGaitPose() {
     CHECK(p4.size() == s.nodes.size());
     for (int i = 0; i < static_cast<int>(s.nodes.size()); ++i)
         if (s.nodes[i].part == fuhglgraphics::procedural::BodyPart::Foot)
-            CHECK(p4[i].y >= -1e-4f && p4[i].y <= gait.liftHeight + 1e-4f);
+            CHECK(p4[i].y >= s.worldPos(i).y - 1e-4f &&
+                  p4[i].y <= s.worldPos(i).y + gait.liftHeight + 1e-4f);
 }
 
 void testBiomeAndPalette() {
@@ -428,14 +433,14 @@ void testDerivePattern() {
     eco.biome = CreatureBiome::Jungle;
     fuhglgraphics::procedural::Pattern pt = derivePattern(eco, 1u);
     CHECK(pt.mode == PatternMode::ReactionDiffusion);
-    CHECK_NEAR(pt.feed, 0.035f, 1e-5f);
-    CHECK_NEAR(pt.kill, 0.065f, 1e-5f);
+    CHECK_NEAR(pt.feed, 0.030f, 1e-5f);
+    CHECK_NEAR(pt.kill, 0.062f, 1e-5f);
     // tall grass -> zebra/tiger stripes preset + vertical anisotropy
     eco.biome = CreatureBiome::Savanna;
     pt = derivePattern(eco, 1u);
-    CHECK_NEAR(pt.feed, 0.025f, 1e-5f);
-    CHECK_NEAR(pt.kill, 0.050f, 1e-5f);
-    CHECK(pt.anisotropy >= 3.f);
+    CHECK_NEAR(pt.feed, 0.029f, 1e-5f);
+    CHECK_NEAR(pt.kill, 0.057f, 1e-5f);
+    CHECK(pt.anisotropy >= 2.f);
     // rocky mountains -> Voronoi disruptive cells
     eco.biome = CreatureBiome::Mountains;
     pt = derivePattern(eco, 1u);
@@ -455,9 +460,24 @@ void testDerivePattern() {
     CHECK(derivePattern(eco, 1u).murrayCoupling);
     // the presets really produce different Turing masks
     fuhglgraphics::procedural::Pattern a, b;
-    a.feed = 0.035f; a.kill = 0.065f; a.iterations = 300;
-    b.feed = 0.025f; b.kill = 0.050f; b.iterations = 300;
+    a.feed = 0.030f; a.kill = 0.062f; a.iterations = 300;
+    b.feed = 0.029f; b.kill = 0.057f; b.iterations = 300;
     CHECK(reactionDiffusion(a) != reactionDiffusion(b));
+    // regression: every RD preset of derivePattern really forms a pattern — neither dies out
+    // (all 0, the former spot preset) nor saturates (all 1, the former stripe preset)
+    const CreatureBiome rdBiomes[4] = {CreatureBiome::Jungle, CreatureBiome::Savanna,
+                                       CreatureBiome::TemperateForest, CreatureBiome::Swamp};
+    for (CreatureBiome b2 : rdBiomes) {
+        eco.biome = b2;
+        eco.bodyMassKg = 40.f;
+        fuhglgraphics::procedural::Pattern p2 = derivePattern(eco, 3u);
+        if (p2.mode != PatternMode::ReactionDiffusion) continue;
+        const auto m = reactionDiffusion(p2);
+        double mean = 0.0;
+        for (float v : m) mean += v;
+        mean /= static_cast<double>(m.size());
+        CHECK(mean > 0.05 && mean < 0.9);
+    }
 }
 
 void testBakeModes() {
@@ -504,6 +524,327 @@ void testBakeModes() {
     CHECK(backSum / (cnt / 8.0) < bellySum / (cnt / 8.0));
 }
 
+
+// --- regression tests for the fixed generator -----------------------------------------
+
+using fuhglgraphics::procedural::BodyPart;
+
+int nodeIndex(const Skeleton& s, const std::string& name) {
+    for (int i = 0; i < static_cast<int>(s.nodes.size()); ++i)
+        if (s.nodes[i].name == name) return i;
+    return -1;
+}
+
+struct SkeletonNodeRef {
+    float r;
+    Vec3 ell;
+};
+
+/// lowest point of all ellipsoid prims (feet soles / belly)
+float lowestBottom(const Skeleton& s) {
+    float lo = 1e9f;
+    for (const auto& p : s.prims())
+        if (!p.capsule) lo = std::fmin(lo, p.a.y - p.ra * p.ell.y);
+    return lo;
+}
+
+void testCreatureFixes() {
+    Ecology eco;
+    eco.bodyMassKg = 80.f;
+    eco.diet = Diet::Herbivore;
+    // realistic allometry: an 80 kg animal is not a 1.3 m thick ball
+    const Blueprint bp = deriveBlueprint(eco, 3u);
+    CHECK(bp.bodyRadius > 0.12f && bp.bodyRadius < 0.4f);
+    CHECK(bp.bodyLength > 4.f * bp.bodyRadius);
+    CHECK_NEAR(bp.bodyMassKg, 80.f, 1e-4f);
+    // feet stand exactly on the ground (they used to sink by 0.15 R + foot radius)
+    const Locomotion locs[3] = {Locomotion::Quadruped, Locomotion::Biped, Locomotion::Serpentine};
+    for (Locomotion l : locs) {
+        Ecology e = eco;
+        e.locomotion = l;
+        const Skeleton s = buildBlueprintSkeleton(deriveBlueprint(e, 5u));
+        CHECK(std::fabs(lowestBottom(s)) < 1e-3f);
+    }
+    // bipeds stand on hind legs (hip/knee/footH), they used to get front legs only
+    {
+        Ecology e = eco;
+        e.locomotion = Locomotion::Biped;
+        const Skeleton s = buildBlueprintSkeleton(deriveBlueprint(e, 5u));
+        CHECK(nodeIndex(s, "hipL") >= 0 && nodeIndex(s, "footHR") >= 0);
+        CHECK(nodeIndex(s, "shoulderL") < 0);
+        CHECK(s.nodes[0].ellipsoid.y > s.nodes[0].ellipsoid.z); // upright torso
+        CHECK(s.worldPos(nodeIndex(s, "head")).y > s.worldPos(0).y);
+    }
+    // eyes and ears stick out of the head ellipsoid (they used to be buried inside)
+    {
+        const Skeleton s = buildBlueprintSkeleton(bp);
+        const int head = nodeIndex(s, "head");
+        const Vec3 hc = s.worldPos(head);
+        const SkeletonNodeRef hn{s.nodes[head].radius, s.nodes[head].ellipsoid};
+        const char* names[2] = {"eyeR", "earR"};
+        for (const char* nm : names) {
+            const int i = nodeIndex(s, nm);
+            CHECK(i >= 0);
+            const Vec3 c = s.worldPos(i);
+            const Vec3 dir = fuhgl::math::normalize(c - hc);
+            const float r = s.nodes[i].radius * std::fmax(s.nodes[i].ellipsoid.x,
+                                                          std::fmax(s.nodes[i].ellipsoid.y, s.nodes[i].ellipsoid.z));
+            const Vec3 tip = c + dir * r;
+            const Vec3 q{(tip.x - hc.x) / (hn.r * hn.ell.x), (tip.y - hc.y) / (hn.r * hn.ell.y),
+                         (tip.z - hc.z) / (hn.r * hn.ell.z)};
+            CHECK(fuhgl::math::length(q) > 1.f);
+        }
+        // a link capsule belongs to the parent's segment: the shin is LegLower, not Foot
+        for (const auto& p : s.prims())
+            if (p.capsule) CHECK(p.part == s.nodes[s.nodes[p.node].parent].part);
+    }
+    // uvs: the unwrap axis runs through the torso, so both halves of u are used
+    {
+        const Skeleton s = buildBlueprintSkeleton(bp);
+        const auto surf = extractSurface(s, deriveAnatomy(bp), 40);
+        int lowU = 0, highU = 0;
+        for (std::size_t i = 0; i < surf.mesh.vertexCount(); ++i)
+            (surf.mesh.vertices[i * 11 + 9] < 0.5f ? lowU : highU)++;
+        const int n = lowU + highU;
+        CHECK(lowU > n / 5 && highU > n / 5);
+    }
+    // anatomy scales with the animal: blend radii proportional to the body radius
+    {
+        Ecology small = eco, big = eco;
+        small.bodyMassKg = 2.f;
+        big.bodyMassKg = 2000.f;
+        const Anatomy as = deriveAnatomy(deriveBlueprint(small, 1u));
+        const Anatomy ab = deriveAnatomy(deriveBlueprint(big, 1u));
+        CHECK(ab.skinBlendK > 5.f * as.skinBlendK);
+        CHECK(as.fatThickness > 0.f);
+    }
+}
+
+void testGaitFixes() {
+    const Skeleton s = demoSkeleton();
+    Gait gait;
+    gait.strideLength = 0.6f;  // far reach: the body must lower, feet stay attached
+    gait.liftHeight = 0.05f;
+    gait.spineWaveAmp = 0.f;
+    gait.breathAmp = 0.f;
+    const auto hilly = [](float x, float z) { return 0.1f * std::sin(1.3f * x + z); };
+    for (float t : {0.f, 0.21f, 0.47f, 0.8f}) {
+        const auto pose = creatureGaitPose(s, gait, t, hilly);
+        for (int i = 0; i < static_cast<int>(s.nodes.size()); ++i) {
+            if (s.nodes[i].part != BodyPart::Foot) continue;
+            const int knee = s.nodes[i].parent;
+            const int hip = s.nodes[knee].parent;
+            // segment lengths preserved (no detached feet)
+            const float l2 = fuhgl::math::length(s.worldPos(i) - s.worldPos(knee));
+            const float l1 = fuhgl::math::length(s.worldPos(knee) - s.worldPos(hip));
+            CHECK_NEAR(fuhgl::math::length(pose[i] - pose[knee]), l2, 2e-3f);
+            CHECK_NEAR(fuhgl::math::length(pose[knee] - pose[hip]), l1, 2e-3f);
+            // foot on the terrain (+ rest clearance)
+            CHECK(pose[i].y >= hilly(pose[i].x, pose[i].z) + s.worldPos(i).y - 2e-3f);
+            // knees bend in the sagittal plane (they used to bow sideways)
+            CHECK(std::fabs(pose[knee].x - pose[hip].x) < 0.25f * l1);
+        }
+    }
+    // mass -> gait scaling laws
+    Ecology small, big;
+    small.bodyMassKg = 2.f;
+    big.bodyMassKg = 500.f;
+    const Gait gs = fuhglgraphics::procedural::deriveGait(deriveBlueprint(small, 1u));
+    const Gait gb = fuhglgraphics::procedural::deriveGait(deriveBlueprint(big, 1u));
+    CHECK(gb.cycleHz < gs.cycleHz);
+    CHECK(gb.strideLength > gs.strideLength);
+    CHECK(gb.breathHz < gs.breathHz);
+    // posed skeleton re-derives offsets: world positions equal the pose
+    const auto pose = creatureGaitPose(s, gait, 0.3f, {});
+    const Skeleton ps = fuhglgraphics::procedural::applyPose(s, pose);
+    CHECK(ps.finalized());
+    for (std::size_t i = 0; i < pose.size(); ++i)
+        CHECK(fuhgl::math::length(ps.worldPos(static_cast<int>(i)) - pose[i]) < 1e-4f);
+}
+
+void testHumans() {
+    using namespace fuhglgraphics::procedural;
+    const auto bpOf = [](Sex sx, float age) {
+        HumanTraits t;
+        t.sex = sx;
+        t.ageYears = age;
+        return deriveHumanBlueprint(t, 7u);
+    };
+    // growth curve: monotonic in childhood, males taller as adults, shrinking in old age
+    float prev = 0.f;
+    for (float a : {0.f, 1.f, 3.f, 6.f, 10.f, 14.f, 18.f}) {
+        const float h = bpOf(Sex::Female, a).stature;
+        CHECK(h > prev);
+        prev = h;
+    }
+    const HumanBlueprint woman = bpOf(Sex::Female, 30.f), man = bpOf(Sex::Male, 30.f);
+    const HumanBlueprint baby = bpOf(Sex::Male, 0.5f), girl = bpOf(Sex::Female, 7.f);
+    const HumanBlueprint oldMan = bpOf(Sex::Male, 85.f);
+    CHECK(man.stature > woman.stature + 0.05f);
+    CHECK(man.stature > 1.6f && man.stature < 1.95f);
+    CHECK(oldMan.stature < man.stature);
+    // proportions: big infant head, short infant legs
+    CHECK(baby.headHeight / baby.stature > 1.5f * man.headHeight / man.stature);
+    CHECK(baby.legLength / baby.stature < man.legLength / man.stature - 0.1f);
+    // dimorphism after puberty only
+    CHECK(woman.hipWidth / woman.shoulderWidth > man.hipWidth / man.shoulderWidth + 0.1f);
+    CHECK(woman.breast > 0.2f && man.breast == 0.f && girl.breast == 0.f);
+    CHECK(man.browRidge > 0.5f && woman.browRidge == 0.f);
+    CHECK(girl.puberty < 0.01f && man.puberty > 0.99f);
+    // ageing
+    CHECK(oldMan.kyphosis > 0.3f && man.kyphosis == 0.f);
+    CHECK(oldMan.elderly > 0.9f);
+
+    for (const HumanBlueprint* bp : {&woman, &man, &baby, &oldMan}) {
+        const Skeleton s = buildHumanSkeleton(*bp);
+        CHECK(s.finalized());
+        CHECK(std::fabs(lowestBottom(s)) < 1e-3f); // feet on the floor
+        Vec3 mn, mx;
+        s.bounds(mn, mx);
+        CHECK(std::fabs(mx.y - bp->stature) < 0.1f * bp->stature); // height ~ stature
+        CHECK(s.nodes[0].ellipsoid.y > s.nodes[0].ellipsoid.z);  // upright -> Y unwrap
+        CHECK(nodeIndex(s, "handL") >= 0 && nodeIndex(s, "toeR") >= 0 && nodeIndex(s, "eyeL") >= 0);
+        // bilateral symmetry of the L/R pairs
+        for (int i = 0; i < static_cast<int>(s.nodes.size()); ++i) {
+            const std::string& nm = s.nodes[i].name;
+            if (nm.empty() || nm.back() != 'L') continue;
+            const int j = nodeIndex(s, nm.substr(0, nm.size() - 1) + "R");
+            CHECK(j >= 0);
+            if (j >= 0) CHECK_NEAR(s.worldPos(i).x, -s.worldPos(j).x, 1e-4f);
+        }
+    }
+    CHECK(nodeIndex(buildHumanSkeleton(woman), "breastL") >= 0);
+    CHECK(nodeIndex(buildHumanSkeleton(man), "breastL") < 0);
+
+    // mesh + paint: valid, deterministic, clothing differs from skin
+    HumanTraits t;
+    t.sex = Sex::Female;
+    t.ageYears = 30.f;
+    const Skeleton s = buildHumanSkeleton(woman);
+    const Anatomy an = deriveHumanAnatomy(woman);
+    CHECK(an.scaleAmp == 0.f);
+    SurfaceMasks surf = extractSurface(s, an, 72);
+    CHECK(surf.mesh.vertexCount() > 500);
+    const HumanLook look = deriveHumanLook(t, 7u);
+    CHECK(look.clothing == Clothing::ShirtTrousers);
+    SurfaceMasks surf2 = surf;
+    paintHuman(surf, s, woman, look, an);
+    paintHuman(surf2, s, woman, look, an);
+    CHECK(surf.mesh.vertices == surf2.mesh.vertices);
+    int distinct = 0;
+    for (std::size_t i = 0; i + 1 < surf.mesh.vertexCount(); i += 37)
+        if (std::fabs(surf.mesh.vertices[i * 11 + 6] - surf.mesh.vertices[(i + 1) * 11 + 6]) > 0.05f) ++distinct;
+    CHECK(distinct > 3);
+    // looks by age: onesie for babies, grey hair for the elderly
+    HumanTraits tb = t, to = t;
+    tb.ageYears = 1.f;
+    to.ageYears = 82.f;
+    CHECK(deriveHumanLook(tb, 1u).clothing == Clothing::Onesie);
+    CHECK(satOf(deriveHumanLook(to, 1u).hair) < satOf(look.hair));
+
+    // walking: feet on the floor, arms swing opposite to the legs
+    const Gait g = deriveHumanGait(man);
+    const Skeleton ms = buildHumanSkeleton(man);
+    const auto p0 = creatureGaitPose(ms, g, 0.f, {});
+    const auto p1 = creatureGaitPose(ms, g, 0.5f / g.cycleHz, {});
+    const int handL = nodeIndex(ms, "handL"), ankleL = nodeIndex(ms, "ankleL");
+    CHECK(p0[ankleL].y >= ms.worldPos(ankleL).y - 2e-3f);
+    const float dHand = p1[handL].z - p0[handL].z, dFoot = p1[ankleL].z - p0[ankleL].z;
+    CHECK(std::fabs(dHand) > 0.02f && std::fabs(dFoot) > 0.02f);
+    CHECK(dHand * dFoot < 0.f);
+}
+
+void testZombie() {
+    using namespace fuhglgraphics::procedural;
+    ZombieParams zp;
+    zp.decay = 0.8f;
+    zp.seed = 4u;
+    // creatures
+    Ecology eco;
+    eco.bodyMassKg = 60.f;
+    eco.diet = Diet::Herbivore;
+    eco.biome = CreatureBiome::Savanna;
+    const Blueprint bp = deriveBlueprint(eco, 9u);
+    const Skeleton s0 = buildBlueprintSkeleton(bp);
+    Skeleton s1 = s0;
+    zombifySkeleton(s1, zp);
+    Skeleton s2 = s0;
+    zombifySkeleton(s2, zp);
+    CHECK(s1.finalized() && s1.nodes.size() == s0.nodes.size());
+    CHECK(s1.prims().size() == s2.prims().size()); // deterministic
+    for (std::size_t i = 0; i < s1.nodes.size(); ++i) {
+        CHECK(fuhgl::math::length(s1.nodes[i].offset - s2.nodes[i].offset) < 1e-7f);
+        if (s0.nodes[i].part == BodyPart::LegUpper) CHECK(s1.nodes[i].radius < s0.nodes[i].radius);
+    }
+    const int head = nodeIndex(s0, "head");
+    CHECK(s1.worldPos(head).y < s0.worldPos(head).y); // head hangs low
+    const Anatomy a0 = deriveAnatomy(bp);
+    const Anatomy a1 = zombifyAnatomy(a0, s1, zp);
+    CHECK(a1.woundDepth > 0.f && a0.woundDepth == 0.f);
+    CHECK(!extractSurface(s1, a1, 36).mesh.indices.empty());
+    bool carved = false;
+    Vec3 mn, mx;
+    s1.bounds(mn, mx);
+    for (int k = 0; k < 400 && !carved; ++k) {
+        const Vec3 p = mn + Vec3{(mx.x - mn.x) * ((k * 37) % 100) / 100.f, (mx.y - mn.y) * ((k * 53) % 100) / 100.f,
+                                 (mx.z - mn.z) * ((k * 71) % 100) / 100.f};
+        Anatomy healthy = a1;
+        healthy.woundDepth = 0.f;
+        carved = anatomySdf(s1, a1, p) > anatomySdf(s1, healthy, p) + 1e-5f;
+    }
+    CHECK(carved); // wounds really cut into the flesh
+    const Palette p0 = derivePalette(eco);
+    const Palette p1 = zombifyPalette(p0, zp);
+    CHECK(satOf(p1.dorsal) < satOf(p0.dorsal) + 0.1f);
+    CHECK(p1.rot > 0.5f && p1.blood > 0.5f && p0.rot == 0.f);
+    CHECK(lum(p1.accent) > lum(p0.accent)); // milky eyes
+    Ecology zEco = eco;
+    const Pattern pt = derivePattern(zEco, 2u);
+    Pattern ptFast = pt;
+    ptFast.iterations = 100;
+    const BakedMaps mz = bakeMaterial(s1, a1, p1, ptFast, 48);
+    CHECK(mz.size == 48);
+    const Gait g0 = deriveGait(bp);
+    const Gait g1 = zombifyGait(g0, zp);
+    CHECK(g1.cycleHz < g0.cycleHz && g1.liftHeight < g0.liftHeight);
+    CHECK(g1.breathAmp == 0.f && g1.limp > 0.f);
+    const auto pose = creatureGaitPose(s1, g1, 0.4f, {});
+    CHECK(pose.size() == s1.nodes.size());
+
+    // humans
+    HumanTraits t;
+    t.sex = Sex::Male;
+    t.ageYears = 40.f;
+    const HumanBlueprint hb = deriveHumanBlueprint(t, 3u);
+    const Skeleton h0 = buildHumanSkeleton(hb);
+    Skeleton h1 = h0;
+    zombifySkeleton(h1, zp);
+    const int handL = nodeIndex(h0, "handL"), handR = nodeIndex(h0, "handR");
+    // outstretched arms: hands far in front of the body and raised
+    CHECK(h1.worldPos(handL).z > h0.worldPos(handL).z + 0.2f || h1.worldPos(handR).z > h0.worldPos(handR).z + 0.2f);
+    CHECK(h1.worldPos(handL).y > h0.worldPos(handL).y && h1.worldPos(handR).y > h0.worldPos(handR).y);
+    ZombieParams down = zp;
+    down.armRaise = 0.f;
+    Skeleton h2 = h0;
+    zombifySkeleton(h2, down);
+    CHECK(std::fabs(h2.worldPos(nodeIndex(h0, "elbowL")).z - h0.worldPos(nodeIndex(h0, "elbowL")).z) < 0.05f);
+    const HumanLook l0 = deriveHumanLook(t, 3u);
+    const HumanLook l1 = zombifyLook(l0, zp);
+    CHECK(satOf(l1.skin) < satOf(l0.skin));
+    CHECK(hueDist(hueOf(l1.skin), 95.f) < hueDist(hueOf(l0.skin), 95.f));
+    CHECK(l1.torn > 0.f && l1.blood > 0.f && l1.dirt > 0.f);
+    CHECK(lum(l1.iris) > lum(l0.iris));
+    const Anatomy ha = zombifyAnatomy(deriveHumanAnatomy(hb), h1, zp);
+    SurfaceMasks hs = extractSurface(h1, ha, 56);
+    CHECK(!hs.mesh.indices.empty());
+    paintHuman(hs, h1, hb, l1, ha);
+    // no decay -> colors unchanged
+    ZombieParams none = zp;
+    none.decay = 0.f;
+    const Palette pn = zombifyPalette(p0, none);
+    CHECK(fuhgl::math::length(pn.dorsal - p0.dorsal) < 1e-3f);
+}
+
 } // namespace
 
 void runProceduralCreaturegenTests() {
@@ -518,4 +859,8 @@ void runProceduralCreaturegenTests() {
     testBakeModes();
     testIk();
     testGaitPose();
+    testCreatureFixes();
+    testGaitFixes();
+    testHumans();
+    testZombie();
 }

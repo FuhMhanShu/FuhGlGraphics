@@ -133,6 +133,65 @@ Nahaufnahme des Carnivoren im Profil — Turing-Flecken und Countershading im Fa
 - CI: `docs-screenshots` rendert `docs/images/ci/g32_creature_showcase_{wide,closeup}.png`,
   per PSNR gegen die eingecheckten Referenzen oben gegated.
 
+## G32-Korrekturen, Menschen und Zombie-Modus
+
+Der Generator wurde überarbeitet (Details: [docs/CREATURE_GENERATION.md](../../CREATURE_GENERATION.md)
+§10): realistische Allometrie, Füße auf dem Boden, Hinterbeine für Bipeden, sichtbare
+Augen/Ohren, größenabhängige Anatomie (`deriveAnatomy()`), korrekte Abwicklungsachse,
+lesbare Turing-Muster, Knie-IK in der Sagittalebene. Neu: Menschen jeden Geschlechts und
+Alters (`procedural/humangen.hpp`) und ein Zombie-Modus für Kreaturen und Menschen.
+
+```cpp
+#include <fuhglgraphics/procedural/humangen.hpp>
+using namespace fuhglgraphics::procedural;
+
+HumanTraits t;
+t.sex = Sex::Male;
+t.ageYears = 72.f;                      // Wachstumskurve, Proportionen, Altern
+const HumanBlueprint bp = deriveHumanBlueprint(t, /*seed=*/7u);
+Skeleton skel = buildHumanSkeleton(bp);
+Anatomy an = deriveHumanAnatomy(bp);
+HumanLook look = deriveHumanLook(t, 7u);  // Haut/Haare/Augen + Kleidung nach Alter
+
+ZombieParams zp;                         // optional: Zombie-Modus
+zp.decay = 0.8f;
+zombifySkeleton(skel, zp);               // funktioniert auch mit Kreatur-Skeletten
+an = zombifyAnatomy(an, skel, zp);
+look = zombifyLook(look, zp);            // Kreaturen: zombifyPalette(pal, zp)
+
+SurfaceMasks surf = extractSurface(skel, an, 200);
+paintHuman(surf, skel, bp, look, an);    // UV-freie Vertex-Farben
+// Gehen: creatureGaitPose(skel, zombifyGait(deriveHumanGait(bp), zp), t, terrain)
+```
+
+```bash
+cmake --build build --target fuhglgraphics_creature_lineup
+FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_creature_lineup \
+    --prefix g32_lineup --width 1280 --height 720 --frames 16
+```
+
+Kreaturen aus dem korrigierten Generator (Polar-Herbivore, gestreifter Savannen-Herbivore,
+Dschungel-Biped, gefleckter Wald-Carnivore, Wüsten-Serpentine):
+
+![G32 Lineup: Kreaturen](../../images/g32_lineup_creatures.png)
+
+Menschen nach Geschlecht und Alter (84 ♂, 76 ♀, 38 ♂, 29 ♀, 15 ♀, 11 ♂, 6 ♀, 1 ♂):
+
+![G32 Lineup: Menschen](../../images/g32_lineup_humans.png)
+
+![G32 Lineup: Gesichter](../../images/g32_lineup_faces.png)
+
+Zombie-Modus auf einem Herbivoren, vier Menschen und einem Carnivoren:
+
+![G32 Lineup: Zombies](../../images/g32_lineup_zombies.png)
+
+Gang-Posen (IK-Füße auf dem Boden, Armschwung; Zombie-Schlurfen mit ausgestreckten Armen):
+
+![G32 Lineup: Gehen](../../images/g32_lineup_walk.png)
+
+Das MCP-Tool `procedural_creature` kennt `preset: "g32" | "human"` (+ `massKg`, `locomotion`,
+`diet` / `sex`, `age`, `skinTone`, `hairTone`, `bodyFat`) und `zombie: true` (+ `decay`).
+
 ## Tests
 
 - `tests/test_procedural_creature.cpp` (Unit): Skeleton-finalize (Welt-Positionen akkumulieren,

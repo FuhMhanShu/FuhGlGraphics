@@ -277,13 +277,14 @@ input (`biome, mass, predator/prey, day/night, toxic`) and derives the palette:
 ### 4.4 Gray–Scott presets & Murray's-law coupling
 
 The same reaction–diffusion algorithm produces biologically exact patterns from just the
-feed/kill rates `(f, k)`:
+feed/kill rates `(f, k)` (explicit Euler, `D_U = 0.16`, `D_V = 0.08`, 40×80 cylindrical grid
+so one feature is a readable spot/stripe; nuclei seeded with the classic `U = 0.5, V = 0.25`):
 
 | f | k | pattern | like |
 |---|---|---|---|
 | 0.055 | 0.062 | coral / labyrinth | pufferfish |
-| 0.035 | 0.065 | spots | leopard / cheetah |
-| 0.025 | 0.050 | stripes | zebra / tiger |
+| 0.030 | 0.062 | spots | leopard / cheetah |
+| 0.029 | 0.057 | stripes (anisotropy 2.5) | zebra / tiger |
 | 0.014 | 0.054 | networks | giraffe |
 
 **Murray's law** (pattern depends on body-part thickness): the pattern domain is sampled
@@ -413,3 +414,79 @@ parameters (cycle frequency, stride length, lift) scale with body mass
   a pitch-dark hall lit only by flickering torch point lights with G35 flame particles —
   headless to PNG (`docs/images/ci/g32_creature_showcase_wide.png`,
   `..._closeup.png`, rendered by the CI docs-screenshots job).
+
+## 8. Humans (sex and age)
+
+`procedural/humangen.hpp` runs humans through the same pipeline (skeleton graph → layered
+SDF → marching cubes → UV-free coloring → IK gait); only the parameter generator differs —
+anthropometric growth curves instead of allometry. Inputs (`HumanTraits`): sex, age in years,
+stature multiplier, body fat, muscle, skin/hair/eye tone, hair style.
+
+- **Stature by age and sex**: piecewise-linear median growth curve (0.50 m at birth, 1.10 m at
+  5 y, 1.39 m at 10 y; female spurt ~2 years earlier, adults 1.64 m ♀ / 1.77 m ♂), minus
+  0.08 %/year after 40 (vertebral shrinking).
+- **Proportions by age**: heads per body 4.0 (newborn) → 6.0 (10 y) → 7.3 (adult, ♂ +0.2);
+  hip-joint height 0.32 → 0.50 of the stature; infant arms relatively short; infant roundness
+  (`babyFat`) widens the trunk and limbs.
+- **Puberty-weighted dimorphism** (`puberty` = smoothstep 9.5–15.5 y ♀ / 11–17.5 y ♂):
+  prepubertal widths are sex-neutral; adults: ♂ broader shoulders, thicker neck and arms,
+  brow ridge, stronger jaw; ♀ wider hips, narrower waist, breasts.
+- **Ageing** (`elderly` = smoothstep 50–85 y): forward stoop (kyphosis shifts neck/head/
+  shoulders forward), muscle loss (thinner limbs), middle-age spread, grey hair (from ~40 y),
+  receding hair/baldness (♂, seeded), age spots, slightly bent knees.
+- **Skeleton**: upright chest root (→ Y unwrap axis), waist, pelvis, glutes, breasts, neck,
+  head with chin/jaw angles/nose/brow/eyes/ears, hair cap (+ long strands), arms
+  (`ArmUpper/ArmLower/Hand`, free limbs) and legs (`LegUpper/LegLower/Foot` + toe/heel, so
+  `creatureGaitPose()` plants them). Joint ellipsoids ≈ link capsule radius (no ball joints).
+- **Anatomy**: blend radii ∝ stature (`k_skin = 0.026 H`), no scales, folds grow with age,
+  fat layer from body fat / infant fat.
+- **Coloring** (`paintHuman`, per vertex): body region = nearest prim (a capsule counts as its
+  parent's segment) → clothing by age (onesie < 2.5 y, t-shirt + shorts < 13 y, shirt +
+  trousers, cardigan ≥ 65 y); hairline in head space (forehead high, nape low, long hair
+  frames the face, horseshoe fringe when bald); iris/pupil from the eye's forward direction;
+  lips, brows, cheeks; skin tone ramp light → dark.
+- **Gait** (`deriveHumanGait`): Froude-similar cadence `∝ sqrt(g / leg)`, stride 0.3 · leg,
+  arm swing opposite to the same-side leg; the elderly walk slower with shorter steps.
+
+## 9. Zombie mode (creatures and humans)
+
+One `ZombieParams { decay, seed, armRaise, missingParts }` drives four transforms that work on
+any skeleton/palette/gait from §1–§8:
+
+- `zombifySkeleton`: emaciation (limb/neck/tail radii −18 %·decay, sunken flanks), slouch
+  (upright: neck juts forward) or a hanging head (quadrupeds), tilted head, gaping jaw,
+  knock-kneed limp leg and inward-turned foot, outstretched asymmetric arms (humans), and —
+  seeded, likelier with decay — a lost ear, hand, rotted tail tip or broken horn.
+- `zombifyAnatomy`: rotten wounds carved into the flesh layers (`woundMask` = low-frequency
+  patch mask × worley pits; the bone layer stays, deep wounds expose it), more folds, less fat.
+- `zombifyPalette` / `zombifyLook`: HSV shift toward a desaturated sickly grey-green, milky
+  eyes, yellowed keratin, rot blotches, dark veins, dried blood around mouth/hands with drips;
+  clothes keep their hue but fade, get grimy, blood-stained and torn (skin shows through).
+- `zombifyGait`: slower cadence, short shuffling steps (low lift), limp (late, short right
+  steps), more sway, stiff arms, no breathing.
+
+## 10. Fixed defects of the first implementation
+
+| Defect | Fix |
+|---|---|
+| Body radius `0.19·M^0.29` (80 kg → 1.3 m thick ball) | calibrated `0.068·M^0.29`, length `0.42·M^0.27` |
+| Feet 0.15 R + foot radius below the ground; serpent belly in the ground | root height fitted so the lowest ellipsoid touches y = 0 |
+| Bipeds got front legs (shoulder/elbow) and a horizontal torso | hind legs under an upright torso |
+| Eyes/ears buried inside the head ellipsoid | placed on the head surface (eyes protrude ~60 %) |
+| Link capsules carried the child's part: whole shins colored as keratin hooves | capsule = parent's segment |
+| Gravity sag on everything near y = 0 → puddles around the feet | sag only on the torso belly |
+| Blend radii / detail absolute (0.25 m skin blend for every size) | `deriveAnatomy()` scales with R, adds fat |
+| Unwrap axis at y = 0 (below the body): half the uvs unused, belly = back | axis through the torso center, Y axis for upright bodies |
+| Curvature shade brightened convex parts up to 2× (washed-out white) | convex = 1, only creases darken |
+| Normal-map slope × map size → crumpled-paper bump | resolution-independent, no scale grooves on fur |
+| RD sampled nearest-neighbour, clamped in v, non-integer u repeat (seam) | bilinear, ping-pong in v, integer u repeats |
+| Spot preset died out, stripe preset saturated | re-tuned presets + Pearson seeding |
+| Knees bent sideways in the IK; feet torn off on far footholds; foot centers in the ground; toes not following | rest-pose bend plane, body lowered until reachable, rest clearance, rigid child follow |
+| Breathing did nothing (displaced the root about itself) | radial displacement of the thorax joints |
+
+- Demo: `examples/creature_lineup` renders the fixed creatures, humans of different sex and
+  age, a faces closeup, the zombie mode and re-meshed walk-cycle poses on a daylight meadow
+  (`docs/images/g32_lineup_{creatures,humans,faces,zombies,walk}.png`, CI-gated).
+- Unit tests: `testCreatureFixes`, `testGaitFixes`, `testHumans`, `testZombie` in
+  `tests/test_procedural_creaturegen.cpp`; MCP `procedural_creature` presets `g32` / `human`
+  + `zombie`.

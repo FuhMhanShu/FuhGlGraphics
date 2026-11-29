@@ -33,6 +33,8 @@
 /// 5. `solveTwoBoneIk()` (analytic, law of cosines) + `creatureGaitPose()` produce per-frame
 ///    poses: footholds on a terrain heightfield, gait phase offsets per leg, a traveling
 ///    wave along spine/tail and a breathing cycle.
+/// 6. Humans (`humangen.hpp`): sex- and age-dependent anthropometry on the same skeleton/SDF
+///    pipeline. 7. Zombie mode (`zombify*()` below): decay applied to creatures and humans.
 
 #include <fuhglgraphics/procedural/creature.hpp>
 
@@ -102,8 +104,9 @@ struct Blueprint {
     float furDensity = 0.5f;     ///< 0..1 bump-only fur
     bool horns = false;
     float hornLength = 0.20f;
-    int legPairs = 2;            ///< 2 quadruped, 1 biped, 0 serpentine
+    int legPairs = 2;            ///< 2 quadruped, 1 biped (hind legs), 0 serpentine
     bool upright = false;        ///< biped: vertical torso ellipsoid
+    float bodyMassKg = 20.f;     ///< input mass (kept for the gait/anatomy scaling laws)
     unsigned seed = 1u;
 };
 
@@ -115,8 +118,10 @@ Blueprint deriveBlueprint(const Ecology& eco, unsigned seed);
 /// @brief Instantiates a blueprint as a G30 skeleton graph with bilateral symmetry
 /// (right side mirrored to the left, x -> -x) plus small seeded micro-asymmetry.
 /// Node naming: "torso", "neck", "head", "jaw", "eyeL"/"eyeR", "earL"/"earR",
-/// "hornL"/"hornR" (if any), "shoulderL/R"+"elbowL/R"+"footFL/R",
-/// "hipL/R"+"kneeL/R"+"footHL/HR", "tail1..n". Finalized.
+/// "hornL"/"hornR" (if any), "shoulderL/R"+"elbowL/R"+"footFL/R" (quadrupeds only),
+/// "hipL/R"+"kneeL/R"+"footHL/HR" (quadrupeds and bipeds), "tail1..n". The torso height is
+/// chosen so the feet stand exactly on y = 0 (serpentine: belly on the ground); eyes, ears
+/// and horns sit on the head ellipsoid's surface (visible, not buried). Finalized.
 Skeleton buildBlueprintSkeleton(const Blueprint& bp);
 
 // --- 2. anatomically layered SDF ----------------------------------------------------
@@ -135,7 +140,16 @@ struct Anatomy {
     int detailOctaves = 2;
     float scaleAmp = 0.012f;      ///< worley scale amplitude (cones per cell)
     float scaleFreq = 9.f;        ///< worley cell frequency
+    float fatThickness = 0.f;     ///< subcutaneous fat added to the skin layer (world units)
+    float woundDepth = 0.f;       ///< zombie mode: depth of rotten flesh wounds (0 = none)
+    float woundFreq = 3.f;        ///< zombie mode: wound cell frequency (object space)
+    float woundCoverage = 0.3f;   ///< zombie mode: fraction of the surface with wounds 0..1
 };
+
+/// @brief Blueprint -> anatomy: blend radii, sag and detail scale with the body radius as
+/// documented (k_bone ~ 0.02 R, k_muscle ~ 0.08 R, k_skin ~ 0.25 R; fat from the blueprint),
+/// so tiny and huge animals keep the same shape instead of melting into a blob.
+Anatomy deriveAnatomy(const Blueprint& bp);
 
 /// @brief Layered creature SDF (negative inside): smin of bone layer (k_bone), muscle layer
 /// (fusiform-profile capsules, k_muscle) and skin layer (full radius + fat + gravity sag,
@@ -145,7 +159,7 @@ float anatomySdf(const Skeleton& skel, const Anatomy& an, const fuhgl::math::Vec
 // --- 3. surface extraction & masks --------------------------------------------------
 
 /// @brief Material classification per surface point.
-enum class SurfaceMaterial : std::uint8_t { Skin = 0, Keratin = 1, Eye = 2 };
+enum class SurfaceMaterial : std::uint8_t { Skin = 0, Keratin = 1, Eye = 2, Hair = 3 };
 
 /// @brief Meshed creature surface with analytic per-vertex data.
 struct SurfaceMasks {
@@ -172,6 +186,12 @@ struct Palette {
     fuhgl::math::Vec3 keratin{0.85f, 0.82f, 0.72f}; ///< horns/claws/hooves
     float roughness = 0.55f;
     float furDensity = 0.5f;     ///< 0..1: bump-only fur in the baked height field
+    // zombie mode overlays (0 = healthy animal)
+    float rot = 0.f;             ///< 0..1 coverage of rot/necrosis blotches
+    fuhgl::math::Vec3 rotColor{0.24f, 0.25f, 0.13f};   ///< necrotic patches
+    float blood = 0.f;           ///< 0..1 dried blood around mouth/feet + splatter
+    fuhgl::math::Vec3 bloodColor{0.33f, 0.04f, 0.03f};
+    fuhgl::math::Vec3 woundColor{0.34f, 0.08f, 0.07f}; ///< exposed flesh inside wounds
 };
 
 /// @brief Ecology -> palette via biological camouflage rules, computed in HSV with fixed
@@ -217,8 +237,8 @@ struct Pattern {
 };
 
 /// @brief Ecology -> pattern parameters: environment-to-pattern rules (dense vegetation ->
-/// Gray-Scott leopard spots f=0.035/k=0.065, tall grass -> zebra stripes f=0.025/k=0.050
-/// with vertical anisotropy, mixed cover -> labyrinth f=0.055/k=0.062, swamp -> giraffe
+/// Gray-Scott leopard spots f=0.030/k=0.062, tall grass -> zebra stripes f=0.029/k=0.057
+/// with vertical anisotropy 2.5, on a 40x80 grid (one feature ~ a readable spot/stripe), mixed cover -> labyrinth f=0.055/k=0.062, swamp -> giraffe
 /// networks f=0.014/k=0.054, rocky mountains -> Voronoi disruptive cells, open terrain ->
 /// countershading only). Feature size scales with body mass (bigger animal -> larger,
 /// rarer features via `frequencyScale`). `murrayCoupling` on: thin body parts (tail) sample
@@ -231,7 +251,9 @@ Pattern derivePattern(const Ecology& eco, unsigned seed);
 std::vector<float> reactionDiffusion(const Pattern& pt);
 
 /// @brief Baked UV-free material maps (RGBA8, size x size, cylindrical unwrap: u wraps,
-/// v along the body axis). The surface point of each texel is found by bisecting a ray
+/// v along the body axis). The unwrap cylinder runs through the torso center (node 0)
+/// along +Z, or along +Y for upright bodies (torso ellipsoid taller than long) — the same
+/// mapping `extractSurface()` writes into the vertex uvs. The surface point of each texel is found by bisecting a ray
 /// from the body axis on the SDF, so all noise is evaluated at the true 3D object-space
 /// point (seamless). Albedo = countershading * Turing pattern * curvature darkening *
 /// keratin override; the normal map comes from an fBm + worley-groove height field.
@@ -245,6 +267,12 @@ struct BakedMaps {
 
 BakedMaps bakeMaterial(const Skeleton& skel, const Anatomy& an, const Palette& pal,
                        const Pattern& pt, int size);
+
+/// @brief Truly UV-free alternative to `bakeMaterial()`: evaluates the same albedo (palette,
+/// pattern, countershading, masks, zombie overlays) at every mesh vertex and writes it into
+/// the vertex color (times the curvature shade). No texture needed (albedoTexture = null).
+void paintSurface(SurfaceMasks& surf, const Skeleton& skel, const Anatomy& an,
+                  const Palette& pal, const Pattern& pt);
 
 // --- 5. procedural locomotion & kinematics ------------------------------------------
 
@@ -262,7 +290,13 @@ struct Gait {
     float breathHz = 0.25f;       ///< breaths per second (~ M^-0.17, Kleiber)
     fuhgl::math::Vec3 moveDir{0.f, 0.f, 1.f}; ///< travel direction (xz-plane, normalized inside)
     std::vector<float> legPhases; ///< per-leg phase offsets in [0,1); default: lateral walk
+    float armSwing = 0.35f;       ///< free limbs (ArmUpper chains): swing amplitude [rad]
+    float limp = 0.f;             ///< 0..1: right-side legs take shorter, lower, late steps
 };
+
+/// @brief Mass -> gait (docs 5.3/5.4): cycleHz ~ M^-0.18, stride ~ M^0.3 (bounded by the leg
+/// length), breathHz ~ M^-0.17 (Kleiber); serpentine bodies get a strong lateral wave.
+Gait deriveGait(const Blueprint& bp);
 
 /// @brief Analytic two-bone IK (law of cosines): computes the mid joint (knee/elbow) for a
 /// chain root -> mid -> end with segment lengths `l1`, `l2` reaching `target`. The bend axis
@@ -273,11 +307,50 @@ bool solveTwoBoneIk(const fuhgl::math::Vec3& root, const fuhgl::math::Vec3& targ
                     fuhgl::math::Vec3& midOut);
 
 /// @brief One posed frame: world-space joint positions, one per skeleton node (same order as
-/// `skel.nodes`). Leg chains (LegUpper->LegLower->Foot) are IK-solved onto footholds on the
-/// terrain (phase per leg, swing lift, stride along `moveDir`); the spine/tail chain gets a
-/// traveling lateral wave with an envelope growing toward the tail; thorax nodes get the
-/// breathing displacement. `terrain` may be empty -> flat ground y=0.
+/// `skel.nodes`). The body follows the terrain under the root; leg chains
+/// (LegUpper->LegLower->Foot) are IK-solved onto footholds on the terrain (phase per leg,
+/// swing lift, stride along `moveDir`, the rest-pose foot clearance is kept so soles stay on
+/// the ground). The knee/elbow bends in the plane of its rest pose (sagittal for mammals and
+/// humans, sprawled for reptiles); if a foothold is out of reach the whole body is lowered
+/// instead of tearing the foot off the shin. Children of moved joints (toes, hands) follow
+/// rigidly. Free limbs (ArmUpper chains) swing opposite to the same-side leg. The spine/tail
+/// chain gets a traveling lateral wave with an envelope growing toward the tail; nodes
+/// attached to the thorax get the radial breathing displacement. `terrain` may be empty ->
+/// flat ground y=0.
 std::vector<fuhgl::math::Vec3> creatureGaitPose(const Skeleton& skel, const Gait& gait,
                                                 float time, const TerrainFn& terrain);
+
+/// @brief Posed copy of a skeleton: the node offsets are re-derived from world-space joint
+/// positions (e.g. from `creatureGaitPose()`, same order as `skel.nodes`) and finalized, so
+/// re-meshing it makes the geometry follow the pose (docs 5.5 step 5).
+Skeleton applyPose(const Skeleton& skel, const std::vector<fuhgl::math::Vec3>& pose);
+
+// --- 7. zombie mode (creatures and humans) ------------------------------------------
+
+/// @brief Zombie-mode parameters; the same params work on G32 creatures and on humans.
+struct ZombieParams {
+    float decay = 0.7f;          ///< 0 = fresh .. 1 = heavily decomposed
+    unsigned seed = 1u;          ///< which parts are missing/broken, wound placement
+    float armRaise = 1.f;        ///< humans: 0 = arms hanging .. 1 = classic outstretched arms
+    bool missingParts = true;    ///< allow lost ears/hand/tail tip/horn (seeded, decay-scaled)
+};
+
+/// @brief Zombie posture/anatomy on any skeleton (re-finalized): slouched spine + drooping,
+/// tilted head, gaping jaw, emaciated limbs, a limp foot turned inward, outstretched
+/// (asymmetric) arms on humans, and — seeded, more likely with decay — a missing ear, hand,
+/// tail tip or broken horn.
+void zombifySkeleton(Skeleton& skel, const ZombieParams& zp);
+
+/// @brief Zombie flesh: carves rotten wounds into the skin/muscle layers (bone stays, so deep
+/// wounds expose it), more wrinkles/folds. Sizes scale with the torso radius of `skel`.
+Anatomy zombifyAnatomy(const Anatomy& an, const Skeleton& skel, const ZombieParams& zp);
+
+/// @brief Zombie colors in HSV: desaturated sickly grey-green skin, dark necrotic pattern,
+/// milky eyes, yellowed keratin, rot blotches + dried blood (`Palette::rot/blood`).
+Palette zombifyPalette(const Palette& pal, const ZombieParams& zp);
+
+/// @brief Zombie locomotion: slow shuffling (low lift, short stride), limp, more sway, stiff
+/// arms, no breathing.
+Gait zombifyGait(const Gait& g, const ZombieParams& zp);
 
 } // namespace fuhglgraphics::procedural

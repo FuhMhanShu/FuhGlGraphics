@@ -22,7 +22,10 @@
 namespace fuhglgraphics::procedural {
 
 /// @brief Body-part classification (drives blend strength / texturing accents).
-enum class BodyPart { Torso, Neck, Head, Jaw, LegUpper, LegLower, Foot, Tail, Horn, Fin, Eye };
+/// `ArmUpper/ArmLower/Hand` are free (non-weight-bearing) limbs (humans): the gait solver
+/// swings them instead of planting them; `Hair` is a hair volume (human head hair).
+enum class BodyPart { Torso, Neck, Head, Jaw, LegUpper, LegLower, Foot, Tail, Horn, Fin, Eye,
+                      ArmUpper, ArmLower, Hand, Hair };
 
 /// @brief One skeleton node. Body axis = +Z (head forward), up = +Y. `offset` is relative to
 /// the parent node (translation only, parents accumulate).
@@ -47,6 +50,9 @@ public:
     /// @brief World-space primitive: an ellipsoid at `a` (radii = `ra` * `ell`) when
     /// `capsule == false`, or a tapered capsule from `a` to `b` (radii `ra`..`rb`).
     /// `aabbMin/aabbMax` is the broadphase box (already expanded by the max blend radius).
+    /// A capsule (link child -> parent) carries the *parent's* body part: the segment between
+    /// knee and foot is the shin (LegLower), not the foot — so keratin/clothing masks stay on
+    /// the parts they belong to. `node` is the skeleton node that created the prim.
     struct Prim {
         fuhgl::math::Vec3 a{0.f, 0.f, 0.f}, b{0.f, 0.f, 0.f};
         float ra = 0.f, rb = 0.f;
@@ -54,6 +60,7 @@ public:
         fuhgl::math::Vec3 ell{1.f, 1.f, 1.f};
         float blend = 1.f;
         BodyPart part = BodyPart::Torso;
+        int node = -1;
         fuhgl::math::Vec3 aabbMin{0.f, 0.f, 0.f}, aabbMax{0.f, 0.f, 0.f};
     };
 

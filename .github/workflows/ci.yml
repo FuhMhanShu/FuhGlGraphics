@@ -274,6 +274,10 @@ jobs:
         run: |
           cmake --build build -j --target fuhglgraphics_creature_showcase
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_creature_showcase --prefix docs/images/ci/g32_creature_showcase --width 1280 --height 720 --frames 16
+      - name: Build + render G32 lineup screenshots (fixed creature generator, humans of different sex and age, zombie mode on humans + creatures, re-meshed walk-cycle poses; daylight meadow, CSM shadows, sky IBL)
+        run: |
+          cmake --build build -j --target fuhglgraphics_creature_lineup
+          FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_creature_lineup --prefix docs/images/ci/g32_lineup --width 1280 --height 720 --frames 16
       - name: Build + render G37 vegetation-showcase screenshots (six eco-driven plants — meadow oak, dense-forest column, tropical drip-tip, desert succulent, wind-flagged coastal tree, autumn tree — with G33 SSS backlighting on the leaves, CSM shadows, sky IBL)
         run: |
           cmake --build build -j --target fuhglgraphics_vegetation_showcase

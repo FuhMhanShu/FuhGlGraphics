@@ -220,3 +220,9 @@ target_link_libraries(fuhglgraphics_weather_screenshot PRIVATE fuhglgraphics)
 # (makeOverlayPass), headless to PNG (docs/images/).
 add_executable(fuhglgraphics_ui_screenshot ui_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_ui_screenshot PRIVATE fuhglgraphics)
+
+# G32 lineup: fixed procedural creatures, humans of different sex and age, and the zombie
+# mode (humans + creatures) in rows on a daylight meadow; walk-cycle poses re-meshed via
+# creatureGaitPose -> applyPose. Headless (surfaceless EGL) to PNG.
+add_executable(fuhglgraphics_creature_lineup creature_lineup/main.cpp)
+target_link_libraries(fuhglgraphics_creature_lineup PRIVATE fuhglgraphics)
