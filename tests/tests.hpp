@@ -6,6 +6,7 @@ void runVersionTests();
 void runRenderTests();
 void runPostPassTests();
 void runSceneTests();
+void runWorldStreamingTests();
 void runIoTests();
 void runParticlesTests();
 void runAnimTests();

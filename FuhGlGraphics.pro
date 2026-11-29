@@ -6,7 +6,7 @@
 # Qt6 is optional: FUHGLGRAPHICS_WITH_QT=0 builds the Qt-free headless core.
 
 TEMPLATE = lib
-CONFIG += staticlib c++17
+CONFIG += staticlib c++17 thread
 TARGET = fuhglgraphics
 VERSION = 0.1.0
 

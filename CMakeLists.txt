@@ -44,6 +44,7 @@ add_library(fuhglgraphics STATIC
     src/scene/effects.cpp
     src/scene/node.cpp
     src/scene/scene.cpp
+    src/world/streaming.cpp
     src/scene/picking.cpp
     src/scene/serialize.cpp
     src/io/json.cpp
@@ -98,7 +99,8 @@ set_target_properties(fuhglgraphics PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
 target_compile_definitions(fuhglgraphics PUBLIC FUHGLGRAPHICS_VERSION_STRING="${PROJECT_VERSION}")
-target_link_libraries(fuhglgraphics PUBLIC FuhGLCore::fuhglcore)
+find_package(Threads REQUIRED) # G42 world streaming workers
+target_link_libraries(fuhglgraphics PUBLIC FuhGLCore::fuhglcore Threads::Threads)
 
 # --- Qt6 (editors/tools only; the library core stays Qt-free, see G2) --------------
 if(FUHGLGRAPHICS_WITH_QT)
