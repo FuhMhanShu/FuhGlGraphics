@@ -5,13 +5,16 @@
 // Headless (surfaceless EGL) to PNG for docs/images/.
 //
 // Usage: fuhglgraphics_creature_lineup --prefix g32_lineup [--width 1280] [--height 720]
-//          [--frames 12] [--scale 1.0] [--res 1.0]
+//          [--frames 12] [--scale 1.0] [--res 1.0] [--glb <dir>]
 //
-// Writes <prefix>_creatures.png, <prefix>_humans.png, <prefix>_zombies.png, <prefix>_walk.png.
+// Writes <prefix>_{creatures,humans,faces,zombies,walk,skinned}.png; the skinned shot
+// rigs the actors (bind-pose mesh + skin weights + baked walk clip, G14 GPU skinning);
+// --glb additionally exports them as skinned, animated glTF binaries.
 // Exit code 2 when no headless GL context is available.
 
 #include <fuhglgraphics/graphics.hpp>
 
+#include <fuhglgraphics/procedural/creature_rig.hpp>
 #include <fuhglgraphics/procedural/creaturegen.hpp>
 #include <fuhglgraphics/procedural/humangen.hpp>
 #include <fuhglgraphics/procedural/marching_cubes.hpp>
@@ -40,6 +43,7 @@ struct Args {
     std::string prefix = "g32_lineup";
     int width = 1280, height = 720, frames = 12;
     float scale = 1.f, res = 1.f;
+    std::string glbDir; ///< --glb <dir>: also write rigged, animated .glb files
 };
 
 Args parseArgs(int argc, char** argv) {
@@ -51,6 +55,7 @@ Args parseArgs(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) a.frames = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--scale") == 0 && i + 1 < argc) a.scale = std::atof(argv[++i]);
         else if (std::strcmp(argv[i], "--res") == 0 && i + 1 < argc) a.res = std::atof(argv[++i]);
+        else if (std::strcmp(argv[i], "--glb") == 0 && i + 1 < argc) a.glbDir = argv[++i];
     }
     return a;
 }
@@ -133,7 +138,39 @@ struct Actor {
     float halfWidth = 0.5f; // along the row (x after yaw)
     float height = 1.f;
     float yaw = 0.f;
+    // rigged mode: bind-pose mesh deformed by linear blend skinning (G14 GPU + CPU copy)
+    std::unique_ptr<fuhglgraphics::anim::GpuSkinner> skinner;
+    fuhgl::render::MeshData bindMesh;
 };
+
+// rigs an actor: rest-pose mesh + skin weights + baked walk clip; the pose at `t` comes from
+// the clip (no re-meshing). The CPU-skinned copy feeds shadows/fallback, the GpuSkinner the
+// G-buffer pass. Optionally writes an animated, skinned .glb.
+void rigActor(Actor& a, const pg::Skeleton& skel, const pg::Gait& gait,
+              const fuhgl::render::MeshData& mesh, float blendK, float t, const std::string& glb,
+              const pg::RigExportMaterial& mat) {
+    const pg::CreatureRig rig = pg::buildRig(skel);
+    const fuhglgraphics::anim::SkinWeights sw = pg::computeSkinWeights(mesh, skel, 0.35f * blendK);
+    const fuhglgraphics::anim::AnimationClip clip = pg::bakeGaitClip(skel, rig, gait, 24, "walk");
+    const std::vector<fuhgl::math::Mat4> pal = pg::rigPalette(rig, pg::sampleClipPose(rig, clip, t));
+    fuhgl::render::MeshData skinned;
+    fuhglgraphics::anim::skinMeshCpu(mesh, sw, pal, skinned);
+    a.mesh->setMeshData(skinned);
+    a.bindMesh = mesh;
+    if (fuhglgraphics::anim::GpuSkinner::supported()) {
+        a.skinner = std::make_unique<fuhglgraphics::anim::GpuSkinner>();
+        if (a.skinner->create(a.bindMesh, sw)) a.skinner->uploadPalette(pal);
+        else a.skinner.reset();
+    }
+    if (!glb.empty()) {
+        std::string err;
+        if (pg::exportRiggedGlb(glb, mesh, sw, rig, {clip}, mat, &err))
+            std::fprintf(stderr, "creature_lineup: wrote %s (%zu joints, clip %.2f s)\n", glb.c_str(),
+                         rig.jointCount(), clip.duration);
+        else
+            std::fprintf(stderr, "creature_lineup: glb export failed: %s\n", err.c_str());
+    }
+}
 
 float extentAlong(const Vec3& mn, const Vec3& mx, float yaw) {
     // half extent of the rotated bounds along world x
@@ -142,7 +179,7 @@ float extentAlong(const Vec3& mn, const Vec3& mx, float yaw) {
 }
 
 Actor creatureActor(const pg::Ecology& eco, unsigned seed, int res, bool zombie, float yaw,
-                    float poseTime = -1.f) {
+                    float poseTime = -1.f, float skinTime = -1.f, const std::string& glb = {}) {
     pg::Blueprint bp = pg::deriveBlueprint(eco, seed);
     pg::Skeleton skel = pg::buildBlueprintSkeleton(bp);
     pg::Anatomy an = pg::deriveAnatomy(bp);
@@ -168,6 +205,19 @@ Actor creatureActor(const pg::Ecology& eco, unsigned seed, int res, bool zombie,
     a.albedo = std::make_unique<fuhgl::Texture>(uploadMap(maps.size, maps.albedo));
     a.normal = std::make_unique<fuhgl::Texture>(uploadMap(maps.size, maps.normal));
     a.roughness = pal.roughness;
+    if (skinTime >= 0.f) {
+        // glTF has no baked creature texture here -> paint the albedo into the vertex colors
+        pg::SurfaceMasks painted = surf;
+        if (!glb.empty()) pg::paintSurface(painted, skel, an, pal, pt);
+        rigActor(a, skel, gait, surf.mesh, an.skinBlendK, skinTime, {}, {});
+        if (!glb.empty()) {
+            Actor tmp;
+            tmp.mesh = std::make_unique<fuhgl::render::Mesh>();
+            pg::RigExportMaterial m;
+            m.roughness = pal.roughness;
+            rigActor(tmp, skel, gait, painted.mesh, an.skinBlendK, skinTime, glb, m);
+        }
+    }
     a.yaw = yaw;
     a.halfWidth = extentAlong(surf.bmin, surf.bmax, yaw) * 0.8f;
     a.height = surf.bmax.y;
@@ -187,7 +237,8 @@ float hash01(unsigned s) {
 }
 
 Actor humanActor(pg::Sex sex, float age, unsigned seed, float skinTone, float hairTone, int res,
-                 bool zombie, float yaw, float poseTime = -1.f, float bodyFat = 0.35f) {
+                 bool zombie, float yaw, float poseTime = -1.f, float bodyFat = 0.35f,
+                 float skinTime = -1.f, const std::string& glb = {}) {
     pg::HumanTraits t;
     t.sex = sex;
     t.ageYears = age;
@@ -217,6 +268,11 @@ Actor humanActor(pg::Sex sex, float age, unsigned seed, float skinTone, float ha
     a.mesh = std::make_unique<fuhgl::render::Mesh>();
     a.mesh->setMeshData(surf.mesh);
     a.roughness = look.roughness;
+    if (skinTime >= 0.f) {
+        pg::RigExportMaterial m;
+        m.roughness = look.roughness;
+        rigActor(a, skel, gait, surf.mesh, an.skinBlendK, skinTime, glb, m);
+    }
     a.yaw = yaw;
     a.halfWidth = std::fmax(0.18f, extentAlong(surf.bmin, surf.bmax, yaw) * 0.75f);
     a.height = surf.bmax.y;
@@ -300,6 +356,10 @@ int main(int argc, char** argv) {
             e.albedo = {1.f, 1.f, 1.f};
             e.albedoTexture = a.albedo.get();
             e.normalMap = a.normal.get();
+            if (a.skinner) {
+                e.gpuSkin = a.skinner.get();
+                e.meshData = &a.bindMesh;
+            }
             e.roughness = a.roughness;
             e.metallic = 0.02f;
             x += a.halfWidth + gap;
@@ -317,6 +377,7 @@ int main(int argc, char** argv) {
         scene.root().effects.enable(render::Effect::Ibl);
         scene.root().effects.enable(render::Effect::CsmShadows);
         scene.root().effects.enable(render::Effect::Ssao);
+        scene.root().effects.enable(render::Effect::GpuSkinning);
         scene.root().effects.params.exposure = 0.85f;
         scene.root().effects.params.taaBlend = 0.1f;
         scene.root().effects.params.shadowCenter = {0.f, 1.f, 0.f};
@@ -449,6 +510,26 @@ int main(int argc, char** argv) {
         row.push_back(creatureActor(herb, 42u, cRes, false, side, 0.2f));
         row.push_back(humanActor(pg::Sex::Male, 45.f, 51u, 0.3f, 0.7f, hRes, true, side, 0.5f));
         if (!shootRow(row, args.prefix + "_walk.png", 3.f, 0.75f, 0.45f)) return 1;
+    }
+    // --- 5. rigged + skinned: generated ONCE in the bind pose, animated by the baked walk clip
+    //        (linear blend skinning, G14 GPU palette) — no re-meshing per frame ---
+    {
+        const float side = fuhgl::math::radians(-80.f);
+        pg::Ecology herb;
+        herb.bodyMassKg = 80.f;
+        herb.diet = pg::Diet::Herbivore;
+        herb.biome = pg::CreatureBiome::Savanna;
+        const std::string g = args.glbDir;
+        std::vector<Actor> row;
+        row.push_back(humanActor(pg::Sex::Female, 29.f, 34u, 0.25f, 0.15f, hRes, false, side, -1.f, 0.35f, 0.3f,
+                                 g.empty() ? "" : g + "/human_female.glb"));
+        row.push_back(humanActor(pg::Sex::Male, 38.f, 33u, 0.8f, 1.0f, hRes, false, side, -1.f, 0.45f, 0.85f,
+                                 g.empty() ? "" : g + "/human_male.glb"));
+        row.push_back(creatureActor(herb, 42u, cRes, false, side, -1.f, 0.2f,
+                                    g.empty() ? "" : g + "/creature_herbivore.glb"));
+        row.push_back(humanActor(pg::Sex::Male, 45.f, 51u, 0.3f, 0.7f, hRes, true, side, -1.f, 0.35f, 0.5f,
+                                 g.empty() ? "" : g + "/zombie_male.glb"));
+        if (!shootRow(row, args.prefix + "_skinned.png", 3.f, 0.75f, 0.45f)) return 1;
     }
     std::fprintf(stderr, "creature_lineup: done (GL %d.%d %s)\n", fuhgl::gl::version().major,
                  fuhgl::gl::version().minor, fuhgl::gl::queryDeviceInfo().renderer.c_str());

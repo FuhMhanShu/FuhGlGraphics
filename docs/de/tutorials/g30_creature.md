@@ -189,8 +189,32 @@ Gang-Posen (IK-Füße auf dem Boden, Armschwung; Zombie-Schlurfen mit ausgestrec
 
 ![G32 Lineup: Gehen](../../images/g32_lineup_walk.png)
 
+### Rig, Skinning und glTF-Export
+
+Alle Figuren sind geriggt (`procedural/creature_rig.hpp`): einmal in der Ruhepose vernetzen,
+dann per Skinning animieren — keine Neuvernetzung pro Frame.
+
+```cpp
+#include <fuhglgraphics/procedural/creature_rig.hpp>
+
+const CreatureRig rig = buildRig(skel);                       // Gelenke + Inverse-Bind
+const anim::SkinWeights sw = computeSkinWeights(surf.mesh, skel, 0.35f * an.skinBlendK);
+const anim::AnimationClip walk = bakeGaitClip(skel, rig, gait); // ein loopbarer Zyklus
+// pro Frame (GPU, G14): Palette aus dem Clip
+skinner.uploadPalette(rigPalette(rig, sampleClipPose(rig, walk, time)));
+// Export: geskinntes + animiertes glTF für Blender & Co.
+exportRiggedGlb("zombie.glb", surf.mesh, sw, rig, {walk});
+```
+
+`creature_lineup --glb <dir>` schreibt geriggte .glb-Dateien der Figuren aus dem
+Skinning-Shot. Dieser nutzt einmal in der Ruhepose erzeugte Meshes, die der gebackene
+Lauf-Clip auf der GPU verformt (gleiche Posen wie im neu vernetzten Lauf-Shot oben):
+
+![G32 Lineup: Skinning](../../images/g32_lineup_skinned.png)
+
 Das MCP-Tool `procedural_creature` kennt `preset: "g32" | "human"` (+ `massKg`, `locomotion`,
-`diet` / `sex`, `age`, `skinTone`, `hairTone`, `bodyFat`) und `zombie: true` (+ `decay`).
+`diet` / `sex`, `age`, `skinTone`, `hairTone`, `bodyFat`), `zombie: true` (+ `decay`) und
+`exportGlb: "<Pfad>"` (geriggtes, geskinntes .glb mit gebackenem Lauf-Clip).
 
 ## Tests
 

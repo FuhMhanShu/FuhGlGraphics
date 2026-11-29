@@ -11,6 +11,10 @@
 
 #include <fuhglgraphics/procedural/creaturegen.hpp>
 #include <fuhglgraphics/procedural/humangen.hpp>
+#include <fuhglgraphics/procedural/creature_rig.hpp>
+#include <fuhglgraphics/io/gltf.hpp>
+
+#include <filesystem>
 
 #include <cmath>
 #include <string>
@@ -845,6 +849,114 @@ void testZombie() {
     CHECK(fuhgl::math::length(pn.dorsal - p0.dorsal) < 1e-3f);
 }
 
+
+void testRig() {
+    using namespace fuhglgraphics::procedural;
+    HumanTraits t;
+    t.sex = Sex::Male;
+    t.ageYears = 35.f;
+    const HumanBlueprint hb = deriveHumanBlueprint(t, 5u);
+    const Skeleton s = buildHumanSkeleton(hb);
+    const CreatureRig rig = buildRig(s);
+    const int nj = static_cast<int>(rig.jointCount());
+    CHECK(nj == static_cast<int>(s.nodes.size()));
+    CHECK(rig.primaryChild[nodeIndex(s, "hipL")] == nodeIndex(s, "kneeL"));
+    CHECK(rig.primaryChild[nodeIndex(s, "kneeL")] == nodeIndex(s, "ankleL"));
+    CHECK(rig.primaryChild[nodeIndex(s, "ankleL")] == nodeIndex(s, "toeL"));
+    CHECK(rig.primaryChild[nodeIndex(s, "shoulderR")] == nodeIndex(s, "elbowR"));
+    CHECK(rig.primaryChild[nodeIndex(s, "neck")] == nodeIndex(s, "head"));
+    CHECK(rig.primaryChild[nodeIndex(s, "head")] == -1);
+    CHECK(rig.primaryChild[0] == -1);
+    // rest pose -> identity palette
+    const auto restPal = rigPalette(rig, solveRigPose(rig, {}));
+    for (const auto& m : restPal)
+        for (int k = 0; k < 16; ++k) CHECK_NEAR(m.m[k], (k % 5 == 0) ? 1.f : 0.f, 1e-5f);
+    // posed bones map exactly onto their posed child joints (leg/arm chains keep their lengths)
+    const Gait g = deriveHumanGait(hb);
+    const auto jp = creatureGaitPose(s, g, 0.37f, {});
+    const RigPose rp = solveRigPose(rig, jp);
+    for (const char* nm : {"hipL", "kneeR", "shoulderL", "elbowR"}) {
+        const int i = nodeIndex(s, nm), c = rig.primaryChild[i];
+        CHECK(fuhgl::math::length(rp.pos[i] + rp.rot[i] * (rig.restPos[c] - rig.restPos[i]) - rp.pos[c]) < 2e-3f);
+    }
+    // skin weights: normalized, foot vertices bound to the foot joints
+    const Anatomy an = deriveHumanAnatomy(hb);
+    const SurfaceMasks surf = extractSurface(s, an, 64);
+    const fuhglgraphics::anim::SkinWeights sw = computeSkinWeights(surf.mesh, s, 0.35f * an.skinBlendK);
+    const std::size_t vc = surf.mesh.vertexCount();
+    CHECK(sw.joints.size() == vc * 4 && sw.weights.size() == vc * 4);
+    bool normalized = true;
+    for (std::size_t v = 0; v < vc; ++v) {
+        float sum = 0.f;
+        for (int k = 0; k < 4; ++k) sum += sw.weights[v * 4 + k];
+        if (std::fabs(sum - 1.f) > 1e-4f) normalized = false;
+    }
+    CHECK(normalized);
+    // linear blend skinning follows the pose: vertices bound to the left ankle move with it
+    fuhgl::render::MeshData skinned;
+    fuhglgraphics::anim::skinMeshCpu(surf.mesh, sw, rigPalette(rig, rp), skinned);
+    const int ankle = nodeIndex(s, "ankleL");
+    const int toe = nodeIndex(s, "toeL"), heel = nodeIndex(s, "heelL");
+    Vec3 moved{0.f, 0.f, 0.f};
+    int cnt = 0;
+    for (std::size_t v = 0; v < vc; ++v) {
+        float footW = 0.f; // weight on the rigid foot group (ankle + toe + heel)
+        for (int k = 0; k < 4; ++k) {
+            const int j = sw.joints[v * 4 + k];
+            if (j == ankle || j == toe || j == heel) footW += sw.weights[v * 4 + k];
+        }
+        if (footW > 0.97f) {
+            moved += Vec3{skinned.vertices[v * 11] - surf.mesh.vertices[v * 11],
+                          skinned.vertices[v * 11 + 1] - surf.mesh.vertices[v * 11 + 1],
+                          skinned.vertices[v * 11 + 2] - surf.mesh.vertices[v * 11 + 2]};
+            ++cnt;
+        }
+    }
+    CHECK(cnt > 5);
+    if (cnt > 0) CHECK(fuhgl::math::length(moved / static_cast<float>(cnt) - (rp.pos[ankle] - rig.restPos[ankle])) < 0.03f);
+    // baked clip == direct pose at the keys, loops seamlessly
+    const fuhglgraphics::anim::AnimationClip clip = bakeGaitClip(s, rig, g, 20);
+    CHECK(static_cast<int>(clip.channels.size()) == nj);
+    CHECK_NEAR(clip.duration, 1.f / g.cycleHz, 1e-5f);
+    const float tk = clip.duration * 7.f / 20.f;
+    const RigPose fromClip = sampleClipPose(rig, clip, tk);
+    const RigPose direct = solveRigPose(rig, creatureGaitPose(s, g, tk, {}));
+    float maxErr = 0.f;
+    for (int i = 0; i < nj; ++i) maxErr = std::fmax(maxErr, fuhgl::math::length(fromClip.pos[i] - direct.pos[i]));
+    CHECK(maxErr < 1e-3f);
+    CHECK(fuhgl::math::length(clip.channels[3].translations.front() - clip.channels[3].translations.back()) < 1e-5f);
+    // zombie creature rig works the same way
+    Ecology eco;
+    eco.bodyMassKg = 40.f;
+    Skeleton zs = buildBlueprintSkeleton(deriveBlueprint(eco, 2u));
+    ZombieParams zp;
+    zombifySkeleton(zs, zp);
+    const CreatureRig zr = buildRig(zs);
+    CHECK(zr.primaryChild[nodeIndex(zs, "kneeL")] == nodeIndex(zs, "footHL"));
+    // glTF round trip: skin + joints + weights + animation
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "fgg-rig-test";
+    std::filesystem::create_directories(dir);
+    const std::string path = (dir / "human.glb").string();
+    std::string err;
+    CHECK(exportRiggedGlb(path, surf.mesh, sw, rig, {clip}, {}, &err));
+    fuhglgraphics::io::GltfAsset asset;
+    CHECK(fuhglgraphics::io::loadGltf(path, asset, &err));
+    CHECK(asset.skins.size() == 1);
+    if (!asset.skins.empty()) {
+        CHECK(static_cast<int>(asset.skins[0].joints.size()) == nj);
+        CHECK(static_cast<int>(asset.skins[0].inverseBindMatrices.size()) == nj);
+    }
+    CHECK(asset.meshes.size() == 1);
+    if (!asset.meshes.empty()) {
+        CHECK(asset.meshes[0].primitives.size() == 1);
+        CHECK(!asset.meshes[0].primitiveJoints.empty() && asset.meshes[0].primitiveJoints[0].size() == vc * 4);
+        CHECK(asset.meshes[0].skin == 0 || asset.nodes[0].skin == 0);
+    }
+    CHECK(asset.animations.size() == 1);
+    if (!asset.animations.empty()) CHECK(asset.animations[0].channels.size() == static_cast<std::size_t>(2 * nj));
+    std::filesystem::remove_all(dir);
+}
+
 } // namespace
 
 void runProceduralCreaturegenTests() {
@@ -863,4 +975,5 @@ void runProceduralCreaturegenTests() {
     testGaitFixes();
     testHumans();
     testZombie();
+    testRig();
 }

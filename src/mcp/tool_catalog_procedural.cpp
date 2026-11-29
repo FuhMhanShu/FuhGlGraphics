@@ -1,6 +1,7 @@
 #include "tool_catalog_internal.hpp"
 
 #include "fuhglgraphics/procedural/creature.hpp"
+#include "fuhglgraphics/procedural/creature_rig.hpp"
 #include "fuhglgraphics/procedural/creaturegen.hpp"
 #include "fuhglgraphics/procedural/humangen.hpp"
 #include "fuhglgraphics/procedural/lsystem.hpp"
@@ -260,6 +261,9 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
     }
     procedural::SurfaceMasks surf;
     std::map<std::string, io::Json> extra;
+    procedural::Skeleton rigSkel;
+    procedural::Gait rigGait;
+    float rigBlend = 0.f;
     if (preset == "g32") {
         // G32 ecology -> blueprint -> layered anatomy, colored per vertex (UV-free)
         procedural::Ecology eco;
@@ -285,6 +289,11 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
         surf = procedural::extractSurface(skel, an, res, Vec3{1.f, 1.f, 1.f});
         procedural::paintSurface(surf, skel, an, pal, pt);
         extra["bodyLength"] = jsonNumber(bp.bodyLength);
+        procedural::Gait gait = procedural::deriveGait(bp);
+        if (zombie) gait = procedural::zombifyGait(gait, zp);
+        rigSkel = skel;
+        rigGait = gait;
+        rigBlend = an.skinBlendK;
     } else {
         // human of any sex and age
         procedural::HumanTraits t;
@@ -305,8 +314,29 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
         surf = procedural::extractSurface(skel, an, res, Vec3{1.f, 1.f, 1.f});
         procedural::paintHuman(surf, skel, hb, look, an);
         extra["stature"] = jsonNumber(hb.stature);
+        procedural::Gait gait = procedural::deriveHumanGait(hb);
+        if (zombie) gait = procedural::zombifyGait(gait, zp);
+        rigSkel = skel;
+        rigGait = gait;
+        rigBlend = an.skinBlendK;
     }
     if (surf.mesh.vertexCount() == 0) { if (err) *err = "empty creature mesh"; return jsonNull(); }
+    // rig: joint hierarchy + skin weights + baked walk clip; exportGlb writes a skinned,
+    // animated glTF binary (bind-pose mesh, one joint per skeleton node)
+    const procedural::CreatureRig rig = procedural::buildRig(rigSkel);
+    extra["joints"] = jsonNumber(static_cast<double>(rig.jointCount()));
+    const std::string glbPath = argStr(a, "exportGlb", "");
+    if (!glbPath.empty()) {
+        const anim::SkinWeights sw = procedural::computeSkinWeights(surf.mesh, rigSkel, 0.35f * rigBlend);
+        const anim::AnimationClip clip = procedural::bakeGaitClip(rigSkel, rig, rigGait, 24, zombie ? "shamble" : "walk");
+        std::string e;
+        if (!procedural::exportRiggedGlb(glbPath, surf.mesh, sw, rig, {clip}, {}, &e)) {
+            if (err) *err = e;
+            return jsonNull();
+        }
+        extra["exportGlb"] = jsonString(glbPath);
+        extra["clipSeconds"] = jsonNumber(clip.duration);
+    }
     io::Json r = meshResult(host, a, preset == "human" ? "human" : "creature_g32", surf.mesh);
     r.obj["preset"] = jsonString(preset);
     r.obj["zombie"] = jsonBool(zombie);

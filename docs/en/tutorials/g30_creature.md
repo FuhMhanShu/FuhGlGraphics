@@ -188,8 +188,32 @@ Walk-cycle poses (IK feet on the ground, arm swing; zombie shuffle with outstret
 
 ![G32 lineup: walk](../../images/g32_lineup_walk.png)
 
+### Rig, skinning and glTF export
+
+All figures are rigged (`procedural/creature_rig.hpp`): mesh once in the bind pose, then
+animate by skinning — no re-meshing per frame.
+
+```cpp
+#include <fuhglgraphics/procedural/creature_rig.hpp>
+
+const CreatureRig rig = buildRig(skel);                       // joints + inverse bind
+const anim::SkinWeights sw = computeSkinWeights(surf.mesh, skel, 0.35f * an.skinBlendK);
+const anim::AnimationClip walk = bakeGaitClip(skel, rig, gait); // one loopable cycle
+// per frame (GPU, G14): palette from the clip
+skinner.uploadPalette(rigPalette(rig, sampleClipPose(rig, walk, time)));
+// export: skinned + animated glTF for Blender & co.
+exportRiggedGlb("zombie.glb", surf.mesh, sw, rig, {walk});
+```
+
+`creature_lineup --glb <dir>` writes rigged .glb files of the skinned shot's figures. The
+skinned shot below uses meshes generated once in the rest pose, deformed by the baked walk
+clip on the GPU (same poses as the re-meshed walk shot above):
+
+![G32 lineup: skinned](../../images/g32_lineup_skinned.png)
+
 The MCP tool `procedural_creature` takes `preset: "g32" | "human"` (+ `massKg`, `locomotion`,
-`diet` / `sex`, `age`, `skinTone`, `hairTone`, `bodyFat`) and `zombie: true` (+ `decay`).
+`diet` / `sex`, `age`, `skinTone`, `hairTone`, `bodyFat`), `zombie: true` (+ `decay`) and
+`exportGlb: "<path>"` (rigged, skinned .glb with a baked walk clip).
 
 ## Tests
 

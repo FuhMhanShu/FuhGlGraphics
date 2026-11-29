@@ -490,3 +490,31 @@ any skeleton/palette/gait from §1–§8:
 - Unit tests: `testCreatureFixes`, `testGaitFixes`, `testHumans`, `testZombie` in
   `tests/test_procedural_creaturegen.cpp`; MCP `procedural_creature` presets `g32` / `human`
   + `zombie`.
+
+## 11. Rigging, skinning & animation export
+
+Every generated figure (animal, human, zombie) is rigged from its skeleton graph
+(`procedural/creature_rig.hpp`), so the SDF is meshed **once** in the bind pose and animated by
+linear blend skinning instead of re-meshing per frame (§5.5 step 5):
+
+1. **Rig** (`buildRig`): one joint per skeleton node; joint space = mesh space, rest rotations
+   identity → inverse bind matrix `T(-rest_i)`. Each joint gets a *primary child* that defines
+   its bone (thigh → shin → foot → toe, shoulder → elbow → wrist → hand, neck → head, tail and
+   spine chains); root, head and head features inherit the parent rotation.
+2. **Pose → rotations** (`solveRigPose`): the positional pose of `creatureGaitPose()` becomes
+   joint rotations = shortest-arc rotation from the rest bone to the posed bone (twist-free;
+   IK-solved legs and the rigidly swung arms are reproduced exactly).
+3. **Skin weights** (`computeSkinWeights`): per vertex the distance to every primitive is
+   mapped to a joint (ellipsoid → its node, link capsule → the parent's bone), 4 nearest
+   joints with `w = exp(-(d - d_min) / blendWidth)`, restricted to joints within 2 hops of the
+   nearest joint in the skeleton graph (no bleeding between neighbouring limbs, e.g. left and
+   right foot).
+4. **Palette** (`rigPalette`): `M_i = T(pos_i) · R_i · T(-rest_i)` in mesh space → G14
+   `anim::GpuSkinner::uploadPalette()` or CPU `anim::skinMeshCpu()`.
+5. **Clips** (`bakeGaitClip` / `sampleClipPose`): one gait cycle baked into a G6
+   `anim::AnimationClip` (local TRS per joint, seamless loop) — drives `anim::AnimationPlayer`
+   or is sampled directly.
+6. **Export** (`exportRiggedGlb`): skinned, animated glTF 2.0 binary (JOINTS_0/WEIGHTS_0,
+   joint node hierarchy, inverse bind matrices, LINEAR translation/rotation samplers),
+   round-trips through `io::loadGltf` and opens in DCC tools. MCP: `procedural_creature`
+   with `exportGlb`.
