@@ -4,6 +4,7 @@ add_executable(fuhglgraphics_tests
     test_render.cpp
     test_postpass.cpp
     test_scene.cpp
+    test_world_streaming.cpp
     test_io.cpp
     test_particles.cpp
     test_anim.cpp
@@ -61,6 +62,13 @@ add_executable(fuhglgraphics_gl_smoke_scene gl_smoke_scene.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_scene PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_scene COMMAND fuhglgraphics_gl_smoke_scene)
 set_tests_properties(fuhglgraphics_gl_smoke_scene PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# Headless G42 world streaming smoke test (label "gl_context"): WorldStreamer with worker
+# threads, upload budget, residency/unload around the camera, one rendered frame.
+add_executable(fuhglgraphics_gl_smoke_streaming gl_smoke_streaming.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_streaming PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_streaming COMMAND fuhglgraphics_gl_smoke_streaming)
+set_tests_properties(fuhglgraphics_gl_smoke_streaming PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 
 # Headless GL smoke test for the G4 glTF loader (label "gl_context"): parses a generated
 # .glb fixture, instantiates it into a scene::Scene (GL meshes/materials), renders through

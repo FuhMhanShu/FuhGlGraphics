@@ -2,6 +2,7 @@
 
 include(CMakeFindDependencyMacro)
 find_dependency(FuhGLCore)
+find_dependency(Threads)
 if(@FUHGLGRAPHICS_WITH_QT@)
     find_dependency(Qt6 COMPONENTS Widgets OpenGLWidgets)
 endif()

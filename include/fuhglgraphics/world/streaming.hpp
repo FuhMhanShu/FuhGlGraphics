@@ -1,0 +1,269 @@
+#pragma once
+
+/// @file streaming.hpp
+/// @brief G42 world streaming: keeps big generated worlds (procedural::generateWorld) fluid.
+///
+/// The world is split into chunksPerSide x chunksPerSide square chunks. Per chunk a worker
+/// thread builds (pure CPU, no GL):
+///  - the terrain patch as an LOD chain (grid subsampled 1, 2, 4, ... from the FULL
+///    heightmap: normals/colors identical across chunk borders) with skirts that hide the
+///    T-junction cracks between neighbours on different LOD levels;
+///  - all placed objects of the chunk, batched per kind into ONE world-space mesh
+///    (static batching: trees, bushes, rocks, clutter, road props, road + bridge ribbons)
+///    and turned into an LOD chain with FuhGLCore F47 buildLodChain(); the coarsest object
+///    level is optionally faceted low poly (flatShaded);
+///  - buildings stay individual (own facade/roof textures) but get LOD chains too.
+/// WorldStreamer::update(camera) then — on the GL thread — unloads chunks outside
+/// unloadRadius (hysteresis), requests missing chunks inside loadRadius nearest-first, uploads
+/// at most uploadsPerFrame finished chunks into the scene (MeshComponent::addLodMesh) and
+/// hides small kinds (clutter, bushes) beyond their draw distance.
+///
+/// The GeneratedWorld must outlive the streamer and must not change while it runs
+/// (workers read it concurrently). Cities (PlacedCity, city-local meshes) are not streamed.
+
+#include "../procedural/worldgen.hpp"
+#include "../scene/component.hpp"
+#include "../scene/node.hpp"
+
+#include <fuhgl/math.hpp>
+#include <fuhgl/render/lod.hpp>
+#include <fuhgl/render/mesh.hpp>
+
+#include <array>
+#include <condition_variable>
+#include <cstddef>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <thread>
+#include <vector>
+
+namespace fuhglgraphics::world {
+
+/// @brief Kind of a streamed mesh (one batched mesh per kind and chunk, buildings per house).
+enum class ChunkMeshKind {
+    Terrain = 0,
+    Trees,
+    Bushes,
+    Rocks,
+    Clutter,
+    RoadProps,
+    Roads,
+    Bridges,
+    BuildingWalls,
+    BuildingRoof,
+    BuildingDetail,
+    BuildingGlass,
+};
+constexpr int kChunkMeshKindCount = 12;
+const char* chunkMeshKindName(ChunkMeshKind k);
+
+/// @brief Integer chunk coordinate (0..chunksPerSide-1 on both axes).
+struct ChunkCoord {
+    int x = 0, z = 0;
+    bool operator==(const ChunkCoord& o) const { return x == o.x && z == o.z; }
+    bool operator!=(const ChunkCoord& o) const { return !(*this == o); }
+    bool operator<(const ChunkCoord& o) const { return z != o.z ? z < o.z : x < o.x; }
+};
+
+/// @brief Streaming / LOD configuration.
+struct StreamParams {
+    int chunksPerSide = 8;          ///< world split into N x N chunks
+    float loadRadius = 160.f;       ///< chunks whose XZ rectangle is closer than this are loaded
+    float unloadRadius = 200.f;     ///< loaded chunks farther than this are dropped (>= loadRadius)
+    int workerThreads = 2;          ///< CPU build threads (0 = build synchronously inside update())
+    int uploadsPerFrame = 2;        ///< max chunks uploaded to the GPU per update() (frame-time budget)
+
+    int terrainLods = 4;            ///< terrain grid levels per chunk (step 1, 2, 4, ...)
+    float skirtDepth = 0.f;         ///< skirt height below the edge (0 = auto: 2% heightScale + cell size)
+    /// Terrain LOD switch distances as multiples of the chunk size (level i+1 from
+    /// terrainLodSteps[i] * chunkSize). Missing entries continue the last factor * 2.
+    std::vector<float> terrainLodSteps{1.0f, 2.0f, 3.5f};
+
+    int objectLods = 3;             ///< LOD levels for batched objects and buildings
+    float objectLodRatio = 0.35f;   ///< triangle ratio per object LOD level
+    std::vector<float> objectLodSteps{0.75f, 1.75f}; ///< like terrainLodSteps, for objects
+    bool lowPolyFarObjects = true;  ///< coarsest object level faceted (flatShaded, face colors)
+
+    /// Max draw distance per kind as a multiple of loadRadius (<= 0 = always drawn when loaded).
+    std::array<float, kChunkMeshKindCount> drawDistance{
+        0.f,   // Terrain
+        0.f,   // Trees
+        0.6f,  // Bushes
+        0.75f, // Rocks
+        0.3f,  // Clutter
+        0.45f, // RoadProps
+        0.f,   // Roads
+        0.f,   // Bridges
+        0.f, 0.f, 0.5f, 0.6f}; // BuildingWalls, BuildingRoof, BuildingDetail, BuildingGlass
+    bool includeBuildingInteriors = false; ///< PlacedMesh::interiorMesh/doorMesh are skipped by default
+};
+
+/// @brief One streamed mesh of a chunk (CPU side): the LOD chain + switch distances.
+struct ChunkMeshData {
+    ChunkMeshKind kind = ChunkMeshKind::Terrain;
+    int building = -1;                          ///< building kinds: index into GeneratedWorld::buildings
+    std::vector<fuhgl::render::MeshData> lods;  ///< level 0 = full detail (world space)
+    std::vector<float> distances;               ///< lods.size()-1 ascending switch distances
+};
+
+/// @brief Everything one chunk needs — built on a worker, uploaded on the GL thread.
+struct ChunkData {
+    ChunkCoord coord;
+    fuhgl::math::Vec3 boundsMin{0.f, 0.f, 0.f}; ///< world AABB of the terrain patch (+ objects)
+    fuhgl::math::Vec3 boundsMax{0.f, 0.f, 0.f};
+    std::vector<ChunkMeshData> meshes;
+    std::size_t triangleCount(int lod) const;   ///< sum over meshes at LOD level lod (clamped)
+};
+
+// ---- pure CPU building blocks (no GL, thread safe on a const world) -----------------
+
+/// @brief Heightmap sample range [x0, x1] x [z0, z1] (inclusive) of a chunk; neighbours
+/// share their border samples.
+void chunkSampleRange(const procedural::GeneratedWorld& w, int chunksPerSide, ChunkCoord c,
+                      int& x0, int& z0, int& x1, int& z1);
+
+/// @brief World XZ rectangle of a chunk.
+void chunkRect(const procedural::GeneratedWorld& w, int chunksPerSide, ChunkCoord c,
+               fuhgl::math::Vec2& mn, fuhgl::math::Vec2& mx);
+
+/// @brief Chunk containing world XZ (clamped to the grid).
+ChunkCoord chunkAt(const procedural::GeneratedWorld& w, int chunksPerSide, float x, float z);
+
+/// @brief Terrain patch of a chunk in world space, sampling every `step`-th heightmap cell
+/// (the chunk's last row/column is always included, so borders match at every step).
+/// Normals/colors come from the full-resolution heightmap (same formula as FuhGLCore
+/// heightmapTerrainData) — no lighting seams between chunks. skirtDepth > 0 appends a
+/// vertical skirt (both windings) along the 4 edges.
+fuhgl::render::MeshData chunkTerrainData(const procedural::GeneratedWorld& w, int chunksPerSide,
+                                         ChunkCoord c, int step, float skirtDepth,
+                                         float uvScale = 0.1f);
+
+/// @brief Appends `src` transformed by position/rotY/scale with vertex colors * tint
+/// (world-space static batching).
+void appendTransformed(fuhgl::render::MeshData& dst, const fuhgl::render::MeshData& src,
+                       const fuhgl::math::Vec3& position, float rotY, float scale,
+                       const fuhgl::math::Vec3& tint = {1.f, 1.f, 1.f});
+
+/// @brief Builds the complete ChunkData (terrain LODs + batched object LODs + buildings).
+ChunkData buildChunk(const procedural::GeneratedWorld& w, const StreamParams& p, ChunkCoord c);
+
+/// @brief Chunks within `radius` of camera XZ (distance to the chunk rectangle), nearest first.
+std::vector<ChunkCoord> chunksInRadius(const procedural::GeneratedWorld& w, int chunksPerSide,
+                                       const fuhgl::math::Vec3& camPos, float radius);
+
+/// @brief XZ distance from a point to a chunk rectangle (0 inside).
+float chunkDistance(const procedural::GeneratedWorld& w, int chunksPerSide, ChunkCoord c,
+                    const fuhgl::math::Vec3& camPos);
+
+// ---- threaded CPU scheduler ----------------------------------------------------------
+
+/// @brief Builds requested chunks on worker threads (or synchronously with 0 threads).
+/// Requests are processed nearest-to-the-last-focus first; results are collected with
+/// takeFinished(). No GL — usable/testable without a context.
+class ChunkScheduler {
+public:
+    ChunkScheduler(const procedural::GeneratedWorld& world, StreamParams params);
+    ~ChunkScheduler(); ///< stops and joins the workers (pending jobs are dropped)
+
+    ChunkScheduler(const ChunkScheduler&) = delete;
+    ChunkScheduler& operator=(const ChunkScheduler&) = delete;
+
+    /// @brief Queues a chunk (no-op when already queued, building or finished).
+    void request(ChunkCoord c);
+    /// @brief Drops a queued or finished chunk (a chunk being built is discarded when done).
+    void cancel(ChunkCoord c);
+    /// @brief Sets the point the queue is ordered by (nearest first).
+    void setFocus(const fuhgl::math::Vec3& camPos);
+    /// @brief True while the chunk is queued, being built or finished-but-not-taken.
+    bool inFlight(ChunkCoord c) const;
+    /// @brief Takes up to `max` finished chunks, nearest to the focus first. With 0 worker
+    /// threads, builds up to `max` queued chunks synchronously first.
+    std::vector<ChunkData> takeFinished(std::size_t max);
+    /// @brief Blocks until no chunk is queued or being built (tests / loading screens).
+    void waitIdle();
+
+    std::size_t queuedCount() const;
+    std::size_t finishedCount() const;
+    const StreamParams& params() const { return params_; }
+
+private:
+    void workerLoop();
+    bool popNearestLocked(ChunkCoord& out);
+
+    const procedural::GeneratedWorld& world_;
+    StreamParams params_;
+    mutable std::mutex mutex_;
+    std::condition_variable cv_, idleCv_;
+    std::vector<ChunkCoord> queue_;
+    std::set<ChunkCoord> building_, cancelled_;
+    std::map<ChunkCoord, ChunkData> finished_;
+    fuhgl::math::Vec3 focus_{0.f, 0.f, 0.f};
+    bool stop_ = false;
+    std::vector<std::thread> workers_;
+};
+
+// ---- GL side: scene integration ------------------------------------------------------
+
+/// @brief Streams a GeneratedWorld into a scene node (see file comment). update() must be
+/// called on the GL thread with a current context (uploads + frees GL meshes).
+class WorldStreamer {
+public:
+    /// @brief Called for every uploaded MeshEntry — set materials/textures here (terrain splat
+    /// textures, facade per building, glass material, ...). building = -1 for batched kinds.
+    using EntrySetup = std::function<void(scene::MeshEntry& entry, ChunkMeshKind kind, int building)>;
+
+    WorldStreamer(const procedural::GeneratedWorld& world, scene::Node& parent,
+                  StreamParams params = {});
+    ~WorldStreamer(); ///< removes all chunk nodes (needs the GL context for freeing meshes)
+
+    WorldStreamer(const WorldStreamer&) = delete;
+    WorldStreamer& operator=(const WorldStreamer&) = delete;
+
+    void setEntrySetup(EntrySetup fn) { setup_ = std::move(fn); }
+
+    /// @brief One streaming step for the camera position (call once per frame).
+    void update(const fuhgl::math::Vec3& camPos);
+    /// @brief Loads everything inside loadRadius around camPos before returning (loading screen).
+    void preload(const fuhgl::math::Vec3& camPos);
+
+    bool isResident(ChunkCoord c) const { return resident_.count(c) != 0; }
+    std::size_t residentCount() const { return resident_.size(); }
+    std::size_t pendingCount() const { return scheduler_.queuedCount() + scheduler_.finishedCount(); }
+    /// @brief Uploaded meshes (LodMesh) over all resident chunks.
+    std::size_t residentMeshCount() const;
+    /// @brief Chunks uploaded / unloaded by the last update().
+    int lastUploads() const { return lastUploads_; }
+    int lastUnloads() const { return lastUnloads_; }
+    const StreamParams& params() const { return scheduler_.params(); }
+
+private:
+    struct KindGroup {
+        scene::Node* node = nullptr;
+        scene::MeshComponent* mc = nullptr;
+        std::vector<scene::MeshEntry> hidden; ///< entries parked here while beyond draw distance
+        bool visible = true;
+    };
+    struct Resident {
+        scene::Node* node = nullptr;
+        std::deque<fuhgl::render::LodMesh> lods; ///< deque: stable addresses for MeshEntry::lod
+        std::array<KindGroup, kChunkMeshKindCount> groups{};
+        std::size_t meshCount = 0;
+    };
+    void upload(ChunkData&& data);
+    void unload(ChunkCoord c);
+    void updateVisibility(const fuhgl::math::Vec3& camPos);
+
+    const procedural::GeneratedWorld& world_;
+    scene::Node& parent_;
+    ChunkScheduler scheduler_;
+    EntrySetup setup_;
+    std::map<ChunkCoord, Resident> resident_;
+    std::set<ChunkCoord> requested_;
+    int lastUploads_ = 0, lastUnloads_ = 0;
+};
+
+} // namespace fuhglgraphics::world
