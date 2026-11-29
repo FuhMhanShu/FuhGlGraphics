@@ -35,6 +35,9 @@ enum Key {
     KeyDown = 264,
     KeyHome = 265,
     KeyEnd = 266,
+    KeyPageUp = 267,
+    KeyPageDown = 268,
+    KeySpace = ' ', ///< printable: same as the ASCII code
 };
 
 /// @brief Modifier bitmask of Event::modifiers.
@@ -49,7 +52,7 @@ struct Event {
     float wheelDelta = 0.f;                    ///< Wheel
     int key = 0;                               ///< Key: ASCII or Key_* (Key events)
     bool keyDown = false;                      ///< Key: true = pressed, false = released
-    int modifiers = ModNone;                   ///< Key: bitmask of Modifiers
+    int modifiers = ModNone;                   ///< bitmask of Modifiers (Key + mouse: Shift-click extends a selection)
     std::string text;                          ///< Char: UTF-8 text
 };
 

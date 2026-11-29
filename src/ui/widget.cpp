@@ -12,11 +12,40 @@ Widget* Widget::hitTest(float x, float y) {
 
 Container::Container() : layout(std::make_unique<FreeLayout>()) {}
 
+std::unique_ptr<Widget> Container::remove(Widget& w) {
+    for (auto it = children.begin(); it != children.end(); ++it)
+        if (it->get() == &w) {
+            std::unique_ptr<Widget> out = std::move(*it);
+            children.erase(it);
+            out->parent = nullptr;
+            return out;
+        }
+    return nullptr;
+}
+
+void Container::raise(Widget& w) {
+    for (auto it = children.begin(); it != children.end(); ++it)
+        if (it->get() == &w) {
+            std::rotate(it, it + 1, children.end());
+            return;
+        }
+}
+
+Widget* Container::findWidget(const std::string& n) {
+    for (auto& ch : children) {
+        if (ch->name == n) return ch.get();
+        if (auto* c = dynamic_cast<Container*>(ch.get()))
+            if (Widget* w = c->findWidget(n)) return w;
+    }
+    return nullptr;
+}
+
 Widget* Container::hitTest(float x, float y) {
     if (!containsAbs(x, y)) return nullptr;
-    for (auto it = children.rbegin(); it != children.rend(); ++it)
-        if ((*it)->visible)
-            if (Widget* h = (*it)->hitTest(x, y)) return h;
+    if (!clipContent || contentArea(abs).contains(x, y))
+        for (auto it = children.rbegin(); it != children.rend(); ++it)
+            if ((*it)->visible)
+                if (Widget* h = (*it)->hitTest(x, y)) return h;
     return this;
 }
 
@@ -24,74 +53,81 @@ void Container::arrangeChildren(const Rect& absRect) {
     if (layout) layout->arrange(*this, contentArea(absRect));
 }
 
-void Container::render(Batch2D& b, const Theme& th, float ox, float oy) const {
-    const float ax = ox + rect.x, ay = oy + rect.y;
-    if (background.w > 0.f)
-        b.fillRect({ax, ay, rect.w, rect.h}, background, nullptr, {}, th.cornerRadius);
-    if (clipContent) b.pushScissor({ax, ay, rect.w, rect.h});
+void Container::renderChildren(Batch2D& b, const Theme& th, const Rect& absRect) const {
+    const fuhgl::math::Vec2 o = childOrigin(absRect);
+    if (clipContent) b.pushScissor(contentArea(absRect));
     for (const auto& c : children)
-        if (c->visible) c->render(b, th, ax, ay);
+        if (c->visible) c->render(b, th, o.x, o.y);
     if (clipContent) b.popScissor();
 }
 
-void HBoxLayout::arrange(Container& c, Rect area) {
-    const float x0 = area.x + padding;
-    const float y0 = area.y + padding;
-    const float h = area.h - 2.f * padding;
-    const float avail = area.w - 2.f * padding - spacing * static_cast<float>(c.children.size() > 0 ? c.children.size() - 1 : 0);
+void Container::render(Batch2D& b, const Theme& th, float ox, float oy) const {
+    const Rect r{ox + rect.x, oy + rect.y, rect.w, rect.h};
+    if (background.w > 0.f) b.fillRect(r, background, nullptr, {}, th.cornerRadius);
+    renderChildren(b, th, r);
+}
+
+namespace {
+
+// Shared box layout: main axis = x (horizontal) or y (vertical).
+void arrangeBox(Container& c, Rect area, float spacing, float padding, bool horizontal) {
+    std::vector<Widget*> vis;
+    for (auto& ch : c.children)
+        if (ch->visible) vis.push_back(ch.get());
+    if (vis.empty()) return;
+    const Rect in = area.inset(padding);
+    const float mainLen = horizontal ? in.w : in.h;
+    const float avail = mainLen - spacing * static_cast<float>(vis.size() - 1);
+    auto minMain = [&](const Widget* w) { return horizontal ? w->sizeHint.minW : w->sizeHint.minH; };
+    auto prefMain = [&](const Widget* w) {
+        const auto d = w->desiredSize();
+        return std::max(horizontal ? d.x : d.y, minMain(w));
+    };
     float fixed = 0.f, stretchSum = 0.f;
-    for (const auto& ch : c.children) {
-        const auto d = ch->desiredSize();
-        if (ch->sizeHint.stretch > 0.f) stretchSum += ch->sizeHint.stretch;
-        else fixed += std::max(d.x, ch->sizeHint.minW);
+    for (const Widget* w : vis) {
+        if (w->sizeHint.stretch > 0.f) {
+            stretchSum += w->sizeHint.stretch;
+            fixed += minMain(w);
+        } else {
+            fixed += prefMain(w);
+        }
     }
     const float rest = std::max(0.f, avail - fixed);
-    float x = x0;
-    for (const auto& ch : c.children) {
-        const auto d = ch->desiredSize();
-        float w = ch->sizeHint.stretch > 0.f ? rest * ch->sizeHint.stretch / (stretchSum > 0.f ? stretchSum : 1.f)
-                                             : std::max(d.x, ch->sizeHint.minW);
-        w = std::max(w, ch->sizeHint.minW);
-        ch->rect = {x - area.x, y0 - area.y, w, h};
-        x += w + spacing;
+    float pos = horizontal ? in.x : in.y;
+    for (Widget* w : vis) {
+        float len = w->sizeHint.stretch > 0.f ? minMain(w) + rest * w->sizeHint.stretch / stretchSum : prefMain(w);
+        if (horizontal) {
+            w->rect = {pos - area.x, in.y - area.y, len, in.h};
+        } else {
+            w->rect = {in.x - area.x, pos - area.y, in.w, len};
+        }
+        pos += len + spacing;
     }
 }
 
-void VBoxLayout::arrange(Container& c, Rect area) {
-    const float x0 = area.x + padding;
-    const float y0 = area.y + padding;
-    const float w = area.w - 2.f * padding;
-    const float avail = area.h - 2.f * padding - spacing * static_cast<float>(c.children.size() > 0 ? c.children.size() - 1 : 0);
-    float fixed = 0.f, stretchSum = 0.f;
-    for (const auto& ch : c.children) {
-        const auto d = ch->desiredSize();
-        if (ch->sizeHint.stretch > 0.f) stretchSum += ch->sizeHint.stretch;
-        else fixed += std::max(d.y, ch->sizeHint.minH);
-    }
-    const float rest = std::max(0.f, avail - fixed);
-    float y = y0;
-    for (const auto& ch : c.children) {
-        const auto d = ch->desiredSize();
-        float h = ch->sizeHint.stretch > 0.f ? rest * ch->sizeHint.stretch / (stretchSum > 0.f ? stretchSum : 1.f)
-                                             : std::max(d.y, ch->sizeHint.minH);
-        h = std::max(h, ch->sizeHint.minH);
-        ch->rect = {x0 - area.x, y - area.y, w, h};
-        y += h + spacing;
-    }
-}
+} // namespace
+
+void HBoxLayout::arrange(Container& c, Rect area) { arrangeBox(c, area, spacing, padding, true); }
+
+void VBoxLayout::arrange(Container& c, Rect area) { arrangeBox(c, area, spacing, padding, false); }
 
 void GridLayout::arrange(Container& c, Rect area) {
-    const int n = static_cast<int>(c.children.size());
+    std::vector<Widget*> vis;
+    for (auto& ch : c.children)
+        if (ch->visible) vis.push_back(ch.get());
+    const int n = static_cast<int>(vis.size());
     if (n == 0 || columns <= 0) return;
+    const Rect in = area.inset(padding);
     const int cols = std::min(columns, n);
     const int rows = (n + cols - 1) / cols;
-    const float cw = (area.w - 2.f * padding - spacing * static_cast<float>(cols - 1)) / static_cast<float>(cols);
-    const float ch = (area.h - 2.f * padding - spacing * static_cast<float>(rows - 1)) / static_cast<float>(rows);
+    const float cw = (in.w - spacing * static_cast<float>(cols - 1)) / static_cast<float>(cols);
+    const float ch = rowHeight > 0.f ? rowHeight
+                                     : (in.h - spacing * static_cast<float>(rows - 1)) / static_cast<float>(rows);
     for (int i = 0; i < n; ++i) {
         const int col = i % cols, row = i / cols;
-        const float x = area.x + padding + col * (cw + spacing);
-        const float y = area.y + padding + row * (ch + spacing);
-        c.children[static_cast<std::size_t>(i)]->rect = {x - area.x, y - area.y, cw, ch};
+        const float x = in.x + static_cast<float>(col) * (cw + spacing);
+        const float y = in.y + static_cast<float>(row) * (ch + spacing);
+        vis[static_cast<std::size_t>(i)]->rect = {x - area.x, y - area.y, std::max(0.f, cw), std::max(0.f, ch)};
     }
 }
 

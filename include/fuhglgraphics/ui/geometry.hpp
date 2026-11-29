@@ -20,6 +20,10 @@ struct Rect {
     bool contains(float px, float py) const { return px >= x && px < right() && py >= y && py < bottom(); }
     fuhgl::math::Vec2 center() const { return {x + w * 0.5f, y + h * 0.5f}; }
     Rect inset(float m) const { return {x + m, y + m, w - 2.f * m, h - 2.f * m}; }
+    /// @brief Inset with separate horizontal / vertical margins.
+    Rect inset(float mx, float my) const { return {x + mx, y + my, w - 2.f * mx, h - 2.f * my}; }
+    /// @brief Same size, moved by (dx, dy).
+    Rect translated(float dx, float dy) const { return {x + dx, y + dy, w, h}; }
     /// @brief Intersection with `o` (empty rect when disjoint).
     Rect intersected(const Rect& o) const {
         const float x0 = x > o.x ? x : o.x;
