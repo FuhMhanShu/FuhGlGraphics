@@ -23,15 +23,29 @@ inline fuhgl::math::Vec2 parallaxOffsetUV(fuhgl::math::Vec3 viewTS, float scale,
     const fuhgl::math::Vec2 p{viewTS.x / z * scale, viewTS.y / z * scale};
     const float n = layers > 0 ? static_cast<float>(layers > 64 ? 64 : layers) : 1.f;
     const fuhgl::math::Vec2 duv{p.x / n, p.y / n};
+    // 1 = surface, 0 = deepest: the ray marches until its depth reaches the surface depth 1 - h
     float layerDepth = 0.f;
     fuhgl::math::Vec2 curUV = uv;
-    float h = heightAtUV ? heightAtUV(curUV) : 0.f;
+    float d = 1.f - (heightAtUV ? heightAtUV(curUV) : 1.f);
+    float prevD = d, prevLayer = 0.f;
+    fuhgl::math::Vec2 prevUV = curUV;
     for (int i = 0; i < 64 && static_cast<float>(i) < n; ++i) {
-        if (layerDepth >= h) break;
+        if (layerDepth >= d) break;
+        prevUV = curUV;
+        prevD = d;
+        prevLayer = layerDepth;
         curUV.x -= duv.x;
         curUV.y -= duv.y;
         layerDepth += 1.f / n;
-        h = heightAtUV ? heightAtUV(curUV) : 0.f;
+        d = 1.f - (heightAtUV ? heightAtUV(curUV) : 1.f);
+    }
+    // occlusion refinement between the last two layers (mirrors the GLSL)
+    if (layerDepth > 0.f) {
+        const float after = d - layerDepth;
+        const float before = prevD - prevLayer;
+        float wgt = after / (after - before + 1e-6f);
+        wgt = wgt < 0.f ? 0.f : (wgt > 1.f ? 1.f : wgt);
+        curUV = {curUV.x + (prevUV.x - curUV.x) * wgt, curUV.y + (prevUV.y - curUV.y) * wgt};
     }
     return curUV;
 }

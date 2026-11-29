@@ -62,12 +62,50 @@ le.subsurface = plant.material.sss;   // thin leaves glow when backlit (Effect::
 The Space Colonization stage (`spaceColonization`) and the pipe model (`applyPipeModel`,
 R² = Σ rᵢ² per fork) are also usable standalone on a `GrowthForm` from `deriveGrowthForm(eco)`.
 
+## Life forms, species, foliage and grass
+
+The environment vector does not only bend one tree — it decides **what** grows:
+
+- **Life form** (`VegetationParams::habit`, `PlantHabit`): `Tree`, `Shrub` (multi-stemmed bush
+  from the root stock, 0.4–2.5 m, dome crown; dwarf conifer in the cold, thorn scrub when dry,
+  lush broadleaf when wet, lanky + open in canopy `shade`) and `Palm` (curved unbranched trunk
+  with ring scars + a crown of arching fronds). A `Tree` in the wet tropics next to water
+  (`EcoEnvironment::waterProximity`) becomes a palm.
+- **Species family / crown architecture** (`GrowthForm::crown`, `CrownShape`), picked from
+  climate + seed so one zone is a *mix*: cold → conical spruce / columnar pine; dry + hot →
+  umbrella acacia / round olive; at the water → weeping willow; wet tropics → emergent giants /
+  round / oval; temperate → round (oak), oval (lime), columnar (poplar). Each family has its own
+  attractor envelope (cone, column, flat umbrella top, ellipsoid, hemisphere) and a species tint
+  (`leafHue`).
+- **Classic space colonization** (fixed): every light attractor picks its nearest node within the
+  influence radius, every node that is picked grows one step towards the mean direction of its
+  attractors, attractors within the kill distance are consumed; branching emerges where light
+  is. (The old loop let a tip eat one attractor per iteration *without growing* — narrow crowns
+  stalled at a handful of nodes — and pruned a stem node that a side branch had overtaken, which
+  killed the whole tree.)
+- **Full foliage**: leaves sit in clusters (`leavesPerTwig`, 2 dry … 5 lush) on all young twigs
+  (`foliageReach`), not only on the very tips, and every leaf / needle / thorn is double-sided
+  (the renderer culls back faces — single-sided leaves made half of every crown invisible).
+- **Grass** (`procedural/grass.hpp`): `makeGrassTuft(GrassKind)` builds a tuft of curved,
+  tapered, double-sided blades (meadow with flowers, lush tall dark green, short straw-yellow
+  dry, short blue-green alpine; `grassKindFor(eco)` picks the kind), `scatterGrass(world, params)`
+  places tufts on the world's grassland (splatmap grass weight, above water, off roads / pads /
+  plates, thinned under tree crowns, size from humidity) inside focus discs and returns one
+  layer per kind — draw each with ONE instanced call via `scene::InstanceLayout::Explicit`
+  (`Instancing::transforms`).
+
+In the G31 world the inputs come from the world itself: climate maps, the world's prevailing
+wind (`WorldGenParams::wind`) + exposure from slope/altitude, the *local* stand density
+(neighbours of the tree scatter), water proximity and canopy shade (shrubs under/next to
+crowns); `WorldGenParams::season` colors the whole world autumnal. Bushes (landscape: grassland,
+forest edges, understory, road rims; city parks) are `PlantHabit::Shrub` plants.
+
 ## Demo + result
 
-`examples/vegetation_showcase` — six plants from six environments side by side on a G24-noise
-terrain (meadow oak, dense-forest column, tropical drip-tip, desert succulent, wind-flagged
-coastal tree, autumn tree), low sun, CSM shadows, sky cubemap + IBL, and `Effect::Subsurface`
-so the backlit leaves glow:
+`examples/vegetation_showcase` — the plant zoo on a G24-noise terrain: trees (temperate round /
+oval, dense forest, boreal conifer, willow at the water, savanna umbrella, rainforest, shore palm,
+autumn), shrubs (temperate, dwarf conifer, thorn scrub, tropical, autumn) and carpets of the four
+grass kinds (instanced tufts); low sun, CSM shadows, sky cubemap + IBL, `Effect::Subsurface`:
 
 ```bash
 cmake --build build --target fuhglgraphics_vegetation_showcase
@@ -77,8 +115,10 @@ FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_vegetation_showcase \
 ```
 
 Unit tests: `tests/test_procedural_vegetation.cpp` (climate→geometry rule table, open vs.
-dense competition, pipe-model identity, wind lean, determinism, mesh validity).
+dense competition, pipe-model identity, wind lean, determinism, mesh validity, classic SCA growth
+of every crown shape, species variety per climate, shrubs/palms, double-sided foliage, grass tufts
++ scatter).
 
-![G37 vegetation showcase — six eco-driven plants side by side](../../images/g37_vegetation_wide.png)
+![G37 vegetation showcase — trees, shrubs and grass kinds from different environments](../../images/g37_vegetation_wide.png)
 
-![Tropical drip-tip tree closeup, backlit leaves (G33 SSS)](../../images/g37_vegetation_driptip_closeup.png)
+![Tropics closeup: rainforest crown, palm, lush shrub and grass (G33 SSS)](../../images/g37_vegetation_driptip_closeup.png)

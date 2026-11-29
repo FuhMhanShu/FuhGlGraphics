@@ -7,7 +7,7 @@ namespace fuhglgraphics::scene {
 
 void MeshComponent::fill(const Node& node, FrameData& frame) const {
     if (meshes.empty()) return;
-    const bool instanced = node.instancing.enabled && node.instancing.count > 0;
+    const bool instanced = node.instancing.enabled && node.instancing.instanceCount() > 0;
     const std::vector<fuhgl::math::Mat4> instances =
         instanced ? node.instancing.makeLocalInstances() : std::vector<fuhgl::math::Mat4>{};
     ownedPresets_.clear();

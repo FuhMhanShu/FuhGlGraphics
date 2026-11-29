@@ -1,8 +1,10 @@
-// G37 vegetation-showcase screenshot tool: six ecophysiological plants (G37
-// VegetationGenerator — Space Colonization + climate-to-geometry rules + Da Vinci pipe model
-// + baked leaf/bark tints) grown from different EcoEnvironments and standing side by side on
-// a G24-noise terrain: open-meadow broad crown, dense-forest columnar pruned trunk, tropical
-// drip-tip tree, desert succulent/thorns, wind-flagged coastal tree, autumn-colored tree.
+// G37 vegetation-showcase screenshot tool: the ecophysiological plant zoo (G37
+// VegetationGenerator — life forms + species families + Space Colonization + climate-to-
+// geometry rules + Da Vinci pipe model + baked leaf/bark tints) grown from different
+// EcoEnvironments on a G24-noise terrain: trees (temperate round/oval, dense forest, boreal
+// conifer, willow at the water, savanna umbrella, rainforest emergent, shore palm, autumn),
+// multi-stem shrubs (temperate, dwarf conifer, thorn scrub, tropical, autumn) and carpets of
+// the four grass kinds (alpine / meadow / dry / lush, instanced tufts).
 // Leaves render through a separate MeshEntry with `subsurface` set, so the G33 SSS pass
 // backlights the thin leaves. Noon sun with CSM shadows, sky cubemap + IBL, SSAO, TAA + ACES.
 // Headless (surfaceless EGL) to PNG for docs/images/.
@@ -15,6 +17,7 @@
 #include <fuhglgraphics/graphics.hpp>
 
 #include <fuhglgraphics/procedural/noise.hpp>
+#include <fuhglgraphics/procedural/grass.hpp>
 #include <fuhglgraphics/procedural/vegetation.hpp>
 
 #include <fuhgl/fuhgl.hpp>
@@ -151,19 +154,22 @@ struct PlantActor {
 };
 
 PlantActor buildPlant(const fuhglgraphics::procedural::EcoEnvironment& eco, unsigned seed,
-                      float scale, const char* name) {
+                      float scale, const char* name,
+                      fuhglgraphics::procedural::PlantHabit habit = fuhglgraphics::procedural::PlantHabit::Tree) {
     fuhglgraphics::procedural::VegetationGenerator gen;
     fuhglgraphics::procedural::VegetationParams p =
-        fuhglgraphics::procedural::VegetationGenerator::randomParams(eco, seed);
-    p.scale = scale;
+        fuhglgraphics::procedural::VegetationGenerator::randomParams(eco, seed, habit);
+    p.scale *= scale;
     const fuhglgraphics::procedural::VegetationMesh vm = gen.generate(p);
     PlantActor a;
     a.height = vm.height;
     a.branches.setMeshData(vm.branches);
     a.leaves.setMeshData(vm.leaves);
-    std::fprintf(stderr, "vegetation_showcase: %s h=%.2f branches=%zu tris leaves=%zu tris leaf=%d\n",
-                 name, vm.height, vm.branches.indices.size() / 3, vm.leaves.indices.size() / 3,
-                 static_cast<int>(vm.form.leaf));
+    std::fprintf(stderr,
+                 "vegetation_showcase: %-18s habit=%d crown=%d leaf=%d h=%.2f branches=%zu tris leaves=%zu tris\n",
+                 name, static_cast<int>(vm.form.habit), static_cast<int>(vm.form.crown),
+                 static_cast<int>(vm.form.leaf), vm.height, vm.branches.indices.size() / 3,
+                 vm.leaves.indices.size() / 3);
     return a;
 }
 
@@ -214,27 +220,51 @@ int main(int argc, char** argv) {
         }
     tc.rebuildLod();
 
-    // --- six plants from six EcoEnvironments (same params as the G31 terrain climate maps) ---
+    // --- the G37 plant zoo: one EcoEnvironment per slot (same parameters as the G31 world's
+    //     climate maps) -> life form + species family + crown + leaves. Back row: trees, front
+    //     row: shrubs, carpets of the four grass kinds in between ---
     struct Slot {
         const char* name;
-        procedural::EcoEnvironment eco;
-        float x;
+        float t, h, wind, density, season, water;
+        unsigned seed;
+        procedural::PlantHabit habit;
+        float x, z;
     };
-    const float windA = 0.6f; // prevailing wind from -X... windDir is where the wind blows to
-    const Slot slots[6] = {
-        {"meadow_oak", {0.80f, 0.50f, 0.0f, {0.f, 0.f, 0.f}, 0.00f, 0.f, 101u}, -30.f}, // open: broad crown
-        {"forest_column", {0.80f, 0.55f, 0.1f, {std::cos(windA), 0.f, std::sin(windA)}, 0.95f, 0.f, 102u}, -18.f}, // dense: tall, pruned
-        {"tropical_driptip", {0.95f, 0.95f, 0.0f, {0.f, 0.f, 0.f}, 0.20f, 0.f, 103u}, -6.f}, // wet: drip tips
-        {"desert_succulent", {0.90f, 0.06f, 0.2f, {1.f, 0.f, 0.f}, 0.00f, 0.f, 104u}, 6.f}, // dry: thorns/succulent
-        {"coastal_flagged", {0.55f, 0.45f, 1.0f, {1.f, 0.f, 0.f}, 0.10f, 0.f, 105u}, 18.f}, // wind: leaning
-        {"autumn_beech", {0.60f, 0.55f, 0.0f, {0.f, 0.f, 0.f}, 0.30f, 1.f, 106u}, 30.f}, // season: red-brown
+    using PH = procedural::PlantHabit;
+    const Slot slots[] = {
+        // trees (back row)
+        {"temperate_round", 0.55f, 0.50f, 0.0f, 0.0f, 0.f, 0.f, 11u, PH::Tree, -36.f, -6.f},
+        {"temperate_oval", 0.55f, 0.55f, 0.0f, 0.0f, 0.f, 0.f, 22u, PH::Tree, -27.f, -6.f},
+        {"forest_dense", 0.60f, 0.55f, 0.1f, 0.95f, 0.f, 0.f, 33u, PH::Tree, -18.f, -6.f},
+        {"boreal_conifer", 0.20f, 0.55f, 0.1f, 0.3f, 0.f, 0.f, 44u, PH::Tree, -9.f, -6.f},
+        {"willow_water", 0.55f, 0.65f, 0.0f, 0.0f, 0.f, 1.f, 51u, PH::Tree, 0.f, -6.f},
+        {"savanna_umbrella", 0.85f, 0.25f, 0.2f, 0.0f, 0.f, 0.f, 66u, PH::Tree, 9.f, -6.f},
+        {"rainforest", 0.92f, 0.92f, 0.0f, 0.2f, 0.f, 0.f, 72u, PH::Tree, 18.f, -6.f},
+        {"palm_shore", 0.92f, 0.85f, 0.3f, 0.0f, 0.f, 1.f, 85u, PH::Tree, 27.f, -6.f},
+        {"autumn", 0.55f, 0.55f, 0.0f, 0.3f, 1.f, 0.f, 99u, PH::Tree, 36.f, -6.f},
+        // shrubs (front row)
+        {"shrub_temperate", 0.55f, 0.55f, 0.0f, 0.f, 0.f, 0.f, 201u, PH::Shrub, -24.f, 6.f},
+        {"shrub_boreal", 0.20f, 0.50f, 0.2f, 0.f, 0.f, 0.f, 202u, PH::Shrub, -12.f, 6.f},
+        {"shrub_dry_thorn", 0.85f, 0.15f, 0.2f, 0.f, 0.f, 0.f, 203u, PH::Shrub, 0.f, 6.f},
+        {"shrub_tropical", 0.90f, 0.90f, 0.0f, 0.f, 0.f, 0.f, 204u, PH::Shrub, 12.f, 6.f},
+        {"shrub_autumn", 0.55f, 0.50f, 0.0f, 0.f, 1.f, 0.f, 205u, PH::Shrub, 24.f, 6.f},
     };
+    const int nSlots = static_cast<int>(sizeof(slots) / sizeof(slots[0]));
     std::vector<std::unique_ptr<PlantActor>> plants;
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < nSlots; ++i) {
+        procedural::EcoEnvironment eco;
+        eco.temperature = slots[i].t;
+        eco.humidity = slots[i].h;
+        eco.windExposure = slots[i].wind;
+        eco.windDir = {std::cos(0.6f), 0.f, std::sin(0.6f)}; // one prevailing wind for all
+        eco.standDensity = slots[i].density;
+        eco.season = slots[i].season;
+        eco.waterProximity = slots[i].water;
+        eco.seed = slots[i].seed;
         plants.push_back(std::make_unique<PlantActor>(
-            buildPlant(slots[i].eco, slots[i].eco.seed, 1.0f, slots[i].name)));
+            buildPlant(eco, eco.seed, 1.0f, slots[i].name, slots[i].habit)));
         scene::Node& n = scene.root().createChild(std::string("plant_") + slots[i].name);
-        n.translation = {slots[i].x, tc.heightAt(slots[i].x, 0.f), 0.f};
+        n.translation = {slots[i].x, tc.heightAt(slots[i].x, slots[i].z), slots[i].z};
         scene::MeshEntry& be = n.attach<scene::MeshComponent>().addMesh(&plants.back()->branches);
         be.albedo = {1.f, 1.f, 1.f}; // vertex colors carry the baked bark tint
         be.roughness = 0.9f;
@@ -242,8 +272,36 @@ int main(int argc, char** argv) {
         scene::MeshEntry& le = n.attach<scene::MeshComponent>().addMesh(&plants.back()->leaves);
         le.albedo = {1.f, 1.f, 1.f};
         le.roughness = 0.75f;
-        le.subsurface = 0.7f; // G33: backlit thin leaves glow (thickness rides in pbr.a)
+        le.subsurface = 0.15f; // G33: backlit thin leaves glow (thickness rides in pbr.a)
         le.castShadow = true;
+    }
+    // grass carpets: one instanced tuft mesh per grass kind (meadow / lush / dry / alpine)
+    std::vector<std::unique_ptr<fuhgl::render::Mesh>> grassMeshes;
+    {
+        const procedural::GrassKind kinds[4] = {procedural::GrassKind::Alpine, procedural::GrassKind::Meadow,
+                                                procedural::GrassKind::Dry, procedural::GrassKind::Lush};
+        for (int k = 0; k < 4; ++k) {
+            grassMeshes.push_back(std::make_unique<fuhgl::render::Mesh>());
+            grassMeshes.back()->setMeshData(procedural::makeGrassTuft(kinds[k], 7u + k));
+            scene::Node& gn = scene.root().createChild("grass" + std::to_string(k));
+            gn.instancing.enabled = true;
+            gn.instancing.layout = scene::InstanceLayout::Explicit;
+            std::uint32_t hs = 1234u + static_cast<std::uint32_t>(k) * 77u;
+            auto rnd = [&]() {
+                hs = hs * 1664525u + 1013904223u;
+                return static_cast<float>(hs >> 8) * (1.f / 16777216.f);
+            };
+            for (int i = 0; i < 2600; ++i) {
+                const float x = -40.f + 20.f * k + rnd() * 20.f, z = -3.f + rnd() * 6.f;
+                gn.instancing.transforms.push_back(fuhgl::math::translate({x, tc.heightAt(x, z) - 0.02f, z}) *
+                                                   fuhgl::math::rotateY(rnd() * 6.283f) *
+                                                   fuhgl::math::scale({0.9f + 0.4f * rnd(), 0.8f + 0.5f * rnd(), 1.f}));
+            }
+            scene::MeshEntry& ge = gn.attach<scene::MeshComponent>().addMesh(grassMeshes.back().get());
+            ge.albedo = {1.f, 1.f, 1.f};
+            ge.roughness = 0.9f;
+            ge.castShadow = false;
+        }
     }
 
     // --- sun + sky/IBL ---
@@ -288,9 +346,9 @@ int main(int argc, char** argv) {
     renderer.skyTop = {0.10f, 0.32f, 0.78f};
     renderer.skyBottom = {0.66f, 0.78f, 0.95f};
 
-    // shot 1: overview of the whole row (meadow oak .. autumn beech)
-    cam.position = {0.f, tc.heightAt(0.f, 26.f) + 9.f, 26.f};
-    aimAt(cam, {0.f, tc.heightAt(0.f, 0.f) + 4.f, 0.f});
+    // shot 1: overview of the plant zoo (trees back, grass carpets, shrubs front)
+    cam.position = {0.f, tc.heightAt(0.f, 34.f) + 11.f, 34.f};
+    aimAt(cam, {0.f, tc.heightAt(0.f, 0.f) + 3.f, -2.f});
     const std::string widePath = args.prefix + "_wide.png";
     if (!renderToPng(scene, cam, renderer, &env, args.frames, args.width, args.height, widePath)) {
         std::fprintf(stderr, "vegetation_showcase: failed to write %s\n", widePath.c_str());
@@ -298,10 +356,11 @@ int main(int argc, char** argv) {
     }
     std::fprintf(stderr, "vegetation_showcase: wrote %s\n", widePath.c_str());
 
-    // shot 2: closeup of the tropical drip-tip tree, sun behind it (SSS through the big leaves)
-    const float tx = slots[2].x;
-    cam.position = {tx + 7.5f, tc.heightAt(tx, 0.f) + 4.5f, 7.5f};
-    aimAt(cam, {tx, tc.heightAt(tx, 0.f) + plants[2]->height * 0.62f, 0.f});
+    // shot 2: closeup of the tropics (rainforest tree + palm + lush shrub + lush grass),
+    // sun behind them (SSS through the big leaves)
+    const float tx = slots[6].x + 4.5f;
+    cam.position = {tx + 2.f, tc.heightAt(tx, 10.f) + 3.5f, 14.f};
+    aimAt(cam, {tx, tc.heightAt(tx, -6.f) + plants[6]->height * 0.45f, -4.f});
     const std::string closePath = args.prefix + "_driptip_closeup.png";
     if (!renderToPng(scene, cam, renderer, &env, args.frames, args.width, args.height, closePath)) {
         std::fprintf(stderr, "vegetation_showcase: failed to write %s\n", closePath.c_str());

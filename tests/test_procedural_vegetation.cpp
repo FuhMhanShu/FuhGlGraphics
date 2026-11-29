@@ -6,7 +6,11 @@
 
 #include "test_framework.hpp"
 
+#include <fuhglgraphics/procedural/grass.hpp>
 #include <fuhglgraphics/procedural/vegetation.hpp>
+#include <fuhglgraphics/procedural/worldgen.hpp>
+
+#include <set>
 
 #include <algorithm>
 #include <cmath>
@@ -265,6 +269,158 @@ void testDeterminismAndVariety() {
     CHECK(ms.form.succulent);
 }
 
+// --- life forms, species, foliage, grass ------------------------------------------------------
+
+EcoEnvironment ecoOf(float t, float h, unsigned seed, float water = 0.f) {
+    EcoEnvironment e;
+    e.temperature = t;
+    e.humidity = h;
+    e.waterProximity = water;
+    e.seed = seed;
+    return e;
+}
+
+void testClassicScaGrowth() {
+    // every crown shape reaches its target height with a real crown (the old one-attractor-per-
+    // iteration loop stalled narrow crowns at a handful of nodes)
+    VegetationGenerator gen;
+    int checked = 0;
+    for (unsigned seed = 1; seed <= 24; ++seed) {
+        const EcoEnvironment eco = ecoOf(seed % 3 == 0 ? 0.2f : 0.55f, 0.5f, seed);
+        VegetationParams p = VegetationGenerator::randomParams(eco, seed, PlantHabit::Tree);
+        const GrowthForm f = deriveGrowthForm(p.eco, p.habit);
+        GrowthForm fs = f;
+        const ScaTree t = spaceColonization(fs, p.eco, p.sca, seed);
+        int alive = 0;
+        for (const auto& n : t.nodes) alive += n.alive ? 1 : 0;
+        CHECK(t.height > f.maxHeight * 0.75f);
+        CHECK(alive > 25);
+        // a living crown: the tree is not one bare stick
+        const VegetationMesh m = gen.generate(p);
+        CHECK(m.leaves.vertexCount() > 200);
+        ++checked;
+    }
+    CHECK(checked == 24);
+}
+
+void testSpeciesVariety() {
+    // one temperate climate, many seeds -> several crown architectures (no clone forest)
+    std::set<int> crowns;
+    for (unsigned seed = 1; seed <= 30; ++seed)
+        crowns.insert(static_cast<int>(deriveGrowthForm(ecoOf(0.55f, 0.5f, seed), PlantHabit::Tree).crown));
+    CHECK(crowns.size() >= 3);
+    // climate picks the families: cold -> conifers, dry-hot -> umbrella/round, water -> willows
+    for (unsigned seed = 1; seed <= 20; ++seed) {
+        const GrowthForm cold = deriveGrowthForm(ecoOf(0.15f, 0.5f, seed), PlantHabit::Tree);
+        CHECK(cold.leaf == LeafMorphology::Needle);
+        CHECK(cold.crown == CrownShape::Conical || cold.crown == CrownShape::Columnar);
+    }
+    int umbrella = 0, weeping = 0, palms = 0;
+    for (unsigned seed = 1; seed <= 40; ++seed) {
+        umbrella += deriveGrowthForm(ecoOf(0.85f, 0.25f, seed), PlantHabit::Tree).crown == CrownShape::Umbrella;
+        weeping += deriveGrowthForm(ecoOf(0.55f, 0.6f, seed, 1.f), PlantHabit::Tree).crown == CrownShape::Weeping;
+        palms += deriveGrowthForm(ecoOf(0.9f, 0.85f, seed, 1.f), PlantHabit::Tree).habit == PlantHabit::Palm;
+    }
+    CHECK(umbrella > 10);
+    CHECK(weeping > 5);
+    CHECK(palms > 10);
+    // no palms away from water or in the cold
+    for (unsigned seed = 1; seed <= 40; ++seed) {
+        CHECK(deriveGrowthForm(ecoOf(0.9f, 0.85f, seed, 0.f), PlantHabit::Tree).habit != PlantHabit::Palm);
+        CHECK(deriveGrowthForm(ecoOf(0.2f, 0.85f, seed, 1.f), PlantHabit::Tree).habit != PlantHabit::Palm);
+    }
+}
+
+void testShrubsAndPalms() {
+    VegetationGenerator gen;
+    // shrub: multi-stemmed, low, leafy; climate decides leaves (needles cold, thorns dry)
+    const VegetationMesh s = gen.generate(VegetationGenerator::randomParams(ecoOf(0.55f, 0.6f, 5u), 5u, PlantHabit::Shrub));
+    CHECK(s.form.habit == PlantHabit::Shrub && s.form.stems >= 3);
+    CHECK(s.height > 0.4f && s.height < 3.2f);
+    CHECK(s.leaves.vertexCount() > 500);
+    checkMeshValid(s.branches);
+    const VegetationMesh cold = gen.generate(VegetationGenerator::randomParams(ecoOf(0.15f, 0.5f, 6u), 6u, PlantHabit::Shrub));
+    CHECK(cold.form.leaf == LeafMorphology::Needle);
+    const VegetationMesh dry = gen.generate(VegetationGenerator::randomParams(ecoOf(0.85f, 0.15f, 7u), 7u, PlantHabit::Shrub));
+    CHECK(dry.form.leaf == LeafMorphology::Thorn || dry.form.leaf == LeafMorphology::None);
+    // shade makes understory shrubs taller + more open
+    EcoEnvironment shaded = ecoOf(0.55f, 0.6f, 5u);
+    shaded.shade = 1.f;
+    CHECK(deriveGrowthForm(shaded, PlantHabit::Shrub).maxHeight > deriveGrowthForm(ecoOf(0.55f, 0.6f, 5u), PlantHabit::Shrub).maxHeight);
+    // palm: tall unbranched trunk + fronds
+    const VegetationMesh pm = gen.generate(VegetationGenerator::randomParams(ecoOf(0.9f, 0.9f, 3u), 3u, PlantHabit::Palm));
+    CHECK(pm.form.habit == PlantHabit::Palm);
+    CHECK(pm.height > 4.f);
+    CHECK(pm.leaves.vertexCount() > 100);
+    checkMeshValid(pm.branches);
+}
+
+void testDoubleSidedFoliage() {
+    // every leaf quad exists twice with opposite normals (back faces are culled by the renderer)
+    VegetationGenerator gen;
+    const VegetationMesh m = gen.generate(VegetationGenerator::randomParams(ecoOf(0.55f, 0.5f, 9u), 9u));
+    CHECK(m.leaves.vertexCount() % 8 == 0);
+    for (std::size_t q = 0; q + 8 <= m.leaves.vertexCount(); q += 8) {
+        const float* a = &m.leaves.vertices[q * 11];
+        const float* b = &m.leaves.vertices[(q + 4) * 11];
+        CHECK_NEAR(a[3], -b[3], 1e-5f);
+        CHECK_NEAR(a[4], -b[4], 1e-5f);
+        CHECK_NEAR(a[0], b[0], 1e-6f);
+    }
+}
+
+void testGrass() {
+    // tufts: valid, height ordering by kind, double-sided blades
+    const auto lush = makeGrassTuft(GrassKind::Lush, 1u);
+    const auto dry = makeGrassTuft(GrassKind::Dry, 1u);
+    checkMeshValid(lush);
+    checkMeshValid(dry);
+    auto top = [](const fuhgl::render::MeshData& md) {
+        float y = 0.f;
+        for (std::size_t i = 0; i < md.vertexCount(); ++i) y = std::max(y, md.vertices[i * 11 + 1]);
+        return y;
+    };
+    CHECK(top(lush) > top(dry));
+    CHECK(grassKindFor(ecoOf(0.2f, 0.5f, 1u)) == GrassKind::Alpine);
+    CHECK(grassKindFor(ecoOf(0.6f, 0.2f, 1u)) == GrassKind::Dry);
+    CHECK(grassKindFor(ecoOf(0.8f, 0.8f, 1u)) == GrassKind::Lush);
+    CHECK(grassKindFor(ecoOf(0.5f, 0.5f, 1u)) == GrassKind::Meadow);
+    // scatter over a generated landscape: dense, only on grassland above water, off roads
+    WorldGenParams wp;
+    wp.seed = 42u;
+    wp.worldSize = 120.f;
+    wp.terrainGrid = 65;
+    wp.terrainHeight = 12.f;
+    wp.waterLevel = 0.3f;
+    wp.treeCount = 20;
+    wp.bushCount = 20;
+    wp.clutterCount = 0;
+    const GeneratedWorld w = generateWorld(wp);
+    GrassParams gp;
+    gp.density = 2.f;
+    gp.focus = {{{0.f, 0.f}, 30.f}};
+    const GrassField f = scatterGrass(w, gp);
+    CHECK(f.total > 500);
+    std::size_t sum = 0;
+    for (const auto& l : f.layers) {
+        CHECK(l.tuft.vertexCount() > 0);
+        sum += l.transforms.size();
+        for (const auto& m : l.transforms) {
+            const float x = m.m[12], y = m.m[13], z = m.m[14];
+            CHECK(std::hypot(x, z) <= 30.01f);
+            CHECK(y >= w.waterLevelWorld + 0.05f);
+            CHECK_NEAR(y, w.heightAt(x, z) - 0.02f, 0.05f);
+        }
+    }
+    CHECK(sum == f.total);
+    // determinism + cap
+    CHECK(scatterGrass(w, gp).total == f.total);
+    gp.maxTufts = 100;
+    CHECK(scatterGrass(w, gp).total <= 100u);
+    // bushes of the world come from the vegetation system now (leafy multi-stem shrubs)
+    CHECK(!w.bushes.empty());
+}
+
 } // namespace
 
 void runProceduralVegetationTests() {
@@ -274,4 +430,9 @@ void runProceduralVegetationTests() {
     testWindFlaggedTree();
     testMaterialAndTints();
     testDeterminismAndVariety();
+    testClassicScaGrowth();
+    testSpeciesVariety();
+    testShrubsAndPalms();
+    testDoubleSidedFoliage();
+    testGrass();
 }

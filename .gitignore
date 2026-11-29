@@ -82,3 +82,7 @@ Testing/
 
 # generated doxygen output
 docs/doxygen/
+
+# local/CI screenshot renders (compared against docs/images, never committed)
+docs/images/ci/
+__pycache__/

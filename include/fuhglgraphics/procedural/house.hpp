@@ -33,6 +33,19 @@ enum class RoofType { Gable = 0, Shed = 1, Hipped = 2, Flat = 3 };
 /// concrete = Beton/Glas).
 enum class FacadeMaterial { Brick = 0, Plaster = 1, Stone = 2, Wood = 3, Adobe = 4, Concrete = 5 };
 
+/// @brief Roof covering — chosen from the facade material + climate (clay tiles on brick,
+/// slate on stone, wood shingles on wood, thatch in hot humid "paradise" climates, standing-
+/// seam metal on concrete/poor houses, membrane/gravel on flat roofs). The app picks the
+/// matching texture set (procedural/building_materials.hpp: makeRoofTextures).
+enum class RoofMaterial { ClayTiles = 0, Slate = 1, WoodShingles = 2, Thatch = 3, Metal = 4, Membrane = 5 };
+
+/// @brief Real-world size (meters) of one texture tile per material. The generator writes
+/// METRIC planar UVs (u = along the face / tile.x, v = up the face / tile.y) into the walls and
+/// roof meshes, so bricks/planks/tiles keep their real size on every wall piece and POM
+/// (parallax occlusion mapping) sees a continuous, undistorted height field.
+fuhgl::math::Vec2 facadeTileMeters(FacadeMaterial m);
+fuhgl::math::Vec2 roofTileMeters(RoofMaterial m);
+
 /// @brief Locally available building resource ("build with what is around"). `Auto` resolves
 /// from BuildingContext::biome (worldgen Biome cast: 2 desert, 3 grassland, 4 forest,
 /// 5 jungle, 6 taiga, 7 tundra, 8 rock, 9 snow, 1 shore); high-density wealthy zones override
@@ -108,6 +121,8 @@ struct BuildingContext {
 struct HouseSpec {
     RoofType roofType = RoofType::Gable;
     FacadeMaterial facade = FacadeMaterial::Brick;
+    RoofMaterial roofMaterial = RoofMaterial::ClayTiles; ///< roof covering (texture choice app-side)
+    bool logCorners = false;   ///< wood: crossed log ends at the building corners (Blockbau)
     int floors = 1;
     bool hasBay = false;       ///< bay window (Erker)
     bool hasAnnex = false;     ///< side annex (Anbau)
@@ -151,7 +166,9 @@ struct HouseSpec {
 
 /// @brief The generated house: mesh parts so the app can give each its own material
 /// (walls: facade POM set per FacadeMaterial; glass: reflective window panes; details: plain
-/// vertex colors; roof: shingle texture).
+/// vertex colors; roof: texture set per HouseSpec::roofMaterial). Walls and roof carry metric
+/// planar UVs (see facadeTileMeters / roofTileMeters); their vertex colors are a light tint
+/// that multiplies the texture (paint color on plaster, near-white on brick/stone/wood).
 struct HouseMesh {
     fuhgl::render::MeshData walls;    ///< exterior shell outer faces with real openings + annex + garage + setback (target for facade POM)
     fuhgl::render::MeshData details;  ///< door/window frames (CSG), shutters, chimney, bay, dormer fronts, timber frame, gutters, balcony railing, garage door, plinth
@@ -200,8 +217,16 @@ public:
                                const BuildingContext& ctx);
 
     /// @brief Maps a BuildingContext to a facade material (local-resource rules; Auto resolves
-    /// via biome, metropole override via density+wealth).
+    /// via biome + climate, metropole override via density+wealth). Hot + humid "paradise" sites
+    /// get timber or painted plaster, never stone; stone is for cold / rocky / alpine sites.
     static FacadeMaterial resolveFacadeMaterial(const BuildingContext& ctx, unsigned seed);
+
+    /// @brief Roof covering from facade material, roof shape and climate: clay tiles on brick/
+    /// adobe/warm plaster, slate on stone/cold plaster, wood shingles (or metal in the cold) on
+    /// timber, thatch in hot humid "paradise" sites, metal on concrete / poor houses, membrane
+    /// on flat roofs.
+    static RoofMaterial resolveRoofMaterial(FacadeMaterial facade, RoofType roof,
+                                            const BuildingContext& ctx, unsigned seed);
 };
 
 } // namespace fuhglgraphics::procedural

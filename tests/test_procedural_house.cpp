@@ -10,6 +10,7 @@
 
 #include "test_framework.hpp"
 
+#include <fuhglgraphics/procedural/building_materials.hpp>
 #include <fuhglgraphics/procedural/house.hpp>
 
 #include <algorithm>
@@ -140,13 +141,16 @@ void testWallJitterAndFacade() {
         maxX = std::max(maxX, x);
     }
     CHECK(maxX - minX > p.width - 0.01f); // jitter widens the silhouette slightly
-    // stone facade adds relief courses to details; brick/plaster do not
+    // stone relief comes from the texture set (metric UVs + POM), not from boxes on the wall:
+    // the geometry of a stone and a brick house is identical, only material + UV tile differ
     p.facade = FacadeMaterial::Stone;
     const HouseMesh stone = gen.generate(p);
     p.facade = FacadeMaterial::Brick;
     const HouseMesh brick = gen.generate(p);
-    CHECK(stone.details.vertexCount() > brick.details.vertexCount());
+    CHECK(stone.details.vertexCount() == brick.details.vertexCount());
     CHECK(stone.spec.facade == FacadeMaterial::Stone);
+    CHECK(stone.spec.roofMaterial == RoofMaterial::Slate || stone.spec.roofMaterial == RoofMaterial::Membrane ||
+          stone.spec.roofMaterial == RoofMaterial::Metal);
 }
 
 void testStyles() {
@@ -222,7 +226,9 @@ void testMaterialRules() {
     p.context = wood;
     const HouseMesh h = gen.generate(p);
     CHECK(h.spec.facade == FacadeMaterial::Wood);
-    CHECK(h.spec.timberFrame); // wood construction -> Fachwerk
+    CHECK(!h.spec.timberFrame); // board-clad timber house: corner boards / log ends, no Fachwerk
+    CHECK(h.spec.roofMaterial == RoofMaterial::WoodShingles || h.spec.roofMaterial == RoofMaterial::Metal ||
+          h.spec.roofMaterial == RoofMaterial::Membrane);
 
     // biome-driven Auto resolution (worldgen Biome cast): 2 = desert -> adobe, 8 = rock -> stone
     BuildingContext desert;
@@ -484,17 +490,24 @@ void testInteriorModes() {
     CHECK(hm.floorplan.rooms.empty());
     CHECK(hm.interior.vertexCount() == 0 && hm.doors.vertexCount() == 0);
     CHECK(hm.walls.vertexCount() > 0);
-    // highrise ignores the interior flag (window-grid facade)
+    // highrises get real storeys too: floorplan + openings + CSG slabs on every floor
     p.interior = true;
     p.style = HouseStyle::Highrise;
     p.floors = 6;
     hm = gen.generate(p);
-    CHECK(!hm.spec.hasInterior);
+    CHECK(hm.spec.hasInterior);
     CHECK(hm.spec.roofType == RoofType::Flat);
+    CHECK(hm.spec.windowCount > 0 && hm.spec.roomCount > 0);
+    {
+        float topY = 0.f; // the interior (slabs, inner walls) spans all six storeys
+        for (std::size_t i = 0; i < hm.interior.vertexCount(); ++i)
+            topY = std::max(topY, hm.interior.vertices[i * 11 + 1]);
+        CHECK(topY > 5.f * p.floorHeight);
+    }
     // tiny footprints fall back to the hollow shell (no room fits)
     p.style = HouseStyle::Village;
     p.floors = 1;
-    p.width = 2.8f; p.depth = 2.8f;
+    p.width = 2.4f; p.depth = 2.4f;
     hm = gen.generate(p);
     CHECK(!hm.spec.hasInterior);
     // stairwell: upper-floor slab keeps the opening -> the interior mesh has geometry above
@@ -510,6 +523,115 @@ void testInteriorModes() {
 
 } // namespace
 
+// --- realism pass: metric UVs, gable walls, environment-aware materials, texture sets --------
+
+void testMetricUVsAndGables() {
+    HouseGenerator gen;
+    HouseGenerator::Params p;
+    p.style = HouseStyle::Village;
+    p.width = 7.f; p.depth = 5.5f; p.floors = 2; p.seed = 11u;
+    p.facade = FacadeMaterial::Brick;
+    p.warpAmount = 0.f; // straight walls: exact UV checks
+    const HouseMesh hm = gen.generate(p);
+    const fuhgl::math::Vec2 tile = facadeTileMeters(FacadeMaterial::Brick);
+    // every front-facing (+z) wall vertex: u = x / tile.x, v = y / tile.y (metric, never 0..1 per quad)
+    int front = 0;
+    for (std::size_t i = 0; i < hm.walls.vertexCount(); ++i) {
+        const float* v = &hm.walls.vertices[i * 11];
+        if (v[5] < 0.99f) continue;
+        ++front;
+        CHECK_NEAR(v[9], v[0] / tile.x, 1e-3f);
+        CHECK_NEAR(v[10], v[1] / tile.y, 1e-3f);
+    }
+    CHECK(front > 0);
+    // the wall shell reaches above the eave: gable ends are facade (walls mesh), not roof tiles
+    float wallTop = 0.f;
+    for (std::size_t i = 0; i < hm.walls.vertexCount(); ++i)
+        wallTop = std::max(wallTop, hm.walls.vertices[i * 11 + 1]);
+    if (hm.spec.roofType == RoofType::Gable || hm.spec.roofType == RoofType::Shed)
+        CHECK(wallTop > hm.spec.wallHeight + 0.3f);
+    // roof UVs: metric along the slope (span of u over the roof ~ roof width / tile)
+    const fuhgl::math::Vec2 rt = roofTileMeters(hm.spec.roofMaterial);
+    float umin = 1e9f, umax = -1e9f;
+    for (std::size_t i = 0; i < hm.roof.vertexCount(); ++i) {
+        umin = std::min(umin, hm.roof.vertices[i * 11 + 9]);
+        umax = std::max(umax, hm.roof.vertices[i * 11 + 9]);
+    }
+    CHECK(umax - umin > p.width / rt.x * 0.9f);
+}
+
+void testEnvironmentMaterials() {
+    // hot + humid "paradise": timber / plaster, never massive stone, tropical roofs; stilts by
+    // the water are timber piles (no stone block)
+    int stone = 0, thatch = 0, wood = 0;
+    HouseGenerator gen;
+    for (unsigned seed = 1; seed <= 60; ++seed) {
+        BuildingContext c;
+        c.temperature = 0.85f; c.humidity = 0.8f; c.precipitation = 0.7f;
+        c.biome = static_cast<int>(seed % 10); // any biome: the climate wins
+        const FacadeMaterial f = HouseGenerator::resolveFacadeMaterial(c, seed);
+        if (f == FacadeMaterial::Stone) ++stone;
+        if (f == FacadeMaterial::Wood) ++wood;
+        if (HouseGenerator::resolveRoofMaterial(f, RoofType::Gable, c, seed) == RoofMaterial::Thatch) ++thatch;
+    }
+    CHECK(stone == 0);
+    CHECK(wood > 20);
+    CHECK(thatch > 0);
+    // cold rock: stone + slate
+    BuildingContext rock;
+    rock.temperature = 0.2f; rock.biome = 8;
+    CHECK(HouseGenerator::resolveFacadeMaterial(rock, 3u) == FacadeMaterial::Stone);
+    CHECK(HouseGenerator::resolveRoofMaterial(FacadeMaterial::Stone, RoofType::Gable, rock, 3u) == RoofMaterial::Slate);
+    CHECK(HouseGenerator::resolveRoofMaterial(FacadeMaterial::Brick, RoofType::Flat, rock, 3u) == RoofMaterial::Membrane);
+    // tropical pile dwelling: timber piles + deck, nothing in the walls below the floor
+    HouseGenerator::Params p;
+    p.style = HouseStyle::Village;
+    p.width = 6.f; p.depth = 5.f; p.floors = 1; p.seed = 4u;
+    p.context.temperature = 0.85f; p.context.humidity = 0.8f; p.context.waterProximity = 0.9f;
+    p.context.localMaterial = LocalMaterial::Wood;
+    const HouseMesh hm = gen.generate(p);
+    CHECK(hm.spec.onStilts && hm.spec.facade == FacadeMaterial::Wood);
+    float wallMinY = 1e9f;
+    for (std::size_t i = 0; i < hm.walls.vertexCount(); ++i) wallMinY = std::min(wallMinY, hm.walls.vertices[i * 11 + 1]);
+    CHECK(wallMinY >= hm.spec.stiltHeight - 1e-3f); // no stone foundation block in the facade
+    // cold timber: log construction with crossed log ends
+    p.context.temperature = 0.3f; p.context.waterProximity = 0.f;
+    CHECK(gen.generate(p).spec.logCorners);
+}
+
+void testMaterialTextureSets() {
+    for (int m = 0; m < 6; ++m) {
+        const MaterialTextureSet f = makeFacadeTextures(static_cast<FacadeMaterial>(m), 128);
+        const MaterialTextureSet r = makeRoofTextures(static_cast<RoofMaterial>(m), 128);
+        for (const MaterialTextureSet* t : {&f, &r}) {
+            CHECK(t->size == 128);
+            CHECK(t->albedo.size() == 128u * 128u * 4u && t->height.size() == t->albedo.size() &&
+                  t->normal.size() == t->albedo.size());
+            CHECK(t->tileMeters.x > 0.f && t->tileMeters.y > 0.f && t->parallaxScale > 0.f);
+            int hmin = 255, hmax = 0;
+            for (std::size_t i = 0; i < t->height.size(); i += 4) {
+                hmin = std::min<int>(hmin, t->height[i]);
+                hmax = std::max<int>(hmax, t->height[i]);
+            }
+            CHECK(hmax - hmin > 20); // real relief for POM
+            // seamless tiling: the wrap-around step (last -> first column) is no larger than the
+            // largest step inside the tile
+            double wrap = 0, inner = 0;
+            for (int y = 0; y < 128; ++y) {
+                const auto H = [&](int x) { return static_cast<double>(t->height[(static_cast<std::size_t>(y) * 128 + x) * 4]); };
+                wrap = std::max(wrap, std::fabs(H(127) - H(0)));
+                for (int x = 0; x + 1 < 128; ++x) inner = std::max(inner, std::fabs(H(x + 1) - H(x)));
+            }
+            CHECK(wrap <= inner + 1.0);
+        }
+    }
+    // brick: 25 x 7.5 cm bricks -> 8 x 8 per 2.0 x 0.6 m tile
+    CHECK_NEAR(facadeTileMeters(FacadeMaterial::Brick).x / 8.f, 0.25f, 1e-4f);
+    CHECK_NEAR(facadeTileMeters(FacadeMaterial::Brick).y / 8.f, 0.075f, 1e-4f);
+    // determinism
+    CHECK(makeFacadeTextures(FacadeMaterial::Wood, 32).albedo == makeFacadeTextures(FacadeMaterial::Wood, 32).albedo);
+}
+
 void runProceduralHouseTests() {
     testValidityAndDeterminism();
     testVariantRichness();
@@ -522,4 +644,7 @@ void runProceduralHouseTests() {
     testOrganicFeatures();
     testInteriorPipeline();
     testInteriorModes();
+    testMetricUVsAndGables();
+    testEnvironmentMaterials();
+    testMaterialTextureSets();
 }

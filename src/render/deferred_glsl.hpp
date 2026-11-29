@@ -87,14 +87,30 @@ void main() {
         vec2 p = viewTS.xy / max(viewTS.z, 0.05) * uParallaxScale;
         float layers = float(max(uParallaxLayers, 1));
         vec2 duv = p / layers;
+        // height map convention: 1 = surface, 0 = deepest (render/parallax.hpp) -> the ray
+        // marches until its depth reaches the surface depth (1 - h). (The loop used to compare
+        // against h itself, which inverted every relief: mortar grooves stood out, bricks sank.)
         float layerDepth = 0.0;
         vec2 curUV = uv;
-        float h = texture(uHeightTex, curUV).r;
+        float d = 1.0 - texture(uHeightTex, curUV).r;
+        float prevD = d, prevLayer = 0.0;
+        vec2 prevUV = curUV;
         for (int i = 0; i < 64 && float(i) < layers; ++i) {
-            if (layerDepth >= h) break;
+            if (layerDepth >= d) break;
+            prevUV = curUV;
+            prevD = d;
+            prevLayer = layerDepth;
             curUV -= duv;
             layerDepth += 1.0 / layers;
-            h = texture(uHeightTex, curUV).r;
+            d = 1.0 - texture(uHeightTex, curUV).r;
+        }
+        // occlusion refinement: intersect the ray with the linearized surface between the last
+        // two layers (removes the stair-step banding of the plain linear search)
+        if (layerDepth > 0.0) {
+            float after = d - layerDepth;
+            float before = prevD - prevLayer;
+            float wgt = after / (after - before + 1e-6);
+            curUV = mix(curUV, prevUV, clamp(wgt, 0.0, 1.0));
         }
         uv = curUV;
     }
@@ -1774,6 +1790,15 @@ void main() {
     vec4 waterClip = uViewProj * vec4(vWorldPos, 1.0);
     float waterDepthTex = waterClip.z / max(waterClip.w, 1e-6) * 0.5 + 0.5;
     if (hasScene && waterDepthTex > sceneDepth + 0.0002) discard; // scene in front of the water
+    // the fixed tolerance above lives in non-linear depth: far away (hundreds of units) it
+    // spans meters, so shore land just above the water line passed the test and got painted
+    // with full shore foam (white land). Second test in linear world distance with a small
+    // relative epsilon: scene geometry clearly in front of the water fragment occludes it.
+    if (hasScene) {
+        float dScene = length(sceneWorld - uCamPos);
+        float dWater = length(vWorldPos - uCamPos);
+        if (dScene < dWater - max(0.03, dWater * 0.002)) discard;
+    }
     // detail ripple normal on top of the Gerstner wave normal
     vec2 p = vLocalXZ * uDetailScale;
     float e = 0.35;

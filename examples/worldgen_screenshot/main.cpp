@@ -15,17 +15,22 @@
 // Kopfsteinpflaster with POM / Pflasterstein / Matsch) with irregular edges + potholes, and
 // --wet renders them dark + reflective (low roughness, metallic, SSR). Pipeline mode: the
 // generateCityWorld() pipeline (terrain+zones -> road graph -> lot subdivision -> houses).
+// World mode (alias panorama): ONE generateWorld(worldPresetParams(seed)) call — terrain, a
+// WFC city on a leveled plate with a street gate, villages + hamlets with road-facing houses
+// on house pads, one G38 road network over all of them; the app only attaches the result.
 // Rendered headless (surfaceless EGL) to PNG for docs/images/.
 //
 // Usage: fuhglgraphics_worldgen_screenshot --prefix g31_worldgen [--width 1280] [--height 720]
-//          [--frames 16] [--seed 777] [--mode both|landscape|city|pipeline|village|panorama|tropical] [--style town]
+//          [--frames 16] [--seed 777] [--mode both|landscape|city|pipeline|village|world|tropical] [--style town]
 //          [--fx all|none|hbao,ssr,bloom,volumetric,wetness] (village extra-effect selection)
 //          [--surface asphalt|cobble|paving|dirt] [--wet]
 //   writes <prefix>_landscape.png, <prefix>_roads.png (street-level at the main hamlet),
 //   <prefix>_clutter.png + <prefix>_shore.png (G39 ground-level close-ups: building/road-rim
 //   clutter at the hamlet, reeds/pebbles at the nearest waterline),
-//   <prefix>_panorama.png (vegetated landscape + WFC city at a river + village at the lake,
-//   connected by a G38 road with bridges), <prefix>_city.png, <prefix>_city_street.png,
+//   <prefix>_world_map.png / <prefix>_panorama.png / <prefix>_world_gate.png /
+//   <prefix>_world_village.png (Mode::World: whole world from above, city + road + village
+//   vista, the landscape road entering the city gate, a village with road-facing houses),
+//   <prefix>_city.png, <prefix>_city_street.png,
 //   <prefix>_village.png and <prefix>_pipeline*.png (skipping unselected modes).
 //   --mode village: big landscape + small procedural village on the lake shore with many
 //   effects (water, CSM shadows, IBL, HBAO, SSR, bloom, volumetric fog, wetness).
@@ -36,7 +41,10 @@
 // Exit code 2 when no headless GL context is available.
 
 #include <fuhglgraphics/graphics.hpp>
+#include <fuhglgraphics/procedural/building_materials.hpp>
 #include <fuhglgraphics/procedural/citygen.hpp>
+#include <fuhglgraphics/procedural/grass.hpp>
+#include <fuhglgraphics/procedural/vegetation.hpp>
 #include <fuhglgraphics/procedural/plant.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
 
@@ -77,7 +85,7 @@ struct Args {
     std::string prefix = "g31_worldgen";
     int width = 1280, height = 720, frames = 16;
     unsigned seed = 777u;
-    std::string mode = "both"; // both | landscape | city | pipeline | village | panorama
+    std::string mode = "both"; // both | landscape | city | pipeline | village | world (= panorama) | tropical
     std::string style = "town"; // village | town | highrise (city house style)
     std::string surface = "asphalt"; // asphalt | cobble | paving | dirt (city road surface)
     std::string fx = "all"; // village extra effects: all | none | comma list (hbao,ssr,bloom,volumetric,wetness)
@@ -294,7 +302,7 @@ fuhgl::Texture makeTexFromRGBA(int w, int h, const std::vector<unsigned char>& r
 fuhgl::Texture makeSplatAlbedoTex(const fuhglgraphics::procedural::GeneratedWorld& world) {
     using fuhglgraphics::procedural::GeneratedWorld;
     const int g = world.gridW;
-    const fuhgl::math::Vec3 rock{0.42f, 0.40f, 0.38f}, sand{0.72f, 0.64f, 0.46f},
+    const fuhgl::math::Vec3 rock{0.42f, 0.40f, 0.38f}, sand{0.62f, 0.55f, 0.40f},
         snow{0.92f, 0.94f, 0.98f}, mud{0.16f, 0.13f, 0.10f};
     // Whittaker biome centers in (temperature, humidity) space + base colors
     struct BiomeC { float t, h; fuhgl::math::Vec3 c; };
@@ -400,19 +408,6 @@ fuhgl::render::MeshData terrainMeshData(const fuhglgraphics::procedural::CityWor
     return terrainMeshDataRaw(w.heightmap, w.gridW, w.gridH, w.sizeX, w.sizeZ, w.heightScale);
 }
 
-// brick pattern: running bond, mortar grooves; returns height in [0,1] (bricks high, mortar low)
-float brickInfo(int x, int y, int size, float& rowH) {
-    const float bx = static_cast<float>(x) / size * 8.f;   // 8 bricks per tile
-    const float by = static_cast<float>(y) / size * 4.f;   // 4 rows per tile
-    const int row = static_cast<int>(by);
-    const float fy = by - row;
-    const float offset = (row % 2) * 0.5f;
-    const float fx = bx - offset - std::floor(bx - offset);
-    const float mortar = 0.06f;
-    rowH = (fx < mortar || fy < mortar) ? 0.f : 1.f;
-    return rowH;
-}
-
 // normal map from a height function (wrap-around sampling), generic helper for the
 // procedural road/facade height maps below
 fuhgl::Texture makeNormalFromHeight(int size, const std::function<float(int, int)>& hFn) {
@@ -430,33 +425,8 @@ fuhgl::Texture makeNormalFromHeight(int size, const std::function<float(int, int
     });
 }
 
-fuhgl::Texture makeBrickAlbedo(int size) {
-    return makeTex(size, 11u, [&](int x, int y, float n, unsigned char* o) {
-        float h;
-        brickInfo(x, y, size, h);
-        const float brickTone = 0.55f + 0.25f * n;
-        if (h < 0.5f) { o[0] = 168; o[1] = 160; o[2] = 152; } // mortar
-        else { o[0] = static_cast<unsigned char>(150 * brickTone + 60); o[1] = static_cast<unsigned char>(70 * brickTone + 30); o[2] = static_cast<unsigned char>(55 * brickTone + 25); }
-        o[3] = 255;
-    });
-}
 
-fuhgl::Texture makeBrickHeight(int size) {
-    return makeTex(size, 23u, [&](int x, int y, float, unsigned char* o) {
-        float h;
-        brickInfo(x, y, size, h);
-        const unsigned char hv = static_cast<unsigned char>(h * 255.f);
-        o[0] = hv; o[1] = hv; o[2] = hv; o[3] = 255;
-    });
-}
 
-fuhgl::Texture makeBrickNormal(int size) {
-    return makeNormalFromHeight(size, [&](int x, int y) {
-        float hv;
-        brickInfo(x, y, size, hv);
-        return hv;
-    });
-}
 
 // one procedural road surface set: albedo + height + normal (POM for the structured surfaces).
 // The generator already gave the street slabs world-space uv (uvScale per surface), so the
@@ -490,13 +460,15 @@ RoadTexSet makeRoadTexSet(fuhglgraphics::procedural::RoadSurface surf, int size)
                 const float r = 0.44f;
                 const std::size_t i = static_cast<std::size_t>(y) * size + x;
                 tone[i] = 0.75f + 0.45f * cellHash(cx, cy, 303u);
-                if (d >= r) h[i] = 0.f; // mortar gap
-                else h[i] = std::sqrt(std::max(0.f, 1.f - (d / r) * (d / r))); // dome
+                // height convention 1 = surface: rounded stone crowns, mortar joints ~2 cm below
+                // (a fully deep joint reads as a hole field under POM)
+                if (d >= r) h[i] = 0.35f; // mortar gap
+                else h[i] = 0.45f + 0.55f * std::sqrt(std::max(0.f, 1.f - (d / r) * (d / r))); // dome
             }
         t.pom = true;
         t.albedo = makeTex(size, 11u, [&](int x, int y, float, unsigned char* o) {
             const std::size_t i = static_cast<std::size_t>(y) * size + x;
-            if (h[i] < 0.05f) { o[0] = 42; o[1] = 40; o[2] = 38; } // mortar
+            if (h[i] < 0.4f) { o[0] = 42; o[1] = 40; o[2] = 38; } // mortar
             else {
                 const unsigned char v = static_cast<unsigned char>(96 * tone[i] + 40);
                 o[0] = v; o[1] = static_cast<unsigned char>(v * 0.97f); o[2] = static_cast<unsigned char>(v * 0.92f);
@@ -515,12 +487,12 @@ RoadTexSet makeRoadTexSet(fuhglgraphics::procedural::RoadSurface surf, int size)
                 const float border = std::min(std::min(lx, 1.f - lx), std::min(ly, 1.f - ly));
                 const std::size_t i = static_cast<std::size_t>(y) * size + x;
                 tone[i] = 0.8f + 0.3f * cellHash(cx, cy, 404u);
-                h[i] = border < 0.09f ? 0.f : std::min(1.f, (border - 0.09f) / 0.12f) * 0.92f + 0.08f;
+                h[i] = border < 0.09f ? 0.4f : 0.4f + 0.6f * std::min(1.f, (border - 0.09f) / 0.12f); // 1 = slab top
             }
         t.pom = true;
         t.albedo = makeTex(size, 23u, [&](int x, int y, float, unsigned char* o) {
             const std::size_t i = static_cast<std::size_t>(y) * size + x;
-            if (h[i] < 0.05f) { o[0] = 52; o[1] = 51; o[2] = 49; }
+            if (h[i] < 0.45f) { o[0] = 52; o[1] = 51; o[2] = 49; }
             else {
                 const unsigned char v = static_cast<unsigned char>(118 * tone[i] + 30);
                 o[0] = v; o[1] = static_cast<unsigned char>(v * 0.985f); o[2] = static_cast<unsigned char>(v * 0.95f);
@@ -570,63 +542,6 @@ RoadTexSet makeRoadTexSet(fuhglgraphics::procedural::RoadSurface surf, int size)
     return t;
 }
 
-// one procedural facade set per HouseSpec.facade (0 Backstein, 1 Rauhputz, 2 Stein)
-struct FacadeTexSet {
-    fuhgl::Texture albedo, height, normal;
-};
-
-FacadeTexSet makePlasterTexSet(int size) {
-    // Rauhputz: light warm plaster with fine grain (low height amplitude, no POM relief)
-    FacadeTexSet t;
-    std::vector<float> h(static_cast<std::size_t>(size) * size);
-    for (int y = 0; y < size; ++y)
-        for (int x = 0; x < size; ++x)
-            h[static_cast<std::size_t>(y) * size + x] =
-                0.5f + 0.28f * ((hashPx(x, y, 909u) & 0xffu) / 255.f);
-    t.albedo = makeTex(size, 31u, [&](int x, int y, float n, unsigned char* o) {
-        const float v = 0.86f + 0.10f * n;
-        o[0] = static_cast<unsigned char>(206 * v); o[1] = static_cast<unsigned char>(198 * v);
-        o[2] = static_cast<unsigned char>(180 * v); o[3] = 255;
-    });
-    t.height = makeTex(size, 32u, [&](int x, int y, float, unsigned char* o) {
-        const unsigned char v = static_cast<unsigned char>(h[static_cast<std::size_t>(y) * size + x] * 255.f);
-        o[0] = v; o[1] = v; o[2] = v; o[3] = 255;
-    });
-    t.normal = makeNormalFromHeight(size, [&](int x, int y) {
-        return h[static_cast<std::size_t>(y) * size + x];
-    });
-    return t;
-}
-
-FacadeTexSet makeStoneTexSet(int size) {
-    // Stein: gray ashlar blocks (running bond, wide mortar) with real relief for POM
-    FacadeTexSet t;
-    std::vector<float> h(static_cast<std::size_t>(size) * size);
-    for (int y = 0; y < size; ++y)
-        for (int x = 0; x < size; ++x)
-            brickInfo(x, y, size, h[static_cast<std::size_t>(y) * size + x]);
-    t.albedo = makeTex(size, 41u, [&](int x, int y, float n, unsigned char* o) {
-        float hv;
-        brickInfo(x, y, size, hv);
-        if (hv < 0.5f) { o[0] = 62; o[1] = 60; o[2] = 57; } // mortar
-        else {
-            const float tone = 0.8f + 0.35f * n;
-            const unsigned char v = static_cast<unsigned char>(128 * tone + 22);
-            o[0] = v; o[1] = static_cast<unsigned char>(v * 0.985f);
-            o[2] = static_cast<unsigned char>(v * 0.94f);
-        }
-        o[3] = 255;
-    });
-    t.height = makeTex(size, 42u, [&](int x, int y, float, unsigned char* o) {
-        const unsigned char v = static_cast<unsigned char>(h[static_cast<std::size_t>(y) * size + x] * 255.f);
-        o[0] = v; o[1] = v; o[2] = v; o[3] = 255;
-    });
-    t.normal = makeNormalFromHeight(size, [&](int x, int y) {
-        return h[static_cast<std::size_t>(y) * size + x];
-    });
-    return t;
-}
-
 // MeshEntry material for the roads mesh of a generated world: surface texture set (+POM for
 // structured surfaces) and, when wetRoads, a dark reflective material (IBL + SSR reflections)
 void setupRoadEntry(fuhglgraphics::scene::MeshEntry& e, const fuhgl::Texture& albedo,
@@ -637,7 +552,7 @@ void setupRoadEntry(fuhglgraphics::scene::MeshEntry& e, const fuhgl::Texture& al
     e.normalMap = &normal;
     if (pom) {
         e.heightMap = &height; // POM parallax for the cobble/paving relief
-        e.parallaxScale = 0.055f;
+        e.parallaxScale = 0.035f;
         e.parallaxLayers = 28;
     }
     e.roughness = wet ? 0.12f : 0.92f; // wet asphalt: glossy reflections
@@ -646,22 +561,6 @@ void setupRoadEntry(fuhglgraphics::scene::MeshEntry& e, const fuhgl::Texture& al
     e.materialId = 3;
 }
 
-// facade material (HouseSpec.facade cast: 0 brick, 1 plaster, 2 stone, 3 wood, 4 adobe,
-// 5 concrete) -> POM texture set + albedo tint. The context-driven new materials reuse the
-// closest set with a tint: wood = plaster + warm tint (the timber frame itself is geometry in
-// the details mesh), adobe = plaster + sand tint, concrete = stone + light grey.
-const FacadeTexSet* facadeSet(int facade, const FacadeTexSet& plaster, const FacadeTexSet& stone,
-                              fuhgl::math::Vec3& tint) {
-    tint = {1.f, 1.f, 1.f};
-    switch (facade) {
-        case 1: return &plaster;
-        case 2: return &stone;
-        case 3: tint = {0.72f, 0.58f, 0.42f}; return &plaster; // wood
-        case 4: tint = {1.12f, 0.95f, 0.68f}; return &plaster; // adobe
-        case 5: tint = {0.95f, 0.97f, 1.0f};  return &stone;   // concrete
-        default: return nullptr;                               // brick POM set
-    }
-}
 
 // G31 weathering (moss / soil splash / rain streaks) for building material IDs 5..8, plus the
 // G38 bridge waterline (wet algae band just above `waterLevelWorld` on bridge material ID 10)
@@ -686,20 +585,6 @@ void setupGlassEntry(fuhglgraphics::scene::MeshEntry& e) {
     e.materialId = 9;
 }
 
-fuhgl::Texture makeShingleTex(int size) {
-    return makeTex(size, 53u, [&](int x, int y, float n, unsigned char* o) {
-        const float sx = static_cast<float>(x) / size * 12.f;
-        const float sy = static_cast<float>(y) / size * 8.f;
-        const int row = static_cast<int>(sy);
-        const float fx = sx - (row % 2) * 0.5f - std::floor(sx - (row % 2) * 0.5f);
-        const float fy = sy - row;
-        const bool gap = fx < 0.08f || fy < 0.18f;
-        const float tone = 0.5f + 0.3f * n;
-        if (gap) { o[0] = 40; o[1] = 22; o[2] = 18; }
-        else { o[0] = static_cast<unsigned char>(110 * tone); o[1] = static_cast<unsigned char>(38 * tone); o[2] = static_cast<unsigned char>(30 * tone); }
-        o[3] = 255;
-    });
-}
 
 void addSunAndSky(fuhglgraphics::scene::Scene& scene, fuhgl::FirstPersonCamera& cam,
                   const fuhgl::math::Vec3& sunDir) {
@@ -719,6 +604,158 @@ void addSunAndSky(fuhglgraphics::scene::Scene& scene, fuhgl::FirstPersonCamera& 
     scene.root().effects.params.shadowRadius = 160.f;
     scene.root().effects.params.shadowZNear = 1.f;
     scene.root().effects.params.shadowZFar = 600.f;
+}
+
+
+// --- house materials: one procedural texture set per facade material and per roof covering
+//     (procedural/building_materials.hpp). The HouseGenerator writes METRIC UVs (facade /
+//     roof tile meters), so a brick is 25 x 7.5 cm on every wall piece and POM sees one
+//     continuous height field (height convention: 1 = surface).
+struct HouseTex {
+    struct Set {
+        fuhgl::Texture albedo, height, normal;
+        float pom = 0.02f, rough = 0.85f;
+    };
+    Set facade[6];
+    Set roof[6];
+};
+
+fuhgl::Texture makeRepeatTex(int size, const std::vector<unsigned char>& rgba) {
+    fuhgl::Texture t = makeTexFromRGBA(size, size, rgba);
+    t.bind();
+    t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_S, fuhgl::gl::GL_REPEAT);
+    t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_T, fuhgl::gl::GL_REPEAT);
+    return t;
+}
+
+// albedo texels are authored in sRGB: upload as GL_SRGB8_ALPHA8 so the G-buffer samples linear
+// color (an RGBA8 upload would light the sRGB values as linear -> pale, washed-out materials)
+fuhgl::Texture makeSrgbRepeatTex(int size, const std::vector<unsigned char>& rgba) {
+    constexpr fuhgl::gl::GLenum kSrgb8Alpha8 = 0x8C43; // GL_SRGB8_ALPHA8
+    fuhgl::Texture t(fuhgl::Texture::Target::Tex2D);
+    t.bind();
+    t.setImage2D(0, kSrgb8Alpha8, size, size, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, rgba.data());
+    t.generateMipmap();
+    t.setParameteri(fuhgl::gl::GL_TEXTURE_MIN_FILTER, fuhgl::gl::GL_LINEAR_MIPMAP_LINEAR);
+    t.setParameteri(fuhgl::gl::GL_TEXTURE_MAG_FILTER, fuhgl::gl::GL_LINEAR);
+    t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_S, fuhgl::gl::GL_REPEAT);
+    t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_T, fuhgl::gl::GL_REPEAT);
+    return t;
+}
+
+void fillSet(HouseTex::Set& set, const fuhglgraphics::procedural::MaterialTextureSet& ms) {
+    set.albedo = makeSrgbRepeatTex(ms.size, ms.albedo);
+    set.height = makeRepeatTex(ms.size, ms.height);
+    set.normal = makeRepeatTex(ms.size, ms.normal);
+    set.pom = ms.parallaxScale;
+    set.rough = ms.roughness;
+}
+
+void makeHouseTex(HouseTex& t, int size) {
+    namespace pr = fuhglgraphics::procedural;
+    for (int i = 0; i < 6; ++i) {
+        fillSet(t.facade[i], pr::makeFacadeTextures(static_cast<pr::FacadeMaterial>(i), size));
+        fillSet(t.roof[i], pr::makeRoofTextures(static_cast<pr::RoofMaterial>(i), size));
+    }
+}
+
+void setupTexturedEntry(fuhglgraphics::scene::MeshEntry& e, const HouseTex::Set& set, std::uint32_t mid) {
+    e.albedo = {1.f, 1.f, 1.f};
+    e.albedoTexture = &set.albedo;
+    e.normalMap = &set.normal;
+    e.heightMap = &set.height; // POM
+    e.parallaxScale = set.pom;
+    e.parallaxLayers = 24;
+    e.roughness = set.rough;
+    e.castShadow = true;
+    e.materialId = mid;
+}
+
+// one house = walls (facade set + POM) + glass + details + interior + doors + roof (covering set)
+void attachHouseParts(fuhglgraphics::scene::MeshComponent& mc, MeshArena& arena, const HouseTex& tex,
+                      const fuhgl::render::MeshData& walls, const fuhgl::render::MeshData& glass,
+                      const fuhgl::render::MeshData& details, const fuhgl::render::MeshData& interior,
+                      const fuhgl::render::MeshData& doors, const fuhgl::render::MeshData& roof,
+                      int facade, int roofMaterial) {
+    using fuhglgraphics::scene::MeshEntry;
+    facade = std::min(5, std::max(0, facade));
+    roofMaterial = std::min(5, std::max(0, roofMaterial));
+    setupTexturedEntry(mc.addMesh(arena.add(walls)), tex.facade[facade], 5);
+    if (glass.vertexCount() > 0) setupGlassEntry(mc.addMesh(arena.add(glass)));
+    const auto plain = [&](const fuhgl::render::MeshData& md, float a, float rough) {
+        if (md.vertexCount() == 0) return;
+        MeshEntry& e = mc.addMesh(arena.add(md));
+        e.albedo = {a, a, a};
+        e.roughness = rough;
+        e.castShadow = true;
+        e.materialId = 8;
+    };
+    plain(details, 1.15f, 0.6f);
+    plain(interior, 1.1f, 0.9f);
+    plain(doors, 1.2f, 0.5f);
+    if (roof.vertexCount() > 0) setupTexturedEntry(mc.addMesh(arena.add(roof)), tex.roof[roofMaterial], 6);
+}
+
+
+// G37 grass: procedural::scatterGrass() over the generated world — eco-driven tuft kinds
+// (meadow / lush / dry / alpine), one instanced draw per kind (InstanceLayout::Explicit).
+// Generated around every settlement + the world center (the camera views), thinned to the cap.
+void attachGrass(fuhglgraphics::scene::Scene& scene, MeshArena& arena,
+                 const fuhglgraphics::procedural::GeneratedWorld& world, unsigned seed) {
+    namespace pr = fuhglgraphics::procedural;
+    pr::GrassParams gp;
+    gp.seed = seed;
+    gp.density = 7.f;       // tufts per m^2 near the views: a closed lawn at eye level
+    gp.maxTufts = 140000;
+    for (const auto& s : world.settlements) gp.focus.push_back({s.center, s.radius + 30.f});
+    const pr::GrassField field = pr::scatterGrass(world, gp);
+    for (const auto& layer : field.layers) {
+        fuhglgraphics::scene::Node& gn = scene.root().createChild("grass_" + layer.name);
+        gn.instancing.enabled = true;
+        gn.instancing.layout = fuhglgraphics::scene::InstanceLayout::Explicit;
+        gn.instancing.transforms = layer.transforms;
+        fuhglgraphics::scene::MeshEntry& ge = gn.attach<fuhglgraphics::scene::MeshComponent>().addMesh(arena.add(layer.tuft));
+        ge.albedo = {1.f, 1.f, 1.f};
+        ge.roughness = 0.95f;
+        ge.castShadow = false;
+        ge.materialId = 2;
+    }
+    std::fprintf(stderr, "worldgen_screenshot: grass: %zu tufts in %zu layers\n", field.total, field.layers.size());
+}
+
+
+// G37 plant for a site of a generated world: the environment vector comes from the world
+// (temperature / humidity maps, prevailing wind, water within ~8 m), the life form from the
+// caller (tree / shrub). Returns branches + leaves merged into one vertex-colored mesh.
+fuhgl::render::MeshData ecoPlantMesh(const fuhglgraphics::procedural::GeneratedWorld& world, float x, float z,
+                                     fuhglgraphics::procedural::PlantHabit habit, unsigned seed,
+                                     float standDensity = 0.3f) {
+    namespace pr = fuhglgraphics::procedural;
+    const int g = world.gridW;
+    const float u = std::min(1.f, std::max(0.f, x / world.sizeX + 0.5f)) * (g - 1);
+    const float v = std::min(1.f, std::max(0.f, z / world.sizeZ + 0.5f)) * (g - 1);
+    const std::size_t idx = static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v);
+    pr::EcoEnvironment eco;
+    eco.temperature = world.temperature.empty() ? 0.6f : world.temperature[idx];
+    eco.humidity = world.humidity.empty() ? 0.5f : world.humidity[idx];
+    eco.windDir = fuhgl::math::normalize(fuhgl::math::Vec3{world.windParams.baseDir.x, 0.f, world.windParams.baseDir.z});
+    eco.standDensity = standDensity;
+    for (int k = 0; k < 8; ++k) {
+        const float a = k * fuhgl::math::kPi * 0.25f;
+        if (world.heightAt(x + std::cos(a) * 8.f, z + std::sin(a) * 8.f) < world.waterLevelWorld) eco.waterProximity = 1.f;
+    }
+    eco.seed = seed;
+    pr::VegetationParams vp = pr::VegetationGenerator::randomParams(eco, seed, habit);
+    if (habit == pr::PlantHabit::Tree) {
+        vp.sca.attractors = 700;
+        vp.sca.maxNodes = 1200;
+    }
+    const pr::VegetationMesh vm = pr::VegetationGenerator().generate(vp);
+    fuhgl::render::MeshData md = vm.branches;
+    const std::uint32_t base = static_cast<std::uint32_t>(md.vertexCount());
+    md.vertices.insert(md.vertices.end(), vm.leaves.vertices.begin(), vm.leaves.vertices.end());
+    for (const std::uint32_t i : vm.leaves.indices) md.indices.push_back(base + i);
+    return md;
 }
 
 } // namespace
@@ -761,18 +798,16 @@ int main(int argc, char** argv) {
     renderer.skyTop = skyTop;
     renderer.skyBottom = skyHorizon;
 
-    const fuhgl::Texture brickAlbedo = makeBrickAlbedo(256);
-    const fuhgl::Texture brickNormal = makeBrickNormal(256);
-    const fuhgl::Texture brickHeight = makeBrickHeight(256);
-    const fuhgl::Texture shingle = makeShingleTex(256);
-    const FacadeTexSet plasterTex = makePlasterTexSet(256);
-    const FacadeTexSet stoneTex = makeStoneTexSet(256);
+    HouseTex houseTex; // facade + roof material sets (POM), shared by every house below
+    makeHouseTex(houseTex, 256);
 
     fuhgl::FirstPersonCamera cam;
     const bool doLandscape = args.mode == "both" || args.mode == "landscape";
     const bool doCity = args.mode == "both" || args.mode == "city";
     const bool doPipeline = args.mode == "pipeline";
-    const bool doPanorama = args.mode == "both" || args.mode == "panorama";
+    const bool doHouses = args.mode == "houses"; // HouseGenerator material/climate showcase
+    // world (alias: panorama): the composed Mode::World — one generateWorld() call
+    const bool doWorld = args.mode == "both" || args.mode == "world" || args.mode == "panorama";
     const bool doTropical = args.mode == "tropical";
 
     // --- landscape: generateWorld(Landscape) -> terrain + water + grass + trees + bushes ---
@@ -1027,34 +1062,7 @@ int main(int argc, char** argv) {
             water->surface.shallowColor = {0.06f, 0.30f, 0.38f};
         }
 
-        // GPU-instanced grass blades snapped onto the terrain; the heightFn hides blades
-        // under water and on non-grass splatmap texels (rock/snow/sand) — a density mask
-        if (p.grassBlades > 0) {
-            scene::Node& grass = scene.root().createChild("grass");
-            grass.instancing.enabled = true;
-            grass.instancing.count = p.grassBlades;
-            grass.instancing.layout = scene::InstanceLayout::Random;
-            grass.instancing.extent = {p.worldSize - 8.f, 4.f, p.worldSize - 8.f};
-            grass.instancing.seed = 7u;
-            grass.instancing.heightFn = [&world](float x, float z) {
-                const float h = world.heightAt(x, z);
-                if (h < world.waterLevelWorld + 0.15f) return -1000.f;
-                const int g = world.gridW;
-                const float u = std::min(1.f, std::max(0.f, x / world.sizeX + 0.5f)) * (g - 1);
-                const float v = std::min(1.f, std::max(0.f, z / world.sizeZ + 0.5f)) * (g - 1);
-                const std::size_t idx =
-                    (static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v)) * 4;
-                if (world.splatmap[idx + 0] < 110) return -1000.f; // grass weight too low
-                return h + 0.22f;
-            };
-            // arena-owned: the MeshEntry must not point at a stack Mesh whose scope ends here
-            scene::MeshEntry& ge = grass.attach<scene::MeshComponent>().addMesh(
-                arena.add(fuhgl::render::shapes::boxData({0.015f, 0.22f, 0.015f}, {0.25f, 0.45f, 0.18f})));
-            ge.albedo = {0.55f, 0.75f, 0.35f};
-            ge.roughness = 1.f;
-            ge.castShadow = false;
-            ge.materialId = 2;
-        }
+        attachGrass(scene, arena, world, 0x6A55u + 1u); // G37 eco grass (instanced tufts)
 
         auto addPlant = [&](const std::string& prefix, const std::vector<procedural::PlacedMesh>& plants,
                             std::uint32_t materialId) {
@@ -1105,51 +1113,7 @@ int main(int argc, char** argv) {
             n.rotation = fuhgl::math::fromAxisAngle(b.rotY, {0.f, 1.f, 0.f});
             n.scale = {b.scale, b.scale, b.scale};
             scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
-            fuhgl::math::Vec3 facTint;
-            const FacadeTexSet* ft = facadeSet(b.facade, plasterTex, stoneTex, facTint);
-            scene::MeshEntry& walls = mc.addMesh(arena.add(b.mesh));
-            walls.albedo = facTint;
-            walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-            walls.normalMap = ft ? &ft->normal : &brickNormal;
-            walls.heightMap = ft ? &ft->height : &brickHeight;
-            walls.parallaxScale = 0.05f;
-            walls.parallaxLayers = 24;
-            walls.roughness = 0.85f;
-            walls.castShadow = true;
-            walls.materialId = 5;
-            if (b.glassMesh.vertexCount() > 0) {
-                scene::MeshEntry& gl = mc.addMesh(arena.add(b.glassMesh));
-                setupGlassEntry(gl);
-            }
-            if (b.detailMesh.vertexCount() > 0) {
-                scene::MeshEntry& det = mc.addMesh(arena.add(b.detailMesh));
-                det.albedo = {1.4f, 1.4f, 1.4f};
-                det.roughness = 0.4f;
-                det.castShadow = true;
-                det.materialId = 8;
-            }
-            if (b.interiorMesh.vertexCount() > 0) { // rooms behind the real wall openings
-                scene::MeshEntry& im = mc.addMesh(arena.add(b.interiorMesh));
-                im.albedo = {1.2f, 1.2f, 1.2f};
-                im.roughness = 0.9f;
-                im.castShadow = true;
-                im.materialId = 8;
-            }
-            if (b.doorMesh.vertexCount() > 0) { // hinged door leaves
-                scene::MeshEntry& dm = mc.addMesh(arena.add(b.doorMesh));
-                dm.albedo = {1.3f, 1.3f, 1.3f};
-                dm.roughness = 0.5f;
-                dm.castShadow = true;
-                dm.materialId = 8;
-            }
-            if (b.roofMesh.vertexCount() > 0) {
-                scene::MeshEntry& roof = mc.addMesh(arena.add(b.roofMesh));
-                roof.albedoTexture = &shingle;
-                roof.albedo = {1.6f, 1.6f, 1.6f};
-                roof.roughness = 0.7f;
-                roof.castShadow = true;
-                roof.materialId = 6;
-            }
+            attachHouseParts(mc, arena, houseTex, b.mesh, b.glassMesh, b.detailMesh, b.interiorMesh, b.doorMesh, b.roofMesh, b.facade, b.roofMaterial);
         }
         // warm sun in the south (behind the shore camera) so the seen slopes are lit
         addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{0.30f, 0.50f, 0.85f}));
@@ -1324,31 +1288,7 @@ int main(int argc, char** argv) {
         water->surface.foamStrength = 1.f;
         water->surface.deepColor = {0.004f, 0.05f, 0.11f};
         water->surface.shallowColor = {0.06f, 0.30f, 0.38f};
-        if (p.grassBlades > 0) {
-            scene::Node& grass = scene.root().createChild("grass");
-            grass.instancing.enabled = true;
-            grass.instancing.count = p.grassBlades;
-            grass.instancing.layout = scene::InstanceLayout::Random;
-            grass.instancing.extent = {p.worldSize - 8.f, 4.f, p.worldSize - 8.f};
-            grass.instancing.seed = 7u;
-            grass.instancing.heightFn = [&world](float x, float z) {
-                const float h = world.heightAt(x, z);
-                if (h < world.waterLevelWorld + 0.15f) return -1000.f;
-                const int gg = world.gridW;
-                const float u = std::min(1.f, std::max(0.f, x / world.sizeX + 0.5f)) * (gg - 1);
-                const float v = std::min(1.f, std::max(0.f, z / world.sizeZ + 0.5f)) * (gg - 1);
-                const std::size_t idx = (static_cast<std::size_t>(u) + gg * static_cast<std::size_t>(v)) * 4;
-                if (world.splatmap[idx + 0] < 110) return -1000.f;
-                return h + 0.22f;
-            };
-            // arena-owned: the MeshEntry must not point at a stack Mesh whose scope ends here
-            scene::MeshEntry& ge = grass.attach<scene::MeshComponent>().addMesh(
-                arena.add(fuhgl::render::shapes::boxData({0.015f, 0.22f, 0.015f}, {0.25f, 0.45f, 0.18f})));
-            ge.albedo = {0.55f, 0.75f, 0.35f};
-            ge.roughness = 1.f;
-            ge.castShadow = false;
-            ge.materialId = 2;
-        }
+        attachGrass(scene, arena, world, 0x6A55u + 2u); // G37 eco grass (instanced tufts)
         auto addPlant = [&](const std::string& prefix, const std::vector<procedural::PlacedMesh>& plants,
                             std::uint32_t materialId) {
             for (std::size_t i = 0; i < plants.size(); ++i) {
@@ -1431,79 +1371,32 @@ int main(int argc, char** argv) {
                 n.translation = {hx, plateauY, hz};
                 n.rotation = fuhgl::math::fromAxisAngle(nextr() * 2.f * fuhgl::math::kPi, {0.f, 1.f, 0.f});
                 scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
-                fuhgl::math::Vec3 facTint;
-                const FacadeTexSet* ft =
-                    facadeSet(static_cast<int>(hm.spec.facade), plasterTex, stoneTex, facTint);
-                scene::MeshEntry& walls = mc.addMesh(arena.add(hm.walls));
-                walls.albedo = facTint;
-                walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-                walls.normalMap = ft ? &ft->normal : &brickNormal;
-                walls.heightMap = ft ? &ft->height : &brickHeight; // POM parallax on the facade
-                walls.parallaxScale = 0.05f;
-                walls.parallaxLayers = 24;
-                walls.roughness = 0.85f;
-                walls.castShadow = true;
-                walls.materialId = 5;
-                if (hm.glass.vertexCount() > 0) {
-                    scene::MeshEntry& gl = mc.addMesh(arena.add(hm.glass));
-                    setupGlassEntry(gl);
-                }
-                if (hm.details.vertexCount() > 0) {
-                    scene::MeshEntry& det = mc.addMesh(arena.add(hm.details));
-                    det.albedo = {1.4f, 1.4f, 1.4f};
-                    det.roughness = 0.4f;
-                    det.castShadow = true;
-                    det.materialId = 8;
-                }
-                if (hm.interior.vertexCount() > 0) { // rooms behind the real wall openings
-                    scene::MeshEntry& im = mc.addMesh(arena.add(hm.interior));
-                    im.albedo = {1.2f, 1.2f, 1.2f};
-                    im.roughness = 0.9f;
-                    im.castShadow = true;
-                    im.materialId = 8;
-                }
-                if (hm.doors.vertexCount() > 0) { // hinged door leaves
-                    scene::MeshEntry& dm = mc.addMesh(arena.add(hm.doors));
-                    dm.albedo = {1.3f, 1.3f, 1.3f};
-                    dm.roughness = 0.5f;
-                    dm.castShadow = true;
-                    dm.materialId = 8;
-                }
-                if (hm.roof.vertexCount() > 0) {
-                    scene::MeshEntry& roof = mc.addMesh(arena.add(hm.roof));
-                    roof.albedoTexture = &shingle;
-                    roof.albedo = {1.6f, 1.6f, 1.6f};
-                    roof.roughness = 0.7f;
-                    roof.castShadow = true;
-                    roof.materialId = 6;
-                }
+                attachHouseParts(mc, arena, houseTex, hm.walls, hm.glass, hm.details, hm.interior, hm.doors, hm.roof, static_cast<int>(hm.spec.facade), static_cast<int>(hm.spec.roofMaterial));
                 ++houseCount;
             }
         // a ring of trees around the village clearing
-        procedural::PlantGenerator plantGen;
         for (int t = 0; t < 14; ++t) {
             const float ang = nextr() * 2.f * fuhgl::math::kPi;
             const float rad = vr + 3.f + nextr() * 6.f;
             const float tx = vc.x + std::cos(ang) * rad, tz = vc.y + std::sin(ang) * rad;
             const float th = world.heightAt(tx, tz);
             if (th < world.waterLevelWorld + 0.3f) continue;
-            procedural::PlantParams pp;
-            pp.kind = static_cast<procedural::PlantKind>(static_cast<int>(nextr() * 3.f)); // deciduous/fir/birch
-            pp.seed = args.seed ^ (0x7EAFu + static_cast<std::uint32_t>(t) * 131u);
-            pp.scale = 0.5f + 0.5f * nextr();
-            const auto pm = plantGen.generate(pp);
+            // G37 eco tree: species/crown from the site climate (cold tundra shore -> conifers)
+            const unsigned tseed = args.seed ^ (0x7EAFu + static_cast<std::uint32_t>(t) * 131u);
+            (void)nextr(); (void)nextr(); // keeps the village rng stream of the old kind/scale draws
+            const fuhgl::render::MeshData pmesh = ecoPlantMesh(world, tx, tz, procedural::PlantHabit::Tree, tseed);
             scene::Node& n = scene.root().createChild("villageTree" + std::to_string(t));
             n.translation = {tx, th, tz};
             n.rotation = fuhgl::math::fromAxisAngle(nextr() * 2.f * fuhgl::math::kPi, {0.f, 1.f, 0.f});
-            n.scale = {pp.scale, pp.scale, pp.scale};
-            scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(pm.mesh));
+            scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(pmesh));
             e.albedo = {0.9f, 1.f, 0.9f};
             e.roughness = 0.9f;
             e.castShadow = true;
             e.materialId = 30;
         }
-        std::fprintf(stderr, "worldgen_screenshot: village seed %u: %d houses on the shore\n",
-                     args.seed, houseCount);
+        std::fprintf(stderr,
+                     "worldgen_screenshot: village seed %u: %d houses on the shore (site: temp %.2f hum %.2f biome %d)\n",
+                     args.seed, houseCount, vctx.temperature, vctx.humidity, vctx.biome);
 
         // many effects: water + reflections, CSM shadows, IBL, HBAO, SSR, bloom, volumetric
         // fog, wetness (morning damp), TAA + upscale + ACES tonemap
@@ -1688,31 +1581,7 @@ int main(int argc, char** argv) {
         water->surface.deepColor = {0.004f, 0.10f, 0.16f};
         water->surface.shallowColor = {0.06f, 0.45f, 0.48f};
 
-        // instanced grass, tropical green, masked by the splatmap like the other shots
-        {
-            scene::Node& grass = scene.root().createChild("grass");
-            grass.instancing.enabled = true;
-            grass.instancing.count = p.grassBlades;
-            grass.instancing.layout = scene::InstanceLayout::Random;
-            grass.instancing.extent = {p.worldSize - 8.f, 4.f, p.worldSize - 8.f};
-            grass.instancing.seed = 7u;
-            grass.instancing.heightFn = [&world](float x, float z) {
-                const float h = world.heightAt(x, z);
-                if (h < world.waterLevelWorld + 0.15f) return -1000.f;
-                const int gg = world.gridW;
-                const float u = std::min(1.f, std::max(0.f, x / world.sizeX + 0.5f)) * (gg - 1);
-                const float v = std::min(1.f, std::max(0.f, z / world.sizeZ + 0.5f)) * (gg - 1);
-                const std::size_t idx = (static_cast<std::size_t>(u) + gg * static_cast<std::size_t>(v)) * 4;
-                if (world.splatmap[idx + 0] < 110) return -1000.f;
-                return h + 0.22f;
-            };
-            scene::MeshEntry& ge = grass.attach<scene::MeshComponent>().addMesh(
-                arena.add(fuhgl::render::shapes::boxData({0.015f, 0.22f, 0.015f}, {0.30f, 0.55f, 0.20f})));
-            ge.albedo = {0.50f, 0.78f, 0.28f};
-            ge.roughness = 1.f;
-            ge.castShadow = false;
-            ge.materialId = 2;
-        }
+        attachGrass(scene, arena, world, 0x6A55u + 3u); // G37 eco grass (instanced tufts)
 
         auto addPlant = [&](const std::string& prefix, const std::vector<procedural::PlacedMesh>& plants,
                             std::uint32_t materialId) {
@@ -1771,53 +1640,7 @@ int main(int argc, char** argv) {
             n.translation = {x, y, z};
             n.rotation = fuhgl::math::fromAxisAngle(rotY, {0.f, 1.f, 0.f});
             scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
-            fuhgl::math::Vec3 facTint;
-            const FacadeTexSet* ft =
-                facadeSet(static_cast<int>(hm.spec.facade), plasterTex, stoneTex, facTint);
-            scene::MeshEntry& walls = mc.addMesh(arena.add(hm.walls));
-            walls.albedo = facTint;
-            walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-            walls.normalMap = ft ? &ft->normal : &brickNormal;
-            walls.heightMap = ft ? &ft->height : &brickHeight; // POM parallax on the facade
-            walls.parallaxScale = 0.05f;
-            walls.parallaxLayers = 24;
-            walls.roughness = 0.85f;
-            walls.castShadow = true;
-            walls.materialId = 5;
-            if (hm.glass.vertexCount() > 0) {
-                scene::MeshEntry& gl = mc.addMesh(arena.add(hm.glass));
-                setupGlassEntry(gl);
-                gl.emissive = {1.6f, 0.9f, 0.4f}; // warm lamplight in the windows at dusk
-            }
-            if (hm.details.vertexCount() > 0) {
-                scene::MeshEntry& det = mc.addMesh(arena.add(hm.details));
-                det.albedo = {1.4f, 1.4f, 1.4f};
-                det.roughness = 0.4f;
-                det.castShadow = true;
-                det.materialId = 8;
-            }
-            if (hm.interior.vertexCount() > 0) { // rooms behind the real wall openings
-                scene::MeshEntry& im = mc.addMesh(arena.add(hm.interior));
-                im.albedo = {1.2f, 1.2f, 1.2f};
-                im.roughness = 0.9f;
-                im.castShadow = true;
-                im.materialId = 8;
-            }
-            if (hm.doors.vertexCount() > 0) { // hinged door leaves
-                scene::MeshEntry& dm = mc.addMesh(arena.add(hm.doors));
-                dm.albedo = {1.3f, 1.3f, 1.3f};
-                dm.roughness = 0.5f;
-                dm.castShadow = true;
-                dm.materialId = 8;
-            }
-            if (hm.roof.vertexCount() > 0) {
-                scene::MeshEntry& roof = mc.addMesh(arena.add(hm.roof));
-                roof.albedoTexture = &shingle;
-                roof.albedo = {1.6f, 1.6f, 1.6f};
-                roof.roughness = 0.7f;
-                roof.castShadow = true;
-                roof.materialId = 6;
-            }
+            attachHouseParts(mc, arena, houseTex, hm.walls, hm.glass, hm.details, hm.interior, hm.doors, hm.roof, static_cast<int>(hm.spec.facade), static_cast<int>(hm.spec.roofMaterial));
         };
         // houses only on the sea side of the village center (gx >= 0), so none stands
         // between the beach camera and the village
@@ -1845,21 +1668,18 @@ int main(int argc, char** argv) {
         // dense tropical planting around the village: a broadleaf tree ring around the
         // clearing plus garden plants (bushes/small trees) between and around the houses,
         // kept 2.5 wu clear of the house spots
-        procedural::PlantGenerator plantGen;
+        // G37 eco plants: the tropical site climate grows palms by the water, rainforest
+        // crowns and lush broadleaf shrubs — the same generator as the world scatter
         int plantCount = 0;
-        auto placePlant = [&](procedural::PlantKind kind, float x, float z, float scale) {
+        auto placePlant = [&](procedural::PlantHabit habit, float x, float z, float /*scale*/) {
             const float th = world.heightAt(x, z);
             if (th < world.waterLevelWorld + 0.15f) return;
-            procedural::PlantParams pp;
-            pp.kind = kind;
-            pp.seed = args.seed ^ (0x7EAFu + static_cast<std::uint32_t>(plantCount) * 131u);
-            pp.scale = scale;
-            const auto pm = plantGen.generate(pp);
+            const unsigned pseed = args.seed ^ (0x7EAFu + static_cast<std::uint32_t>(plantCount) * 131u);
+            const fuhgl::render::MeshData pmesh = ecoPlantMesh(world, x, z, habit, pseed, 0.5f);
             scene::Node& n = scene.root().createChild("vplant" + std::to_string(plantCount++));
             n.translation = {x, th, z};
             n.rotation = fuhgl::math::fromAxisAngle(nextr() * 2.f * fuhgl::math::kPi, {0.f, 1.f, 0.f});
-            n.scale = {scale, scale, scale};
-            scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(pm.mesh));
+            scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(pmesh));
             e.albedo = {0.85f, 1.f, 0.85f};
             e.roughness = 0.9f;
             e.castShadow = true;
@@ -1870,7 +1690,7 @@ int main(int argc, char** argv) {
             const float rad = vr + 2.f + nextr() * 9.f;
             const float tx = vc.x + std::cos(ang) * rad, tz = vc.y + std::sin(ang) * rad;
             if (tx > vc.x + vr * 0.6f) continue; // keep the sea view (sun) open on the east
-            placePlant(procedural::PlantKind::Deciduous, tx, tz, 0.7f + 0.6f * nextr());
+            placePlant(procedural::PlantHabit::Tree, tx, tz, 0.7f + 0.6f * nextr());
         }
         for (int t = 0; t < 60; ++t) { // garden plants in the village disc, clear of houses
             const float ang = nextr() * 2.f * fuhgl::math::kPi;
@@ -1880,7 +1700,7 @@ int main(int argc, char** argv) {
             for (const auto& hs : houseSpots)
                 if (std::hypot(bx - hs.x, bz - hs.y) < 2.5f) { nearHouse = true; break; }
             if (nearHouse) continue;
-            placePlant(nextr() < 0.75f ? procedural::PlantKind::Bush : procedural::PlantKind::Deciduous,
+            placePlant(nextr() < 0.75f ? procedural::PlantHabit::Shrub : procedural::PlantHabit::Tree,
                        bx, bz, 0.4f + 0.5f * nextr());
         }
         std::fprintf(stderr, "worldgen_screenshot: tropical seed %u: %d garden plants around %d houses\n",
@@ -1983,151 +1803,29 @@ int main(int argc, char** argv) {
 
     // --- panorama: big vegetated landscape + WFC city at a river + village at the lake,
     //     connected by a G38 least-cost road (bridges over water) ------------------------
-    if (doPanorama) {
-        procedural::WorldGenParams p;
-        p.mode = procedural::WorldGenParams::Mode::Landscape;
-        p.seed = args.seed;
-        p.worldSize = 340.f;
-        p.terrainGrid = 193;
-        p.terrainHeight = 30.f;
-        p.warpStrength = 0.6f;
-        p.heightExponent = 0.85f;
-        p.waterLevel = 0.30f;      // lake + river channels
-        p.lakeRadius = 62.f;
-        p.erosionDroplets = 4000;
-        p.thermalPasses = 4;
-        p.riverCount = 18;
-        p.treeCount = 500;         // lots of vegetation
-        p.bushCount = 600;
-        p.rockCount = 90;
-        p.grassBlades = 14000;
-        p.treeMinDist = 4.5f;
-        p.settlementCount = 0;     // city + village are placed explicitly below
-        p.clutterCount = 0;        // G39a: re-scattered below on the flattened + road-carved terrain
-        procedural::GeneratedWorld world = generateWorld(p);
+    // --- world "aus einem Guss": generateWorld(Mode::World) — ONE call builds the terrain,
+    //     the settlement hierarchy (WFC city on a leveled plate with a street gate, villages,
+    //     hamlets with road-facing houses on house pads), one G38 road network between all of
+    //     them, vegetation + clutter that keep off every footprint. The app only attaches it.
+    if (doWorld) {
+        procedural::WorldGenParams p = procedural::worldPresetParams(args.seed);
+        p.roadSurface = surfaceFromName(args.surface == "asphalt" ? "cobble" : args.surface); // old-town cobble
+        p.wetRoads = args.wet;
+        const procedural::GeneratedWorld world = procedural::generateWorld(p);
         printLifeZones(world.lifeZones);
-        const int g = world.gridW;
-        const float waterN = p.waterLevel;
+        std::size_t cityHouses = 0;
+        for (const auto& c : world.cities) cityHouses += c.buildings.size();
         std::fprintf(stderr,
-                     "worldgen_screenshot: panorama seed %u: grid %d, %zu trees, %zu bushes, %zu rocks\n",
-                     args.seed, g, world.trees.size(), world.bushes.size(), world.rocks.size());
-
-        // central lake basin: center + south rim (same search as the other landscape shots)
-        float lakeCx = 0.f, lakeCz = 0.f, lakeSouthZ = -1e9f;
-        int lakeN = 0;
-        const float lakeSearchR = p.lakeRadius * 1.25f;
-        for (int j = 0; j < world.gridH; ++j)
-            for (int i = 0; i < world.gridW; ++i) {
-                if (world.heightmap[static_cast<std::size_t>(i) + world.gridW * j] < waterN) {
-                    const float x = (static_cast<float>(i) / (g - 1) - 0.5f) * world.sizeX;
-                    const float z = (static_cast<float>(j) / (g - 1) - 0.5f) * world.sizeZ;
-                    if (std::hypot(x, z) > lakeSearchR) continue;
-                    lakeCx += x;
-                    lakeCz += z;
-                    ++lakeN;
-                    lakeSouthZ = std::max(lakeSouthZ, z);
-                }
-            }
-        if (lakeN > 0) { lakeCx /= lakeN; lakeCz /= lakeN; } else { lakeSouthZ = world.sizeZ * 0.25f; }
-
-        // city spot: riverbank land (just above the water level, next to a strong flow
-        // channel) at a moderate distance from the lake -> city at the river and village at
-        // the lake both fit into one vista frame, with the connecting road between them
-        fuhgl::math::Vec2 cityC{world.sizeX * 0.30f, -world.sizeX * 0.28f};
-        const float cityTargetDist = world.sizeX * 0.26f;
-        float bestScore = 1e9f;
-        for (int j = 2; j < g - 2; ++j)
-            for (int i = 2; i < g - 2; ++i) {
-                const float h = world.heightmap[static_cast<std::size_t>(i) + g * j];
-                if (h < waterN + 0.02f || h > waterN + 0.16f) continue;
-                float nf = 0.f;
-                for (int dz = -2; dz <= 2; ++dz)
-                    for (int dx = -2; dx <= 2; ++dx)
-                        nf = std::max(nf, world.flowmap[static_cast<std::size_t>(i + dx) + g * (j + dz)]);
-                if (nf < 0.6f) continue;
-                const float x = (static_cast<float>(i) / (g - 1) - 0.5f) * world.sizeX;
-                const float z = (static_cast<float>(j) / (g - 1) - 0.5f) * world.sizeZ;
-                const float score = std::fabs(std::hypot(x - lakeCx, z - lakeCz) - cityTargetDist);
-                if (score < bestScore) { bestScore = score; cityC = {x, z}; }
-            }
-
-        // village at the lake's south shore
-        const fuhgl::math::Vec2 vilC{lakeCx, lakeSouthZ + 12.f};
-        const float vilR = 26.f, cityR = 52.f;
-        const float vilPlateauY = world.waterLevelWorld + 1.4f;
-        const float cityPlateauY = world.waterLevelWorld + 1.2f;
-
-        // flatten both plateaus in the heightmap (terrain mesh, grass heightFn and the
-        // camera all read the same heightmap, so they see the flat pads)
-        const auto ss = [](float e0, float e1, float x) {
-            const float t = std::min(1.f, std::max(0.f, (x - e0) / (e1 - e0)));
-            return t * t * (3.f - 2.f * t);
-        };
-        auto flatten = [&](const fuhgl::math::Vec2& c, float r, float plateauY) {
-            const float pn = plateauY / world.heightScale;
-            for (int j = 0; j < g; ++j)
-                for (int i = 0; i < g; ++i) {
-                    const float x = (static_cast<float>(i) / (g - 1) - 0.5f) * world.sizeX;
-                    const float z = (static_cast<float>(j) / (g - 1) - 0.5f) * world.sizeZ;
-                    const float t = 1.f - ss(r * 0.55f, r, std::hypot(x - c.x, z - c.y));
-                    float& h = world.heightmap[static_cast<std::size_t>(i) + g * j];
-                    h = h * (1.f - t) + pn * t;
-                }
-        };
-        flatten(cityC, cityR, cityPlateauY);
-        flatten(vilC, vilR, vilPlateauY);
-
-        // G38 road between city and village: route on the flattened terrain, carve the bench
-        // into the hillsides, then re-flatten the pads so they stay clean
-        procedural::RoadInput rin;
-        rin.heightmap = &world.heightmap;
-        rin.gridW = g;
-        rin.gridH = g;
-        rin.sizeX = world.sizeX;
-        rin.sizeZ = world.sizeZ;
-        rin.heightScale = world.heightScale;
-        rin.waterLevel = waterN;
-        rin.flow = &world.flowmap;
-        rin.biome = world.biome.empty() ? nullptr : &world.biome;
-        rin.sites = {{cityC, 1.0f, 0}, {vilC, 0.85f, 1}};
-        procedural::RoadGenParams rp;
-        rp.seed = args.seed;
-        procedural::RoadGenerator rg;
-        procedural::RoadNetwork net = rg.generate(rin, rp);
-        rg.carveTerrain(world.heightmap, net, rp);
-        flatten(cityC, cityR, cityPlateauY);
-        flatten(vilC, vilR, vilPlateauY);
-        rg.buildGeometry(net, rin, rp);
-        std::fprintf(stderr, "worldgen_screenshot: panorama road: %zu paths, %zu props, %zu bridge verts\n",
-                     net.paths.size(), net.props.size(), net.bridgeMesh.vertexCount());
-
-        // drop the scatter inside both pads so houses/roads do not intersect trees
-        const auto inPad = [&](const fuhgl::math::Vec3& pos) {
-            return std::hypot(pos.x - cityC.x, pos.z - cityC.y) < cityR + 6.f ||
-                   std::hypot(pos.x - vilC.x, pos.z - vilC.y) < vilR + 6.f;
-        };
-        const auto notInPad = [&](const procedural::PlacedMesh& pm) { return !inPad(pm.position); };
-        world.trees.erase(std::remove_if(world.trees.begin(), world.trees.end(), notInPad), world.trees.end());
-        world.bushes.erase(std::remove_if(world.bushes.begin(), world.bushes.end(), notInPad), world.bushes.end());
-        world.rocks.erase(std::remove_if(world.rocks.begin(), world.rocks.end(), notInPad), world.rocks.end());
-
-        // G39a: re-scatter the causal clutter on the final terrain (pads flattened, road bench
-        // carved), using the road mask of the freshly routed city<->village road
-        const std::vector<procedural::ClutterItem> clutter =
-            rescatterClutter(world, &net.mask, world.trees, {{cityC.x, cityC.y}, {vilC.x, vilC.y}},
-                             600, args.seed ^ 0xC17u);
-        std::fprintf(stderr, "worldgen_screenshot: panorama clutter: %zu items\n", clutter.size());
-
-        // WFC city for the riverbank pad
-        procedural::WorldGenParams cp;
-        cp.mode = procedural::WorldGenParams::Mode::City;
-        cp.seed = args.seed ^ 0xC17u;
-        cp.cityGrid = 10;
-        cp.cellSize = 8.f;
-        cp.buildingHeight = 8.f;
-        cp.blocksPerDistrict = 20;
-        cp.parkFraction = 0.15f;
-        const procedural::GeneratedWorld city = procedural::generateWorld(cp);
+                     "worldgen_screenshot: world seed %u: grid %d, %zu settlements, %zu cities (%zu houses), "
+                     "%zu village/hamlet houses, %zu trees, %zu bushes, %zu rocks, %zu road props, %zu clutter\n",
+                     args.seed, world.gridW, world.settlements.size(), world.cities.size(), cityHouses,
+                     world.buildings.size(), world.trees.size(), world.bushes.size(), world.rocks.size(),
+                     world.roadProps.size(), world.clutter.size());
+        for (const auto& s : world.settlements)
+            std::fprintf(stderr, "worldgen_screenshot:   %s at (%.1f, %.1f), %zu houses\n",
+                         s.kind == procedural::SettlementKind::City ? "city"
+                         : s.kind == procedural::SettlementKind::Village ? "village" : "hamlet",
+                         s.center.x, s.center.y, s.houseCount);
 
         scene::Scene scene;
         MeshArena arena;
@@ -2146,294 +1844,288 @@ int main(int argc, char** argv) {
         scene::Node& wn = scene.root().createChild("water");
         wn.translation = {0.f, world.waterLevelWorld, 0.f};
         scene::WaterComponent* water = &wn.attach<scene::WaterComponent>();
-        water->surface.create(160, p.worldSize * 1.1f);
+        water->surface.create(192, p.worldSize * 1.1f);
         water->surface.waves = {
-            {{1.f, 0.15f}, 0.32f, 16.f, 2.0f, 0.65f},
-            {{0.7f, 0.7f}, 0.20f, 8.f, 1.4f, 0.55f},
-            {{-0.5f, 0.86f}, 0.11f, 4.5f, 1.0f, 0.45f},
+            {{1.f, 0.15f}, 0.22f, 16.f, 2.0f, 0.55f},
+            {{0.7f, 0.7f}, 0.14f, 8.f, 1.4f, 0.45f},
+            {{-0.5f, 0.86f}, 0.08f, 4.5f, 1.0f, 0.35f},
         };
         water->surface.reflectionStrength = 0.8f;
-        water->surface.foamStrength = 1.f;
+        water->surface.foamStrength = 0.8f;
         water->surface.deepColor = {0.004f, 0.05f, 0.11f};
         water->surface.shallowColor = {0.06f, 0.30f, 0.38f};
-        if (p.grassBlades > 0) {
-            scene::Node& grass = scene.root().createChild("grass");
-            grass.instancing.enabled = true;
-            grass.instancing.count = p.grassBlades;
-            grass.instancing.layout = scene::InstanceLayout::Random;
-            grass.instancing.extent = {p.worldSize - 8.f, 4.f, p.worldSize - 8.f};
-            grass.instancing.seed = 7u;
-            grass.instancing.heightFn = [&world](float x, float z) {
-                const float h = world.heightAt(x, z);
-                if (h < world.waterLevelWorld + 0.15f) return -1000.f;
-                const int gg = world.gridW;
-                const float u = std::min(1.f, std::max(0.f, x / world.sizeX + 0.5f)) * (gg - 1);
-                const float v = std::min(1.f, std::max(0.f, z / world.sizeZ + 0.5f)) * (gg - 1);
-                const std::size_t idx = (static_cast<std::size_t>(u) + gg * static_cast<std::size_t>(v)) * 4;
-                if (world.splatmap[idx + 0] < 110) return -1000.f;
-                return h + 0.22f;
-            };
-            scene::MeshEntry& ge = grass.attach<scene::MeshComponent>().addMesh(
-                arena.add(fuhgl::render::shapes::boxData({0.015f, 0.22f, 0.015f}, {0.25f, 0.45f, 0.18f})));
-            ge.albedo = {0.55f, 0.75f, 0.35f};
-            ge.roughness = 1.f;
-            ge.castShadow = false;
-            ge.materialId = 2;
-        }
-        auto addPlant = [&](const std::string& prefix, const std::vector<procedural::PlacedMesh>& plants,
-                            std::uint32_t materialId) {
-            for (std::size_t i = 0; i < plants.size(); ++i) {
-                const auto& t = plants[i];
-                scene::Node& n = scene.root().createChild(prefix + std::to_string(i));
+        attachGrass(scene, arena, world, 0x6A55u + 4u); // G37 eco grass (instanced tufts)
+        auto addPlaced = [&](scene::Node& parent, const std::string& prefix,
+                             const std::vector<procedural::PlacedMesh>& v, const fuhgl::math::Vec3& albedo,
+                             std::uint32_t materialId) {
+            for (std::size_t i = 0; i < v.size(); ++i) {
+                const auto& t = v[i];
+                scene::Node& n = parent.createChild(prefix + std::to_string(i));
                 n.translation = t.position;
                 n.rotation = fuhgl::math::fromAxisAngle(t.rotY, {0.f, 1.f, 0.f});
                 n.scale = {t.scale, t.scale, t.scale};
                 scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(t.mesh));
-                e.albedo = t.tint;
+                e.albedo = {t.tint.x * albedo.x, t.tint.y * albedo.y, t.tint.z * albedo.z};
                 e.roughness = 0.9f;
                 e.castShadow = true;
                 e.materialId = materialId;
             }
         };
-        addPlant("tree", world.trees, 30);
-        addPlant("bush", world.bushes, 31);
-        addPlant("rock", world.rocks, 32);
-        attachClutter(scene, arena, clutter); // G39a causal clutter, one baked mesh
-
-        // G38 connecting road: ribbons (vertex colors), bridge decks over water, props
-        if (net.roadMesh.vertexCount() > 0) {
-            scene::Node& rn = scene.root().createChild("road");
-            scene::MeshEntry& re = rn.attach<scene::MeshComponent>().addMesh(arena.add(net.roadMesh));
-            re.albedo = {1.f, 1.f, 1.f};
-            re.roughness = 0.95f;
-            re.castShadow = true;
-            re.materialId = 1;
-        }
-        if (net.bridgeMesh.vertexCount() > 0) {
-            scene::Node& bn = scene.root().createChild("bridge");
-            scene::MeshEntry& be = bn.attach<scene::MeshComponent>().addMesh(arena.add(net.bridgeMesh));
-            be.albedo = {1.f, 1.f, 1.f};
-            be.roughness = 0.8f;
-            be.castShadow = true;
-            be.materialId = 1;
-        }
-        {
-            std::vector<procedural::PlacedMesh> props;
-            for (const auto& pr : net.props) {
-                procedural::PlacedMesh pm;
-                pm.mesh = pr.mesh;
-                pm.position = pr.position;
-                pm.rotY = pr.rotY;
-                props.push_back(std::move(pm));
-            }
-            addPlant("roadprop", props, 33);
-        }
-
-        // the WFC city on its riverbank pad (city-local coords are centered at the origin
-        // with the ground top at y=0 -> one parent node carries the world offset).
-        // NOTE: roadTex must outlive the inner scope — MeshEntries keep &roadTex.albedo
-        const RoadTexSet roadTex = makeRoadTexSet(city.roadSurface, 256);
-        {
-            scene::Node& cn = scene.root().createChild("city");
-            cn.translation = {cityC.x, cityPlateauY, cityC.y};
-            auto cityMesh = [&](const char* name, const fuhgl::render::MeshData& md,
-                                const fuhgl::math::Vec3& albedo, float rough, std::uint32_t mid,
-                                bool shadow) {
+        // one house = walls (facade POM set) + glass + details + interior + doors + roof
+        auto addHouse = [&](scene::Node& parent, const std::string& name, const procedural::PlacedMesh& b) {
+            scene::Node& n = parent.createChild(name);
+            n.translation = b.position;
+            n.rotation = fuhgl::math::fromAxisAngle(b.rotY, {0.f, 1.f, 0.f});
+            n.scale = {b.scale, b.scale, b.scale};
+            scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
+            attachHouseParts(mc, arena, houseTex, b.mesh, b.glassMesh, b.detailMesh, b.interiorMesh, b.doorMesh, b.roofMesh, b.facade, b.roofMaterial);
+        };
+        addPlaced(scene.root(), "tree", world.trees, {1.f, 1.f, 1.f}, 30);
+        addPlaced(scene.root(), "bush", world.bushes, {1.f, 1.f, 1.f}, 31);
+        addPlaced(scene.root(), "rock", world.rocks, {1.f, 1.f, 1.f}, 32);
+        addPlaced(scene.root(), "roadprop", world.roadProps, {1.f, 1.f, 1.f}, 33);
+        attachClutter(scene, arena, world.clutter);
+        if (world.roads.vertexCount() > 0)
+            addMeshNode(scene, arena, "roads", world.roads, {1.f, 1.f, 1.f}, 0.95f, 1, true);
+        if (world.bridges.vertexCount() > 0)
+            addMeshNode(scene, arena, "bridges", world.bridges, {1.f, 1.f, 1.f}, 0.8f, 10, true);
+        for (std::size_t i = 0; i < world.buildings.size(); ++i)
+            addHouse(scene.root(), "house" + std::to_string(i), world.buildings[i]);
+        // cities: city-local meshes under one node at the plate origin (like a Mode::City world)
+        // NOTE: roadTex must outlive the scene — MeshEntries keep &roadTex.albedo
+        const RoadTexSet roadTex = makeRoadTexSet(p.roadSurface, 256);
+        for (std::size_t ci = 0; ci < world.cities.size(); ++ci) {
+            const procedural::PlacedCity& c = world.cities[ci];
+            scene::Node& cn = scene.root().createChild("city" + std::to_string(ci));
+            cn.translation = c.origin;
+            auto cityMesh = [&](const char* name, const fuhgl::render::MeshData& md, std::uint32_t mid) {
+                if (md.vertexCount() == 0) return;
                 scene::Node& n = cn.createChild(name);
                 scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(md));
-                e.albedo = albedo;
-                e.roughness = rough;
+                e.albedo = {1.f, 1.f, 1.f};
+                e.roughness = 1.f;
                 e.materialId = mid;
-                e.castShadow = shadow;
+                e.castShadow = false;
             };
-            cityMesh("ground", city.cityGround, {1.f, 1.f, 1.f}, 1.f, 2, false);
-            cityMesh("pavements", city.pavements, {1.f, 1.f, 1.f}, 1.f, 2, false);
-            if (city.districts.vertexCount() > 0)
-                cityMesh("districts", city.districts, {1.f, 1.f, 1.f}, 1.f, 4, false);
+            cityMesh("ground", c.ground, 2);
+            cityMesh("pavements", c.pavements, 2);
+            cityMesh("districts", c.districts, 4);
             {
-                scene::Node& rn = cn.createChild("roads");
-                scene::MeshEntry& re = rn.attach<scene::MeshComponent>().addMesh(arena.add(city.roads));
-                setupRoadEntry(re, roadTex.albedo, roadTex.height, roadTex.normal, roadTex.pom, city.wetRoads);
+                scene::Node& rn = cn.createChild("streets");
+                scene::MeshEntry& re = rn.attach<scene::MeshComponent>().addMesh(arena.add(c.roads));
+                setupRoadEntry(re, roadTex.albedo, roadTex.height, roadTex.normal, roadTex.pom, c.wetRoads);
             }
-            for (std::size_t i = 0; i < city.buildings.size(); ++i) {
-                const auto& b = city.buildings[i];
-                scene::Node& n = cn.createChild("house" + std::to_string(i));
-                n.translation = b.position;
-                n.rotation = fuhgl::math::fromAxisAngle(b.rotY, {0.f, 1.f, 0.f});
-                n.scale = {b.scale, b.scale, b.scale};
-                scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
-                fuhgl::math::Vec3 facTint;
-                const FacadeTexSet* ft = facadeSet(b.facade, plasterTex, stoneTex, facTint);
-                scene::MeshEntry& walls = mc.addMesh(arena.add(b.mesh));
-                walls.albedo = facTint;
-                walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-                walls.normalMap = ft ? &ft->normal : &brickNormal;
-                walls.heightMap = ft ? &ft->height : &brickHeight;
-                walls.parallaxScale = 0.05f;
-                walls.parallaxLayers = 24;
-                walls.roughness = 0.85f;
-                walls.castShadow = true;
-                walls.materialId = 5;
-                if (b.glassMesh.vertexCount() > 0) {
-                    scene::MeshEntry& gl = mc.addMesh(arena.add(b.glassMesh));
-                    setupGlassEntry(gl);
-                }
-                if (b.detailMesh.vertexCount() > 0) {
-                    scene::MeshEntry& det = mc.addMesh(arena.add(b.detailMesh));
-                    det.albedo = {1.4f, 1.4f, 1.4f};
-                    det.roughness = 0.4f;
-                    det.castShadow = true;
-                    det.materialId = 8;
-                }
-                if (b.interiorMesh.vertexCount() > 0) { // rooms behind the real wall openings
-                    scene::MeshEntry& im = mc.addMesh(arena.add(b.interiorMesh));
-                    im.albedo = {1.2f, 1.2f, 1.2f};
-                    im.roughness = 0.9f;
-                    im.castShadow = true;
-                    im.materialId = 8;
-                }
-                if (b.doorMesh.vertexCount() > 0) { // hinged door leaves
-                    scene::MeshEntry& dm = mc.addMesh(arena.add(b.doorMesh));
-                    dm.albedo = {1.3f, 1.3f, 1.3f};
-                    dm.roughness = 0.5f;
-                    dm.castShadow = true;
-                    dm.materialId = 8;
-                }
-                if (b.roofMesh.vertexCount() > 0) {
-                    scene::MeshEntry& roof = mc.addMesh(arena.add(b.roofMesh));
-                    roof.albedoTexture = &shingle;
-                    roof.albedo = {1.6f, 1.6f, 1.6f};
-                    roof.roughness = 0.7f;
-                    roof.castShadow = true;
-                    roof.materialId = 6;
-                }
-            }
-            for (std::size_t i = 0; i < city.bushes.size(); ++i) {
-                const auto& b = city.bushes[i];
-                scene::Node& n = cn.createChild("parkbush" + std::to_string(i));
-                n.translation = b.position;
-                n.rotation = fuhgl::math::fromAxisAngle(b.rotY, {0.f, 1.f, 0.f});
-                n.scale = {b.scale, b.scale, b.scale};
-                scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(b.mesh));
-                e.albedo = {0.8f, 1.f, 0.8f};
-                e.roughness = 0.9f;
-                e.castShadow = true;
-                e.materialId = 7;
-            }
+            for (std::size_t i = 0; i < c.buildings.size(); ++i)
+                addHouse(cn, "chouse" + std::to_string(i), c.buildings[i]);
+            addPlaced(cn, "parkbush", c.bushes, {0.8f, 1.f, 0.8f}, 7);
         }
-
-        // the village at the lake shore: loose grid of HouseGenerator village houses
-        {
-            procedural::BuildingContext vctx;
-            const int gg = world.gridW;
-            const float u = std::min(1.f, std::max(0.f, vilC.x / world.sizeX + 0.5f)) * (gg - 1);
-            const float v = std::min(1.f, std::max(0.f, vilC.y / world.sizeZ + 0.5f)) * (gg - 1);
-            const std::size_t idx = static_cast<std::size_t>(u) + gg * static_cast<std::size_t>(v);
-            vctx.temperature = world.temperature.empty() ? 0.6f : world.temperature[idx];
-            vctx.humidity = world.humidity.empty() ? 0.5f : world.humidity[idx];
-            vctx.precipitation = std::min(1.f, vctx.humidity * 0.95f);
-            vctx.biome = world.biome.empty() ? -1 : static_cast<int>(world.biome[idx]);
-            vctx.wealth = 0.55f;
-            vctx.density = 0.25f;
-            vctx.waterProximity = 1.f; // right at the lake shore
-            vctx.soilColor = {0.42f, 0.38f, 0.26f};
-            procedural::HouseGenerator houseGen;
-            std::uint32_t hs = args.seed ^ 0x11EAu;
-            auto nextr = [&]() {
-                hs = hs * 1664525u + 1013904223u;
-                return static_cast<float>(hs >> 8) * (1.f / 16777216.f);
-            };
-            int houseCount = 0;
-            for (int gz = -2; gz <= 2; ++gz)
-                for (int gx = -3; gx <= 3; ++gx) {
-                    if (nextr() < 0.3f) continue;
-                    const float hx = vilC.x + gx * 9.f + (nextr() - 0.5f) * 2.f;
-                    const float hz = vilC.y + gz * 9.f + (nextr() - 0.5f) * 2.f;
-                    if (std::hypot(hx - vilC.x, hz - vilC.y) > vilR - 6.f) continue;
-                    const std::uint32_t hseed =
-                        args.seed ^ (0x5EEDu + static_cast<std::uint32_t>(houseCount) * 7919u);
-                    auto hp = procedural::HouseGenerator::randomParams(
-                        procedural::HouseStyle::Village, 8.f, hseed, vctx);
-                    hp.seed = hseed;
-                    hp.width = 5.f + nextr() * 2.5f;
-                    hp.depth = 5.f + nextr() * 2.5f;
-                    const auto hm = houseGen.generate(hp);
-                    scene::Node& n = scene.root().createChild("vhouse" + std::to_string(houseCount));
-                    n.translation = {hx, vilPlateauY, hz};
-                    n.rotation = fuhgl::math::fromAxisAngle(nextr() * 2.f * fuhgl::math::kPi, {0.f, 1.f, 0.f});
-                    scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
-                    fuhgl::math::Vec3 facTint;
-                    const FacadeTexSet* ft =
-                        facadeSet(static_cast<int>(hm.spec.facade), plasterTex, stoneTex, facTint);
-                    scene::MeshEntry& walls = mc.addMesh(arena.add(hm.walls));
-                    walls.albedo = facTint;
-                    walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-                    walls.normalMap = ft ? &ft->normal : &brickNormal;
-                    walls.heightMap = ft ? &ft->height : &brickHeight;
-                    walls.parallaxScale = 0.05f;
-                    walls.parallaxLayers = 24;
-                    walls.roughness = 0.85f;
-                    walls.castShadow = true;
-                    walls.materialId = 5;
-                    if (hm.glass.vertexCount() > 0) {
-                        scene::MeshEntry& gl = mc.addMesh(arena.add(hm.glass));
-                        setupGlassEntry(gl);
-                    }
-                    if (hm.details.vertexCount() > 0) {
-                        scene::MeshEntry& det = mc.addMesh(arena.add(hm.details));
-                        det.albedo = {1.4f, 1.4f, 1.4f};
-                        det.roughness = 0.4f;
-                        det.castShadow = true;
-                        det.materialId = 8;
-                    }
-                    if (hm.interior.vertexCount() > 0) { // rooms behind the real wall openings
-                        scene::MeshEntry& im = mc.addMesh(arena.add(hm.interior));
-                        im.albedo = {1.2f, 1.2f, 1.2f};
-                        im.roughness = 0.9f;
-                        im.castShadow = true;
-                        im.materialId = 8;
-                    }
-                    if (hm.doors.vertexCount() > 0) { // hinged door leaves
-                        scene::MeshEntry& dm = mc.addMesh(arena.add(hm.doors));
-                        dm.albedo = {1.3f, 1.3f, 1.3f};
-                        dm.roughness = 0.5f;
-                        dm.castShadow = true;
-                        dm.materialId = 8;
-                    }
-                    if (hm.roof.vertexCount() > 0) {
-                        scene::MeshEntry& roof = mc.addMesh(arena.add(hm.roof));
-                        roof.albedoTexture = &shingle;
-                        roof.albedo = {1.6f, 1.6f, 1.6f};
-                        roof.roughness = 0.7f;
-                        roof.castShadow = true;
-                        roof.materialId = 6;
-                    }
-                    ++houseCount;
-                }
-        }
-
-        // vista camera: on the perpendicular bisector of the city-village axis, pulled back
-        // far enough that BOTH endpoints stay inside the horizontal half-FOV (~48 deg at
-        // 16:9) — city at the river on one side, village at the lake on the other, the
-        // connecting road across the middle ground
-        const fuhgl::math::Vec2 d{vilC.x - cityC.x, vilC.y - cityC.y};
-        const float dl = std::hypot(d.x, d.y);
-        const fuhgl::math::Vec2 dn{d.x / dl, d.y / dl};
-        const fuhgl::math::Vec2 perp{-dn.y, dn.x};
-        const fuhgl::math::Vec2 mid{(cityC.x + vilC.x) * 0.5f, (cityC.y + vilC.y) * 0.5f};
-        const float back = std::max(95.f, dl * 0.62f); // atan(dl/2 / back) < ~48 deg
-        const float camX = mid.x + perp.x * back;
-        const float camZ = mid.y + perp.y * back;
-        cam.position = {camX, std::max(world.heightAt(camX, camZ), world.waterLevelWorld) + 38.f, camZ};
-        aimAt(cam, {mid.x, world.waterLevelWorld + 4.f, mid.y});
         addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{-0.35f, 0.62f, 0.45f}));
-        const std::string ppath = args.prefix + "_panorama.png";
-        if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, ppath,
-                         water ? &water->surface : nullptr, &env)) {
-            std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", ppath.c_str());
-            return 1;
+        scene.root().effects.params.shadowRadius = 220.f;
+        scene.root().effects.enable(render::Effect::Ssr);
+        enableWeathering(scene, world.waterLevelWorld, 0.55f, {0.36f, 0.29f, 0.21f}, world.waterLevelWorld);
+
+        auto shoot = [&](const std::string& suffix) {
+            const std::string path = args.prefix + suffix;
+            if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, path,
+                             &water->surface, &env)) {
+                std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", path.c_str());
+                return false;
+            }
+            std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", path.c_str());
+            return true;
+        };
+        auto groundY = [&](float x, float z) { return std::max(world.heightAt(x, z), world.waterLevelWorld); };
+
+        // pick the city + the nearest village (fallback: any settlement)
+        const procedural::PlacedCity* city = world.cities.empty() ? nullptr : &world.cities[0];
+        const procedural::Settlement* vil = nullptr;
+        float bestD = 1e9f;
+        for (const auto& s : world.settlements) {
+            if (s.kind == procedural::SettlementKind::City) continue;
+            const float d = city ? std::hypot(s.center.x - city->origin.x, s.center.y - city->origin.z)
+                                 : static_cast<float>(s.kind == procedural::SettlementKind::Village ? 0 : 1);
+            const float rank = d - (s.kind == procedural::SettlementKind::Village ? 60.f : 0.f);
+            if (rank < bestD) { bestD = rank; vil = &s; }
         }
-        std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", ppath.c_str());
+        const fuhgl::math::Vec2 cityC = city ? fuhgl::math::Vec2{city->origin.x, city->origin.z}
+                                             : fuhgl::math::Vec2{0.f, 0.f};
+        const fuhgl::math::Vec2 vilC = vil ? vil->center : fuhgl::math::Vec2{0.f, 0.f};
+
+        // 1. world map: the whole world from high above (oblique), everything in one frame
+        cam.position = {0.f, p.worldSize * 0.62f, p.worldSize * 0.62f};
+        aimAt(cam, {0.f, world.waterLevelWorld, -p.worldSize * 0.04f});
+        if (!shoot("_world_map.png")) return 1;
+
+        // 2. panorama: the city in front, the road to the nearest village across the middle
+        //    ground — camera on the perpendicular of the city-village axis
+        {
+            const fuhgl::math::Vec2 d{vilC.x - cityC.x, vilC.y - cityC.y};
+            const float dl = std::max(1.f, std::hypot(d.x, d.y));
+            const fuhgl::math::Vec2 dn{d.x / dl, d.y / dl};
+            fuhgl::math::Vec2 perp{-dn.y, dn.x};
+            // look from the side that faces the world center (more terrain behind the subject)
+            const fuhgl::math::Vec2 mid{(cityC.x + vilC.x) * 0.5f, (cityC.y + vilC.y) * 0.5f};
+            if (perp.x * mid.x + perp.y * mid.y > 0.f) perp = {-perp.x, -perp.y};
+            const float back = std::max(90.f, dl * 0.7f);
+            const float camX = mid.x + perp.x * back, camZ = mid.y + perp.y * back;
+            cam.position = {camX, groundY(camX, camZ) + 48.f, camZ};
+            aimAt(cam, {mid.x, world.waterLevelWorld + 4.f, mid.y});
+            if (!shoot("_panorama.png")) return 1;
+        }
+
+        // 3. city gate: on the landscape road a little outside the gate, looking into the
+        //    gate street (the G38 road hands over to the WFC street grid)
+        if (city && !city->gates.empty()) {
+            const fuhgl::math::Vec2 g = city->gates[0];
+            fuhgl::math::Vec2 out{g.x - cityC.x, g.y - cityC.y};
+            // the gate direction is axis aligned: snap to the dominant axis
+            if (std::fabs(out.x) > std::fabs(out.y)) out = {out.x > 0.f ? 1.f : -1.f, 0.f};
+            else out = {0.f, out.y > 0.f ? 1.f : -1.f};
+            const fuhgl::math::Vec2 side{-out.y, out.x};
+            const float camX = g.x + out.x * 22.f + side.x * 7.f, camZ = g.y + out.y * 22.f + side.y * 7.f;
+            cam.position = {camX, groundY(camX, camZ) + 7.f, camZ};
+            aimAt(cam, {g.x - out.x * 14.f, city->origin.y + 2.5f, g.y - out.y * 14.f});
+            if (!shoot("_world_gate.png")) return 1;
+        }
+
+        // 4. village: road-facing houses on their pads along the village road
+        if (vil) {
+            const fuhgl::math::Vec2 toC{cityC.x - vilC.x, cityC.y - vilC.y};
+            const float tl = std::max(1.f, std::hypot(toC.x, toC.y));
+            const float r = vil->radius * 1.35f;
+            const float camX = vilC.x + toC.x / tl * r, camZ = vilC.y + toC.y / tl * r;
+            cam.position = {camX, groundY(camX, camZ) + 20.f, camZ};
+            aimAt(cam, {vilC.x, world.heightAt(vilC.x, vilC.y) + 1.f, vilC.y});
+            if (!shoot("_world_village.png")) return 1;
+        }
+
+        // 5. meadow at eye level: G37 grass tufts + shrubs + trees at the village edge, looking
+        //    across the grassland towards the houses
+        if (vil) {
+            const fuhgl::math::Vec2 toC{cityC.x - vilC.x, cityC.y - vilC.y};
+            const float tl = std::max(1.f, std::hypot(toC.x, toC.y));
+            fuhgl::math::Vec2 dir{toC.x / tl, toC.y / tl};
+            // walk out from the village until the ground is grassland (no road, no water)
+            // stand point: ring search around the village, scored by the grass weight of the
+            // splatmap, clear of houses / roads / water, about level with the village
+            (void)dir;
+            const int gg = world.gridW;
+            auto grassAt = [&](float x, float z) {
+                const float u = std::min(1.f, std::max(0.f, x / world.sizeX + 0.5f)) * (gg - 1);
+                const float v = std::min(1.f, std::max(0.f, z / world.sizeZ + 0.5f)) * (gg - 1);
+                return world.splatmap[(static_cast<std::size_t>(u) + gg * static_cast<std::size_t>(v)) * 4] / 255.f;
+            };
+            const float vy = world.heightAt(vilC.x, vilC.y);
+            float camX = vilC.x, camZ = vilC.y, bestScore = -1e9f;
+            for (int k = 0; k < 48; ++k) {
+                const float a = k * 2.f * fuhgl::math::kPi / 48.f;
+                for (float r = vil->radius * 0.6f; r < vil->radius + 30.f; r += 3.f) {
+                    const float x = vilC.x + std::cos(a) * r, z = vilC.y + std::sin(a) * r;
+                    const float y = world.heightAt(x, z);
+                    if (y < world.waterLevelWorld + 1.f || world.roadDistanceAt(x, z) < 5.f) continue;
+                    float nearHouse = 1e9f;
+                    for (const auto& bd : world.buildings)
+                        nearHouse = std::min(nearHouse, std::hypot(bd.position.x - x, bd.position.z - z));
+                    if (nearHouse < 9.f) continue;
+                    // lush grass around the stand point, roughly level with the village
+                    float g = 0.f;
+                    for (int q = 0; q < 8; ++q)
+                        g += grassAt(x + std::cos(q * 0.785f) * 4.f, z + std::sin(q * 0.785f) * 4.f);
+                    const float score = g - std::fabs(y - vy) * 0.25f - nearHouse * 0.02f;
+                    if (score > bestScore) { bestScore = score; camX = x; camZ = z; }
+                }
+            }
+            // look at the village across the meadow when it is in view (level), else downhill
+            fuhgl::math::Vec2 look{vilC.x - camX, vilC.y - camZ};
+            if (world.heightAt(camX, camZ) > vy + 2.5f) {
+                const float e = 2.f;
+                look = {-(world.heightAt(camX + e, camZ) - world.heightAt(camX - e, camZ)),
+                        -(world.heightAt(camX, camZ + e) - world.heightAt(camX, camZ - e))};
+            }
+            const float ln = std::max(1e-3f, std::hypot(look.x, look.y));
+            look = {look.x / ln, look.y / ln};
+            cam.position = {camX, groundY(camX, camZ) + 1.6f, camZ};
+            aimAt(cam, {camX + look.x * 30.f, groundY(camX + look.x * 30.f, camZ + look.y * 30.f) + 1.2f, camZ + look.y * 30.f});
+            if (!shoot("_world_meadow.png")) return 1;
+        }
+    }
+
+    // --- houses: HouseGenerator showcase — one house per climate/material context on a lawn:
+    //     temperate brick, painted plaster town house, alpine stone, cold log cabin (Blockbau),
+    //     tropical pile dwelling with thatch ("paradise": timber, never stone), desert adobe.
+    //     Metric facade/roof UVs + one POM texture set per material.
+    if (doHouses) {
+        struct Site { const char* name; procedural::BuildingContext ctx; procedural::HouseStyle style; float w, d; int floors; };
+        auto ctxOf = [](float temp, float hum, int biome, float water, float wealth, float density,
+                        procedural::LocalMaterial mat = procedural::LocalMaterial::Auto) {
+            procedural::BuildingContext c;
+            c.localMaterial = mat;
+            c.temperature = temp; c.humidity = hum; c.precipitation = hum * 0.9f; c.biome = biome;
+            c.waterProximity = water; c.wealth = wealth; c.density = density;
+            return c;
+        };
+        const Site sites[] = {
+            {"brick", ctxOf(0.5f, 0.45f, 3, 0.f, 0.55f, 0.3f, procedural::LocalMaterial::Brick), procedural::HouseStyle::Village, 7.f, 6.f, 2},
+            {"plaster", ctxOf(0.55f, 0.4f, -1, 0.f, 0.75f, 0.5f), procedural::HouseStyle::Town, 7.f, 6.5f, 3},
+            {"stone", ctxOf(0.25f, 0.45f, 8, 0.f, 0.5f, 0.3f, procedural::LocalMaterial::Stone), procedural::HouseStyle::Village, 7.f, 6.f, 2},
+            {"logcabin", ctxOf(0.3f, 0.55f, 6, 0.f, 0.45f, 0.2f, procedural::LocalMaterial::Wood), procedural::HouseStyle::Village, 6.5f, 5.5f, 1},
+            {"tropical", ctxOf(0.85f, 0.8f, 5, 0.8f, 0.5f, 0.2f, procedural::LocalMaterial::Wood), procedural::HouseStyle::Village, 6.5f, 5.5f, 1},
+            {"adobe", ctxOf(0.9f, 0.12f, 2, 0.f, 0.5f, 0.3f, procedural::LocalMaterial::Adobe), procedural::HouseStyle::Village, 7.f, 6.f, 2},
+        };
+        scene::Scene scene;
+        MeshArena arena;
+        addMeshNode(scene, arena, "lawn",
+                    [] { auto md = fuhgl::render::shapes::boxData({60.f, 0.05f, 30.f}, {0.30f, 0.45f, 0.20f}); return md; }(),
+                    {1.f, 1.f, 1.f}, 1.f, 2, false);
+        procedural::HouseGenerator gen;
+        const int n = static_cast<int>(sizeof(sites) / sizeof(sites[0]));
+        fuhgl::math::Vec3 brickFront{0.f, 0.f, 0.f};
+        for (int i = 0; i < n; ++i) {
+            const unsigned hs = args.seed * 31u + static_cast<unsigned>(i) * 977u;
+            auto hp = procedural::HouseGenerator::randomParams(sites[i].style, 9.f, hs, sites[i].ctx);
+            hp.seed = hs;
+            hp.width = sites[i].w;
+            hp.depth = sites[i].d;
+            hp.floors = sites[i].floors;
+            if (sites[i].ctx.biome < 0) hp.facade = procedural::FacadeMaterial::Plaster; // no site hint: explicit
+            const procedural::HouseMesh hm = gen.generate(hp);
+            std::fprintf(stderr,
+                         "worldgen_screenshot: house %-9s facade %d roof %d (type %d) rooms %d windows %d doors %d "
+                         "furniture %d stilts %d logs %d\n",
+                         sites[i].name, static_cast<int>(hm.spec.facade), static_cast<int>(hm.spec.roofMaterial),
+                         static_cast<int>(hm.spec.roofType), hm.spec.roomCount, hm.spec.windowCount,
+                         hm.spec.doorCount, hm.spec.furniture, hm.spec.onStilts ? 1 : 0, hm.spec.logCorners ? 1 : 0);
+            scene::Node& node = scene.root().createChild(std::string("house_") + sites[i].name);
+            const float x = (i - (n - 1) * 0.5f) * 11.f;
+            node.translation = {x, 0.05f, 0.f};
+            if (i == 0) brickFront = {x, 2.f, sites[i].d * 0.5f};
+            attachHouseParts(node.attach<scene::MeshComponent>(), arena, houseTex, hm.walls, hm.glass, hm.details,
+                             hm.interior, hm.doors, hm.roof, static_cast<int>(hm.spec.facade),
+                             static_cast<int>(hm.spec.roofMaterial));
+        }
+        addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{0.45f, 0.6f, 0.65f}));
+        scene.root().effects.enable(render::Effect::Ssr);
+        enableWeathering(scene, 0.05f, 0.5f, {0.36f, 0.29f, 0.21f}, 0.f);
+        auto shoot = [&](const std::string& suffix) {
+            const std::string path = args.prefix + suffix;
+            if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, path, nullptr, &env)) {
+                std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", path.c_str());
+                return false;
+            }
+            std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", path.c_str());
+            return true;
+        };
+        cam.position = {0.f, 13.f, 30.f};
+        aimAt(cam, {0.f, 3.f, 0.f});
+        if (!shoot("_houses.png")) return 1;
+        // grazing close-up of the brick facade: POM relief (bricks stand out, mortar recessed)
+        cam.position = {brickFront.x + 4.5f, 1.7f, brickFront.z + 3.2f};
+        aimAt(cam, {brickFront.x - 1.f, 2.2f, brickFront.z});
+        if (!shoot("_house_facade.png")) return 1;
+        // the tropical pile dwelling + log cabin
+        cam.position = {(3 - (n - 1) * 0.5f) * 11.f + 5.5f, 4.5f, 14.f};
+        aimAt(cam, {(3 - (n - 1) * 0.5f) * 11.f + 5.5f, 2.6f, 0.f});
+        if (!shoot("_house_timber.png")) return 1;
     }
 
     // --- city: generateWorld(City) -> WFC layout, roads, district plates, houses, parks ---
@@ -2491,51 +2183,7 @@ int main(int argc, char** argv) {
             n.rotation = fuhgl::math::fromAxisAngle(b.rotY, {0.f, 1.f, 0.f});
             n.scale = {b.scale, b.scale, b.scale};
             scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
-            fuhgl::math::Vec3 facTint;
-            const FacadeTexSet* ft = facadeSet(b.facade, plasterTex, stoneTex, facTint);
-            scene::MeshEntry& walls = mc.addMesh(arena.add(b.mesh));
-            walls.albedo = facTint;
-            walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-            walls.normalMap = ft ? &ft->normal : &brickNormal;
-            walls.heightMap = ft ? &ft->height : &brickHeight; // POM parallax on the facade
-            walls.parallaxScale = 0.05f;
-            walls.parallaxLayers = 24;
-            walls.roughness = 0.85f;
-            walls.castShadow = true;
-            walls.materialId = 5;
-            if (b.glassMesh.vertexCount() > 0) { // reflective window glass
-                scene::MeshEntry& gl = mc.addMesh(arena.add(b.glassMesh));
-                setupGlassEntry(gl);
-            }
-            if (b.detailMesh.vertexCount() > 0) { // door/windows/chimney/bay: plain vertex colors
-                scene::MeshEntry& det = mc.addMesh(arena.add(b.detailMesh));
-                det.albedo = {1.4f, 1.4f, 1.4f};
-                det.roughness = 0.4f;
-                det.castShadow = true;
-                det.materialId = 8;
-            }
-            if (b.interiorMesh.vertexCount() > 0) { // rooms behind the real wall openings
-                scene::MeshEntry& im = mc.addMesh(arena.add(b.interiorMesh));
-                im.albedo = {1.2f, 1.2f, 1.2f};
-                im.roughness = 0.9f;
-                im.castShadow = true;
-                im.materialId = 8;
-            }
-            if (b.doorMesh.vertexCount() > 0) { // hinged door leaves
-                scene::MeshEntry& dm = mc.addMesh(arena.add(b.doorMesh));
-                dm.albedo = {1.3f, 1.3f, 1.3f};
-                dm.roughness = 0.5f;
-                dm.castShadow = true;
-                dm.materialId = 8;
-            }
-            if (b.roofMesh.vertexCount() > 0) {
-                scene::MeshEntry& roof = mc.addMesh(arena.add(b.roofMesh)); // built on top of the walls
-                roof.albedoTexture = &shingle;
-                roof.albedo = {1.6f, 1.6f, 1.6f}; // counter the dark vertex color
-                roof.roughness = 0.7f;
-                roof.castShadow = true;
-                roof.materialId = 6;
-            }
+            attachHouseParts(mc, arena, houseTex, b.mesh, b.glassMesh, b.detailMesh, b.interiorMesh, b.doorMesh, b.roofMesh, b.facade, b.roofMaterial);
         }
         // park bushes
         for (std::size_t i = 0; i < world.bushes.size(); ++i) {
@@ -2641,7 +2289,7 @@ int main(int argc, char** argv) {
         // reflective glass — one draw item each instead of ~4 per house (~6500 houses here);
         // merging static geometry is the recommended app-side performance pattern and keeps
         // the headless render deterministic
-        fuhgl::render::MeshData wallsAll[3], detAll, roofAll, glassAll;
+        fuhgl::render::MeshData wallsAll[6], detAll, roofAll[6], glassAll;
         auto appendT = [](fuhgl::render::MeshData& dst, const fuhgl::render::MeshData& src,
                           const fuhgl::math::Mat4& m) {
             const fuhgl::math::Mat3 m3(m);
@@ -2665,26 +2313,18 @@ int main(int argc, char** argv) {
             const fuhgl::math::Mat4 m = fuhgl::math::translate(b.position) *
                                         fuhgl::math::rotateY(b.rotY) *
                                         fuhgl::math::scale({b.scale, b.scale, b.scale});
-            const int fi = b.facade >= 0 && b.facade <= 2 ? b.facade : 0;
+            const int fi = std::min(5, std::max(0, b.facade));
+            const int ri = std::min(5, std::max(0, b.roofMaterial));
             appendT(wallsAll[fi], b.mesh, m);
             if (b.glassMesh.vertexCount() > 0) appendT(glassAll, b.glassMesh, m);
             if (b.detailMesh.vertexCount() > 0) appendT(detAll, b.detailMesh, m);
-            if (b.roofMesh.vertexCount() > 0) appendT(roofAll, b.roofMesh, m);
+            if (b.roofMesh.vertexCount() > 0) appendT(roofAll[ri], b.roofMesh, m);
         }
-        for (int fi = 0; fi < 3; ++fi) {
+        for (int fi = 0; fi < 6; ++fi) {
             if (wallsAll[fi].vertexCount() == 0) continue;
-            const FacadeTexSet* ft = fi == 1 ? &plasterTex : fi == 2 ? &stoneTex : nullptr;
             scene::Node& n = scene.root().createChild("houseWalls" + std::to_string(fi));
-            scene::MeshEntry& walls = n.attach<scene::MeshComponent>().addMesh(arena.add(wallsAll[fi]));
-            walls.albedo = {1.f, 1.f, 1.f};
-            walls.albedoTexture = ft ? &ft->albedo : &brickAlbedo;
-            walls.normalMap = ft ? &ft->normal : &brickNormal;
-            walls.heightMap = ft ? &ft->height : &brickHeight;
-            walls.parallaxScale = 0.05f;
-            walls.parallaxLayers = 24;
-            walls.roughness = 0.85f;
-            walls.materialId = 5;
-            walls.castShadow = true;
+            setupTexturedEntry(n.attach<scene::MeshComponent>().addMesh(arena.add(wallsAll[fi])),
+                               houseTex.facade[fi], 5);
         }
         if (glassAll.vertexCount() > 0) {
             scene::Node& n = scene.root().createChild("houseGlass");
@@ -2698,14 +2338,11 @@ int main(int argc, char** argv) {
             det.roughness = 0.4f;
             det.materialId = 8;
         }
-        if (roofAll.vertexCount() > 0) {
-            scene::Node& n = scene.root().createChild("houseRoofs");
-            scene::MeshEntry& roof = n.attach<scene::MeshComponent>().addMesh(arena.add(roofAll));
-            roof.albedoTexture = &shingle;
-            roof.albedo = {1.6f, 1.6f, 1.6f};
-            roof.roughness = 0.7f;
-            roof.materialId = 6;
-            roof.castShadow = true;
+        for (int ri = 0; ri < 6; ++ri) {
+            if (roofAll[ri].vertexCount() == 0) continue;
+            scene::Node& n = scene.root().createChild("houseRoofs" + std::to_string(ri));
+            setupTexturedEntry(n.attach<scene::MeshComponent>().addMesh(arena.add(roofAll[ri])),
+                               houseTex.roof[ri], 6);
         }
         addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{-0.3f, 0.55f, 0.6f}));
         scene.root().effects.enable(render::Effect::Ssr); // reflections on wet roads / glass

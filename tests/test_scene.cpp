@@ -131,6 +131,16 @@ void runSceneTests() {
         off.count = 0;
         CHECK(off.makeLocalInstances().empty());
 
+        // Explicit layout (G37 grass tufts): the given transforms, count is ignored
+        Instancing ex;
+        ex.enabled = true;
+        ex.layout = InstanceLayout::Explicit;
+        ex.count = 999;
+        ex.transforms = {fuhgl::math::translate({1.f, 2.f, 3.f}), fuhgl::math::translate({-4.f, 0.f, 5.f})};
+        CHECK(ex.instanceCount() == 2);
+        const auto exm = ex.makeLocalInstances();
+        CHECK(exm.size() == 2u && matNear(exm[1], ex.transforms[1]));
+
         // G20/sunrise: heightFn snaps instances onto the ground (grass on a heightmap)
         Instancing h;
         h.layout = InstanceLayout::Random;

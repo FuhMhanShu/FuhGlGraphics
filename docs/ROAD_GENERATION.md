@@ -187,21 +187,31 @@ normal roads), the crossing becomes a bridge run:
    just above the water → dark, wet (roughness → 0.08) with green algae/moss
    (`kLightFragBridgeWaterline`, CPU twin in `render/wetness.hpp`).
 
-## 6. World integration (G31 `generateWorld` landscape)
+## 6. World integration (G31 `generateWorld` landscape + world)
 
 Pipeline order in `generateLandscape`: relief → erosion/terracing/rivers → splatmap →
-climate maps → **settlements + G38 roads** → scatter.
+climate maps → [`Mode::World`: city plates + village grounds leveled, surface maps recomputed,
+city gates opened] → **settlements + G38 roads** → houses on pads → road geometry → scatter.
+
+- **Keep-out** (`RoadInput::keepOut`, optional gridW*gridH mask): cells ≥ 0.5 are impassable
+  for A* (except as the goal) and never targeted by desire paths. `Mode::World` marks every
+  city plate (+1 cell), so the network ends at the city gate (`Settlement::roadHub`) instead of
+  cutting through the blocks; after carving, the plate is re-leveled and the landscape road
+  mask is cleared on it.
 
 - **Sites**: poisson-disk scatter weighted by `siteWeight` (dry, `1 − smoothstep(0.22, 0.55,
   slope)`, biome-suitable — Desert/Tundra penalized, Shore boosted, near-water bonus).
   `importance = 0.3 + 0.4·flatness + 0.3·waterProximity` drives the hierarchy.
 - **Order matters**: `generate()` routes on the pre-carve heightmap → `carveTerrain()` cuts
-  the benches → `buildGeometry()` extrudes the road meshes against the **carved** terrain
-  (the road sits exactly on its bench).
-- **Houses**: per settlement, `housesPerSettlement` `HouseGenerator` village houses in a
-  ring around the center, rejected when on the road corridor
-  (`roadDistanceAt < highwayWidth/2 + 2`) or in water — the road passes through the village
-  center like a village street. Stored in `GeneratedWorld::buildings`, ranges recorded in
+  the benches → houses + their leveled pads → `buildGeometry()` extrudes the road meshes
+  against the **final** terrain (the road sits exactly on its bench, pads included).
+- **Houses**: per settlement (`housesPerSettlement`, villages `housesPerVillage`)
+  `HouseGenerator` houses, placed first in a frontage band along the road (setback =
+  `highwayWidth/2 + shoulderWidth + 0.75·footprint radius`, ≤ 5 m deeper), then anywhere in the
+  settlement; never overlapping (footprint radius from the real house params), never in water or
+  on cliffs. The front door (local +z) faces the road (negative `roadDistance` gradient) or the
+  settlement center. Each house gets a leveled pad (mean footprint height, smoothstep ring that
+  fades out on the road bench). Stored in `GeneratedWorld::buildings`, ranges recorded in
   `GeneratedWorld::settlements`.
 - **Vegetation**: tree/rock scatter weights are multiplied by `(1 − roadMask)` (plants keep
   off the roads); bushes additionally get `+0.2` where `0.02 < roadMask < 0.55` — **weeds

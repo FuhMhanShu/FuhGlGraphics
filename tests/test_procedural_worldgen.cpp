@@ -1,7 +1,9 @@
 // Unit tests for the world generator helper (label "unit"): generateWorld() in both modes —
 // landscape (heightmap size/range, heightAt bilinear sampling + clamping, lake basin, tree
 // placement rules) and city (WFC layout validity incl. border tag, block->building mapping,
-// road slabs, district plates) — plus determinism per seed and mode dispatch.
+// road slabs, district plates, street-facing houses, city gates), the composed Mode::World
+// (settlement hierarchy, leveled city plate, house pads, one road network) — plus determinism
+// per seed and mode dispatch.
 
 #include "test_framework.hpp"
 
@@ -407,6 +409,7 @@ void testLandscapeTerracing() {
     p.erosionDroplets = 0; // keep the peaks high so the quantized zone is populated
     p.thermalPasses = 0;
     p.riverCount = 0;
+    p.settlementCount = 0; // isolate the terracing from the road bench + house pad leveling
     const GeneratedWorld w = generateWorld(p);
     for (float h : w.heightmap) CHECK(h >= 0.f && h <= 1.f);
     // high terrain is quantized to the step grid (blend reaches 1 at h=0.85)
@@ -631,6 +634,202 @@ void testLandscapeAmbientLife() {
 
 } // namespace
 
+// --- improvements: street-facing city houses, footprint-aware hamlets, city gates, Mode::World
+
+// front direction (local +z) of a placed mesh in world XZ
+void frontDir(const PlacedMesh& b, float& fx, float& fz) {
+    fx = std::sin(b.rotY);
+    fz = std::cos(b.rotY);
+}
+
+bool hasRoadEdge(const std::vector<WfcCell>& cells, const std::vector<WfcTile>& tiles, int idx) {
+    const WfcCell& c = cells[static_cast<std::size_t>(idx)];
+    if (c.tile < 0) return false;
+    for (const auto& t : wfcRotatedTags(tiles[static_cast<std::size_t>(c.tile)], c.rot))
+        if (t == "r") return true;
+    return false;
+}
+
+void testCityHousesFaceStreets() {
+    const WorldGenParams p = cityParams();
+    const GeneratedWorld w = generateWorld(p);
+    int facing = 0, withRoadNeighbor = 0;
+    for (const auto& b : w.buildings) {
+        const int gx = static_cast<int>(std::lround(b.position.x / p.cellSize + (p.cityGrid - 1) * 0.5f));
+        const int gz = static_cast<int>(std::lround(b.position.z / p.cellSize + (p.cityGrid - 1) * 0.5f));
+        bool anyRoad = false;
+        const int dx[4] = {1, 0, -1, 0}, dz[4] = {0, 1, 0, -1};
+        for (int d = 0; d < 4; ++d) {
+            const int nx = gx + dx[d], nz = gz + dz[d];
+            if (nx >= 0 && nz >= 0 && nx < w.cityW && nz < w.cityH && hasRoadEdge(w.cells, w.tiles, nx + w.cityW * nz))
+                anyRoad = true;
+        }
+        if (!anyRoad) continue;
+        ++withRoadNeighbor;
+        float fx, fz;
+        frontDir(b, fx, fz);
+        const int nx = gx + static_cast<int>(std::lround(fx)), nz = gz + static_cast<int>(std::lround(fz));
+        CHECK(std::fabs(std::fabs(fx) + std::fabs(fz) - 1.f) < 1e-3f); // axis aligned
+        if (nx >= 0 && nz >= 0 && nx < w.cityW && nz < w.cityH && hasRoadEdge(w.cells, w.tiles, nx + w.cityW * nz))
+            ++facing;
+    }
+    CHECK(withRoadNeighbor > 0);
+    CHECK(facing == withRoadNeighbor); // every house with a street next to it faces that street
+    // the tile set has a corner (L-bend) tile
+    bool corner = false;
+    for (const auto& t : makeCityTiles()) corner = corner || t.name == "cornerES";
+    CHECK(corner);
+}
+
+void testOpenCityGate() {
+    const WorldGenParams p = cityParams();
+    for (int side = 0; side < 4; ++side) {
+        GeneratedWorld w = generateWorld(p);
+        std::vector<WfcCell> cells = w.cells;
+        const int gate = openCityGate(cells, w.tiles, w.cityW, side, w.cityW / 2);
+        CHECK(gate >= 0);
+        if (gate < 0) continue;
+        const int gx = gate % w.cityW, gz = gate / w.cityW;
+        CHECK(side == 0 ? gx == w.cityW - 1 : side == 2 ? gx == 0 : side == 1 ? gz == w.cityH - 1 : gz == 0);
+        // the gate cell has an "r" edge towards the outside
+        const auto tags = wfcRotatedTags(w.tiles[static_cast<std::size_t>(cells[gate].tile)], cells[gate].rot);
+        CHECK(tags[static_cast<std::size_t>(side)] == "r");
+        // all interior edges still match (valid layout), only the gate edge faces the border
+        int borderRoads = 0;
+        for (int z = 0; z < w.cityH; ++z)
+            for (int x = 0; x < w.cityW; ++x) {
+                const auto& c = cells[static_cast<std::size_t>(x) + w.cityW * z];
+                const auto t = wfcRotatedTags(w.tiles[static_cast<std::size_t>(c.tile)], c.rot);
+                if (x + 1 < w.cityW) {
+                    const auto& e = cells[static_cast<std::size_t>(x + 1) + w.cityW * z];
+                    CHECK(t[0] == wfcRotatedTags(w.tiles[static_cast<std::size_t>(e.tile)], e.rot)[2]);
+                } else if (t[0] == "r") ++borderRoads;
+                if (z + 1 < w.cityH) {
+                    const auto& s2 = cells[static_cast<std::size_t>(x) + w.cityW * (z + 1)];
+                    CHECK(t[1] == wfcRotatedTags(w.tiles[static_cast<std::size_t>(s2.tile)], s2.rot)[3]);
+                } else if (t[1] == "r") ++borderRoads;
+                if (x == 0 && t[2] == "r") ++borderRoads;
+                if (z == 0 && t[3] == "r") ++borderRoads;
+            }
+        CHECK(borderRoads == 1);
+        // the gate street is part of the one connected street network
+        CHECK(wfcRoadsConnected(cells, w.tiles, w.cityW, w.cityH));
+    }
+}
+
+void testHamletHousesFootprints() {
+    const WorldGenParams p = landscapeParams();
+    const GeneratedWorld w = generateWorld(p);
+    CHECK(!w.buildings.empty());
+    // houses never overlap (footprint spacing) and nothing grows inside them
+    for (std::size_t i = 0; i < w.buildings.size(); ++i) {
+        for (std::size_t j = i + 1; j < w.buildings.size(); ++j)
+            CHECK(std::hypot(w.buildings[i].position.x - w.buildings[j].position.x,
+                             w.buildings[i].position.z - w.buildings[j].position.z) > 4.f);
+        for (const auto& t : w.trees)
+            CHECK(std::hypot(w.buildings[i].position.x - t.position.x,
+                             w.buildings[i].position.z - t.position.z) > 3.f);
+        for (const auto& r : w.rocks)
+            CHECK(std::hypot(w.buildings[i].position.x - r.position.x,
+                             w.buildings[i].position.z - r.position.z) > 3.f);
+    }
+    // the house pad is level: the ground around the center matches the house base
+    int facingRoad = 0, nearRoad = 0;
+    for (const auto& b : w.buildings) {
+        for (int a = 0; a < 4; ++a) {
+            const float ang = a * 1.5708f;
+            CHECK_NEAR(w.heightAt(b.position.x + std::cos(ang) * 1.5f, b.position.z + std::sin(ang) * 1.5f),
+                       b.position.y, 0.15f);
+        }
+        // houses at the road face it (front door towards decreasing road distance)
+        const float rd = w.roadDistanceAt(b.position.x, b.position.z);
+        if (rd < 14.f) {
+            ++nearRoad;
+            float fx, fz;
+            frontDir(b, fx, fz);
+            if (w.roadDistanceAt(b.position.x + fx * 2.f, b.position.z + fz * 2.f) < rd) ++facingRoad;
+        }
+    }
+    CHECK(nearRoad == 0 || facingRoad * 10 >= nearRoad * 8);
+}
+
+WorldGenParams worldTestParams() {
+    WorldGenParams p = worldPresetParams(1u);
+    p.treeCount = 160;   // keep the unit test fast
+    p.bushCount = 120;
+    p.clutterCount = 300;
+    return p;
+}
+
+void testWorldMode() {
+    const WorldGenParams p = worldTestParams();
+    const GeneratedWorld w = generateWorld(p);
+    CHECK(w.mode == WorldGenParams::Mode::World);
+    CHECK(w.gridW == p.terrainGrid);
+    // hierarchy: one city + villages + hamlets
+    CHECK(w.cities.size() == 1u);
+    int nCity = 0, nVillage = 0, nHamlet = 0;
+    for (const auto& s : w.settlements) {
+        if (s.kind == SettlementKind::City) ++nCity;
+        else if (s.kind == SettlementKind::Village) ++nVillage;
+        else ++nHamlet;
+        // every settlement is a hub of the one road network
+        CHECK(w.roadDistanceAt(s.roadHub.x, s.roadHub.y) < 4.f);
+        if (s.kind != SettlementKind::City) CHECK(s.houseCount > 0);
+        else CHECK(s.city >= 0 && s.city < static_cast<int>(w.cities.size()));
+    }
+    CHECK(nCity == 1);
+    CHECK(nVillage >= 1);
+    CHECK(nHamlet >= 1);
+    const PlacedCity& c = w.cities[0];
+    CHECK(c.grid == p.cityGrid);
+    CHECK(!c.buildings.empty());
+    CHECK(c.roads.vertexCount() > 0);
+    CHECK(c.gateCells.size() == 1u && c.gates.size() == 1u);
+    CHECK(c.origin.y >= w.waterLevelWorld + 1.f);
+    // the plate sits flush on the leveled terrain, no road runs across the plate
+    for (int k = 0; k < 64; ++k) {
+        const float x = c.origin.x + ((k % 8) / 7.f - 0.5f) * 2.f * (c.halfExtent - 2.f);
+        const float z = c.origin.z + ((k / 8) / 7.f - 0.5f) * 2.f * (c.halfExtent - 2.f);
+        CHECK_NEAR(w.heightAt(x, z), c.origin.y, 0.02f);
+        CHECK(sampleMap(w.roadMask, w.gridW, w.sizeX, x, z) < 0.05f);
+    }
+    // the gate hub lies just outside the plate edge
+    const float gdx = std::fabs(c.gates[0].x - c.origin.x), gdz = std::fabs(c.gates[0].y - c.origin.z);
+    CHECK(std::max(gdx, gdz) > c.halfExtent && std::max(gdx, gdz) < c.halfExtent + c.cellSize * 1.5f);
+    // vegetation keeps off the city plate and every house
+    for (const auto& t : w.trees) {
+        CHECK(!(std::fabs(t.position.x - c.origin.x) < c.halfExtent && std::fabs(t.position.z - c.origin.z) < c.halfExtent));
+        for (const auto& b : w.buildings)
+            CHECK(std::hypot(t.position.x - b.position.x, t.position.z - b.position.z) > 3.f);
+    }
+    for (const auto& it : w.clutter)
+        CHECK(!(std::fabs(it.position.x - c.origin.x) < c.halfExtent - 1.f &&
+                std::fabs(it.position.z - c.origin.z) < c.halfExtent - 1.f));
+    for (const auto& b : w.buildings) {
+        CHECK_NEAR(b.position.y, w.heightAt(b.position.x, b.position.z), 1e-2f);
+        CHECK(b.position.y >= w.waterLevelWorld);
+    }
+    // determinism
+    const GeneratedWorld w2 = generateWorld(p);
+    CHECK(w2.heightmap == w.heightmap);
+    CHECK(w2.buildings.size() == w.buildings.size());
+    CHECK(w2.cities.size() == w.cities.size());
+    CHECK(w2.cities[0].buildings.size() == c.buildings.size());
+    CHECK(w2.roads.vertices == w.roads.vertices);
+    // a different seed gives a different world
+    WorldGenParams p3 = p;
+    p3.seed = 2u;
+    CHECK(generateWorld(p3).heightmap != w.heightmap);
+    // cityCount = 0 / villageCount = 0: hamlets only (still a valid world)
+    WorldGenParams p0 = p;
+    p0.cityCount = 0;
+    p0.villageCount = 0;
+    const GeneratedWorld w0 = generateWorld(p0);
+    CHECK(w0.cities.empty());
+    for (const auto& s : w0.settlements) CHECK(s.kind == SettlementKind::Hamlet);
+}
+
 void runProceduralWorldgenTests() {
     testLandscapeHeightmap();
     testHeightAt();
@@ -646,4 +845,8 @@ void runProceduralWorldgenTests() {
     testLandscapeTerracing();
     testLandscapeSettlementsAndRoads();
     testLandscapeAmbientLife();
+    testCityHousesFaceStreets();
+    testOpenCityGate();
+    testHamletHousesFootprints();
+    testWorldMode();
 }

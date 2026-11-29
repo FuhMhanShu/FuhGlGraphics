@@ -1,12 +1,15 @@
-# Tutorial G31 — World-Generator-Hilfsfunktion (Landschaft oder Stadt)
+# Tutorial G31 — World-Generator (ganze Welt, Landschaft oder Stadt)
 
 > 🇬🇧 **English version:** [docs/en/tutorials/g31_worldgen.md](../../en/tutorials/g31_worldgen.md)
 
-**Ziel:** mit einem Funktionsaufruf eine komplette prozedurale **Landschaft** oder **Stadt**
-generieren: `procedural::generateWorld(params)` in `procedural/worldgen.hpp`. Ein Parameter-Sruct
+**Ziel:** mit einem Funktionsaufruf eine komplette prozedurale **Welt „aus einem Guss“** —
+Terrain, Stadt, Dörfer, Weiler, ein gemeinsames Straßennetz, Vegetation — oder nur eine
+**Landschaft** bzw. **Stadt** generieren: `procedural::generateWorld(params)` in `procedural/worldgen.hpp`. Ein Parameter-Sruct
 (`WorldGenParams`) wählt den Modus; das Ergebnis (`GeneratedWorld`) sind reine CPU-Daten —
 Höhenfeld, WFC-Platzierungen, `MeshData`, platzierte Meshes — die man an eine `scene::Scene`
 hängt. Deterministisch pro Seed, kein GL für die Generierung nötig.
+
+![G31 die ganze Welt von oben: WFC-Stadt auf ihrem nivellierten Plateau (oben links), Seen und Flüsse, Dörfer und Weiler, alle über ein Straßennetz verbunden](../../images/g31_worldgen_world_map.png)
 
 ## Anwendung
 
@@ -17,10 +20,93 @@ using fuhglgraphics::procedural::WorldGenParams;
 using fuhglgraphics::procedural::generateWorld;
 
 WorldGenParams p;
-p.mode = WorldGenParams::Mode::Landscape;   // oder Mode::City
+p.mode = WorldGenParams::Mode::Landscape;   // oder Mode::City / Mode::World
 p.seed = 777;
 const auto world = generateWorld(p);
+
+// eine ganze Welt ad hoc, aus dem fertigen Preset:
+const auto w = generateWorld(procedural::worldPresetParams(/*seed=*/42));
 ```
+
+## Modus Welt — eine Welt „aus einem Guss“ (`Mode::World`)
+
+`Mode::World` fährt die Landschafts-Pipeline und komponiert auf demselben Terrain eine
+**Siedlungshierarchie** — alle Teile kennen einander, nichts wird app-seitig zusammengeklebt:
+
+```cpp
+WorldGenParams p = procedural::worldPresetParams(777); // 380-m-Terrain, See + Flüsse,
+                                                       // 1 Stadt, 3 Dörfer, 4 Weiler
+p.cityCount = 1;          // WFC-Städte (nutzen cityGrid / cellSize / houseStyle / roadSurface ...)
+p.villageCount = 3;       // Dörfer: Highway-Knoten, Stadthäuser um den Anger
+p.housesPerVillage = 14;
+p.settlementCount = 4;    // Weiler (je housesPerSettlement Häuser)
+p.cityPadBlend = 14.f;    // weicher Übergangsring zwischen Stadtplateau und Terrain
+const GeneratedWorld w = generateWorld(p);
+
+w.settlements;            // kind City / Village / Hamlet, center, roadHub, Haus-Bereich
+w.buildings;              // Dorf- + Weilerhäuser (Weltkoordinaten, zur Straße, auf Pads)
+w.cities;                 // PlacedCity: origin (Plattenoberkante), halfExtent, WFC-Zellen, Tor(e),
+                          // ground/roads/pavements/districts + buildings/bushes (STADT-LOKAL —
+                          // unter einen nach origin verschobenen Knoten hängen)
+w.roads; w.bridges; w.roadProps;     // das EINE G38-Netz zwischen allen Siedlungen
+w.heightmap; w.splatmap; ...         // Terrain inkl. Stadtplateau + Hauspads
+```
+
+Ablauf:
+
+1. **Terrain, Hydrologie, Klima** — wie im Landschaftsmodus (unten).
+2. **Stadtstandorte** — quadratische Kandidaten auf einem Raster werden bewertet nach Ebenheit
+   (Standardabweichung des Terrains unter der Platte), Wasser unter der Platte (≤ 45 %, das
+   Plateau wird zur Kaimauer), Abstand zum nächsten See/Fluss (Chamfer-Distanzfeld über Wasser +
+   starke Abflussrinnen), Zentralität und Biom. Das beste Quadrat wird auf die Median-Landhöhe
+   (≥ Pegel + 1,2) **nivelliert**, mit einem Smoothstep-Übergangsring in Form eines
+   abgerundeten Quadrats (`cityPadBlend`).
+3. **Dorfstandorte** — flacher, trockener Dorfkern (≤ 15 % Wasser im 0,6-fachen Radius), Wasser
+   in der Nähe, verteilt weg von der Stadt und voneinander; der Boden wird sanft eingeebnet
+   („Dorfanger“).
+4. Steigungs-/Splat-/Klimakarten werden auf dem nivellierten Terrain **neu berechnet**.
+5. **Stadttor** — nach dem WFC-Solve wandelt `openCityGate()` die Grundstückszellen zwischen
+   Rand und erster Straße in eine gerade Torstraße um, auf der Seite, die zu den anderen
+   Siedlungen zeigt **und außen trockenes Land hat** (kein Tor in den See). Die erreichte
+   Straßenzelle wird aufgewertet (Sackgasse → Straße, Straße → T, T → Kreuzung,
+   Sackgasse → Kurve). Die Torstraße läuft als Vorfeld eine halbe Zelle über die Platte hinaus;
+   dort beginnt das Straßennetz (`Settlement::roadHub`, `PlacedCity::gates`).
+6. **Weiler** — Poisson-Standorte wie im Landschaftsmodus, mit Abstand zu Stadt und Dörfern.
+7. **Ein Straßennetz** — G38-A* über alle Knoten (Stadt + Dörfer sind Highway-Knoten, Weiler
+   hängen per Landstraße daran). Stadtplatten sind für A* **Sperrfläche** (`RoadInput::keepOut`),
+   keine Straße schneidet durch die Blöcke; der Straßendamm wird eingeschnitten, danach die
+   Platte erneut nivelliert.
+8. **Häuser** — Dorf- und Weilerhäuser werden **zur Straße ausgerichtet** platziert: Kandidaten
+   zuerst in einem Frontband (Vorgarten zur Straße, Abstand = Fahrbahn + Bankett + ¾ Grundfläche),
+   danach irgendwo in der Siedlung (hintere Reihen schauen zur Mitte), nie überlappend
+   (Grundflächenradius aus den echten Hausparametern). Die Haustür (lokal +z) dreht sich zum
+   negativen Gradienten der Straßendistanz. Jedes Haus bekommt ein **nivelliertes Pad**
+   (mittlere Bodenhöhe unter der Grundfläche, Smoothstep-Ring, blendet auf dem Straßendamm aus)
+   — kein Haus hängt mehr über einem Hang. Stadthäuser bilden den Dorfkern.
+9. **Straßengeometrie zuletzt** — Bänder, Brücken und Props werden auf dem finalen Terrain
+   (Damm + Pads) extrudiert; Props in einer Grundfläche entfallen.
+10. **Vegetation, Felsen, Clutter** meiden jede Grundfläche (Stadtplatte + Hauspads); kein Gras
+    unter der Platte.
+
+Stadt anhängen (stadt-lokale Meshes unter einem Knoten):
+
+```cpp
+for (const auto& c : w.cities) {
+    scene::Node& cn = scene.root().createChild("city");
+    cn.translation = c.origin;              // Plateau-Oberkante — die Platte sitzt bündig
+    addMesh(cn, c.ground); addMesh(cn, c.pavements); addMesh(cn, c.districts);
+    addRoadMesh(cn, c.roads, c.roadSurface, c.wetRoads); // inkl. Tor-Vorfeld
+    for (const auto& b : c.buildings) addHouse(cn, b);   // straßenorientierte WFC-Häuser
+}
+```
+
+![G31 Welt-Panorama: Stadt auf ihrem Plateau am See, Dörfer dahinter, ein Straßennetz](../../images/g31_worldgen_panorama.png)
+![G31 Welt: die Landstraße führt durch das Stadttor in die Stadt (Asphalt → Kopfstein)](../../images/g31_worldgen_world_gate.png)
+![G31 Welt: Dorf mit straßenorientierten Häusern auf eigenen nivellierten Pads](../../images/g31_worldgen_world_village.png)
+![G31 Welt: Wiese in Augenhöhe — G37-Grasbüschel (mit Blüten), Bäume und Büsche aus dem Vegetationssystem](../../images/g31_worldgen_world_meadow.png)
+
+Das MCP-Tool `procedural_worldgen` akzeptiert `mode: "world"` (+ `cityCount`, `villageCount`,
+`housesPerVillage`) und hängt jede Stadt unter einen eigenen Knoten.
 
 ## Modus Landschaft
 
@@ -88,10 +174,17 @@ w.rocks;                    // PlacedMesh: Kugel-Felsen auf steilen/Fels-Splatma
    *ridged* Multifraktal (zerklüftete Grate) mischt; (c) eine höherfrequente
    *Peaks&Valleys*-Ridged-Schicht, gewichtet mit der Continentalness-Basis, damit Ozeane neben
    dramatischen Graten flach bleiben. Danach Kontrast-Shaping `pow(h, heightExponent)`, das
-   runde `lakeRadius`-Becken und ein Island-Falloff am Rand.
+   runde `lakeRadius`-Becken und ein Island-Falloff am Rand. Mit Wasserpegel liegen die
+   Spline-Knoten **relativ zu `waterLevel`** (Meeresboden darunter, Küste knapp über der
+   Wasserlinie, Ebenen ein Drittel höher), und die Relief-Modulation skaliert nur die Höhe über
+   der Wasserlinie — mit festen Knoten lagen die meisten Ebenen unter dem Pegel (~70 % Wasser
+   bei `waterLevel` 0,3).
 2. **Erosion + Geologie + Hydrologie** — `erosionDroplets` virtuelle Regentropfen laufen bergab,
-   nehmen Sediment auf/ab (hydraulische Erosion frisst Täler und füllt die `flowmap`), danach
-   relaxieren `thermalPasses` Hänge steiler als `talus` zu Geröllhalden. `terraceSteps > 0`
+   nehmen Sediment auf/ab (hydraulische Erosion frisst Täler und füllt die `flowmap`; Abtrag und
+   Ablagerung werden **bilinear** auf die 4 Zellen um den Tropfen verteilt, ein Bergauf-Schritt
+   füllt nur die Mulde — Einzelzellen-Schreibzugriffe erzeugten Nadelspitzen und Löcher), danach
+   relaxieren `thermalPasses` Hänge steiler als `talus` zu Geröllhalden (doppelt gepuffert, das
+   Geröll verteilt sich gleichmäßig statt entlang der Scan-Richtung). `terraceSteps > 0`
    quantisiert hohes Gelände in Stufen (Mesa/Canyon/Reisterrassen, geblendet mit
    `terraceStrength`). `riverCount` Flüsse laufen per Gradientenabstieg von Berg-Quellzellen
    (`riverSourceMinH`) bis zum Pegel und schneiden ein V-förmiges Bett (`riverDepth`/`riverWidth`)
@@ -105,18 +198,22 @@ w.rocks;                    // PlacedMesh: Kugel-Felsen auf steilen/Fels-Splatma
    Felder sind, weichen Biome-Grenzen weich aus (keine harten Kanten — die App mischt die
    Biom-Farben mit denselben Gewichten). Der Scatter nutzt das Biom ebenfalls: Taiga/Tundra →
    Tannen, Wüsten dünn, usw.
-4. **Splatmap** — pro Zelle: G Fels aus der Welt-Steigung (Band relativ zur steilsten vorhandenen
-   Steigung, damit Klippen bei jeder heightScale/Auflösung Fels bekommen), A Schnee aus der Höhe
-   (`smoothstep(0.58, 0.8, h)`), B Sand nahe dem Pegel plus `flowmap`-Flussbetten, R Vegetation als
-   Rest. `splatmap` als RGBA-Textur hochladen und als Terrain-Splatmap verwenden.
+4. **Splatmap** — pro Zelle: G Fels aus der Welt-Steigung (Band relativ zum 99,5-%-Perzentil der
+   Steigung, damit Klippen bei jeder heightScale/Auflösung Fels bekommen und ein einzelner
+   Ausreißer — Straßendamm, Kaimauer — den Fels nicht überall auswäscht), A Schnee aus der Höhe
+   (Schneegrenze relativ zum Pegel: `smoothstep(0.58 + 0.21·waterLevel, +0.22, h)`), B Sand nahe
+   dem Pegel plus echte Flussbetten (`flow²`), R Vegetation als Rest. `splatmap` als RGBA-Textur hochladen und als Terrain-Splatmap verwenden.
 5. **Meshing & LOD** — Grid-`MeshData` aus `heightmap` bauen (uv = Grid-uv, damit die Splatmap 1:1
    auf die Zellen mappt). Für große Welten stattdessen `scene::TerrainComponent`: kapselt dieselbe
    Heightmap in einem `LodMesh` (F38/F41 quadtree-artiges LOD mit bildschirmraum-basierten
    Umschaltdistanzen) — `w.heightmap` in `TerrainComponent::heights` kopieren und `rebuildLod()`
    rufen; Triplanar-Mapping für steile Klippen liegt im Terrain-Shader (shader-seitig).
-6. **Scattering** — Poisson-Disk-Sampling (Dart-Throwing mit Spatial Hash, garantierter
+6. **Siedlungen** — Weiler-Standorte nach Terrain- + Klima-Eignung, das G38-Straßennetz
+   dazwischen, dann straßenorientierte, überlappungsfreie Häuser auf nivellierten Pads (siehe
+   Welt-Modus, Schritte 6–9).
+7. **Scattering** — Poisson-Disk-Sampling (Dart-Throwing mit Spatial Hash, garantierter
    `treeMinDist`), gewichtet mit der Splatmap: Bäume/Büsche auf Gras über dem Pegel, Felsen auf
-   der Felsmaske. Gras selbst ist app-seitig GPU-Instancing (`Node::instancing`) mit einer
+   der Felsmaske; nichts wächst auf Straßen, in Hausgrundflächen oder auf Stadtplatten. Gras selbst ist app-seitig GPU-Instancing (`Node::instancing`) mit einer
    `heightFn`, die Halme auf `heightAt` snappt und unter Wasser / auf Fels-Schnee-Sand-Texeln
    versteckt (Dichte-Maske).
 
@@ -185,10 +282,17 @@ w.bushes;                   // Park-Grün (PlantGenerator-Büsche) auf Park-Zell
 
 Das Layout ist ein G27-WFC-Solve über `makeCityTiles()` — Edge-Tags `"r"` (Straße), `"s"`
 (Grundstück/Bürgersteig, zugleich Rand-Tag) und `"p"` (Plaza); Tile-Namen `block`, `plaza`,
-`streetH`, `streetV`, `cross`, `tE`, `endE`, Rotationen übernimmt der Solver. Straßenzellen
-werden zu den texturierten Road-Slabs in `w.roads` (irreguläre Kanten, Schlaglöcher), Plaza-/Block-Zellen
-zu Rasen-/Lot-Platten in `w.pavements`, und `block`-Zellen bekommen zusätzlich ein Haus mit
-pro Block gejitterter Größe/Farbe.
+`streetH`, `streetV`, `cross`, `tE`, `endE` und `cornerES` (L-Kurve, Straßen können abbiegen),
+Rotationen übernimmt der Solver. Straßenzellen werden zu den texturierten Road-Slabs in `w.roads`
+(irreguläre Kanten, Schlaglöcher), Plaza-/Block-Zellen zu Rasen-/Lot-Platten in `w.pavements`,
+und `block`-Zellen bekommen zusätzlich ein Haus mit pro Block gejitterter Größe/Farbe, das
+**zur angrenzenden Straße zeigt** (Haustür zur vorbeiführenden Straße; vorher kam die Ausrichtung
+aus der zufälligen WFC-Rotation des symmetrischen Block-Tiles).
+
+`openCityGate(cells, tiles, grid, side, along)` öffnet ein Straßentor durch den geschlossenen
+Randring (vom Welt-Modus genutzt): Grundstückszellen bis zur ersten Straße werden zur geraden
+Straße, die erreichte Straßenzelle bekommt die zusätzliche `"r"`-Kante; innen bleibt das Layout
+gültig, nur die Torkante zeigt zum Rand.
 
 **Straßen werden per Default nicht durch Wege unterbrochen** (`allowPathCuts = false`): Plaza-Tiles
 werden aus dem Tile-Set entfernt und nach dem Solve wird jedes Straßen-Fragment außerhalb der
@@ -218,14 +322,50 @@ const auto house = gen.generate(p);
 ```
 
 Varianten: Dachformen Satteldach, Schleppdach, Walmdach, Flachdach; Features Erker, Dachgauben,
-Anbau, Vordach, Kamin, Fachwerk; der Stil Highrise ergänzt Fensterraster + Rücksprung + Flachdach.
-Fassadenmaterial `spec.facade` wählbar: `Brick` (Backstein), `Plaster` (Rauhputz mit Sockelband),
-`Stone` (Stein mit Reliefschichten alle ~0,55 m). Weitere Details: Dachrinne + Fallrohr
+Anbau, Vordach, Kamin, Fachwerk (auf Putz); der Stil Highrise ergänzt echte Geschosse + Rücksprung +
+Flachdach. Fassadenmaterial `spec.facade` wählbar: `Brick` (Backstein), `Plaster` (Rauhputz),
+`Stone` (Naturstein), `Wood` (Bretter / Blockbau), `Adobe` (Lehm), `Concrete` (Beton). Weitere Details: Dachrinne + Fallrohr
 (`hasGutter`), Fensterläden (`hasShutters`), reflektierende Scheiben (`house.glass`), Garage mit
 Rolltor (`hasGarage`), Balkon mit Balkontür (`hasBalcony`) und leicht unregelmäßige Wände
-(`wallIrregular`, Per-Vertex-Jitter in x/z {EM} bump-artig ohne Textur). `Params::facade` erzwingt
+(`wallIrregular`, Per-Vertex-Jitter in x/z — bump-artig ohne Textur). `Params::facade` erzwingt
 ein Material, `randomParams()` wählt eines. Deterministisch pro Seed; Unit-Tests in
 `tests/test_procedural_house.cpp`.
+
+### Materialien, Texturen & Realismus (metrische UVs, POM, Dächer, Holz, Klima)
+
+![G31 HouseGenerator-Showcase: Backstein-Dorfhaus, verputztes Stadthaus, alpines Steinhaus mit Schiefer, Blockhaus mit gekreuzten Balkenköpfen, tropischer Pfahlbau mit Strohdach, Lehmhaus mit Flachdach](../../images/g31_houses.png)
+
+- **Metrische UVs**: Wände und Dach tragen planare UVs in Metern / Kachel (`facadeTileMeters`,
+  `roofTileMeters` in `house.hpp`): u läuft entlang der Fläche (horizontale Tangente `up × n`,
+  nie gespiegelt), v die Wand bzw. den Dachhang hinauf. Jedes Wandstück — das Segment zwischen
+  zwei Fenstern, die Brüstung, der Sturz — zeigt Ziegel von genau 25 × 7,5 cm, und das
+  Parallax-Höhenfeld läuft über die Stücke durch. (Vorher trug jedes Quad UV 0..1, die
+  Ziegeltextur war auf jedem Stück anders gestreckt.)
+- **Textursätze** (`procedural/building_materials.hpp`, reine CPU): `makeFacadeTextures()` /
+  `makeRoofTextures()` backen nahtlose Albedo- + Höhen- (1 = Oberfläche) + Normal-Maps pro
+  Material — Läuferverband-Backstein mit Klinkern, Rauhputz, Naturstein-Quader mit Scharrierung,
+  waagerechte Holzbretter mit Maserung/Ästen/Stoßfugen, Lehmputz mit Stroh und Haarrissen,
+  Sichtbeton; Hohlpfannen, Schiefer, Holzschindeln, Reet/Stroh, Stehfalzblech, Kiesdach.
+  Albedo als sRGB hochladen, Höhe als `heightMap` mit dem `parallaxScale` des Satzes anhängen.
+  Die Vertex-Farbe ist eine Tönung: Anstrichfarbe auf Putz/Lehm, leichte Variation pro Haus sonst.
+- **Dachdeckung** (`spec.roofMaterial`, `resolveRoofMaterial`): Tonziegel auf Backstein/Lehm/
+  warmem Putz, Schiefer auf Stein und kaltem Putz, Holzschindeln (Blech in der Kälte) auf Holz,
+  Stroh auf Holz/Putz im heißen, feuchten Klima, Blech auf Beton oder armen Häusern, Kiesdach auf
+  Flachdächern.
+- **Dachaufbau**: Traufbretter, Ortgangbretter und Untersicht unter dem Überstand (Dachstärke
+  ~16 cm); Giebel- und Pultdach-Endwände sind Fassade in der Wandebene (keine Dachziegel am
+  Überstand); die Lücke über der Wand vorne am Pultdach ist geschlossen.
+- **Holzhäuser** (`FacadeMaterial::Wood`): Stülpschalung mit Eckbrettern oder — an kalten
+  Standorten — Blockbau mit gekreuzten Balkenköpfen an den Ecken (`spec.logCorners`); weite
+  Dachüberstände. Pfahlbauten am Wasser stehen auf Holzpfählen mit Bohlendeck, Geländer und
+  Treppe (Steinfundamente nur in kalten / massiven Kontexten).
+- **Echte Räume für jeden Stil**: Village, Town und Highrise bekommen alle Grundriss →
+  Wandschale mit echten Öffnungen → FuhGLCore-CSG-Decken/Rahmen/Türblätter/Möbel (Hochhaus:
+  Möbel in den zwei unteren Geschossen); der geschlossene Kasten mit aufgesetzten Fenstern ist
+  nur noch Rückfall für Grundflächen unter 2,6 m.
+
+![G31 Backsteinfassade nah: metrische UVs + Parallax Occlusion Mapping (Ziegel stehen vor, Fugen liegen zurück)](../../images/g31_house_facade.png)
+![G31 Blockhaus und tropischer Pfahlbau mit Strohdach](../../images/g31_house_timber.png)
 
 ### BuildingContext: Architektur- & Sozioökonomie-Regeln
 
@@ -237,11 +377,14 @@ Generator Form, Materialien und Farben automatisch ab:
   weite Dachüberstände (`spec.roofOverhang`), Dachrinne immer an; trocken/heiß → Flachdach mit
   Brüstung (`hasParapet`); heiß → kleine Fenster (`spec.windowScale < 1`), Fensterläden,
   helle Fassade (hohe Albedo); kühl → große Fenster + Kamin; Überschwemmungsgebiet/Küste
-  (`waterProximity > 0.55`) → Haus auf Stelzen über hohem Steinfundament (`onStilts`,
-  `stiltHeight`).
-- **Lokale Ressourcen → Material** (`resolveFacadeMaterial`): Wald-Biome → `Wood` + Fachwerk,
-  Gebirge/Fels → `Stone` + Schieferdach, Lehm/Flussnähe → `Brick` + rote Tondachziegel, Wüste →
-  `Adobe`, Metropole (Dichte > 0.85 + Wohlstand > 0.6) → `Concrete`.
+  (`waterProximity > 0.55`) → Haus auf Stelzen (`onStilts`, `stiltHeight`): Holzpfähle + Deck
+  in warmen / Holz-Kontexten, sonst hohes Steinfundament.
+- **Lokale Ressourcen + Klima → Material** (`resolveFacadeMaterial`): ein heißer, feuchter
+  „paradiesischer“ Standort bekommt Holz (70 %) oder gestrichenen Putz — nie massiven Stein — und
+  oft ein Strohdach; Dschungel → `Wood`, Wald/Taiga → meist `Wood`, Tundra/Fels/Schnee → `Stone` +
+  Schiefer, Ufer → Holz wenn warm / Backstein wenn kühl, Grasland → `Brick` / `Plaster` / etwas
+  `Wood`, Wüste → `Adobe`, Metropole (Dichte > 0.85 + Wohlstand > 0.6) → `Concrete`. Statik: ab 4
+  Geschossen nie Holz/Lehm (→ Putz oder Beton).
 - **Sozioökonomie**: niedrige Dichte → 1–2 Stockwerke + Gartenzaun (`hasFence`); hohe Dichte →
   Blockrandbebauung (Grundfläche füllt das Lot), 4–6+ Stockwerke, Erdgeschoss als Ladenlokal mit
   Schaufenstern + Schildband (`hasShopFront`); Wohlstand hoch → Gesimse pro Stockwerk
@@ -342,13 +485,19 @@ Kopfsteinpflaster+Nass-Straßen-Showcase `g31_cobble_{city,city_street}.png` (`-
 cmake --build build --target fuhglgraphics_worldgen_screenshot
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode both
+#   (both = Landschaft + Stadt + Welt; --mode world rendert nur die komponierte Welt:
+#    g31_worldgen_{world_map,panorama,world_gate,world_village,world_meadow}.png)
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31 --width 1280 --height 720 --frames 16 --seed 777 --mode pipeline
+FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
+    --prefix g31 --width 1280 --height 720 --frames 16 --seed 777 --mode houses
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode village
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode tropical
-# schreibt g31_worldgen_{landscape,city,city_street,village,tropical_sunset}.png und g31_pipeline{,_street}.png
+# --mode houses schreibt g31_houses.png, g31_house_facade.png, g31_house_timber.png
+# schreibt g31_worldgen_{landscape,roads,clutter,shore,world_map,panorama,world_gate,world_village,
+#   city,city_street,village,tropical_sunset}.png und g31_pipeline{,_street}.png
 # (--mode village: große Landschaft + kleines prozedurales Dorf am Seeufer, gerendert mit
 #  Wasser, CSM-Schatten, IBL, HBAO, SSR, Bloom, volumetrischem Nebel und Wetness)
 # (--mode tropical: tropisches Fischerdorf am Meer im Sonnenuntergang bei leichter
@@ -358,11 +507,16 @@ FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
 #   --wet                                  (dunkle reflektierende Straßen: SSR + roughness 0.12)
 ```
 
-![G31 Landschaft](../../images/g31_worldgen_landscape.png)
+![G31 Landschaft: Weiler mit straßenorientierten Häusern auf nivellierten Pads am See](../../images/g31_worldgen_landscape.png)
 ![G31 Straßenansicht am Hauptweiler](../../images/g31_worldgen_roads.png)
+![G31 Clutter in Bodennähe am Weiler (Unkraut, Kisten, Kies an den Hauspads)](../../images/g31_worldgen_clutter.png)
+![G31 Ufer-Nahaufnahme (Schilf, Kiesel an der Wasserlinie)](../../images/g31_worldgen_shore.png)
 ![G31 Dorf am Seeufer](../../images/g31_worldgen_village.png)
 ![G31 Tropisches Fischerdorf am Meer im Sonnenuntergang bei leichter Bewölkung](../../images/g31_worldgen_tropical_sunset.png)
-![G31 Panorama: bewaldete Landschaft mit WFC-Stadt am Fluss und Dorf am See, verbunden durch eine G38-Straße](../../images/g31_worldgen_panorama.png)
+![G31 Weltkarte (Mode::World)](../../images/g31_worldgen_world_map.png)
+![G31 Welt-Panorama: Stadt auf ihrem Plateau, See, Dörfer, ein Straßennetz](../../images/g31_worldgen_panorama.png)
+![G31 Welt: Straße führt durchs Stadttor](../../images/g31_worldgen_world_gate.png)
+![G31 Welt: Dorf mit straßenorientierten Häusern](../../images/g31_worldgen_world_village.png)
 ![G31 Stadt Übersicht](../../images/g31_worldgen_city.png)
 ![G31 Stadt Straßenebene](../../images/g31_worldgen_city_street.png)
 ![G31 Kopfsteinpflaster + nasse Straßen Übersicht](../../images/g31_cobble_city.png)
@@ -384,12 +538,21 @@ FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
 auf den Slab-Meshes), Glass + Fassaden-Plumbing; `tests/test_procedural_citygen.cpp`: Road-Graph-
 Konnektivität, keine Straßen im Wasser, `sidewalkMesh`, Lot-Zugang (per Default keine Weg-Durchbrüche),
 Road-Damage/Irregularität/Oberfläche/Nässe auf `roadMesh`; `tests/test_procedural_plant.cpp`: art-spezifische
-Formen (Tannenkrone verjüngt sich, Birke weiße Borke), Größen, Determinismus.
+Formen (Tannenkrone verjüngt sich, Birke weiße Borke), Größen, Determinismus. Verbesserungen/
+Welt-Modus: `testCityHousesFaceStreets` (jedes Haus mit Straßennachbar schaut zu ihr,
+Kurven-Tile vorhanden), `testOpenCityGate` (Tor auf jeder Seite, Layout gültig, genau eine
+Rand-Straßenkante, ein zusammenhängendes Netz), `testHamletHousesFootprints` (keine
+Überlappungen, keine Bäume/Felsen in Häusern, ebene Pads, Häuser an der Straße schauen zu ihr),
+`testWorldMode` (Hierarchie Stadt/Dorf/Weiler, jeder Knoten am Straßennetz, Platte bündig auf dem
+nivellierten Terrain und frei von Landstraßen-Maske, Tor knapp außerhalb der Platte,
+Vegetation/Clutter weg von Platte und Häusern, Determinismus, `cityCount = 0`).
 
 ## Hinweise
 
 - Gleicher Seed → identische Welt auf jeder Plattform (die Generatoren sind die geseedeten
   G24-G28-Module).
 - Generierung ist reine CPU; nur `Mesh::setMeshData` braucht einen GL-Kontext.
+- `generateWorld(worldPresetParams(seed))` braucht auf einer Desktop-CPU deutlich unter einer
+  Sekunde (380-m-Welt, 193²-Raster, ~520 Bäume, ~100 Häuser); der GPU-Upload der Meshes dominiert.
 - Volle Kontrolle über das Stadt-Tile-Set: eigene Tiles direkt an `procedural::Wfc` übergeben
   (siehe [G27](g27_wfc.md)); `makeCityTiles()` ist nur das fertige Set von `generateWorld`.
