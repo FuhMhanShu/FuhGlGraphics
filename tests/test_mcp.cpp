@@ -10,6 +10,7 @@
 #include "tests.hpp"
 
 #include <fuhglgraphics/io/asset_cache.hpp>
+#include <fuhglgraphics/io/gltf.hpp>
 #include <fuhglgraphics/mcp/jsonrpc.hpp>
 #include <fuhglgraphics/mcp/mcp_server.hpp>
 #include <fuhglgraphics/mcp/tool_catalog.hpp>
@@ -329,6 +330,28 @@ void testProceduralTools() {
 
     // G30 creature (small resolution to keep the test fast)
     r1 = mcp::callTool("procedural_creature", obj({{"preset", jsonString("quadruped")}, {"resolution", jsonNumber(24)}}), host, &err);
+    CHECK(r1.at("vertices").asNumber() > 0);
+    // G32 extensions: humans of any sex/age and the zombie mode
+    r1 = mcp::callTool("procedural_creature", obj({{"preset", jsonString("human")}, {"sex", jsonString("male")},
+                                                    {"age", jsonNumber(70)}, {"resolution", jsonNumber(40)},
+                                                    {"zombie", jsonBool(true)}}), host, &err);
+    CHECK(r1.at("vertices").asNumber() > 0);
+    CHECK(r1.at("stature").asNumber() > 1.5);
+    CHECK(r1.at("zombie").asBool(false));
+    CHECK(r1.at("joints").asNumber() > 20);
+    {
+        const std::string glb = (std::filesystem::temp_directory_path() / "fgg_mcp_rig.glb").string();
+        r1 = mcp::callTool("procedural_creature", obj({{"preset", jsonString("human")}, {"age", jsonNumber(8)},
+                                                        {"resolution", jsonNumber(32)}, {"exportGlb", jsonString(glb)}}),
+                           host, &err);
+        CHECK(r1.at("clipSeconds").asNumber() > 0.1);
+        io::GltfAsset ga;
+        CHECK(io::loadGltf(glb, ga, &err) && ga.skins.size() == 1 && ga.animations.size() == 1);
+        std::filesystem::remove(glb);
+    }
+    r1 = mcp::callTool("procedural_creature", obj({{"preset", jsonString("g32")}, {"massKg", jsonNumber(30)},
+                                                    {"locomotion", jsonString("biped")}, {"resolution", jsonNumber(32)}}),
+                       host, &err);
     CHECK(r1.at("vertices").asNumber() > 0);
 
     // G31 worldgen (small, no erosion to keep it fast)

@@ -67,6 +67,9 @@ add_library(fuhglgraphics STATIC
     src/procedural/sdf.cpp
     src/procedural/creature.cpp
     src/procedural/creaturegen.cpp
+    src/procedural/humangen.cpp
+    src/procedural/creature_rig.cpp
+    src/procedural/hairgen.cpp
     src/procedural/worldgen.cpp
     src/procedural/roadgen.cpp
     src/procedural/bridgegen.cpp

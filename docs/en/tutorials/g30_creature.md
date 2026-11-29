@@ -132,6 +132,97 @@ Closeup of the carnivore in profile — Turing spots and countershading in torch
 - CI: `docs-screenshots` renders `docs/images/ci/g32_creature_showcase_{wide,closeup}.png`,
   PSNR-gated against the checked-in references above.
 
+## G32 fixes, humans and zombie mode
+
+The generator was reworked (details: [docs/CREATURE_GENERATION.md](../../CREATURE_GENERATION.md)
+§10): realistic allometry, feet on the ground, hind legs for bipeds, visible eyes/ears,
+scale-aware anatomy (`deriveAnatomy()`), a correct unwrap axis, readable Turing patterns,
+sagittal knee IK. New: humans of any sex and age (`procedural/humangen.hpp`) and a zombie
+mode for creatures and humans.
+
+```cpp
+#include <fuhglgraphics/procedural/humangen.hpp>
+using namespace fuhglgraphics::procedural;
+
+HumanTraits t;
+t.sex = Sex::Male;
+t.ageYears = 72.f;                      // growth curve, proportions, ageing
+const HumanBlueprint bp = deriveHumanBlueprint(t, /*seed=*/7u);
+Skeleton skel = buildHumanSkeleton(bp);
+Anatomy an = deriveHumanAnatomy(bp);
+HumanLook look = deriveHumanLook(t, 7u);  // skin/hair/eyes + clothing by age
+
+ZombieParams zp;                         // optional: zombie mode
+zp.decay = 0.8f;
+zombifySkeleton(skel, zp);               // works on creature skeletons too
+an = zombifyAnatomy(an, skel, zp);
+look = zombifyLook(look, zp);            // creatures: zombifyPalette(pal, zp)
+
+SurfaceMasks surf = extractSurface(skel, an, 200);
+paintHuman(surf, skel, bp, look, an);    // UV-free per-vertex colors
+// walking: creatureGaitPose(skel, zombifyGait(deriveHumanGait(bp), zp), t, terrain)
+```
+
+```bash
+cmake --build build --target fuhglgraphics_creature_lineup
+FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_creature_lineup \
+    --prefix g32_lineup --width 1280 --height 720 --frames 16
+```
+
+Creatures from the fixed generator (polar herbivore, striped savanna herbivore, jungle biped,
+spotted forest carnivore, desert serpent):
+
+![G32 lineup: creatures](../../images/g32_lineup_creatures.png)
+
+Humans by sex and age (84 ♂, 76 ♀, 38 ♂, 29 ♀, 15 ♀, 11 ♂, 6 ♀, 1 ♂):
+
+![G32 lineup: humans](../../images/g32_lineup_humans.png)
+
+Portraits (detail-region head meshes — carved sockets with lids, nose ridge/wings/nostrils,
+lips, brows, lashes, stubble/beard, ageing lines, zombie face; `creature_lineup --only faces`):
+
+![G32 lineup: faces](../../images/g32_lineup_faces.png)
+
+Zombie mode on a herbivore, four humans and a carnivore:
+
+![G32 lineup: zombies](../../images/g32_lineup_zombies.png)
+
+Large open wounds (torn chest with ribs, neck bite, torn cheek with teeth, limb stripped to the
+bone) and strand hair (`procedural/hairgen.hpp`, appended to the skinned mesh):
+
+![G32 lineup: wounds](../../images/g32_lineup_wounds.png)
+
+Walk-cycle poses (IK feet on the ground, arm swing; zombie shuffle with outstretched arms):
+
+![G32 lineup: walk](../../images/g32_lineup_walk.png)
+
+### Rig, skinning and glTF export
+
+All figures are rigged (`procedural/creature_rig.hpp`): mesh once in the bind pose, then
+animate by skinning — no re-meshing per frame.
+
+```cpp
+#include <fuhglgraphics/procedural/creature_rig.hpp>
+
+const CreatureRig rig = buildRig(skel);                       // joints + inverse bind
+const anim::SkinWeights sw = computeSkinWeights(surf.mesh, skel, 0.35f * an.skinBlendK);
+const anim::AnimationClip walk = bakeGaitClip(skel, rig, gait); // one loopable cycle
+// per frame (GPU, G14): palette from the clip
+skinner.uploadPalette(rigPalette(rig, sampleClipPose(rig, walk, time)));
+// export: skinned + animated glTF for Blender & co.
+exportRiggedGlb("zombie.glb", surf.mesh, sw, rig, {walk});
+```
+
+`creature_lineup --glb <dir>` writes rigged .glb files of the skinned shot's figures. The
+skinned shot below uses meshes generated once in the rest pose, deformed by the baked walk
+clip on the GPU (same poses as the re-meshed walk shot above):
+
+![G32 lineup: skinned](../../images/g32_lineup_skinned.png)
+
+The MCP tool `procedural_creature` takes `preset: "g32" | "human"` (+ `massKg`, `locomotion`,
+`diet` / `sex`, `age`, `skinTone`, `hairTone`, `bodyFat`), `zombie: true` (+ `decay`) and
+`exportGlb: "<path>"` (rigged, skinned .glb with a baked walk clip).
+
 ## Tests
 
 - `tests/test_procedural_creature.cpp` (unit): skeleton finalize (world positions accumulate,

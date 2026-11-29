@@ -1,0 +1,139 @@
+#pragma once
+
+/// @file humangen.hpp
+/// @brief G32 extension: procedural humans of any sex and age on the creature pipeline
+/// (design: docs/CREATURE_GENERATION.md, section 8). Same building blocks as the animals —
+/// skeleton graph -> layered anatomy SDF -> marching cubes -> UV-free coloring -> IK gait —
+/// driven by anthropometric growth curves instead of allometry:
+///
+/// - stature by age and sex (growth curve, earlier female puberty growth spurt, adult
+///   plateau, ~4-5 cm age-related shrinking after 40);
+/// - body proportions that change with age: the head is 1/4 of the body length at birth and
+///   ~1/7.5 for adults, legs grow from ~1/3 to ~1/2 of the stature, babies are chubby;
+/// - sexual dimorphism that fades in with puberty: broader shoulders, thicker neck, brow
+///   ridge and stronger jaw for males; wider hips, narrower waist and breasts for females;
+/// - ageing: forward stoop (kyphosis), muscle loss (thinner limbs), wrinkles in the field,
+///   grey/receding hair, paler skin;
+/// - clothing as UV-free per-vertex paint by body region (baby onesie, kids' t-shirt +
+///   shorts, adult shirt/blouse + trousers, cardigan for the elderly).
+///
+/// Zombie mode works on humans as well: `zombifySkeleton()` / `zombifyAnatomy()` /
+/// `zombifyGait()` from creaturegen.hpp plus `zombifyLook()` here.
+
+#include <fuhglgraphics/procedural/creaturegen.hpp>
+
+namespace fuhglgraphics::procedural {
+
+/// @brief Biological sex (drives the post-pubertal dimorphism).
+enum class Sex { Female, Male };
+
+/// @brief Hair style; Auto picks one from sex, age and seed.
+enum class HairStyle { Auto, Bald, Short, Long };
+
+/// @brief Free inputs of the human generator.
+struct HumanTraits {
+    Sex sex = Sex::Female;
+    float ageYears = 30.f;     ///< 0 (newborn) .. 100
+    float heightScale = 1.f;   ///< individual stature multiplier (1 = population median)
+    float bodyFat = 0.35f;     ///< 0 lean .. 1 obese
+    float muscle = 0.5f;       ///< 0 .. 1
+    float skinTone = 0.35f;    ///< 0 very light .. 1 very dark
+    float hairTone = 0.5f;     ///< 0 blond .. 0.5 brown .. 1 black (grey added with age)
+    float eyeTone = 0.6f;      ///< 0 blue .. 0.5 green/hazel .. 1 dark brown
+    HairStyle hair = HairStyle::Auto;
+};
+
+/// @brief Coupled anthropometric proportions (meters) derived from the traits.
+struct HumanBlueprint {
+    Sex sex = Sex::Female;
+    float age = 30.f;
+    float stature = 1.65f;        ///< standing height
+    float headHeight = 0.22f;     ///< vertex to chin
+    float neckLength = 0.10f;
+    float trunkLength = 0.52f;    ///< hip joint to shoulder line
+    float legLength = 0.82f;      ///< hip joint height above the floor
+    float shoulderWidth = 0.36f;  ///< joint to joint
+    float chestWidth = 0.33f, chestDepth = 0.21f;
+    float waistWidth = 0.26f, waistDepth = 0.18f;
+    float hipWidth = 0.36f, hipDepth = 0.21f;
+    float upperArm = 0.30f, forearm = 0.24f, hand = 0.18f;
+    float thigh = 0.40f, shin = 0.38f, ankleHeight = 0.065f, footLength = 0.24f;
+    float upperArmR = 0.045f, forearmR = 0.035f, wristR = 0.025f;
+    float thighR = 0.08f, kneeR = 0.05f, ankleR = 0.035f, neckR = 0.05f;
+    float puberty = 1.f;          ///< 0 child .. 1 adult (dimorphism weight)
+    float elderly = 0.f;          ///< 0 .. 1 ageing weight (stoop, wrinkles, grey)
+    float babyFat = 0.f;          ///< 0 .. 1 infant roundness
+    float breast = 0.f;           ///< 0 .. 1 breast volume (adult females)
+    float bellyFat = 0.f;         ///< 0 .. 1 abdominal fat
+    float browRidge = 0.f;        ///< 0 .. 1
+    float jaw = 0.5f;             ///< 0 .. 1 jaw/chin prominence
+    float kyphosis = 0.f;         ///< 0 .. 1 forward stoop
+    HairStyle hair = HairStyle::Short;
+    float hairVolume = 1.f;       ///< hair thickness (0.3 baby fuzz .. 1)
+    float facialHair = 0.f;       ///< 0 clean-shaven, ~0.4 stubble, 1 full beard (adult males, seeded)
+    unsigned seed = 1u;
+};
+
+/// @brief Traits -> proportions via growth curves and dimorphism/ageing rules (see file
+/// comment). Deterministic per seed (small individual variation of widths and lengths).
+HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed);
+
+/// @brief Builds the human skeleton graph (upright torso, facing +Z, feet on y = 0).
+/// Nodes: "torso" (chest, root), "waist", "pelvis", "gluteL/R", "breastL/R" (if any),
+/// "neck", "head", "chin", "nose", "browRidge", "eyeL/R", "earL/R", "hair" (+ "hairBack",
+/// "hairTip" for long hair), "shoulderL/R" -> "elbowL/R" -> "wristL/R" -> "handL/R"
+/// (ArmUpper/ArmLower/Hand), "hipL/R" -> "kneeL/R" -> "ankleL/R" -> "toeL/R", "heelL/R"
+/// (LegUpper/LegLower/Foot, compatible with `creatureGaitPose`). Finalized.
+Skeleton buildHumanSkeleton(const HumanBlueprint& bp);
+
+/// @brief Human anatomy: small blend radii scaled with the stature (separate arms and legs,
+/// defined face), no scales, wrinkles that grow with age, belly sag with fat.
+Anatomy deriveHumanAnatomy(const HumanBlueprint& bp);
+
+/// @brief Clothing styles (chosen by age unless set explicitly).
+enum class Clothing { Auto, Onesie, ShirtShorts, ShirtTrousers, Cardigan };
+
+/// @brief Colors of a human: skin/hair/eyes plus clothing, and zombie overlays.
+struct HumanLook {
+    fuhgl::math::Vec3 skin{0.80f, 0.62f, 0.50f};
+    fuhgl::math::Vec3 lips{0.70f, 0.42f, 0.40f};
+    fuhgl::math::Vec3 hair{0.30f, 0.20f, 0.12f};
+    fuhgl::math::Vec3 iris{0.30f, 0.20f, 0.10f};
+    fuhgl::math::Vec3 sclera{0.80f, 0.78f, 0.74f};
+    fuhgl::math::Vec3 top{0.25f, 0.35f, 0.55f};     ///< shirt / onesie / cardigan
+    fuhgl::math::Vec3 bottom{0.20f, 0.22f, 0.28f};  ///< trousers / shorts
+    fuhgl::math::Vec3 shoes{0.12f, 0.10f, 0.09f};
+    Clothing clothing = Clothing::ShirtTrousers;
+    bool longSleeves = false;
+    float hairDensity = 1.f;      ///< < 1 lets the scalp shine through (babies, elderly)
+    float roughness = 0.6f;
+    // zombie overlays (0 = alive)
+    float rot = 0.f;              ///< necrotic skin blotches
+    float blood = 0.f;            ///< blood around the mouth/hands, stains on the clothes
+    float dirt = 0.f;             ///< grime on clothes
+    float torn = 0.f;             ///< clothes torn open (skin shows through)
+    fuhgl::math::Vec3 rotColor{0.25f, 0.27f, 0.15f};
+    fuhgl::math::Vec3 bloodColor{0.30f, 0.03f, 0.03f};
+    fuhgl::math::Vec3 woundColor{0.36f, 0.09f, 0.08f};
+};
+
+/// @brief Traits -> look: skin tone (light..dark ramp), hair color (blond..black, greying
+/// from ~40 y, white at ~80 y), eye color, clothing style by age with seeded colors.
+HumanLook deriveHumanLook(const HumanTraits& t, unsigned seed);
+
+/// @brief UV-free per-vertex coloring of a human surface (`extractSurface()` output): body
+/// region from the nearest prim (clothing per region, hairline in head space, iris/sclera,
+/// lips), cloth fold/skin pore variation from object-space noise, zombie rot/wounds/blood/
+/// tears. Multiplies the existing vertex color (curvature shade) by the albedo.
+void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& bp,
+                const HumanLook& look, const Anatomy& an);
+
+/// @brief Human walking gait: cycle ~ sqrt(g / leg length), stride ~ 0.4 * leg, arm swing;
+/// toddlers take quick short steps, the elderly slow short ones.
+Gait deriveHumanGait(const HumanBlueprint& bp);
+
+/// @brief Zombie look: grey-green desaturated skin, dark lips, milky eyes, thinned hair,
+/// dirty, torn, bloody, desaturated clothes.
+HumanLook zombifyLook(const HumanLook& look, const ZombieParams& zp);
+
+} // namespace fuhglgraphics::procedural

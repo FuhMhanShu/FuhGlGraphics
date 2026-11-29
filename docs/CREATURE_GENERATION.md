@@ -277,13 +277,14 @@ input (`biome, mass, predator/prey, day/night, toxic`) and derives the palette:
 ### 4.4 Gray–Scott presets & Murray's-law coupling
 
 The same reaction–diffusion algorithm produces biologically exact patterns from just the
-feed/kill rates `(f, k)`:
+feed/kill rates `(f, k)` (explicit Euler, `D_U = 0.16`, `D_V = 0.08`, 40×80 cylindrical grid
+so one feature is a readable spot/stripe; nuclei seeded with the classic `U = 0.5, V = 0.25`):
 
 | f | k | pattern | like |
 |---|---|---|---|
 | 0.055 | 0.062 | coral / labyrinth | pufferfish |
-| 0.035 | 0.065 | spots | leopard / cheetah |
-| 0.025 | 0.050 | stripes | zebra / tiger |
+| 0.030 | 0.062 | spots | leopard / cheetah |
+| 0.029 | 0.057 | stripes (anisotropy 2.5) | zebra / tiger |
 | 0.014 | 0.054 | networks | giraffe |
 
 **Murray's law** (pattern depends on body-part thickness): the pattern domain is sampled
@@ -413,3 +414,163 @@ parameters (cycle frequency, stride length, lift) scale with body mass
   a pitch-dark hall lit only by flickering torch point lights with G35 flame particles —
   headless to PNG (`docs/images/ci/g32_creature_showcase_wide.png`,
   `..._closeup.png`, rendered by the CI docs-screenshots job).
+
+## 8. Humans (sex and age)
+
+`procedural/humangen.hpp` runs humans through the same pipeline (skeleton graph → layered
+SDF → marching cubes → UV-free coloring → IK gait); only the parameter generator differs —
+anthropometric growth curves instead of allometry. Inputs (`HumanTraits`): sex, age in years,
+stature multiplier, body fat, muscle, skin/hair/eye tone, hair style.
+
+- **Stature by age and sex**: piecewise-linear median growth curve (0.50 m at birth, 1.10 m at
+  5 y, 1.39 m at 10 y; female spurt ~2 years earlier, adults 1.64 m ♀ / 1.77 m ♂), minus
+  0.08 %/year after 40 (vertebral shrinking).
+- **Proportions by age**: heads per body 4.0 (newborn) → 6.0 (10 y) → 7.3 (adult, ♂ +0.2);
+  hip-joint height 0.32 → 0.50 of the stature; infant arms relatively short; infant roundness
+  (`babyFat`) widens the trunk and limbs.
+- **Puberty-weighted dimorphism** (`puberty` = smoothstep 9.5–15.5 y ♀ / 11–17.5 y ♂):
+  prepubertal widths are sex-neutral; adults: ♂ broader shoulders, thicker neck and arms,
+  brow ridge, stronger jaw; ♀ wider hips, narrower waist, breasts.
+- **Ageing** (`elderly` = smoothstep 50–85 y): forward stoop (kyphosis shifts neck/head/
+  shoulders forward), muscle loss (thinner limbs), middle-age spread, grey hair (from ~40 y),
+  receding hair/baldness (♂, seeded), age spots, slightly bent knees.
+- **Skeleton**: upright chest root (→ Y unwrap axis), waist, pelvis, glutes, breasts, neck,
+  head with chin/jaw angles/nose/brow/eyes/ears, hair cap (+ long strands), arms
+  (`ArmUpper/ArmLower/Hand`, free limbs) and legs (`LegUpper/LegLower/Foot` + toe/heel, so
+  `creatureGaitPose()` plants them). Joint ellipsoids ≈ link capsule radius (no ball joints).
+- **Anatomy**: blend radii ∝ stature (`k_skin = 0.026 H`), no scales, folds grow with age,
+  fat layer from body fat / infant fat.
+- **Coloring** (`paintHuman`, per vertex): body region = nearest prim (a capsule counts as its
+  parent's segment) → clothing by age (onesie < 2.5 y, t-shirt + shorts < 13 y, shirt +
+  trousers, cardigan ≥ 65 y); hairline in head space (forehead high, nape low, long hair
+  frames the face, horseshoe fringe when bald); iris/pupil from the eye's forward direction;
+  lips, brows, cheeks; skin tone ramp light → dark.
+- **Gait** (`deriveHumanGait`): Froude-similar cadence `∝ sqrt(g / leg)`, stride 0.3 · leg,
+  arm swing opposite to the same-side leg; the elderly walk slower with shorter steps.
+
+## 9. Zombie mode (creatures and humans)
+
+One `ZombieParams { decay, seed, armRaise, missingParts }` drives four transforms that work on
+any skeleton/palette/gait from §1–§8:
+
+- `zombifySkeleton`: emaciation (limb/neck/tail radii −18 %·decay, sunken flanks), slouch
+  (upright: neck juts forward) or a hanging head (quadrupeds), tilted head, gaping jaw,
+  knock-kneed limp leg and inward-turned foot, outstretched asymmetric arms (humans), and —
+  seeded, likelier with decay — a lost ear, hand, rotted tail tip or broken horn.
+- `zombifyAnatomy`: rotten wounds carved into the flesh layers (`woundMask` = low-frequency
+  patch mask × worley pits; the bone layer stays, deep wounds expose it), more folds, less fat.
+- `zombifyPalette` / `zombifyLook`: HSV shift toward a desaturated sickly grey-green, milky
+  eyes, yellowed keratin, rot blotches, dark veins, dried blood around mouth/hands with drips;
+  clothes keep their hue but fade, get grimy, blood-stained and torn (skin shows through).
+- `zombifyGait`: slower cadence, short shuffling steps (low lift), limp (late, short right
+  steps), more sway, stiff arms, no breathing.
+
+## 10. Fixed defects of the first implementation
+
+| Defect | Fix |
+|---|---|
+| Body radius `0.19·M^0.29` (80 kg → 1.3 m thick ball) | calibrated `0.068·M^0.29`, length `0.42·M^0.27` |
+| Feet 0.15 R + foot radius below the ground; serpent belly in the ground | root height fitted so the lowest ellipsoid touches y = 0 |
+| Bipeds got front legs (shoulder/elbow) and a horizontal torso | hind legs under an upright torso |
+| Eyes/ears buried inside the head ellipsoid | placed on the head surface (eyes protrude ~60 %) |
+| Link capsules carried the child's part: whole shins colored as keratin hooves | capsule = parent's segment |
+| Gravity sag on everything near y = 0 → puddles around the feet | sag only on the torso belly |
+| Blend radii / detail absolute (0.25 m skin blend for every size) | `deriveAnatomy()` scales with R, adds fat |
+| Unwrap axis at y = 0 (below the body): half the uvs unused, belly = back | axis through the torso center, Y axis for upright bodies |
+| Curvature shade brightened convex parts up to 2× (washed-out white) | convex = 1, only creases darken |
+| Normal-map slope × map size → crumpled-paper bump | resolution-independent, no scale grooves on fur |
+| RD sampled nearest-neighbour, clamped in v, non-integer u repeat (seam) | bilinear, ping-pong in v, integer u repeats |
+| Spot preset died out, stripe preset saturated | re-tuned presets + Pearson seeding |
+| Knees bent sideways in the IK; feet torn off on far footholds; foot centers in the ground; toes not following | rest-pose bend plane, body lowered until reachable, rest clearance, rigid child follow |
+| Breathing did nothing (displaced the root about itself) | radial displacement of the thorax joints |
+
+- Demo: `examples/creature_lineup` renders the fixed creatures, humans of different sex and
+  age, a faces closeup, the zombie mode and re-meshed walk-cycle poses on a daylight meadow
+  (`docs/images/g32_lineup_{creatures,humans,faces,zombies,walk}.png`, CI-gated).
+- Unit tests: `testCreatureFixes`, `testGaitFixes`, `testHumans`, `testZombie` in
+  `tests/test_procedural_creaturegen.cpp`; MCP `procedural_creature` presets `g32` / `human`
+  + `zombie`.
+
+## 11. Rigging, skinning & animation export
+
+Every generated figure (animal, human, zombie) is rigged from its skeleton graph
+(`procedural/creature_rig.hpp`), so the SDF is meshed **once** in the bind pose and animated by
+linear blend skinning instead of re-meshing per frame (§5.5 step 5):
+
+1. **Rig** (`buildRig`): one joint per skeleton node; joint space = mesh space, rest rotations
+   identity → inverse bind matrix `T(-rest_i)`. Each joint gets a *primary child* that defines
+   its bone (thigh → shin → foot → toe, shoulder → elbow → wrist → hand, neck → head, tail and
+   spine chains); root, head and head features inherit the parent rotation.
+2. **Pose → rotations** (`solveRigPose`): the positional pose of `creatureGaitPose()` becomes
+   joint rotations = shortest-arc rotation from the rest bone to the posed bone (twist-free;
+   IK-solved legs and the rigidly swung arms are reproduced exactly).
+3. **Skin weights** (`computeSkinWeights`): per vertex the distance to every primitive is
+   mapped to a joint (ellipsoid → its node, link capsule → the parent's bone), 4 nearest
+   joints with `w = exp(-(d - d_min) / blendWidth)`, restricted to joints within 2 hops of the
+   nearest joint in the skeleton graph (no bleeding between neighbouring limbs, e.g. left and
+   right foot).
+4. **Palette** (`rigPalette`): `M_i = T(pos_i) · R_i · T(-rest_i)` in mesh space → G14
+   `anim::GpuSkinner::uploadPalette()` or CPU `anim::skinMeshCpu()`.
+5. **Clips** (`bakeGaitClip` / `sampleClipPose`): one gait cycle baked into a G6
+   `anim::AnimationClip` (local TRS per joint, seamless loop) — drives `anim::AnimationPlayer`
+   or is sampled directly.
+6. **Export** (`exportRiggedGlb`): skinned, animated glTF 2.0 binary (JOINTS_0/WEIGHTS_0,
+   joint node hierarchy, inverse bind matrices, LINEAR translation/rotation samplers),
+   round-trips through `io::loadGltf` and opens in DCC tools. MCP: `procedural_creature`
+   with `exportGlb`.
+
+## 12. Detailed faces
+
+The face is modelled with three kinds of skeleton nodes on top of skull (head + cranium),
+jaw angles and chin:
+
+- **Carve nodes** (`SkeletonNode::carve`): smoothly *subtracted* after the layered union —
+  almond eye sockets, nostrils, ear conchas.
+- **Overlay nodes** (`linkToParent = false`): surface features without a link capsule, united
+  *after* the carving with a blend radius derived from their own size — upper/lower eyelids
+  (leave a ~0.75 r almond opening; the upper lid droops with age), brows, cheekbones (+ infant
+  cheek fat), nostril wings, upper lip (head) and lower lip (on the chin, so a dropped zombie
+  jaw opens the mouth), male brow ridge, jaw angles.
+- **Eyeballs** are united last with a tiny radius, so lid edges and iris stay crisp. The nose is
+  bridge (overlay) → tip (linked: the capsule is the nasal ridge).
+- **Per-node blend** (`SkeletonNode::blend`, now honoured by the anatomy SDF): the head subtree
+  blends with 0.2–0.55 × the body's skin radius — the full radius inflated the skull by ~3 cm.
+- **Measured placement**: features are positioned on the *actual* skin surface, found by ray
+  marching the anatomy SDF of the skull/jaw from the front (not on an analytic ellipsoid).
+- **Paint** (`paintHuman`): sclera with pink corners, limbus ring, radial iris streaks, pupil;
+  lash line where the lids meet the eyeball (fuller for women); arched brows tapering outward
+  with strands; lips from the lip geometry with darker mouth line and lighter lower lip; cheek
+  blush, under-eye shade, nostril shadow; seeded male facial hair (clean / stubble / full beard
+  incl. moustache and sideburns); forehead furrows, crow's feet and nasolabial folds with age.
+- **Detail region** (`extractSurfaceRegion`): meshes only a box (e.g. head + shoulders) at a fine
+  voxel size for portraits; uvs/masks keep the full-body frame.
+
+## 13. Strand hair
+
+`procedural/hairgen.hpp` — `generateHair(skel, bp, look, an)` returns ribbon geometry that is
+appended to the body mesh (`appendMesh`), so it is skinned with the head and exported with the rig:
+
+1. **Roots**: Fibonacci directions over the upper/back head; each root is the first hit of a ray
+   marched on the anatomy SDF (real scalp incl. the hair-cap volume), kept only inside the
+   hairline the skin paint uses (forehead high, nape low, ears free; bald → horseshoe fringe).
+2. **Guide strands**: grown in segments — stiffness, comb direction (short: away from a seeded
+   side part and back; long: center part, front strands swept around the face; infants/bald:
+   down), gravity (strong for long hair), short hair projected onto the scalp; every step is
+   pushed out of the body along the SDF gradient (head, neck, shoulders) and out of a keep-out
+   box in front of the face.
+3. **Clumps**: 7 children per guide, offset at the root and converging toward the tip (locks),
+   seeded length variation, optional curls (helical offset growing with arc length).
+4. **Ribbons**: tapered, double-sided quads lying on the hair surface; normals = outward head
+   direction (flattened below the head) so the hair is lit like a volume; darker roots.
+5. Full beards grow short strands on the lower face; zombies get thinned, patchy hair.
+
+## 14. Large zombie wounds
+
+`ZombieParams::bigWounds` (default `1 + 3.2 · decay`) adds open wounds as **wound carve nodes**
+(`SkeletonNode::wound`, ragged edge via fBm on the carve distance) attached to the nearest
+joint, so they follow posing/skinning: torn chest (humans) / flank (animals) with **exposed
+ribs**, neck bite, torn cheek with **teeth rows** (humans), a limb stripped to the bone (forearm
+or leg) and a thigh chunk with the femur. Exposed bone uses the new `BodyPart::Bone`, united
+after all carving. Coloring (`WoundShader`): depth below the *healed* body (same skeleton
+without the wound carves) drives fresh red → dark flesh, a yellowish fat/fascia rim at the edge
+and a bruise ring on the intact skin; bone/teeth ivory with blood staining.

@@ -22,7 +22,12 @@
 namespace fuhglgraphics::procedural {
 
 /// @brief Body-part classification (drives blend strength / texturing accents).
-enum class BodyPart { Torso, Neck, Head, Jaw, LegUpper, LegLower, Foot, Tail, Horn, Fin, Eye };
+/// `ArmUpper/ArmLower/Hand` are free (non-weight-bearing) limbs (humans): the gait solver
+/// swings them instead of planting them; `Hair` is a hair volume (human head hair).
+/// `Bone` = exposed bone inside zombie wounds (ribs, stripped limb bones, teeth): united after
+/// all carving, so it stays visible where the flesh was torn away.
+enum class BodyPart { Torso, Neck, Head, Jaw, LegUpper, LegLower, Foot, Tail, Horn, Fin, Eye,
+                      ArmUpper, ArmLower, Hand, Hair, Bone };
 
 /// @brief One skeleton node. Body axis = +Z (head forward), up = +Y. `offset` is relative to
 /// the parent node (translation only, parents accumulate).
@@ -34,6 +39,15 @@ struct SkeletonNode {
     fuhgl::math::Vec3 ellipsoid{1.f, 1.f, 1.f}; ///< ellipsoid radii multiplier (x,y,z)
     float blend = 1.f;                      ///< smooth-min weight factor for this node
     BodyPart part = BodyPart::Torso;
+    /// @brief false: no link capsule to the parent (small surface features such as lips,
+    /// eyelids, nostril wings that must not grow a tube out of the skull). Such features are
+    /// united after the carved sockets, so eyelids survive the eye-socket carving.
+    bool linkToParent = true;
+    /// @brief true: the node's ellipsoid is CARVED out of the body (smooth subtraction —
+    /// eye sockets, mouth slit, nostrils, ear concha); it never links, colors or skins.
+    bool carve = false;
+    /// @brief carve node that is a large open zombie wound (ragged edge, flesh coloring).
+    bool wound = false;
 };
 
 /// @brief Skeleton graph; `finalize()` computes world positions and the primitive list.
@@ -47,6 +61,9 @@ public:
     /// @brief World-space primitive: an ellipsoid at `a` (radii = `ra` * `ell`) when
     /// `capsule == false`, or a tapered capsule from `a` to `b` (radii `ra`..`rb`).
     /// `aabbMin/aabbMax` is the broadphase box (already expanded by the max blend radius).
+    /// A capsule (link child -> parent) carries the *parent's* body part: the segment between
+    /// knee and foot is the shin (LegLower), not the foot — so keratin/clothing masks stay on
+    /// the parts they belong to. `node` is the skeleton node that created the prim.
     struct Prim {
         fuhgl::math::Vec3 a{0.f, 0.f, 0.f}, b{0.f, 0.f, 0.f};
         float ra = 0.f, rb = 0.f;
@@ -54,6 +71,10 @@ public:
         fuhgl::math::Vec3 ell{1.f, 1.f, 1.f};
         float blend = 1.f;
         BodyPart part = BodyPart::Torso;
+        int node = -1;
+        bool carve = false; ///< subtractive feature (see SkeletonNode::carve)
+        bool overlay = false; ///< unlinked surface feature: united AFTER the carving (lids, lips)
+        bool wound = false;   ///< carve prim of a large open wound (SkeletonNode::wound)
         fuhgl::math::Vec3 aabbMin{0.f, 0.f, 0.f}, aabbMax{0.f, 0.f, 0.f};
     };
 

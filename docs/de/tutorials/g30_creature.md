@@ -133,6 +133,99 @@ Nahaufnahme des Carnivoren im Profil — Turing-Flecken und Countershading im Fa
 - CI: `docs-screenshots` rendert `docs/images/ci/g32_creature_showcase_{wide,closeup}.png`,
   per PSNR gegen die eingecheckten Referenzen oben gegated.
 
+## G32-Korrekturen, Menschen und Zombie-Modus
+
+Der Generator wurde überarbeitet (Details: [docs/CREATURE_GENERATION.md](../../CREATURE_GENERATION.md)
+§10): realistische Allometrie, Füße auf dem Boden, Hinterbeine für Bipeden, sichtbare
+Augen/Ohren, größenabhängige Anatomie (`deriveAnatomy()`), korrekte Abwicklungsachse,
+lesbare Turing-Muster, Knie-IK in der Sagittalebene. Neu: Menschen jeden Geschlechts und
+Alters (`procedural/humangen.hpp`) und ein Zombie-Modus für Kreaturen und Menschen.
+
+```cpp
+#include <fuhglgraphics/procedural/humangen.hpp>
+using namespace fuhglgraphics::procedural;
+
+HumanTraits t;
+t.sex = Sex::Male;
+t.ageYears = 72.f;                      // Wachstumskurve, Proportionen, Altern
+const HumanBlueprint bp = deriveHumanBlueprint(t, /*seed=*/7u);
+Skeleton skel = buildHumanSkeleton(bp);
+Anatomy an = deriveHumanAnatomy(bp);
+HumanLook look = deriveHumanLook(t, 7u);  // Haut/Haare/Augen + Kleidung nach Alter
+
+ZombieParams zp;                         // optional: Zombie-Modus
+zp.decay = 0.8f;
+zombifySkeleton(skel, zp);               // funktioniert auch mit Kreatur-Skeletten
+an = zombifyAnatomy(an, skel, zp);
+look = zombifyLook(look, zp);            // Kreaturen: zombifyPalette(pal, zp)
+
+SurfaceMasks surf = extractSurface(skel, an, 200);
+paintHuman(surf, skel, bp, look, an);    // UV-freie Vertex-Farben
+// Gehen: creatureGaitPose(skel, zombifyGait(deriveHumanGait(bp), zp), t, terrain)
+```
+
+```bash
+cmake --build build --target fuhglgraphics_creature_lineup
+FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_creature_lineup \
+    --prefix g32_lineup --width 1280 --height 720 --frames 16
+```
+
+Kreaturen aus dem korrigierten Generator (Polar-Herbivore, gestreifter Savannen-Herbivore,
+Dschungel-Biped, gefleckter Wald-Carnivore, Wüsten-Serpentine):
+
+![G32 Lineup: Kreaturen](../../images/g32_lineup_creatures.png)
+
+Menschen nach Geschlecht und Alter (84 ♂, 76 ♀, 38 ♂, 29 ♀, 15 ♀, 11 ♂, 6 ♀, 1 ♂):
+
+![G32 Lineup: Menschen](../../images/g32_lineup_humans.png)
+
+Porträts (Kopf als hochaufgelöste Detail-Region — ausgehöhlte Augen mit Lidern, Nasenrücken/
+-flügel/-löcher, Lippen, Brauen, Wimpern, Stoppeln/Bart, Altersfalten, Zombie-Gesicht;
+`creature_lineup --only faces`):
+
+![G32 Lineup: Gesichter](../../images/g32_lineup_faces.png)
+
+Zombie-Modus auf einem Herbivoren, vier Menschen und einem Carnivoren:
+
+![G32 Lineup: Zombies](../../images/g32_lineup_zombies.png)
+
+Großflächige Wunden (aufgerissene Brust mit Rippen, Halsbiss, aufgerissene Wange mit Zähnen,
+bis auf den Knochen abgenagte Gliedmaße) und Strähnen-Haare (`procedural/hairgen.hpp`, an das
+geskinnte Mesh angehängt):
+
+![G32 Lineup: Wunden](../../images/g32_lineup_wounds.png)
+
+Gang-Posen (IK-Füße auf dem Boden, Armschwung; Zombie-Schlurfen mit ausgestreckten Armen):
+
+![G32 Lineup: Gehen](../../images/g32_lineup_walk.png)
+
+### Rig, Skinning und glTF-Export
+
+Alle Figuren sind geriggt (`procedural/creature_rig.hpp`): einmal in der Ruhepose vernetzen,
+dann per Skinning animieren — keine Neuvernetzung pro Frame.
+
+```cpp
+#include <fuhglgraphics/procedural/creature_rig.hpp>
+
+const CreatureRig rig = buildRig(skel);                       // Gelenke + Inverse-Bind
+const anim::SkinWeights sw = computeSkinWeights(surf.mesh, skel, 0.35f * an.skinBlendK);
+const anim::AnimationClip walk = bakeGaitClip(skel, rig, gait); // ein loopbarer Zyklus
+// pro Frame (GPU, G14): Palette aus dem Clip
+skinner.uploadPalette(rigPalette(rig, sampleClipPose(rig, walk, time)));
+// Export: geskinntes + animiertes glTF für Blender & Co.
+exportRiggedGlb("zombie.glb", surf.mesh, sw, rig, {walk});
+```
+
+`creature_lineup --glb <dir>` schreibt geriggte .glb-Dateien der Figuren aus dem
+Skinning-Shot. Dieser nutzt einmal in der Ruhepose erzeugte Meshes, die der gebackene
+Lauf-Clip auf der GPU verformt (gleiche Posen wie im neu vernetzten Lauf-Shot oben):
+
+![G32 Lineup: Skinning](../../images/g32_lineup_skinned.png)
+
+Das MCP-Tool `procedural_creature` kennt `preset: "g32" | "human"` (+ `massKg`, `locomotion`,
+`diet` / `sex`, `age`, `skinTone`, `hairTone`, `bodyFat`), `zombie: true` (+ `decay`) und
+`exportGlb: "<Pfad>"` (geriggtes, geskinntes .glb mit gebackenem Lauf-Clip).
+
 ## Tests
 
 - `tests/test_procedural_creature.cpp` (Unit): Skeleton-finalize (Welt-Positionen akkumulieren,
