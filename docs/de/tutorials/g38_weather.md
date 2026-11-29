@@ -1,4 +1,4 @@
-# Tutorial G38 — Wettersystem (Sonne, Mond, Himmel, Wolken, Regen, Gewitter, Tag/Nacht)
+# Tutorial G38 — Wettersystem (Sonne, Mond, volumetrische Wolken, Regen, Gewitter, nasse Oberflächen, Tag/Nacht)
 
 > 🇬🇧 **English version:** [docs/en/tutorials/g38_weather.md](../../en/tutorials/g38_weather.md)
 
@@ -112,6 +112,53 @@ boltMesh.setMeshData(weather::makeLightningBolt(seed, ws.lightningDirection(), 6
 // als MeshEntry mit HDR-emissiver Farbe anhängen, solange ws.lightningFlash() > 0 — Bloom (G17) fängt es auf
 ```
 
+## Regen, Gewitter, Wolken und nasse Oberflächen
+
+**Volumetrische Wolken.** `Effect::Sky` raymarcht eine Wolkenschicht (1,2–2,6 km; Gewitter türmen
+sich bis ~6 km) durch 3D-fBm, geschwellt mit `cloudCoverage`, mit Höhenprofil (flache Basis,
+gerundete Köpfe), kurzem Licht-March zur Sonne (Selbstverschattung, Powder-Term), Winddrift und
+langsamer Entwicklung. Die Farben folgen der Tageszeit (warm bei tiefer Sonne, dunkel nachts);
+Blitze erhellen die Wolken von innen. `renderer.volumetricClouds = false` fällt auf die flache
+2D-Schicht zurück (`volumetricCloudSteps`: Qualität vs. Kosten).
+
+**Regenstreifen um die Kamera.** `weather::rainVolumeConfig(params, center, radius)` erzeugt
+Tropfen in einer Box über der Kamera (`EmitterConfig::spawnBox`), die mit Endgeschwindigkeit fallen
+und als bewegungsunscharfe Streifen gezeichnet werden (`EmitterConfig::streak` = Belichtungszeit);
+Tropfen direkt vor der Linse werden ausgeblendet. Pro Frame neu zentrieren:
+
+```cpp
+rain.system.setEmitter(weather::rainVolumeConfig(ws.params(), cam.position - Vec3{0, 8, 0}, 16.f));
+rain.system.update(dt);
+```
+
+**Untergrundabhängige Nässe.** Wie eine Fläche auf Regen reagiert, hängt davon ab, was sie ist —
+pro G-Buffer-Material-ID: `renderer.setWetSurface(id, render::WetSurface::sealed())`.
+
+| `WetSurface` | Glanz | Abdunkeln | Pfützen | für |
+| --- | --- | --- | --- | --- |
+| `sealed()` | 1 | 0,45 | ja | Kopfsteinpflaster, Asphalt, Platten, Stein, Plätze |
+| `porous()` | 0,3 | 0,55 | in Mulden | Erde, Sand, Kies, Feldwege (dunkler, bleibt matt) |
+| `wood()` | 0,55 | 0,4 | wenig | Bretter, Schindeln, Rinde |
+| `vegetation()` | 0,12 | 0,22 | nein | Gras, Laub, Moos |
+| `dry()` | 0 | 0 | nein | Glas, geschützte Teile, Innenräume |
+
+Grün dominierte Albedo zählt unabhängig von der ID als Vegetation (`wetnessVegetationFromAlbedo`,
+für Splat-texturiertes Terrain). Pfützen bilden sich auf ebenem versiegeltem Boden, sobald der
+Regen anhält (`wetness > 0,3`), mit flacher Wassernormale — sie spiegeln; der SSR-Pass spiegelt
+mit derselben nassen Rauheit (nasses Pflaster spiegelt die Häuser, die Wiese nicht). Die
+nachlaufende `wetness` des Wetters hält den Boden nach dem Regen nass — die tiefe Sonne glitzert
+dann auf der Straße. CPU-Zwilling: `render::wetSurfaceResponse()` in `render/wetness.hpp`.
+
+**In einer generierten Welt:** `worldgen_screenshot --mode rain` rendert die Mode::World eines
+Seeds: die Stadttor-Straße im Regen, das Dorf (nasser Feldweg vs. matte Wiese), ein Gewitter mit
+Wolkentürmen und Blitz und die Straße nach dem Regen gegen die tiefe Sonne.
+
+| Regen — Stadtstraße | Regen — Dorf |
+| --- | --- |
+| ![Straße](../../images/g38_world_rain_street.png) | ![Dorf](../../images/g38_world_rain_village.png) |
+| **Gewitter** | **Nach dem Regen** |
+| ![Gewitter](../../images/g38_world_rain_storm.png) | ![Danach](../../images/g38_world_rain_after.png) |
+
 ## Realistischer Effekt-Satz
 
 Empfohlener Satz für eine wettergetriebene Außenszene (wie in `weather_screenshot` und
@@ -121,7 +168,8 @@ Empfohlener Satz für eine wettergetriebene Außenszene (wie in `weather_screens
 auto& fx = scene.root().effects;
 for (auto e : {render::Effect::Sky, render::Effect::VolumetricFog, render::Effect::CsmShadows,
                render::Effect::Hbao, render::Effect::Bloom, render::Effect::LensFlare,
-               render::Effect::Anamorphic, render::Effect::Wetness, render::Effect::Lightning})
+               render::Effect::Anamorphic, render::Effect::Wetness, render::Effect::Ssr,
+               render::Effect::Particles, render::Effect::Lightning})
     fx.enable(e);
 fx.params.godRays = true;          // Lichtstrahlen zur Sonne, Stärke vom Wetter
 renderer.enableCsmShadows(1024, 3);

@@ -1,4 +1,4 @@
-# Tutorial G38 — Weather system (sun, moon, sky, clouds, rain, thunderstorms, day/night)
+# Tutorial G38 — Weather system (sun, moon, volumetric clouds, rain, thunderstorms, wet surfaces, day/night)
 
 > 🇩🇪 **Deutsche Version:** [docs/de/tutorials/g38_weather.md](../../de/tutorials/g38_weather.md)
 
@@ -111,6 +111,53 @@ boltMesh.setMeshData(weather::makeLightningBolt(seed, ws.lightningDirection(), 6
 // attach as a MeshEntry with a HDR emissive color while ws.lightningFlash() > 0 — bloom (G17) picks it up
 ```
 
+## Rain, thunderstorms, clouds and wet surfaces
+
+**Volumetric clouds.** `Effect::Sky` raymarches a cloud slab (1.2–2.6 km; thunderstorms tower up
+to ~6 km) through 3D fBm thresholded by `cloudCoverage`, with a height profile (flat bases,
+rounded tops), a short light march toward the sun (self-shadowing, powder term), wind drift and
+slow evolution. The palette follows the time of day (warm at a low sun, dark at night); lightning
+lights the clouds from inside. `renderer.volumetricClouds = false` falls back to the flat 2D
+layer (`volumetricCloudSteps` trades quality vs. cost).
+
+**Rain streaks around the camera.** `weather::rainVolumeConfig(params, center, radius)` spawns
+drops in a box above the camera (`EmitterConfig::spawnBox`), falling at terminal speed and drawn
+as motion-blurred streaks (`EmitterConfig::streak` = exposure time); drops right at the lens fade
+out. Re-center it every frame:
+
+```cpp
+rain.system.setEmitter(weather::rainVolumeConfig(ws.params(), cam.position - Vec3{0, 8, 0}, 16.f));
+rain.system.update(dt);
+```
+
+**Surface-dependent wetness.** How a surface reacts to rain depends on what it is — per G-buffer
+material ID: `renderer.setWetSurface(id, render::WetSurface::sealed())`.
+
+| `WetSurface` | gloss | darken | puddles | for |
+| --- | --- | --- | --- | --- |
+| `sealed()` | 1 | 0.45 | yes | cobblestones, asphalt, paving, stone, plazas |
+| `porous()` | 0.3 | 0.55 | in hollows | soil, sand, gravel, dirt (darkens, stays matte) |
+| `wood()` | 0.55 | 0.4 | little | boards, shingles, bark |
+| `vegetation()` | 0.12 | 0.22 | no | grass, leaves, moss |
+| `dry()` | 0 | 0 | no | glass, sheltered parts, interiors |
+
+Green-dominant albedo counts as vegetation regardless of the ID (`wetnessVegetationFromAlbedo`,
+for splat-textured terrain). Puddles form on flat sealed ground once the rain lasts
+(`wetness > 0.3`), with a flat water normal, so they mirror; the SSR pass reflects with the same
+wet roughness (wet cobbles mirror the houses, the meadow does not). The weather's lagged
+`wetness` keeps the ground wet after the rain — the low sun then glints on the street. CPU twin:
+`render::wetSurfaceResponse()` in `render/wetness.hpp`.
+
+**In a generated world:** `worldgen_screenshot --mode rain` renders the Mode::World under one
+seed: the city gate street in the rain, the village (wet dirt road vs. matte meadow), a
+thunderstorm with cloud towers and a bolt, and the street after the rain against the low sun.
+
+| Rain — city street | Rain — village |
+| --- | --- |
+| ![street](../../images/g38_world_rain_street.png) | ![village](../../images/g38_world_rain_village.png) |
+| **Thunderstorm** | **After the rain** |
+| ![storm](../../images/g38_world_rain_storm.png) | ![after](../../images/g38_world_rain_after.png) |
+
 ## Realistic effect stack
 
 Recommended set for a weather-driven outdoor scene (as in `weather_screenshot` and
@@ -120,7 +167,8 @@ Recommended set for a weather-driven outdoor scene (as in `weather_screenshot` a
 auto& fx = scene.root().effects;
 for (auto e : {render::Effect::Sky, render::Effect::VolumetricFog, render::Effect::CsmShadows,
                render::Effect::Hbao, render::Effect::Bloom, render::Effect::LensFlare,
-               render::Effect::Anamorphic, render::Effect::Wetness, render::Effect::Lightning})
+               render::Effect::Anamorphic, render::Effect::Wetness, render::Effect::Ssr,
+               render::Effect::Particles, render::Effect::Lightning})
     fx.enable(e);
 fx.params.godRays = true;          // crepuscular rays toward the sun, strength from the weather
 renderer.enableCsmShadows(1024, 3);

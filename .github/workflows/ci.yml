@@ -321,6 +321,9 @@ jobs:
           # G38 day/night cycle of the Mode::World village (dawn / noon / sunset / night): same
           # llvmpipe sensitivity as the tropical shot -> manual/, not PSNR-gated
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot --prefix docs/images/ci/manual/g38_world --width 1280 --height 720 --frames 16 --seed 777 --mode daycycle || true
+          # G38 rain / thunderstorm / after the rain in the same world (volumetric clouds, rain
+          # streaks, surface-dependent wetness) — manual/, not PSNR-gated
+          FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot --prefix docs/images/ci/manual/g38_world --width 1280 --height 720 --frames 16 --seed 777 --mode rain || true
 
       # G4: glTF demo needs a WITH_QT build (PNG/JPEG decode via QImage) + the CC0 demo
       # asset (Kenney, pinned commit — not vendored into the repo, see N7).

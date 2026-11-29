@@ -154,6 +154,12 @@ derived:     sunDirection/sunColor/sunIntensity, ambient*, EffectParams mapping,
       `worldgen_screenshot --mode daycycle` (dawn / noon / sunset / night with lit windows
       and lanterns) and `weather_screenshot --doy --moon --yaw` + night / moonrise / dawn
       references.
+- [x] **A11 — Rain / storm realism**: volumetric cloud layer in `Effect::Sky`, rain volume
+      around the camera with motion-blurred streaks (`spawnBox`, `streak`,
+      `rainVolumeConfig`), surface-dependent wetness (`WetSurface` per material ID +
+      vegetation by albedo, puddles with flat normals, SSR with wet roughness), fixed the
+      normalized material-ID decode (weathering / waterline / wetness gates), worldgen
+      `--mode rain` (street / village / storm / after the rain).
 
 ## 5. Definition of done (per N5)
 
