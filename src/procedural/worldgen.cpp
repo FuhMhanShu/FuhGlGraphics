@@ -1583,25 +1583,79 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
                 }
             return best;
         };
-        const int meadowIdx = pickCell([&](std::size_t idx) {
-            return w.biome.empty() || w.biome[idx] == static_cast<unsigned char>(Biome::Grassland) ||
-                   w.biome[idx] == static_cast<unsigned char>(Biome::Forest);
-        }, 0.05f);
+        // scored picker for the ground-level critters: flat, low, open land away from houses
+        // (a butterfly meadow is not a snowy ridge next to a wall)
+        auto slopeAt = [&](int i, int j) {
+            const float dx = w.heightmap[static_cast<std::size_t>(i + 1) + g * j] -
+                             w.heightmap[static_cast<std::size_t>(i - 1) + g * j];
+            const float dz = w.heightmap[static_cast<std::size_t>(i) + g * (j + 1)] -
+                             w.heightmap[static_cast<std::size_t>(i) + g * (j - 1)];
+            return std::sqrt(dx * dx + dz * dz) * 0.5f * (g - 1);
+        };
+        auto nearestBuilding = [&](const fuhgl::math::Vec2& xy) {
+            float best = 1e9f;
+            for (const auto& b : w.buildings)
+                best = std::min(best, std::hypot(b.position.x - xy.x, b.position.z - xy.y));
+            return best;
+        };
+        auto pickScored = [&](auto score, int excludeIdx, float excludeR) -> int {
+            int best = -1;
+            float bestScore = -1e9f;
+            for (int j = 2; j < g - 2; j += 1)
+                for (int i = 2; i < g - 2; i += 1) {
+                    const std::size_t idx = static_cast<std::size_t>(i) + g * j;
+                    if (w.heightmap[idx] < waterN + 0.03f) continue;
+                    const auto xy = cellWorld2(i, j);
+                    if (std::hypot(xy.x, xy.y) > p.worldSize * 0.42f) continue; // not at the rim
+                    if (excludeIdx >= 0) {
+                        const auto ex = cellWorld2(excludeIdx % g, excludeIdx / g);
+                        if (std::hypot(xy.x - ex.x, xy.y - ex.y) < excludeR) continue;
+                    }
+                    if (nearestBuilding(xy) < 14.f) continue;
+                    const float sc = score(idx, i, j);
+                    if (sc > bestScore) { bestScore = sc; best = static_cast<int>(idx); }
+                }
+            return best;
+        };
+        const auto biomeIs = [&](std::size_t idx, Biome b) {
+            return !w.biome.empty() && w.biome[idx] == static_cast<unsigned char>(b);
+        };
+        const int meadowIdx = pickScored([&](std::size_t idx, int i, int j) {
+            const float h = w.heightmap[idx];
+            const float hum = w.humidity.empty() ? 0.5f : w.humidity[idx];
+            float sc = biomeIs(idx, Biome::Grassland) ? 1.f : biomeIs(idx, Biome::Forest) ? 0.4f
+                                                      : w.biome.empty() ? 0.6f : -2.f;
+            sc -= std::fabs(h - (waterN + 0.12f)) * 4.f; // low meadows near water
+            sc -= slopeAt(i, j) * 1.5f;                  // flat
+            sc += 0.3f * (1.f - std::fabs(hum - 0.55f) * 2.f);
+            return sc;
+        }, -1, 0.f);
         if (meadowIdx >= 0) {
             const int i = meadowIdx % g, j = meadowIdx / g;
             const auto xy = cellWorld2(i, j);
             LifeZone z;
             z.kind = LifeZone::Kind::InsectSwarm;
-            z.center = {xy.x, w.heightAt(xy.x, xy.y) + 2.5f, xy.y};
+            z.center = {xy.x, w.heightAt(xy.x, xy.y) + 1.5f, xy.y};
             z.radius = 8.f;
             z.count = 40;
             z.biome = w.biome.empty() ? -1 : w.biome[meadowIdx];
             w.lifeZones.push_back(z);
+            // the meadow air: pollen (humid) or drifting leaves around the butterflies
+            LifeZone a;
+            a.kind = LifeZone::Kind::AmbientParticles;
+            a.center = {xy.x, w.heightAt(xy.x, xy.y), xy.y};
+            a.radius = 20.f;
+            a.count = 80;
+            a.biome = z.biome;
+            a.ambientKind = static_cast<int>(ambientKindFor(z.biome, w.humidity.empty() ? 0.6f : w.humidity[meadowIdx]));
+            w.lifeZones.push_back(a);
         }
-        const int wetIdx = pickCell([&](std::size_t idx) {
-            return !w.biome.empty() && (w.biome[idx] == static_cast<unsigned char>(Biome::Forest) ||
-                                        w.biome[idx] == static_cast<unsigned char>(Biome::Jungle));
-        }, 0.05f);
+        // fireflies: the wettest low forest edge, not the same spot as the butterflies
+        const int wetIdx = pickScored([&](std::size_t idx, int i, int j) {
+            if (!(biomeIs(idx, Biome::Forest) || biomeIs(idx, Biome::Jungle))) return -1e9f;
+            const float hum = w.humidity.empty() ? 0.5f : w.humidity[idx];
+            return hum * 2.f - (w.heightmap[idx] - waterN) * 3.f - slopeAt(i, j);
+        }, meadowIdx, 20.f);
         if (wetIdx >= 0) {
             const int i = wetIdx % g, j = wetIdx / g;
             const auto xy = cellWorld2(i, j);
@@ -1611,6 +1665,21 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
             z.radius = 10.f;
             z.count = 30;
             z.biome = w.biome.empty() ? -1 : w.biome[wetIdx];
+            w.lifeZones.push_back(z);
+        }
+        // second bird flock: swallows circling over the most important settlement
+        if (!w.settlements.empty()) {
+            const Settlement* top = &w.settlements.front();
+            for (const auto& st : w.settlements)
+                if (st.importance > top->importance) top = &st;
+            LifeZone z;
+            z.kind = LifeZone::Kind::BirdFlock;
+            z.center = {top->center.x, w.heightAt(top->center.x, top->center.y) + 14.f, top->center.y};
+            z.radius = 18.f;
+            z.count = 16;
+            z.biome = w.biome.empty() ? -1 : w.biome[static_cast<std::size_t>(
+                std::clamp(static_cast<int>((top->center.x / p.worldSize + 0.5f) * (g - 1) + 0.5f), 0, g - 1) +
+                g * std::clamp(static_cast<int>((top->center.y / p.worldSize + 0.5f) * (g - 1) + 0.5f), 0, g - 1))];
             w.lifeZones.push_back(z);
         }
         // ambient particles for the dominant extreme biome: snow on ridges, sand in desert,

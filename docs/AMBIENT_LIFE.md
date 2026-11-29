@@ -103,11 +103,38 @@ the wettest forest, and **ambient particles** at a representative cell of the do
 (kind via `ambientKindFor`). The app spawns GPU particles / instanced critters at these
 positions and drives them with the CPU sims above at a fixed dt.
 
+## G39c — ambient life runtime (`ambient_life.hpp`)
+
+`AmbientLifeSystem` is the drop-in consumer of the zones: `fromWorld(world)` builds one sim
+per zone (bird flocks and fish schools → `BoidsSim`, butterflies and fireflies →
+`InsectSwarm`, particles → `AmbientParticleSim`) on one shared `WindField`, wires the terrain
+(`GroundHeightFn` = `world.heightAt`) and the water level, and pre-simulates a warm-up.
+`update(frameDt)` runs fixed steps through an accumulator (capped by `maxSubsteps`), so the
+result is frame-rate independent and deterministic. `buildMesh(body, glow, viewer)` emits
+plain 11-float `MeshData` (double-sided triangles, vertex colors): birds (spindle body,
+two-panel wings driven by `BoidsSim::flapPhases()`, banked by the lateral deviation from the
+flock heading; gulls over water, dark swallows elsewhere), fish (spindle + tail fin +
+dorsal fin), butterflies (fore/hind wings, five species colors), firefly sparks in a
+separate glow mesh (blink via `fireflyGlow()`), and particle quads (tumbling leaves/seeds,
+camera-facing pollen/snow/sand/spray, fade-in/out by age).
+
+Sim quality fixes that came with it: boids sample the wind per boid, steer with a smooth
+noise wander, keep an altitude band above the terrain with look-ahead (fish: between
+riverbed and `maxY`), limit the climb angle and ease toward the cruise speed instead of
+snapping; insects get velocities and inertia, a smooth home-range pull that wind cannot
+overpower (no rim pile-up), and a terrain-following hover band; ambient particles keep a
+persistent RNG (respawns no longer repeat), have bounded per-particle flutter
+frequencies, inertia toward the local air velocity, a ground boundary layer, toroidal
+wrapping when the box moves, landing on the terrain, and expose spin/age/variation for
+rendering. Worldgen now picks the butterfly meadow by flatness, low altitude and distance
+to houses, adds a pollen/leaf volume over it, puts the fireflies on a separate wet low forest
+cell, and adds a swallow flock over the most important settlement.
+
 ## Tests
 
 `tests/test_procedural_clutter.cpp` (causal weights, placement bounds, parent-child radius,
 north-side mushrooms, cluster mask, determinism, maxItems cap) and
-`tests/test_procedural_lifegen.cpp` (wind determinism + gust-front travel, boids
+`tests/test_procedural_lifegen.cpp` (terrain-aware flocks/fish/insects, firefly blink, particle RNG + box follow, `AmbientLifeSystem` zones/accumulator/mesh/culling/determinism, wind determinism + gust-front travel, boids
 separation/alignment/cohesion + bounds + determinism, curl-field divergence ≈ 0, particle
 respawn/bounds/kind mapping, determinism), plus `testLandscapeAmbientLife` in
 `tests/test_procedural_worldgen.cpp` for the pipeline integration.

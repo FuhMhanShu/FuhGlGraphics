@@ -88,6 +88,34 @@ Glühwürmchen im feuchtesten Wald, ambiente Partikel an einer Zelle des dominan
 (`ambientKindFor`: Wüste→Sand, Schnee/Taiga→Schneestaub, Küste→Gischt, Wald→Blätter/Samen,
 Grünland→Pollen).
 
+## G39c — die Ambient-Life-Runtime (Drop-in)
+
+`procedural::AmbientLifeSystem` (`procedural/ambient_life.hpp`) macht aus den Lebenszonen
+laufende Sims und Render-Geometrie pro Frame — kein Sim-Code in der App nötig:
+
+```cpp
+#include <fuhglgraphics/procedural/ambient_life.hpp>
+
+auto life = procedural::AmbientLifeSystem::fromWorld(world); // Zonen + Wind + Terrain + Wasser
+fuhgl::render::Mesh lifeMesh, glowMesh;      // body: Vertex-Farben; glow: emissiver Eintrag
+fuhgl::render::MeshData body, glow;
+// pro Frame:
+life.update(frameDt);                        // feste 1/60-s-Schritte (Akkumulator, Hänger gedeckelt)
+life.buildMesh(body, glow, cam.position);    // distanz-gecullt, doppelseitige Dreiecke
+lifeMesh.setMeshData(body);  glowMesh.setMeshData(glow);
+```
+
+Ergebnis: **Möwen** über dem See und **Schwalben** über der Hauptsiedlung (Körper + Flügel,
+die im Steigflug schlagen und im Sinkflug gleiten, in Kurven geneigt), ein **Fischschwarm**
+unter der Wasseroberfläche (wedelnde Schwanzflosse), **Schmetterlinge** über einer flachen,
+tiefen Wiese (fünf Artfarben, schlagende Flügel), blinkende **Glühwürmchen**
+(`fireflyGlow()`, Glow-Mesh) und **Partikel** pro Zone: taumelnde Blätter/Samen, Pollen,
+Schnee, Sand, Gischt mit Ein-/Ausblenden. Alle Sims folgen dem Terrain (`GroundHeightFn`):
+Schwärme halten ein Höhenband mit Vorausschau, Fische bleiben zwischen Flussbett und
+Oberfläche, Insekten schweben in einem Band über dem Gras, Partikel landen und respawnen.
+`AmbientLifeParams`: Schalter pro Art, Größenfaktoren, Partikeldichte, Sichtweite, Warm-up
+(schon der erste Frame lebt) und `particlesFollowViewer` (eine globale Schicht um die Kamera).
+
 ## Im Weltgenerator
 
 ```cpp
@@ -118,3 +146,10 @@ Dieselbe Welt in den Weitwinkel-Shots: [Hamlet + Straßennetz](../../images/g31_
 [Landschafts-Übersicht](../../images/g31_worldgen_landscape.png),
 [Panorama — Stadt am Fluss, Dorf am See](../../images/g31_worldgen_panorama.png),
 [Dorf am Seeufer](../../images/g31_worldgen_village.png).
+
+Ambient Life (G39c) aus demselben Lauf — Schmetterlinge + treibende Blätter über der Wiese,
+der Möwenschwarm über dem See:
+
+| Wiese — Schmetterlinge, treibende Blätter | See — Möwenschwarm mit schlagenden Flügeln |
+| --- | --- |
+| ![G39c Schmetterlinge über der Wiese](../../images/g31_worldgen_life.png) | ![G39c Möwenschwarm über dem See](../../images/g31_worldgen_birds.png) |
