@@ -1,11 +1,11 @@
-# G42–G44: Seegang, physikalisches Feuer + Hitzeflimmern, Glas
+# G43–G45: Seegang, physikalisches Feuer + Hitzeflimmern, Glas
 
 Drei Erweiterungen des G3-Deferred-Renderers: ein Seegang-Modell für die G13-Wasserfläche
-(G42), ein volumetrisches Schwarzkörper-Feuer mit lichtbrechender Heißluftfahne (G43) und
-ein Glas-Pass (G44). Die Physik steckt in reinen CPU-Funktionen (headless getestet), das
+(G43), ein volumetrisches Schwarzkörper-Feuer mit lichtbrechender Heißluftfahne (G44) und
+ein Glas-Pass (G45). Die Physik steckt in reinen CPU-Funktionen (headless getestet), das
 GLSL spiegelt sie.
 
-## G42 — Seegang
+## G43 — Seegang
 
 ```cpp
 water::SeaState ss;
@@ -40,9 +40,9 @@ Opt-in-Parameter (setzt `applySeaState`, Defaults = bisheriger G13-Look): `sssSt
 
 | Beaufort 3 | Beaufort 6 | Beaufort 9 |
 | --- | --- | --- |
-| ![](../../images/g42_sea_beaufort3.png) | ![](../../images/g42_sea_beaufort6.png) | ![](../../images/g42_sea_beaufort9.png) |
+| ![](../../images/g43_sea_beaufort3.png) | ![](../../images/g43_sea_beaufort6.png) | ![](../../images/g43_sea_beaufort9.png) |
 
-## G43 — Feuer und Hitzeflimmern
+## G44 — Feuer und Hitzeflimmern
 
 ```cpp
 auto& fc = scene.root().createChild("campfire").attach<scene::FireComponent>();
@@ -69,9 +69,9 @@ scene.root().effects.enable(render::Effect::HeatHaze);
 
 | Totale | durch die Heißluft (`--haze 6`) | Flamme |
 | --- | --- | --- |
-| ![](../../images/g43_zombie_cave_wide.png) | ![](../../images/g43_zombie_cave_haze.png) | ![](../../images/g43_zombie_cave_fire.png) |
+| ![](../../images/g44_zombie_cave_wide.png) | ![](../../images/g44_zombie_cave_haze.png) | ![](../../images/g44_zombie_cave_fire.png) |
 
-## G44 — Glas
+## G45 — Glas
 
 ```cpp
 auto& g = scene.root().createChild("ball").attach<scene::GlassComponent>();
@@ -87,11 +87,11 @@ zeigt Feuer und Zombie kopfüber), Beer–Lambert-Absorption, Milchglas (`roughn
 Spiegelungen, GGX-Glanzlichter. Grenzen: kein Glas hinter Glas, Partikel *vor* einem
 Glasobjekt werden verdeckt, kein Schattenwurf.
 
-![](../../images/g44_zombie_cave_glass.png)
+![](../../images/g45_zombie_cave_glass.png)
 
 ## Showcase
 
-`fuhglgraphics_zombie_cave_screenshot --prefix g43_zombie_cave --shot 0|1|2|3 [--haze 1]` —
+`fuhglgraphics_zombie_cave_screenshot --prefix g44_zombie_cave --shot 0|1|2|3 [--haze 1]` —
 nasse Höhle, nur vom Lagerfeuer beleuchtet: ein Zombie hinter den Flammen, ein zweiter
 lauert im Tunnel, Laterne, Flasche, Kristallkugel, Knochen, Pfütze, Horror-Grading (G40).
 

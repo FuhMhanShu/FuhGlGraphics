@@ -1,11 +1,11 @@
-# G42–G44: sea state, physically based fire + heat haze, glass
+# G43–G45: sea state, physically based fire + heat haze, glass
 
 Three additions to the G3 deferred renderer that make water, fire and transparent objects
-behave physically: a sea-state model for the G13 water surface (G42), a volumetric
-blackbody fire with a refracting hot plume (G43) and a glass pass (G44). All math lives in
+behave physically: a sea-state model for the G13 water surface (G43), a volumetric
+blackbody fire with a refracting hot plume (G44) and a glass pass (G45). All math lives in
 pure CPU functions (unit-tested headless); the GLSL mirrors it.
 
-## G42 — sea state ("Seegang")
+## G43 — sea state ("Seegang")
 
 ```cpp
 #include <fuhglgraphics/water/sea_state.hpp>
@@ -50,11 +50,11 @@ water). MCP: `water_set_sea_state {beaufort, fetchKm, depth, swellHeight, ...}`.
 
 | Beaufort 3 (Hs 0.5 m) | Beaufort 6 (Hs 3.4 m) | Beaufort 9 (Hs 6.3 m, 16 % whitecaps) |
 | --- | --- | --- |
-| ![](../../images/g42_sea_beaufort3.png) | ![](../../images/g42_sea_beaufort6.png) | ![](../../images/g42_sea_beaufort9.png) |
+| ![](../../images/g43_sea_beaufort3.png) | ![](../../images/g43_sea_beaufort6.png) | ![](../../images/g43_sea_beaufort9.png) |
 
 `fuhglgraphics_sea_state_screenshot --out sea.png --beaufort 9 [--fetch 300] [--depth 0] [--swell 0]`
 
-## G43 — fire and heat haze
+## G44 — fire and heat haze
 
 ```cpp
 scene::Node& n = scene.root().createChild("campfire");
@@ -95,9 +95,9 @@ renderer.render(frame.view, ...);
 
 | wide (fire light, embers, glow in the fog) | through the hot plume (`--haze 6`) | flame close-up |
 | --- | --- | --- |
-| ![](../../images/g43_zombie_cave_wide.png) | ![](../../images/g43_zombie_cave_haze.png) | ![](../../images/g43_zombie_cave_fire.png) |
+| ![](../../images/g44_zombie_cave_wide.png) | ![](../../images/g44_zombie_cave_haze.png) | ![](../../images/g44_zombie_cave_fire.png) |
 
-## G44 — glass
+## G45 — glass
 
 ```cpp
 auto& g = scene.root().createChild("ball").attach<scene::GlassComponent>();
@@ -121,11 +121,11 @@ renderer.setGlass(&frame.glass);         // glass is not part of the G-buffer
 - Limits: glass behind glass is not seen through glass, particles/flames *in front of* a
   glass item are covered by it, glass casts no shadow.
 
-![](../../images/g44_zombie_cave_glass.png)
+![](../../images/g45_zombie_cave_glass.png)
 
 ## Showcase
 
-`fuhglgraphics_zombie_cave_screenshot --prefix g43_zombie_cave --shot 0|1|2|3 [--haze 1]
+`fuhglgraphics_zombie_cave_screenshot --prefix g44_zombie_cave --shot 0|1|2|3 [--haze 1]
 [--no-fire] [--no-haze] [--no-glass]` — a wet cave lit only by the campfire: zombie behind
 the flames, a second one lurking in the tunnel, lantern (glass chimney + candle fire),
 bottle, crystal ball, bones, a puddle mirroring the fire, horror grade as a G40 post pass.

@@ -207,13 +207,13 @@ target_link_libraries(fuhglgraphics_postfx2_screenshot PRIVATE fuhglgraphics)
 # glow + IBL — wide + crystals + entrance shots, headless to PNG.
 add_executable(fuhglgraphics_cave_screenshot cave_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_cave_screenshot PRIVATE fuhglgraphics)
-# G42-G44 horror showcase: dark wet SDF cave lit only by a campfire — G43 volumetric
+# G43-G45 horror showcase: dark wet SDF cave lit only by a campfire — G44 volumetric
 # blackbody fire + heat haze + flickering fire light, blackbody-cooled embers, a G32 zombie
-# behind the fire (seen through the haze) and one lurking in the tunnel, G44 glass (lantern,
+# behind the fire (seen through the haze) and one lurking in the tunnel, G45 glass (lantern,
 # bottle, crystal ball refracting the fire), puddle, G40 horror grade — headless to PNG.
 add_executable(fuhglgraphics_zombie_cave_screenshot zombie_cave_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_zombie_cave_screenshot PRIVATE fuhglgraphics)
-# G42 sea state: open sea whose Gerstner waves are computed from Beaufort wind + fetch
+# G43 sea state: open sea whose Gerstner waves are computed from Beaufort wind + fetch
 # (JONSWAP, dispersion, spreading, Jacobian whitecaps) + a buoy floating on the computed
 # surface (WaterSurface::sampleHeight) — one PNG per --beaufort, headless.
 add_executable(fuhglgraphics_sea_state_screenshot sea_state_screenshot/main.cpp)

@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file sea_state.hpp
-/// @brief G42 sea state ("Seegang"): computes a physically based wave field from wind
+/// @brief G43 sea state ("Seegang"): computes a physically based wave field from wind
 /// speed, fetch and water depth and turns it into the Gerstner waves of a
 /// water::WaterSurface.
 ///

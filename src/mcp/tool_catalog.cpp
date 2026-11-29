@@ -253,7 +253,7 @@ io::Json tWaterSetParams(const io::Json& a, ToolHost& host, std::string* err) {
     return waterToJson(w);
 }
 
-// G42: physically based sea state -> Gerstner waves (JONSWAP + dispersion + whitecaps)
+// G43: physically based sea state -> Gerstner waves (JONSWAP + dispersion + whitecaps)
 io::Json tWaterSetSeaState(const io::Json& a, ToolHost& host, std::string* err) {
     if (!host.water) { if (err) *err = "no water surface in host (use water_add_to_scene first)"; return jsonNull(); }
     water::SeaState ss;
@@ -374,7 +374,7 @@ const std::vector<ToolDef>& catalog() {
                                   {"glintPower", prop("number", "sun glint exponent")},
                                   {"detailNormalScale", prop("number", "ripple detail normal strength")},
                                   {"time", prop("number", "wave animation time, seconds")}})},
-        {"water_set_sea_state", "G42: compute the waves from a sea state (Beaufort or wind speed + fetch + depth + swell): JONSWAP spectrum, dispersion, whitecaps; returns Hs, Tp, Douglas code.",
+        {"water_set_sea_state", "G43: compute the waves from a sea state (Beaufort or wind speed + fetch + depth + swell): JONSWAP spectrum, dispersion, whitecaps; returns Hs, Tp, Douglas code.",
          tWaterSetSeaState, schema({{"beaufort", prop("number", "wind force 0..12 (or use windSpeed)")},
                                     {"windSpeed", prop("number", "U10 wind speed in m/s")},
                                     {"windDirection", arrProp("number", "[x,z] direction the wind blows to")},

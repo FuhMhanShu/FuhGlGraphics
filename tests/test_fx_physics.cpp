@@ -1,4 +1,4 @@
-// Unit tests for G42 sea state, G43 fire/heat haze and G44 glass (pure CPU twins, no GL).
+// Unit tests for G43 sea state, G44 fire/heat haze and G45 glass (pure CPU twins, no GL).
 
 #include "test_framework.hpp"
 
@@ -20,7 +20,7 @@ bool near(float a, float b, float eps) { return std::fabs(a - b) <= eps; }
 } // namespace
 
 void runFxPhysicsTests() {
-    // ---------------- G42 sea state ----------------
+    // ---------------- G43 sea state ----------------
     {
         // Beaufort <-> U10 round trip, Beaufort 6 ~ 12.3 m/s
         CHECK(near(water::beaufortToWindSpeed(6.f), 12.29f, 0.05f));
@@ -139,7 +139,7 @@ void runFxPhysicsTests() {
         CHECK(jmin < storm.foamJacobianStart); // whitecaps actually appear
     }
 
-    // ---------------- G43 fire / heat haze ----------------
+    // ---------------- G44 fire / heat haze ----------------
     {
         // blackbody: low T reddish, ~6500 K near white, high T bluish; luminance ~ T^n rises
         const Vec3 c1 = render::blackbodyRgb(1200.f);
@@ -202,7 +202,7 @@ void runFxPhysicsTests() {
         CHECK(l.position.y > 0.f && l.position.y < f.height);
     }
 
-    // ---------------- G44 glass ----------------
+    // ---------------- G45 glass ----------------
     {
         // Fresnel: normal incidence ((n-1)/(n+1))^2, grazing -> 1, TIR from inside
         CHECK(near(render::fresnelDielectric(1.f, 1.5f), 0.04f, 1e-4f));

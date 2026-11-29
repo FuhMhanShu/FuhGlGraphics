@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file fire.hpp
-/// @brief G43 physically based fire + heat haze for the G3 deferred renderer.
+/// @brief G44 physically based fire + heat haze for the G3 deferred renderer.
 ///
 /// - `blackbodyRgb(T)`: Planck spectrum integrated against the CIE 1931 color-matching
 ///   functions (multi-lobe Gaussian fit, Wyman et al. 2013) -> XYZ -> linear sRGB,

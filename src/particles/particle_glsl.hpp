@@ -71,9 +71,9 @@ uniform int uBlendMode;        // 0 = additive (premultiplied), 1 = alpha
 uniform int uFlame;            // G35: 1 = teardrop flame shading instead of a soft round sprite
 uniform float uTime;           // G35: simulation time, scrolls the flame turbulence upward
 uniform float uStreak;         // G38: > 0 = rain streak shading (thin, fading ends)
-uniform float uTemperature;    // G43: > 0 = blackbody coloring (K)
-uniform vec3 uBBColor[16];     // G43: blackbody LUT 500 K .. 2600 K (luminance-normalized)
-uniform float uBBLum[16];      // G43: relative luminance (1 at 1500 K)
+uniform float uTemperature;    // G44: > 0 = blackbody coloring (K)
+uniform vec3 uBBColor[16];     // G44: blackbody LUT 500 K .. 2600 K (luminance-normalized)
+uniform float uBBLum[16];      // G44: relative luminance (1 at 1500 K)
 out vec4 FragColor;
 vec3 blackbody(float T) {
     float x = clamp((T - 500.0) / 2100.0, 0.0, 1.0) * 15.0;
@@ -130,7 +130,7 @@ void main() {
         float heat = clamp(1.38 - yy * 1.2 + (n - 0.5) * 0.5, 0.0, 1.0);
         vec3 col;
         if (uTemperature > 0.0) {
-            // G43: heat ramp -> temperature -> Planck color/brightness (1 at 1500 K)
+            // G44: heat ramp -> temperature -> Planck color/brightness (1 at 1500 K)
             col = blackbody(mix(700.0, uTemperature, heat)) * max(max(vColor.r, vColor.g), vColor.b);
         } else {
             col = mix(vec3(0.30, 0.03, 0.0), vec3(1.0, 0.10, 0.0), smoothstep(0.0, 0.28, heat));
@@ -144,7 +144,7 @@ void main() {
         else FragColor = vec4(col * (0.8 + 0.2 * n), a);
         return;
     }
-    // G43: glowing embers cool down over their life (Planck color + brightness)
+    // G44: glowing embers cool down over their life (Planck color + brightness)
     vec3 baseCol = vColor.rgb;
     if (uTemperature > 0.0) {
         float T = uTemperature * (0.45 + 0.55 * pow(vLifeFrac, 0.7));

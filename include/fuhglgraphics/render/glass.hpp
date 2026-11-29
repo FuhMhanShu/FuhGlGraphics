@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file glass.hpp
-/// @brief G44 glass / transparent dielectrics for the G3 deferred renderer (Effect::Glass).
+/// @brief G45 glass / transparent dielectrics for the G3 deferred renderer (Effect::Glass).
 ///
 /// Glass is not written into the G-buffer: glass items are drawn in a forward "glass" pass
 /// after the lighting/SSR/water/particle/fire/heat-haze passes, on top of that HDR image:

@@ -605,7 +605,7 @@ uniform float uTime;
 uniform float uLightningFlash; // G38: lightning flash lights up the fog/cloud volume itself
 uniform vec3 uFlashTint;
 uniform float uZNear, uZFar;
-uniform int uPointCount;      // G43: point lights (campfire, lantern) scattered by the volume
+uniform int uPointCount;      // G44: point lights (campfire, lantern) scattered by the volume
 uniform vec3 uPointPos[4];
 uniform vec3 uPointCol[4];    // color * intensity
 out vec4 FragColor;
@@ -675,7 +675,7 @@ void main() {
         vec3 x = uCamPos + dir * t;
         float d = densityAt(x);
         vec3 li = uSunColor * phase + uAmbient;
-        // G43: in-scatter of nearby point lights (warm glow of the fire in the cave air)
+        // G44: in-scatter of nearby point lights (warm glow of the fire in the cave air)
         for (int k = 0; k < 4; ++k) {
             if (k >= uPointCount) break;
             vec3 Lv = x - uPointPos[k];
@@ -1876,13 +1876,13 @@ uniform mat4 uViewProj;
 uniform float uTime;
 uniform int uWaveCount;
 uniform vec4 uWaveA[32]; // xy = direction, z = amplitude, w = k (2*pi/wavelength)
-uniform vec4 uWaveB[32]; // x = omega, y = Q (horizontal coefficient), z = phase (G42)
+uniform vec4 uWaveB[32]; // x = omega, y = Q (horizontal coefficient), z = phase (G43)
 out vec3 vWorldPos;
 out vec3 vNormal;
 out float vCrest;   // wave height / maxWaveHeight, ~[-1, 1]
 out vec2 vLocalXZ;
-out float vJacobian; // G42: det of the horizontal displacement Jacobian (< ~0.4 = folding crest)
-out float vCrestRms; // G42: height / (2 * rms height) ~ 1 at a significant wave crest
+out float vJacobian; // G43: det of the horizontal displacement Jacobian (< ~0.4 = folding crest)
+out float vCrestRms; // G43: height / (2 * rms height) ~ 1 at a significant wave crest
 void main() {
     vec2 xz = aPos.xz;
     vec3 p = vec3(xz.x, 0.0, xz.y);
@@ -1959,13 +1959,13 @@ uniform float uShoreFoamWidth;
 uniform float uFoamStrength;
 uniform float uGlintPower;
 uniform float uDetailScale;
-uniform float uWhitecap;        // G42: whitecap coverage 0..1 (sea state)
-uniform float uBottomlessDepth; // G42: depth where nothing is below (open sea), 0 = legacy
-uniform float uDetailFade;      // G42: ripple fade distance (0 = off)
-uniform float uFoamJStart;      // G42: Jacobian below which breaking foam starts
-uniform float uSssStrength;     // G42: crest light transmission
+uniform float uWhitecap;        // G43: whitecap coverage 0..1 (sea state)
+uniform float uBottomlessDepth; // G43: depth where nothing is below (open sea), 0 = legacy
+uniform float uDetailFade;      // G43: ripple fade distance (0 = off)
+uniform float uFoamJStart;      // G43: Jacobian below which breaking foam starts
+uniform float uSssStrength;     // G43: crest light transmission
 uniform vec3 uSssColor;
-uniform vec3 uPointPos[4];      // G42: nearest point lights (fire light on a lake at night)
+uniform vec3 uPointPos[4];      // G43: nearest point lights (fire light on a lake at night)
 uniform vec3 uPointCol[4];
 uniform int uPointCount;
 uniform vec3 uSunDir;
@@ -2007,18 +2007,18 @@ void main() {
     float hx = rippleH(p + vec2(e, 0.0), t) - rippleH(p - vec2(e, 0.0), t);
     float hz = rippleH(p + vec2(0.0, e), t) - rippleH(p - vec2(0.0, e), t);
     vec3 detailN = normalize(vec3(-hx / (2.0 * e), 1.0, -hz / (2.0 * e)));
-    // G42: fade the procedural ripples with distance (they alias into moire stripes far out)
+    // G43: fade the procedural ripples with distance (they alias into moire stripes far out)
     float rippleFade = uDetailFade > 0.0 ? exp(-length(vWorldPos - uCamPos) / uDetailFade) : 1.0;
     vec3 N = normalize(vec3(vNormal.xz + detailN.xz * 0.6 * rippleFade, vNormal.y));
     vec3 V = normalize(uCamPos - vWorldPos);
     // water depth below this fragment (scene point under the surface) for shore foam + absorption
-    // no geometry below (open sea): the ray never reaches a bottom -> deep water (G42 fix:
+    // no geometry below (open sea): the ray never reaches a bottom -> deep water (G43 fix:
     // before, the refraction showed the sky through an "infinitely shallow" sea)
     float waterDepth = hasScene ? max(-dot(sceneWorld - vWorldPos, uPlaneN), 0.0) : uBottomlessDepth;
     // smoothstep needs edge0 < edge1: foam fades in as the water gets shallower
     float shoreFoam = hasScene ? (1.0 - smoothstep(0.0, uShoreFoamWidth, waterDepth)) : 0.0;
     float crestFoam = smoothstep(uFoamCrestStart, uFoamCrestStart + uFoamCrestSoftness, vCrest);
-    // G42 whitecaps: where the Gerstner field folds (Jacobian -> 0) the crest breaks; broken
+    // G43 whitecaps: where the Gerstner field folds (Jacobian -> 0) the crest breaks; broken
     // up by two octaves of procedural foam cells so it reads as streaky spume, not a band
     float jFoam = 0.0;
     if (uWhitecap > 0.0) {
@@ -2051,14 +2051,14 @@ void main() {
     vec3 col = mix(refrCol, refl, clamp(fres, 0.0, 1.0));
     // sun glint on the wave normals
     col += uSunColor * pow(max(dot(R, uSunDir), 0.0), uGlintPower) * 2.0;
-    // G42 crest subsurface transmission: the sun shines through thin, raised wave crests
+    // G43 crest subsurface transmission: the sun shines through thin, raised wave crests
     // seen against the light (the green-turquoise glow of a breaking wave)
     float crestThin = smoothstep(0.2, 1.4, vCrestRms);
     float backLit = pow(clamp(dot(-V, uSunDir) * 0.5 + 0.5, 0.0, 1.0), 4.0);
     float sunUp = clamp(uSunDir.y * 3.0, 0.0, 1.0);
     col += uSssColor * uSunColor * (uSssStrength * crestThin * backLit * sunUp * 0.04)
            * (1.0 - clamp(fres, 0.0, 1.0));
-    // G42 point-light glitter (a campfire or lantern reflected on the wavelets)
+    // G43 point-light glitter (a campfire or lantern reflected on the wavelets)
     for (int i = 0; i < 4; ++i) {
         if (i >= uPointCount) break;
         vec3 Lv = uPointPos[i] - vWorldPos;

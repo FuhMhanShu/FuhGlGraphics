@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file fx_glsl.hpp
-/// @brief GLSL of the G43 fire volume + heat-haze passes and the G44 glass pass. The math
+/// @brief GLSL of the G44 fire volume + heat-haze passes and the G45 glass pass. The math
 /// mirrors the pure CPU twins in render/fire.hpp and render/glass.hpp.
 
 namespace fuhglgraphics::render {
@@ -28,7 +28,7 @@ namespace fuhglgraphics::render {
     "    return v / 0.9375;\n"                                                             \
     "}\n"
 
-// --- G43 volumetric fire: fullscreen raymarch of the temperature field of up to 4 fires,
+// --- G44 volumetric fire: fullscreen raymarch of the temperature field of up to 4 fires,
 // emission = blackbody(T) (LUT from render::blackbodyRgb/blackbodyLuminance) * density,
 // cooled soot above the flames absorbs. Depth-tested along the ray against gDepth.
 constexpr const char* kFireFrag =
@@ -128,7 +128,7 @@ constexpr const char* kFireFrag =
     "    FragColor = vec4(base * trans + L, 1.0);\n"
     "}\n";
 
-// --- G43 heat haze: refraction by the turbulent hot plume above every fire. The gradient
+// --- G44 heat haze: refraction by the turbulent hot plume above every fire. The gradient
 // of n(T) = 1 + 2.93e-4 * 288.15 / T perpendicular to the ray is integrated along the
 // ray; the background is looked up at the deflected direction (angle -> uv with the
 // camera's tan(fov/2)), weighted by the distance between plume sample and background.
@@ -224,7 +224,7 @@ constexpr const char* kHazeFrag =
     "    FragColor = vec4(texture(uHdr, uv2).rgb, 1.0);\n"
     "}\n";
 
-// --- G44 glass: forward mesh pass over the lit HDR image ------------------------------
+// --- G45 glass: forward mesh pass over the lit HDR image ------------------------------
 constexpr const char* kGlassVert = R"GLSL(#version 330 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;

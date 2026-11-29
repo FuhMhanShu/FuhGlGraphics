@@ -362,12 +362,13 @@ jobs:
         run: python3 docs/screenshot_diff.py docs/images docs/images/ci --min-psnr 28
 
       # Lossless PNG recompression (smaller artifact + smaller checked-in references when
-      # the ci renders are copied into docs/images/).
+      # the ci renders are copied into docs/images/). -o2 in parallel on all cores: ~30x
+      # faster than the former single-threaded -o7 (which took ~44 of the job's ~60 min)
+      # for ~0.1% larger files.
       - name: Compress rendered screenshots (optipng, lossless)
         run: |
-          sudo apt-get update
           sudo apt-get install -y optipng
-          optipng -o7 -quiet docs/images/ci/*.png
+          ls docs/images/ci/*.png | xargs -P"$(nproc)" -n1 optipng -o2 -quiet
 
       - name: Upload screenshots
         if: always() # keep the artifact even when the PSNR diff fails (needed to update references)

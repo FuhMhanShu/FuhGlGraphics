@@ -48,9 +48,9 @@ enum class Effect {
     Sky,            ///< G38 weather sky: procedural sky (gradient + sun disc + wind-scrolled fBm cloud layer) replaces the sky cubemap/gradient for background pixels, driven by the weather uniform block
     Lightning,      ///< G38 thunderstorm: lightning flash — sky-flash uniform + a temporary point light at the bolt for 1-2 frames (seeded schedule in weather::WeatherSystem)
     ComicLook,      ///< G40 comic/cel look: final post pass after tonemap (posterized colors + Sobel ink edges from the G-buffer); also gates the custom-post-pass chain
-    Glass,          ///< G44 glass: forward pass over the lit HDR image — dielectric Fresnel, dispersive refraction (Cauchy/Abbe), Beer-Lambert absorption, frosted blur (DeferredRenderer::setGlass)
-    Fire,           ///< G43 volumetric fire: raymarched blackbody emission of a turbulent temperature field + soot absorption (DeferredRenderer::setFires)
-    HeatHaze,       ///< G43 heat haze: refraction by the turbulent hot plume above each fire (Gladstone-Dale n(T), physically scaled deflection)
+    Glass,          ///< G45 glass: forward pass over the lit HDR image — dielectric Fresnel, dispersive refraction (Cauchy/Abbe), Beer-Lambert absorption, frosted blur (DeferredRenderer::setGlass)
+    Fire,           ///< G44 volumetric fire: raymarched blackbody emission of a turbulent temperature field + soot absorption (DeferredRenderer::setFires)
+    HeatHaze,       ///< G44 heat haze: refraction by the turbulent hot plume above each fire (Gladstone-Dale n(T), physically scaled deflection)
 };
 
 /// @brief Number of Effect values.

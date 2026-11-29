@@ -1,11 +1,11 @@
-// Headless G43/G44 smoke test (label "gl_context"): a dark room (floor + back wall + a
+// Headless G44/G45 smoke test (label "gl_context"): a dark room (floor + back wall + a
 // checker-like box) rendered through the G3 DeferredRenderer with
 //   1) Effect::Fire on vs off  -> the fire region gets much brighter and warm (R > B),
 //   2) Effect::HeatHaze (exaggerated) on vs off -> the background behind the plume moves,
 //      but pixels far away from the plume stay identical,
 //   3) Effect::Glass with a crystal ball in front of the box -> the ball region changes,
 //      the rest of the frame stays identical (glass leaves the G-buffer alone),
-// and (4) the G42 sea-state water pass renders without GL errors.
+// and (4) the G43 sea-state water pass renders without GL errors.
 // Skips cleanly with exit code 77 when no GL >= 3.3 context is available.
 
 #include <fuhglgraphics/graphics.hpp>

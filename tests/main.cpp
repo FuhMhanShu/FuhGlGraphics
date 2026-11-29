@@ -8,6 +8,7 @@ int main() {
     runRenderTests();
     runPostPassTests();
     runSceneTests();
+    runWorldStreamingTests();
     runIoTests();
     runParticlesTests();
     runAnimTests();

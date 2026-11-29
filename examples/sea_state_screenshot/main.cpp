@@ -1,4 +1,4 @@
-// G42 sea-state screenshot tool: open sea under a cloudy sky, the wave field computed from
+// G43 sea-state screenshot tool: open sea under a cloudy sky, the wave field computed from
 // wind speed (Beaufort) + fetch by water::applySeaState() (JONSWAP spectrum, dispersion,
 // directional spreading, whitecaps from the folding Gerstner Jacobian, crest transmission),
 // with a navigation buoy that floats on the computed surface (WaterSurface::sampleHeight:

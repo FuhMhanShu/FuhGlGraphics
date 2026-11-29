@@ -55,8 +55,8 @@ struct DeferredRenderer::Impl {
     fuhgl::Texture texOutput{fuhgl::Texture::Target::Tex2D};
 
     fuhgl::render::Material gbufferMat, gbufferSkinMat, lightingMat, ssaoMat, hbaoMat, ssrMat, bloomMat, flareMat, volumetricMat, taaMat, upscaleMat, dofMat, tonemapMat, copyMat, decalMat, giMat, caMat, comicMat;
-    fuhgl::render::Material glassMat, fireMat, hazeMat; // G43/G44
-    fuhgl::math::Vec3 bbColor[32]; // G43 blackbody LUT (500 K .. 2600 K), luminance-normalized
+    fuhgl::render::Material glassMat, fireMat, hazeMat; // G44/G45
+    fuhgl::math::Vec3 bbColor[32]; // G44 blackbody LUT (500 K .. 2600 K), luminance-normalized
     float bbLum[32] = {};          // relative luminance, 1 at 1500 K
     std::vector<fuhgl::math::Vec3> ssaoKernel; ///< G15: generated once per createInternal
     bool skinProgramReady = false; ///< G14: the GLSL 430 skinning G-buffer program (GL >= 4.3)
@@ -325,7 +325,7 @@ bool DeferredRenderer::createInternal() {
         !compileWaterMat(im.waterMat)) {
         return false;
     }
-    // G44 glass mesh shader
+    // G45 glass mesh shader
     {
         fuhgl::Shader vs(fuhgl::Shader::Type::Vertex), fs(fuhgl::Shader::Type::Fragment);
         if (!im.glassMat.create()) return false;
@@ -344,7 +344,7 @@ bool DeferredRenderer::createInternal() {
             return false;
         }
     }
-    // G43 blackbody LUT (CPU Planck x CIE integration, once per create)
+    // G44 blackbody LUT (CPU Planck x CIE integration, once per create)
     for (int i = 0; i < 32; ++i) {
         const float T = 500.f + 2100.f * static_cast<float>(i) / 31.f;
         im.bbColor[i] = blackbodyRgb(T);
@@ -448,9 +448,9 @@ bool DeferredRenderer::buildPostGraph() {
     im.post.addResource("hdrS", iw, ih, fuhgl::gl::GL_RGBA16F); // G16: hdrG + screen-space reflections
     im.post.addResource("hdrW", iw, ih, fuhgl::gl::GL_RGBA16F); // hdr + G13 water
     im.post.addResource("hdrP", iw, ih, fuhgl::gl::GL_RGBA16F); // hdrW + G5 particles
-    im.post.addResource("hdrFi", iw, ih, fuhgl::gl::GL_RGBA16F); // G43: hdrP + volumetric fire
-    im.post.addResource("hdrH", iw, ih, fuhgl::gl::GL_RGBA16F);  // G43: + heat haze
-    im.post.addResource("hdrGl", iw, ih, fuhgl::gl::GL_RGBA16F); // G44: + glass
+    im.post.addResource("hdrFi", iw, ih, fuhgl::gl::GL_RGBA16F); // G44: hdrP + volumetric fire
+    im.post.addResource("hdrH", iw, ih, fuhgl::gl::GL_RGBA16F);  // G44: + heat haze
+    im.post.addResource("hdrGl", iw, ih, fuhgl::gl::GL_RGBA16F); // G45: + glass
     im.post.addResource("hdrV", iw, ih, fuhgl::gl::GL_RGBA16F); // G21: hdrP + volumetric fog
     im.post.addResource("hdrB", iw, ih, fuhgl::gl::GL_RGBA16F); // G17: hdrV + bloom
     im.post.addResource("hdrF", iw, ih, fuhgl::gl::GL_RGBA16F); // G30: hdrB + lens flare/anamorphic
@@ -474,11 +474,11 @@ bool DeferredRenderer::buildPostGraph() {
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawWater(ctx); });
     im.post.addPass("particles", {"hdrW", "gDepth"}, {"hdrP"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawParticles(ctx); });
-    im.post.addPass("fire", {"hdrP", "gDepth"}, {"hdrFi"}, // G43 volumetric flames after the particles
+    im.post.addPass("fire", {"hdrP", "gDepth"}, {"hdrFi"}, // G44 volumetric flames after the particles
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawFire(ctx); });
-    im.post.addPass("haze", {"hdrFi", "gDepth"}, {"hdrH"}, // G43 heat haze distorts everything behind the plume
+    im.post.addPass("haze", {"hdrFi", "gDepth"}, {"hdrH"}, // G44 heat haze distorts everything behind the plume
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawHaze(ctx); });
-    // G44 glass last among the transparents: it refracts the lit scene incl. water, particles,
+    // G45 glass last among the transparents: it refracts the lit scene incl. water, particles,
     // flames and haze behind it (transparents in front of a glass item are covered by it)
     im.post.addPass("glass", {"hdrH", "gDepth"}, {"hdrGl"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawGlass(ctx); });
@@ -1030,7 +1030,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     prevViewProj_ = fuhgl::math::jitterViewProj(s.camera->viewProj(s.aspect), s.jitter);
     // G32/G34: skip the ca/gi passes entirely when off (the consumers then read the
     // upstream resource directly) — a fullscreen copy pass still costs frame time
-    // G43/G44: skip the glass/fire/haze passes entirely when nothing uses them this frame
+    // G44/G45: skip the glass/fire/haze passes entirely when nothing uses them this frame
     glassActive_ = effectEnabled(Effect::Glass) && glass_ && !glass_->empty();
     {
         bool anyVisible = false;
@@ -1119,7 +1119,7 @@ void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
     p.setUniform("uFoamStrength", w.foamStrength);
     p.setUniform("uGlintPower", w.glintPower);
     p.setUniform("uDetailScale", w.detailNormalScale);
-    // G42 sea state shading: whitecaps from the folding Jacobian + crest transmission
+    // G43 sea state shading: whitecaps from the folding Jacobian + crest transmission
     p.setUniform("uWhitecap", w.whitecapCoverage);
     p.setUniform("uBottomlessDepth", w.bottomlessDepth);
     p.setUniform("uDetailFade", w.detailFadeDistance);
@@ -1166,7 +1166,7 @@ void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
     w.mesh().draw();
 }
 
-// G44 glass pass: (hdrH | hdrFi | hdrP) -> hdrGl. Copies the lit scene (+ water, particles,
+// G45 glass pass: (hdrH | hdrFi | hdrP) -> hdrGl. Copies the lit scene (+ water, particles,
 // fire, haze), then shades every glass item (back to front) on top: refraction samples the
 // copy, so glass refracts everything behind it. Manual depth test against gDepth like the water pass (the post FBO has no depth).
 const char* DeferredRenderer::transparentsOutput() const {
@@ -1246,7 +1246,7 @@ void DeferredRenderer::drawGlass(fuhgl::render::RenderGraph::PassContext& ctx) {
     }
 }
 
-// G43: fire uniforms shared by the fire volume and the heat-haze pass (first 4 fires)
+// G44: fire uniforms shared by the fire volume and the heat-haze pass (first 4 fires)
 void DeferredRenderer::setFireUniforms(fuhgl::Program& p, bool haze) const {
     int n = 0;
     if (fires_) {
@@ -1273,7 +1273,7 @@ void DeferredRenderer::setFireUniforms(fuhgl::Program& p, bool haze) const {
     p.setUniform("uFrame", static_cast<float>(frameIndex_ % 64));
 }
 
-// G43 volumetric fire: hdrP -> hdrFi (raymarched blackbody emission, see fx_glsl.hpp)
+// G44 volumetric fire: hdrP -> hdrFi (raymarched blackbody emission, see fx_glsl.hpp)
 void DeferredRenderer::drawFire(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(0, "hdrP");
     ctx.bindInput(1, "gDepth");
@@ -1295,7 +1295,7 @@ void DeferredRenderer::drawFire(fuhgl::render::RenderGraph::PassContext& ctx) {
     });
 }
 
-// G43 heat haze: (hdrFi | hdrP) -> hdrH, refraction by the turbulent plume of every fire
+// G44 heat haze: (hdrFi | hdrP) -> hdrH, refraction by the turbulent plume of every fire
 void DeferredRenderer::drawHaze(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(0, fireActive_ ? "hdrFi" : "hdrP");
     ctx.bindInput(1, "gDepth");
@@ -1550,7 +1550,7 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
             p.setUniform(p.uniformLocation("uLightningEnabled"), effectEnabled(Effect::Lightning) ? 1 : 0);
             p.setUniform("uLightningFlash", flash);
             p.setUniform("uFlashTint", fuhgl::math::Vec3{0.75f, 0.82f, 1.0f});
-        { // G43: the first 4 point lights scatter in the volume
+        { // G44: the first 4 point lights scatter in the volume
             int pc = 0;
             for (const fuhgl::render::Light& l : s.lights) {
                 if (volumetricPointLights <= 0.f) break;
@@ -1721,7 +1721,7 @@ void DeferredRenderer::drawSsr(fuhgl::render::RenderGraph::PassContext& ctx) {
 // ambient, output hdr * T + inscatter (hdrP -> hdrV, which bloom then consumes). Plain copy
 // when Effect::VolumetricFog is off.
 void DeferredRenderer::drawVolumetric(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, glassActive_ ? "hdrGl" : transparentsOutput()); // G43/G44
+    ctx.bindInput(0, glassActive_ ? "hdrGl" : transparentsOutput()); // G44/G45
     ctx.bindInput(1, "gDepth");
     const fuhgl::render::SceneView& s = *curScene_;
     const bool on = effectEnabled(Effect::VolumetricFog);
@@ -1757,7 +1757,7 @@ void DeferredRenderer::drawVolumetric(fuhgl::render::RenderGraph::PassContext& c
                                 ? curWeather_->lightningFlash() : 0.f;
         p.setUniform("uLightningFlash", flash);
         p.setUniform("uFlashTint", fuhgl::math::Vec3{0.75f, 0.82f, 1.0f});
-        { // G43: the first 4 point lights scatter in the volume
+        { // G44: the first 4 point lights scatter in the volume
             int pc = 0;
             for (const fuhgl::render::Light& l : s.lights) {
                 if (pc >= 4) break;

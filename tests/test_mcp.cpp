@@ -257,7 +257,7 @@ void testWaterTools() {
     r = mcp::callTool("water_get_params", jsonObject({}), host, &err);
     CHECK(r.at("waves").arr.size() == 1);
     CHECK(r.at("waves").arr[0].at("wavelength").asNumber() == 8.0);
-    { // G42 sea state through MCP
+    { // G43 sea state through MCP
         io::Json ss = mcp::callTool("water_set_sea_state",
                                     jsonObject({{"beaufort", jsonNumber(7)}, {"fetchKm", jsonNumber(500)}, {"waves", jsonNumber(12)}}),
                                     host, &err);

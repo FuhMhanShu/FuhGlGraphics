@@ -1,18 +1,18 @@
-// G42-G44 showcase: a dark, wet cave lit only by a campfire. A zombie stands right behind
+// G43-G45 showcase: a dark, wet cave lit only by a campfire. A zombie stands right behind
 // the fire, seen through the shimmering heat haze above the flames; a second one lurks in
 // the dark tunnel, only its silhouette caught by a cold draft of moonlight. In the
-// foreground an oil lantern (G44 glass cylinder + a tiny candle fire), a green bottle and
+// foreground an oil lantern (G45 glass cylinder + a tiny candle fire), a green bottle and
 // a crystal ball that shows the fire upside down (solid-glass refraction with
 // dispersion). Bones and a skull lie around the fire, a puddle mirrors it (G13 water with
 // point-light glitter).
 //
-// Exercises: G43 volumetric blackbody fire + heat haze + flickering blackbody fire light,
-// G43 blackbody-cooled embers (streaks), G44 glass, G13/G42 water, G32 procedural zombies,
+// Exercises: G44 volumetric blackbody fire + heat haze + flickering blackbody fire light,
+// G44 blackbody-cooled embers (streaks), G45 glass, G13/G43 water, G32 procedural zombies,
 // G25/G29 SDF cave, CSM + point shadows, HBAO, SSR, volumetric fog, bloom and a G40 custom
 // post pass (vignette + film grain + cold desaturation of the shadows).
 // Headless (surfaceless EGL) -> PNG for docs/images/.
 //
-// Usage: fuhglgraphics_zombie_cave_screenshot --prefix g43_zombie_cave [--shot 0|1|2]
+// Usage: fuhglgraphics_zombie_cave_screenshot --prefix g44_zombie_cave [--shot 0|1|2]
 //          [--width 1280] [--height 720] [--frames 24] [--scale 1.0] [--res 1.0]
 //          [--no-fire] [--no-haze] [--no-glass] [--haze 1.0]
 //   shot 0: wide (fire + zombie), 1: close-up through the heat haze, 2: the glass props
@@ -49,7 +49,7 @@ namespace pg = fuhglgraphics::procedural;
 namespace sdf = fuhglgraphics::procedural::sdf;
 
 struct Args {
-    std::string prefix = "g43_zombie_cave";
+    std::string prefix = "g44_zombie_cave";
     int shot = 0;
     int width = 1280, height = 720, frames = 24;
     float scale = 1.f, res = 1.f, haze = 1.f;
@@ -531,7 +531,7 @@ int main(int argc, char** argv) {
         .metallic = 0.6f;
     addMesh("ballStand", &ballStand, {kBall.x, kBall.y - 0.21f, kBall.z}, {1.f, 1.f, 1.f}, 0.f, 0.45f, 31);
 
-    // --- G44 glass ---
+    // --- G45 glass ---
     if (args.glass) {
         auto addGlass = [&](const std::string& name, const fuhgl::render::Mesh* mesh, const Vec3& pos,
                             const render::GlassMaterial& m, const fuhgl::math::Quat& rot = {}) {
@@ -553,7 +553,7 @@ int main(int argc, char** argv) {
         addGlass("crystalBall", &ballMesh, kBall, ball);
     }
 
-    // --- G43 fire ---
+    // --- G44 fire ---
     std::vector<particles::ParticleSystem*> systems;
     {
         scene::Node& n = scene.root().createChild("campfire");

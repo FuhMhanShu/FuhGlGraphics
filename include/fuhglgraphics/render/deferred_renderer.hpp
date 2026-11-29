@@ -199,12 +199,12 @@ public:
     /// draws 3 vertices of impl's fsVao.
     void drawFs(fuhgl::render::Material& mat, const std::function<void(fuhgl::Program&)>& setUniforms);
 
-    // --- G43/G44: per-frame fire volumes + glass items -------------------------------
-    /// @brief G44: glass items drawn by the next render() calls (Effect::Glass). The vector
+    // --- G44/G45: per-frame fire volumes + glass items -------------------------------
+    /// @brief G45: glass items drawn by the next render() calls (Effect::Glass). The vector
     /// must stay alive until render() returns; nullptr / empty = no glass. Glass meshes must
     /// NOT also be in SceneView::items (they are not written into the G-buffer).
     void setGlass(const std::vector<GlassItem>* items) { glass_ = items; }
-    /// @brief G43: fires of the next render() calls (Effect::Fire volume + Effect::HeatHaze
+    /// @brief G44: fires of the next render() calls (Effect::Fire volume + Effect::HeatHaze
     /// plume, max 4 used per frame). Add a render::fireLight() to the scene lights yourself
     /// (scene::FireComponent does both).
     void setFires(const std::vector<FireSource>* fires) { fires_ = fires; }
@@ -358,7 +358,7 @@ public:
     float volumetricStrength = 1.f;        ///< in-scatter scale
     int volumetricSteps = 24;              ///< march samples (max 64)
     float volumetricTime = 0.f;            ///< noise field drift (world units/frame step)
-    float volumetricPointLights = 0.f;     ///< G43: in-scatter of the first 4 point lights (0 = off, 1 = physical; fire glow in cave air)
+    float volumetricPointLights = 0.f;     ///< G44: in-scatter of the first 4 point lights (0 = off, 1 = physical; fire glow in cave air)
 
     /// @brief G38 Effect::Sky: cloud-field drift time in seconds (advance per frame; the
     /// wind itself scrolls via the weather block).
@@ -514,10 +514,10 @@ private:
     void drawLighting(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawWater(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawParticles(fuhgl::render::RenderGraph::PassContext& ctx);
-    void drawGlass(fuhgl::render::RenderGraph::PassContext& ctx); ///< G44, after particles/fire/haze
-    const char* transparentsOutput() const; ///< G43: last written of hdrH / hdrFi / hdrP this frame
-    void drawFire(fuhgl::render::RenderGraph::PassContext& ctx);  ///< G43, after particles
-    void drawHaze(fuhgl::render::RenderGraph::PassContext& ctx);  ///< G43, after fire, before volumetric
+    void drawGlass(fuhgl::render::RenderGraph::PassContext& ctx); ///< G45, after particles/fire/haze
+    const char* transparentsOutput() const; ///< G44: last written of hdrH / hdrFi / hdrP this frame
+    void drawFire(fuhgl::render::RenderGraph::PassContext& ctx);  ///< G44, after particles
+    void drawHaze(fuhgl::render::RenderGraph::PassContext& ctx);  ///< G44, after fire, before volumetric
     void setFireUniforms(fuhgl::Program& p, bool haze) const;
     void drawTaa(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawUpscale(fuhgl::render::RenderGraph::PassContext& ctx);
@@ -566,8 +566,8 @@ private:
     bool glassEnabled_ = false;      ///< Effect::Glass (off by default)
     bool fireEnabled_ = false;       ///< Effect::Fire (off by default)
     bool hazeEnabled_ = false;       ///< Effect::HeatHaze (off by default)
-    const std::vector<GlassItem>* glass_ = nullptr;  ///< G44 glass items (setGlass)
-    const std::vector<FireSource>* fires_ = nullptr; ///< G43 fires (setFires)
+    const std::vector<GlassItem>* glass_ = nullptr;  ///< G45 glass items (setGlass)
+    const std::vector<FireSource>* fires_ = nullptr; ///< G44 fires (setFires)
     bool glassActive_ = false, fireActive_ = false, hazeActive_ = false; ///< resolved per frame
     std::vector<PostPass> customPasses_; ///< G40: user post passes (survive createInternal/resize)
     const weather::WeatherSystem* curWeather_ = nullptr; ///< G38: active weather state this frame

@@ -6,8 +6,8 @@
 /// with its own local offset, material parameters, textures, castShadow flag and material
 /// ID), LightComponent, CameraComponent, ParticleEmitterComponent (G5),
 /// AnimationComponent (G6), LightProbeComponent (G7), DecalComponent (G8),
-/// WaterComponent (G13), TerrainComponent (G20), WeatherComponent (G38), FireComponent (G43),
-/// GlassComponent (G44).
+/// WaterComponent (G13), TerrainComponent (G20), WeatherComponent (G38), FireComponent (G44),
+/// GlassComponent (G45).
 
 #include "../anim/animation.hpp"
 #include "../anim/gpu_skinner.hpp"
@@ -106,6 +106,22 @@ public:
         return meshes.back();
     }
 
+    /// @brief Adds a mesh entry drawn through a LodMesh (F41): `mesh` = level 0, `lod` = the
+    /// levels, so the renderer switches the level by camera distance. Typical source:
+    /// fuhgl::render::makeLodMesh(meshData, levels) (FuhGLCore F47 mesh simplification) for generated
+    /// props/buildings/rocks. The LodMesh must outlive the component. Returns nullptr-mesh
+    /// entry when the LodMesh is empty.
+    MeshEntry& addLodMesh(fuhgl::render::LodMesh& lod) {
+        meshes.push_back(MeshEntry{});
+        MeshEntry& e = meshes.back();
+        if (lod.levelCount() > 0) {
+            // LodMesh only hands out const levels; the object itself is non-const here
+            e.mesh = const_cast<fuhgl::render::Mesh*>(&lod.level(0));
+            e.lod = &lod;
+        }
+        return e;
+    }
+
     void fill(const Node& node, FrameData& frame) const override;
 
 private:
@@ -185,7 +201,7 @@ public:
     void fill(const Node& node, FrameData& frame) const override; // defined in component.cpp
 };
 
-/// @brief G43 fire component: one render::FireSource whose `position` is local to the node.
+/// @brief G44 fire component: one render::FireSource whose `position` is local to the node.
 /// fill() transforms it into world space, appends it to FrameData::fires (Effect::Fire
 /// volume + Effect::HeatHaze plume) and — when `emitLight` — adds a flickering blackbody
 /// point light (render::fireLight). Advance the animation per frame with update(dt).
@@ -200,7 +216,7 @@ public:
     void fill(const Node& node, FrameData& frame) const override; // defined in component.cpp
 };
 
-/// @brief G44 glass component: a mesh rendered as glass (render::GlassMaterial) by the
+/// @brief G45 glass component: a mesh rendered as glass (render::GlassMaterial) by the
 /// Effect::Glass forward pass. It is NOT written into the G-buffer — fill() appends a
 /// render::GlassItem to FrameData::glass (pass it with DeferredRenderer::setGlass()).
 class GlassComponent : public Component {

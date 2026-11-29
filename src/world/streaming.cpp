@@ -1,0 +1,650 @@
+#include "fuhglgraphics/world/streaming.hpp"
+
+#include <fuhgl/render/simplify.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+namespace fuhglgraphics::world {
+
+using fuhgl::math::Vec2;
+using fuhgl::math::Vec3;
+using fuhgl::math::Vec4;
+using fuhgl::render::MeshData;
+using procedural::GeneratedWorld;
+using procedural::PlacedMesh;
+
+namespace {
+constexpr int kF = MeshData::kFloatsPerVertex;
+
+float hAt(const GeneratedWorld& w, int x, int z) {
+    x = std::clamp(x, 0, w.gridW - 1);
+    z = std::clamp(z, 0, w.gridH - 1);
+    return w.heightmap[static_cast<std::size_t>(z) * w.gridW + x];
+}
+float sampleX(const GeneratedWorld& w, int i) { return -w.sizeX * 0.5f + i * w.sizeX / static_cast<float>(w.gridW - 1); }
+float sampleZ(const GeneratedWorld& w, int j) { return -w.sizeZ * 0.5f + j * w.sizeZ / static_cast<float>(w.gridH - 1); }
+
+bool validWorld(const GeneratedWorld& w) {
+    return w.gridW >= 2 && w.gridH >= 2 &&
+           w.heightmap.size() >= static_cast<std::size_t>(w.gridW) * w.gridH;
+}
+
+std::vector<float> distancesFrom(const std::vector<float>& steps, std::size_t count, float unit) {
+    std::vector<float> d;
+    float last = 1.f;
+    for (std::size_t i = 0; i < count; ++i) {
+        float f = i < steps.size() ? steps[i] : last * 2.f;
+        if (!d.empty() && f * unit <= d.back()) f = d.back() / unit * 1.5f; // keep ascending
+        d.push_back(f * unit);
+        last = f;
+    }
+    return d;
+}
+
+void growBounds(const MeshData& m, Vec3& mn, Vec3& mx) {
+    for (std::size_t v = 0; v < m.vertexCount(); ++v) {
+        const float* f = &m.vertices[v * kF];
+        mn = {std::min(mn.x, f[0]), std::min(mn.y, f[1]), std::min(mn.z, f[2])};
+        mx = {std::max(mx.x, f[0]), std::max(mx.y, f[1]), std::max(mx.z, f[2])};
+    }
+}
+
+/// LOD chain for a batched / building mesh; coarsest level optionally faceted.
+ChunkMeshData objectLods(MeshData&& base, ChunkMeshKind kind, int building, const StreamParams& p,
+                         float unit) {
+    ChunkMeshData out;
+    out.kind = kind;
+    out.building = building;
+    const std::size_t baseTris = fuhgl::render::triangleCount(base);
+    out.lods.push_back(std::move(base));
+    if (p.objectLods > 1 && baseTris >= 16) {
+        // incremental chain: each level is simplified from the previous one (much cheaper on
+        // big batched chunk meshes than buildLodChain's always-from-level-0 strategy)
+        const float ratio = std::clamp(p.objectLodRatio, 0.01f, 0.95f);
+        for (int l = 1; l < std::min(p.objectLods, 8); ++l) {
+            const std::size_t prev = fuhgl::render::triangleCount(out.lods.back());
+            fuhgl::render::SimplifyOptions so;
+            so.targetTriangles = std::max<std::size_t>(4, static_cast<std::size_t>(prev * ratio));
+            MeshData m = fuhgl::render::simplifyMesh(out.lods.back(), so);
+            const std::size_t got = fuhgl::render::triangleCount(m);
+            if (got == 0 || got * 100 >= prev * 95) break; // no real gain
+            out.lods.push_back(std::move(m));
+        }
+    }
+    if (p.lowPolyFarObjects && out.lods.size() > 1)
+        out.lods.back() = fuhgl::render::flatShaded(out.lods.back(), true);
+    out.distances = distancesFrom(p.objectLodSteps, out.lods.size() - 1, unit);
+    return out;
+}
+
+/// Appends the triangles of `src` (world space) whose centroid lies in [mn, mx) (XZ).
+void appendTrianglesInRect(MeshData& dst, const MeshData& src, const Vec2& mn, const Vec2& mx,
+                           bool includeMaxX, bool includeMaxZ) {
+    const std::size_t nTri = src.indices.empty() ? src.vertexCount() / 3 : src.indices.size() / 3;
+    for (std::size_t t = 0; t < nTri; ++t) {
+        unsigned idx[3];
+        for (int k = 0; k < 3; ++k)
+            idx[k] = src.indices.empty() ? static_cast<unsigned>(t * 3 + k) : src.indices[t * 3 + k];
+        if (idx[0] >= src.vertexCount() || idx[1] >= src.vertexCount() || idx[2] >= src.vertexCount()) continue;
+        float cx = 0.f, cz = 0.f;
+        for (int k = 0; k < 3; ++k) { cx += src.vertices[idx[k] * kF + 0]; cz += src.vertices[idx[k] * kF + 2]; }
+        cx /= 3.f; cz /= 3.f;
+        const bool inX = cx >= mn.x && (cx < mx.x || (includeMaxX && cx <= mx.x));
+        const bool inZ = cz >= mn.y && (cz < mx.y || (includeMaxZ && cz <= mx.y));
+        if (!inX || !inZ) continue;
+        for (int k = 0; k < 3; ++k) {
+            dst.indices.push_back(static_cast<unsigned>(dst.vertexCount()));
+            dst.vertices.insert(dst.vertices.end(), src.vertices.begin() + idx[k] * kF,
+                                src.vertices.begin() + (idx[k] + 1) * kF);
+        }
+    }
+}
+
+} // namespace
+
+const char* chunkMeshKindName(ChunkMeshKind k) {
+    static const char* names[kChunkMeshKindCount] = {
+        "terrain", "trees", "bushes", "rocks", "clutter", "road_props", "roads", "bridges",
+        "building_walls", "building_roof", "building_detail", "building_glass"};
+    const int i = static_cast<int>(k);
+    return i >= 0 && i < kChunkMeshKindCount ? names[i] : "?";
+}
+
+std::size_t ChunkData::triangleCount(int lod) const {
+    std::size_t n = 0;
+    for (const ChunkMeshData& m : meshes) {
+        if (m.lods.empty()) continue;
+        const int l = std::clamp(lod, 0, static_cast<int>(m.lods.size()) - 1);
+        n += fuhgl::render::triangleCount(m.lods[static_cast<std::size_t>(l)]);
+    }
+    return n;
+}
+
+// ------------------------------------------------------------------------------------
+// chunk geometry
+// ------------------------------------------------------------------------------------
+
+void chunkSampleRange(const GeneratedWorld& w, int n, ChunkCoord c, int& x0, int& z0, int& x1, int& z1) {
+    n = std::max(n, 1);
+    const int cx = w.gridW - 1, cz = w.gridH - 1;
+    x0 = cx * c.x / n; x1 = cx * (c.x + 1) / n;
+    z0 = cz * c.z / n; z1 = cz * (c.z + 1) / n;
+}
+
+void chunkRect(const GeneratedWorld& w, int n, ChunkCoord c, Vec2& mn, Vec2& mx) {
+    int x0, z0, x1, z1;
+    chunkSampleRange(w, n, c, x0, z0, x1, z1);
+    mn = {sampleX(w, x0), sampleZ(w, z0)};
+    mx = {sampleX(w, x1), sampleZ(w, z1)};
+}
+
+ChunkCoord chunkAt(const GeneratedWorld& w, int n, float x, float z) {
+    n = std::max(n, 1);
+    const float u = (x + w.sizeX * 0.5f) / std::max(w.sizeX, 1e-6f);
+    const float v = (z + w.sizeZ * 0.5f) / std::max(w.sizeZ, 1e-6f);
+    // sample-index based so it matches chunkSampleRange exactly
+    const float fi = u * static_cast<float>(w.gridW - 1), fj = v * static_cast<float>(w.gridH - 1);
+    ChunkCoord c{0, 0};
+    for (int k = 0; k < n; ++k) {
+        if (fi >= static_cast<float>((w.gridW - 1) * k / n)) c.x = k;
+        if (fj >= static_cast<float>((w.gridH - 1) * k / n)) c.z = k;
+    }
+    return c;
+}
+
+float chunkDistance(const GeneratedWorld& w, int n, ChunkCoord c, const Vec3& cam) {
+    Vec2 mn, mx;
+    chunkRect(w, n, c, mn, mx);
+    const float dx = std::max({mn.x - cam.x, 0.f, cam.x - mx.x});
+    const float dz = std::max({mn.y - cam.z, 0.f, cam.z - mx.y});
+    return std::sqrt(dx * dx + dz * dz);
+}
+
+std::vector<ChunkCoord> chunksInRadius(const GeneratedWorld& w, int n, const Vec3& cam, float radius) {
+    std::vector<std::pair<float, ChunkCoord>> v;
+    if (!validWorld(w)) return {};
+    for (int z = 0; z < n; ++z)
+        for (int x = 0; x < n; ++x) {
+            const float d = chunkDistance(w, n, {x, z}, cam);
+            if (d <= radius) v.push_back({d, {x, z}});
+        }
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first < b.first : a.second < b.second;
+    });
+    std::vector<ChunkCoord> out;
+    out.reserve(v.size());
+    for (const auto& e : v) out.push_back(e.second);
+    return out;
+}
+
+MeshData chunkTerrainData(const GeneratedWorld& w, int n, ChunkCoord c, int step, float skirtDepth,
+                          float uvScale) {
+    MeshData md;
+    if (!validWorld(w)) return md;
+    step = std::max(step, 1);
+    int x0, z0, x1, z1;
+    chunkSampleRange(w, n, c, x0, z0, x1, z1);
+    std::vector<int> xs, zs;
+    for (int i = x0; i < x1; i += step) xs.push_back(i);
+    xs.push_back(x1);
+    for (int j = z0; j < z1; j += step) zs.push_back(j);
+    zs.push_back(z1);
+
+    // same coloring as fuhgl::render::heightmapTerrainData (global height range)
+    const auto mm = std::minmax_element(w.heightmap.begin(), w.heightmap.end());
+    const float hMin = *mm.first, hRange = std::max(*mm.second - *mm.first, 1e-5f);
+    const float stepX = w.sizeX / static_cast<float>(w.gridW - 1);
+    const float stepZ = w.sizeZ / static_cast<float>(w.gridH - 1);
+    const Vec3 lowC{0.23f, 0.35f, 0.16f}, highC{0.48f, 0.44f, 0.38f}, steepC{0.34f, 0.32f, 0.29f};
+
+    auto vertex = [&](int i, int j, float yOffset) {
+        const float hv = hAt(w, i, j);
+        const float x = sampleX(w, i), z = sampleZ(w, j), y = hv * w.heightScale + yOffset;
+        const float dx = (hAt(w, i + 1, j) - hAt(w, i - 1, j)) * w.heightScale;
+        const float dz = (hAt(w, i, j + 1) - hAt(w, i, j - 1)) * w.heightScale;
+        const Vec3 nn = fuhgl::math::normalize(Vec3{-dx / stepX, 2.f, -dz / stepZ});
+        const float t = (hv - hMin) / hRange;
+        Vec3 col{lowC.x + (highC.x - lowC.x) * t, lowC.y + (highC.y - lowC.y) * t, lowC.z + (highC.z - lowC.z) * t};
+        const float steep = std::clamp((0.78f - nn.y) / 0.28f, 0.f, 1.f);
+        col = {col.x + (steepC.x - col.x) * steep, col.y + (steepC.y - col.y) * steep,
+               col.z + (steepC.z - col.z) * steep};
+        const float v[kF] = {x, y, z, nn.x, nn.y, nn.z, col.x, col.y, col.z, x * uvScale, z * uvScale};
+        md.vertices.insert(md.vertices.end(), v, v + kF);
+        return static_cast<unsigned>(md.vertexCount() - 1);
+    };
+
+    const int W = static_cast<int>(xs.size()), H = static_cast<int>(zs.size());
+    for (int j = 0; j < H; ++j)
+        for (int i = 0; i < W; ++i) vertex(xs[static_cast<std::size_t>(i)], zs[static_cast<std::size_t>(j)], 0.f);
+    for (int j = 0; j < H - 1; ++j)
+        for (int i = 0; i < W - 1; ++i) {
+            const unsigned v00 = static_cast<unsigned>(j * W + i), v10 = v00 + 1;
+            const unsigned v01 = v00 + static_cast<unsigned>(W), v11 = v01 + 1;
+            md.indices.insert(md.indices.end(), {v00, v01, v11, v00, v11, v10}); // CCW from +Y
+        }
+
+    if (skirtDepth > 0.f) {
+        // edges as sequences of grid indices (top vertices), each gets a lowered copy
+        auto skirt = [&](const std::vector<unsigned>& top) {
+            std::vector<unsigned> bottom;
+            bottom.reserve(top.size());
+            for (unsigned t : top) {
+                const float* f = &md.vertices[t * kF];
+                float v[kF];
+                std::copy(f, f + kF, v);
+                v[1] -= skirtDepth;
+                md.vertices.insert(md.vertices.end(), v, v + kF);
+                bottom.push_back(static_cast<unsigned>(md.vertexCount() - 1));
+            }
+            for (std::size_t k = 0; k + 1 < top.size(); ++k) {
+                const unsigned a = top[k], b = top[k + 1], a2 = bottom[k], b2 = bottom[k + 1];
+                md.indices.insert(md.indices.end(), {a, b, b2, a, b2, a2});   // one side
+                md.indices.insert(md.indices.end(), {a, b2, b, a, a2, b2});   // other side
+            }
+        };
+        std::vector<unsigned> e;
+        for (int i = 0; i < W; ++i) e.push_back(static_cast<unsigned>(i));
+        skirt(e);
+        e.clear();
+        for (int i = 0; i < W; ++i) e.push_back(static_cast<unsigned>((H - 1) * W + i));
+        skirt(e);
+        e.clear();
+        for (int j = 0; j < H; ++j) e.push_back(static_cast<unsigned>(j * W));
+        skirt(e);
+        e.clear();
+        for (int j = 0; j < H; ++j) e.push_back(static_cast<unsigned>(j * W + W - 1));
+        skirt(e);
+    }
+    return md;
+}
+
+void appendTransformed(MeshData& dst, const MeshData& src, const Vec3& position, float rotY,
+                       float scale, const Vec3& tint) {
+    const fuhgl::math::Mat4 m = fuhgl::math::translate(position) * fuhgl::math::rotateY(rotY) *
+                                fuhgl::math::scale(Vec3{scale, scale, scale});
+    const fuhgl::math::Mat4 r = fuhgl::math::rotateY(rotY);
+    const unsigned base = static_cast<unsigned>(dst.vertexCount());
+    for (std::size_t v = 0; v < src.vertexCount(); ++v) {
+        const float* f = &src.vertices[v * kF];
+        const Vec4 p = m * Vec4(f[0], f[1], f[2], 1.f);
+        const Vec4 nn = r * Vec4(f[3], f[4], f[5], 0.f);
+        const float o[kF] = {p.x, p.y, p.z, nn.x, nn.y, nn.z,
+                             f[6] * tint.x, f[7] * tint.y, f[8] * tint.z, f[9], f[10]};
+        dst.vertices.insert(dst.vertices.end(), o, o + kF);
+    }
+    if (src.indices.empty()) {
+        for (std::size_t i = 0; i + 2 < src.vertexCount(); i += 3)
+            for (int k = 0; k < 3; ++k) dst.indices.push_back(base + static_cast<unsigned>(i + k));
+    } else {
+        for (unsigned i : src.indices)
+            if (i < src.vertexCount()) dst.indices.push_back(base + i);
+    }
+}
+
+ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord c) {
+    ChunkData out;
+    out.coord = c;
+    if (!validWorld(w)) return out;
+    const int n = std::max(p.chunksPerSide, 1);
+    Vec2 rmn, rmx;
+    chunkRect(w, n, c, rmn, rmx);
+    const float chunkSize = std::max(rmx.x - rmn.x, rmx.y - rmn.y);
+    const float cell = std::max(w.sizeX / (w.gridW - 1), w.sizeZ / (w.gridH - 1));
+    out.boundsMin = {rmn.x, 1e30f, rmn.y};
+    out.boundsMax = {rmx.x, -1e30f, rmx.y};
+
+    // --- terrain LODs ---
+    {
+        ChunkMeshData t;
+        t.kind = ChunkMeshKind::Terrain;
+        int x0, z0, x1, z1;
+        chunkSampleRange(w, n, c, x0, z0, x1, z1);
+        const int cells = std::max(x1 - x0, z1 - z0);
+        for (int l = 0; l < std::clamp(p.terrainLods, 1, 8); ++l) {
+            const int step = 1 << l;
+            if (l > 0 && step > cells) break; // patch would collapse to one quad or less
+            // deeper skirts for coarser levels (bigger possible gap to the neighbour)
+            const float skirt = p.skirtDepth > 0.f ? p.skirtDepth * step
+                                                   : 0.02f * w.heightScale + cell * step;
+            t.lods.push_back(chunkTerrainData(w, n, c, step, skirt));
+        }
+        t.distances = distancesFrom(p.terrainLodSteps, t.lods.size() - 1, chunkSize);
+        growBounds(t.lods.front(), out.boundsMin, out.boundsMax);
+        out.meshes.push_back(std::move(t));
+    }
+
+    auto inChunk = [&](const Vec3& pos) { return chunkAt(w, n, pos.x, pos.z) == c; };
+    float unit = chunkSize;
+    auto batch = [&](const std::vector<PlacedMesh>& list, ChunkMeshKind kind) {
+        MeshData merged;
+        for (const PlacedMesh& pm : list)
+            if (inChunk(pm.position)) appendTransformed(merged, pm.mesh, pm.position, pm.rotY, pm.scale, pm.tint);
+        if (merged.indices.empty()) return;
+        growBounds(merged, out.boundsMin, out.boundsMax);
+        out.meshes.push_back(objectLods(std::move(merged), kind, -1, p, unit));
+    };
+    batch(w.trees, ChunkMeshKind::Trees);
+    batch(w.bushes, ChunkMeshKind::Bushes);
+    batch(w.rocks, ChunkMeshKind::Rocks);
+    batch(w.roadProps, ChunkMeshKind::RoadProps);
+    {
+        MeshData merged;
+        for (const procedural::ClutterItem& ci : w.clutter)
+            if (inChunk(ci.position)) appendTransformed(merged, ci.mesh, ci.position, ci.rotY, ci.scale);
+        if (!merged.indices.empty()) {
+            // clutter is tiny and drawn only near the camera: no LOD chain needed
+            ChunkMeshData m;
+            m.kind = ChunkMeshKind::Clutter;
+            m.lods.push_back(std::move(merged));
+            out.meshes.push_back(std::move(m));
+        }
+    }
+    // road / bridge ribbons are world-space meshes: cut by triangle centroid
+    const bool lastX = c.x == n - 1, lastZ = c.z == n - 1;
+    auto ribbon = [&](const MeshData& src, ChunkMeshKind kind) {
+        if (src.vertexCount() == 0) return;
+        MeshData part;
+        appendTrianglesInRect(part, src, rmn, rmx, lastX, lastZ);
+        if (part.indices.empty()) return;
+        growBounds(part, out.boundsMin, out.boundsMax);
+        ChunkMeshData m;
+        m.kind = kind;
+        m.lods.push_back(std::move(part)); // ribbons hug the terrain: keep full detail
+        out.meshes.push_back(std::move(m));
+    };
+    if (w.mode != procedural::WorldGenParams::Mode::City) ribbon(w.roads, ChunkMeshKind::Roads);
+    ribbon(w.bridges, ChunkMeshKind::Bridges);
+
+    // buildings: individual (facade/roof texture per house), local mesh -> world space
+    for (std::size_t b = 0; b < w.buildings.size(); ++b) {
+        const PlacedMesh& pm = w.buildings[b];
+        if (!inChunk(pm.position)) continue;
+        auto part = [&](const MeshData& src, ChunkMeshKind kind) {
+            if (src.vertexCount() == 0) return;
+            MeshData m;
+            appendTransformed(m, src, pm.position, pm.rotY, pm.scale, pm.tint);
+            growBounds(m, out.boundsMin, out.boundsMax);
+            out.meshes.push_back(objectLods(std::move(m), kind, static_cast<int>(b), p, unit));
+        };
+        part(pm.mesh, ChunkMeshKind::BuildingWalls);
+        part(pm.roofMesh, ChunkMeshKind::BuildingRoof);
+        part(pm.detailMesh, ChunkMeshKind::BuildingDetail);
+        part(pm.glassMesh, ChunkMeshKind::BuildingGlass);
+        if (p.includeBuildingInteriors) {
+            part(pm.interiorMesh, ChunkMeshKind::BuildingDetail);
+            part(pm.doorMesh, ChunkMeshKind::BuildingDetail);
+        }
+    }
+    if (out.boundsMin.y > out.boundsMax.y) out.boundsMin.y = out.boundsMax.y = 0.f;
+    return out;
+}
+
+// ------------------------------------------------------------------------------------
+// ChunkScheduler
+// ------------------------------------------------------------------------------------
+
+ChunkScheduler::ChunkScheduler(const GeneratedWorld& world, StreamParams params)
+    : world_(world), params_(std::move(params)) {
+    params_.chunksPerSide = std::max(params_.chunksPerSide, 1);
+    params_.unloadRadius = std::max(params_.unloadRadius, params_.loadRadius);
+    params_.uploadsPerFrame = std::max(params_.uploadsPerFrame, 1);
+    const int threads = std::clamp(params_.workerThreads, 0, 16);
+    for (int i = 0; i < threads; ++i) workers_.emplace_back([this] { workerLoop(); });
+}
+
+ChunkScheduler::~ChunkScheduler() {
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        stop_ = true;
+        queue_.clear();
+    }
+    cv_.notify_all();
+    for (std::thread& t : workers_) t.join();
+}
+
+void ChunkScheduler::request(ChunkCoord c) {
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        cancelled_.erase(c); // re-requested while building -> keep the result
+        if (building_.count(c) || finished_.count(c)) return;
+        if (std::find(queue_.begin(), queue_.end(), c) != queue_.end()) return;
+        queue_.push_back(c);
+    }
+    cv_.notify_one();
+}
+
+void ChunkScheduler::cancel(ChunkCoord c) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    queue_.erase(std::remove(queue_.begin(), queue_.end(), c), queue_.end());
+    finished_.erase(c);
+    if (building_.count(c)) cancelled_.insert(c);
+}
+
+void ChunkScheduler::setFocus(const Vec3& camPos) {
+    std::lock_guard<std::mutex> lk(mutex_);
+    focus_ = camPos;
+}
+
+bool ChunkScheduler::inFlight(ChunkCoord c) const {
+    std::lock_guard<std::mutex> lk(mutex_);
+    if (finished_.count(c)) return true;
+    if (building_.count(c) && !cancelled_.count(c)) return true;
+    return std::find(queue_.begin(), queue_.end(), c) != queue_.end();
+}
+
+std::size_t ChunkScheduler::queuedCount() const {
+    std::lock_guard<std::mutex> lk(mutex_);
+    return queue_.size() + building_.size();
+}
+
+std::size_t ChunkScheduler::finishedCount() const {
+    std::lock_guard<std::mutex> lk(mutex_);
+    return finished_.size();
+}
+
+bool ChunkScheduler::popNearestLocked(ChunkCoord& out) {
+    if (queue_.empty()) return false;
+    std::size_t best = 0;
+    float bd = 1e30f;
+    for (std::size_t i = 0; i < queue_.size(); ++i) {
+        const float d = chunkDistance(world_, params_.chunksPerSide, queue_[i], focus_);
+        if (d < bd) { bd = d; best = i; }
+    }
+    out = queue_[best];
+    queue_.erase(queue_.begin() + static_cast<std::ptrdiff_t>(best));
+    building_.insert(out);
+    return true;
+}
+
+void ChunkScheduler::workerLoop() {
+    for (;;) {
+        ChunkCoord c;
+        {
+            std::unique_lock<std::mutex> lk(mutex_);
+            cv_.wait(lk, [this] { return stop_ || !queue_.empty(); });
+            if (stop_) return;
+            if (!popNearestLocked(c)) continue;
+        }
+        ChunkData d = buildChunk(world_, params_, c);
+        {
+            std::lock_guard<std::mutex> lk(mutex_);
+            building_.erase(c);
+            if (cancelled_.erase(c) == 0 && !stop_) finished_[c] = std::move(d);
+            if (queue_.empty() && building_.empty()) idleCv_.notify_all();
+        }
+    }
+}
+
+std::vector<ChunkData> ChunkScheduler::takeFinished(std::size_t max) {
+    if (workers_.empty()) {
+        // synchronous mode: build up to `max` chunks right here
+        for (std::size_t i = 0; i < max; ++i) {
+            ChunkCoord c;
+            {
+                std::lock_guard<std::mutex> lk(mutex_);
+                if (!popNearestLocked(c)) break;
+            }
+            ChunkData d = buildChunk(world_, params_, c);
+            std::lock_guard<std::mutex> lk(mutex_);
+            building_.erase(c);
+            if (cancelled_.erase(c) == 0) finished_[c] = std::move(d);
+        }
+    }
+    std::lock_guard<std::mutex> lk(mutex_);
+    std::vector<std::pair<float, ChunkCoord>> order;
+    for (const auto& kv : finished_)
+        order.push_back({chunkDistance(world_, params_.chunksPerSide, kv.first, focus_), kv.first});
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first < b.first : a.second < b.second;
+    });
+    std::vector<ChunkData> out;
+    for (std::size_t i = 0; i < order.size() && out.size() < max; ++i) {
+        auto it = finished_.find(order[i].second);
+        out.push_back(std::move(it->second));
+        finished_.erase(it);
+    }
+    return out;
+}
+
+void ChunkScheduler::waitIdle() {
+    if (workers_.empty()) {
+        // synchronous: drain the queue into finished_
+        for (;;) {
+            ChunkCoord c;
+            {
+                std::lock_guard<std::mutex> lk(mutex_);
+                if (!popNearestLocked(c)) return;
+            }
+            ChunkData d = buildChunk(world_, params_, c);
+            std::lock_guard<std::mutex> lk(mutex_);
+            building_.erase(c);
+            if (cancelled_.erase(c) == 0) finished_[c] = std::move(d);
+        }
+    }
+    std::unique_lock<std::mutex> lk(mutex_);
+    idleCv_.wait(lk, [this] { return queue_.empty() && building_.empty(); });
+}
+
+// ------------------------------------------------------------------------------------
+// WorldStreamer
+// ------------------------------------------------------------------------------------
+
+WorldStreamer::WorldStreamer(const GeneratedWorld& world, scene::Node& parent, StreamParams params)
+    : world_(world), parent_(parent), scheduler_(world, std::move(params)) {}
+
+WorldStreamer::~WorldStreamer() {
+    std::vector<ChunkCoord> all;
+    for (const auto& kv : resident_) all.push_back(kv.first);
+    for (ChunkCoord c : all) unload(c);
+}
+
+std::size_t WorldStreamer::residentMeshCount() const {
+    std::size_t n = 0;
+    for (const auto& kv : resident_) n += kv.second.meshCount;
+    return n;
+}
+
+void WorldStreamer::upload(ChunkData&& data) {
+    Resident& r = resident_[data.coord]; // built in place: MeshEntry::lod points into r.lods
+    r.node = &parent_.createChild("chunk_" + std::to_string(data.coord.x) + "_" + std::to_string(data.coord.z));
+    for (ChunkMeshData& md : data.meshes) {
+        if (md.lods.empty()) continue;
+        std::vector<fuhgl::render::Mesh> meshes;
+        meshes.reserve(md.lods.size());
+        bool ok = true;
+        for (const MeshData& lvl : md.lods) {
+            fuhgl::render::Mesh m;
+            if (!m.create()) { ok = false; break; }
+            m.setMeshData(lvl);
+            meshes.push_back(std::move(m));
+        }
+        if (!ok) continue;
+        r.lods.emplace_back();
+        fuhgl::render::LodMesh& lod = r.lods.back();
+        if (!lod.create(std::move(meshes), md.distances)) { r.lods.pop_back(); continue; }
+        KindGroup& g = r.groups[static_cast<std::size_t>(md.kind)];
+        if (!g.node) {
+            g.node = &r.node->createChild(chunkMeshKindName(md.kind));
+            g.mc = &g.node->attach<scene::MeshComponent>();
+        }
+        scene::MeshEntry& e = g.mc->addLodMesh(lod);
+        if (md.kind == ChunkMeshKind::Clutter) e.castShadow = false;
+        if (setup_) setup_(e, md.kind, md.building);
+        ++r.meshCount;
+    }
+}
+
+void WorldStreamer::unload(ChunkCoord c) {
+    auto it = resident_.find(c);
+    if (it == resident_.end()) return;
+    parent_.removeChild(it->second.node); // drops the MeshEntries first, then the GL meshes
+    resident_.erase(it);
+}
+
+void WorldStreamer::updateVisibility(const Vec3& camPos) {
+    const StreamParams& p = scheduler_.params();
+    for (auto& kv : resident_) {
+        const float d = chunkDistance(world_, p.chunksPerSide, kv.first, camPos);
+        for (int k = 0; k < kChunkMeshKindCount; ++k) {
+            KindGroup& g = kv.second.groups[static_cast<std::size_t>(k)];
+            if (!g.mc) continue;
+            const float f = p.drawDistance[static_cast<std::size_t>(k)];
+            const bool want = f <= 0.f || d <= f * p.loadRadius;
+            if (want == g.visible) continue;
+            std::swap(g.mc->meshes, g.hidden); // park / restore the entries (LodMesh stays alive)
+            g.visible = want;
+        }
+    }
+}
+
+void WorldStreamer::update(const Vec3& camPos) {
+    const StreamParams& p = scheduler_.params();
+    lastUploads_ = lastUnloads_ = 0;
+    scheduler_.setFocus(camPos);
+
+    // 1) unload / cancel what moved out of the hysteresis radius
+    std::vector<ChunkCoord> drop;
+    for (const auto& kv : resident_)
+        if (chunkDistance(world_, p.chunksPerSide, kv.first, camPos) > p.unloadRadius) drop.push_back(kv.first);
+    for (ChunkCoord c : drop) { unload(c); ++lastUnloads_; }
+    for (auto it = requested_.begin(); it != requested_.end();) {
+        if (chunkDistance(world_, p.chunksPerSide, *it, camPos) > p.unloadRadius) {
+            scheduler_.cancel(*it);
+            it = requested_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    // 2) request missing chunks, nearest first
+    for (ChunkCoord c : chunksInRadius(world_, p.chunksPerSide, camPos, p.loadRadius))
+        if (!resident_.count(c) && !requested_.count(c)) {
+            scheduler_.request(c);
+            requested_.insert(c);
+        }
+    // 3) upload within the per-frame budget
+    for (ChunkData& d : scheduler_.takeFinished(static_cast<std::size_t>(p.uploadsPerFrame))) {
+        requested_.erase(d.coord);
+        if (resident_.count(d.coord)) continue;
+        upload(std::move(d));
+        ++lastUploads_;
+    }
+    // 4) per-kind draw distances
+    updateVisibility(camPos);
+}
+
+void WorldStreamer::preload(const Vec3& camPos) {
+    const StreamParams& p = scheduler_.params();
+    const std::size_t want = chunksInRadius(world_, p.chunksPerSide, camPos, p.loadRadius).size();
+    for (int guard = 0; guard < 4096; ++guard) {
+        update(camPos);
+        std::size_t loaded = 0;
+        for (ChunkCoord c : chunksInRadius(world_, p.chunksPerSide, camPos, p.loadRadius))
+            if (resident_.count(c)) ++loaded;
+        if (loaded >= want) break;
+        if (lastUploads_ == 0) scheduler_.waitIdle();
+    }
+}
+
+} // namespace fuhglgraphics::world

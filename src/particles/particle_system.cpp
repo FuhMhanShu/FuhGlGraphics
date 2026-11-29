@@ -281,7 +281,7 @@ void ParticleSystem::beginPass(const fuhgl::Camera& camera, float aspect, int vi
     p.setUniform("uFlame", emitter_.flame ? 1 : 0); // G35 flame mode
     p.setUniform("uStreak", emitter_.flame ? 0.f : emitter_.streak); // G38 rain streaks
     p.setUniform("uTime", time_);
-    // G43 blackbody coloring (LUT computed once per process from the Planck integral)
+    // G44 blackbody coloring (LUT computed once per process from the Planck integral)
     p.setUniform("uTemperature", emitter_.temperature);
     if (emitter_.temperature > 0.f) {
         static const auto lut = [] {
