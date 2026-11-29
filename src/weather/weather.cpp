@@ -76,16 +76,16 @@ WeatherParams presetFor(WeatherType type) {
             p.windSpeed = 3.5f; p.sunVisibility = 0.85f;
             break;
         case WeatherType::Overcast:
-            p.cloudCoverage = 0.90f; p.cloudDensity = 0.75f; p.fogDensity = 0.008f;
+            p.cloudCoverage = 0.90f; p.cloudDensity = 0.75f; p.fogDensity = 0.005f;
             p.windSpeed = 5.f; p.sunVisibility = 0.35f;
             break;
         case WeatherType::Rain:
-            p.cloudCoverage = 1.00f; p.cloudDensity = 0.85f; p.fogDensity = 0.020f;
+            p.cloudCoverage = 1.00f; p.cloudDensity = 0.85f; p.fogDensity = 0.010f;
             p.rainIntensity = 0.70f; p.stormIntensity = 0.10f;
             p.windSpeed = 7.f; p.sunVisibility = 0.15f;
             break;
         case WeatherType::Thunderstorm:
-            p.cloudCoverage = 1.00f; p.cloudDensity = 1.00f; p.fogDensity = 0.035f;
+            p.cloudCoverage = 1.00f; p.cloudDensity = 1.00f; p.fogDensity = 0.014f;
             p.rainIntensity = 1.00f; p.stormIntensity = 1.00f;
             p.windSpeed = 12.f; p.sunVisibility = 0.08f;
             break;
@@ -360,7 +360,7 @@ void WeatherSystem::applyTo(fuhgl::render::SceneView& view) const {
 float WeatherSystem::exposureScale() const {
     // storms darken the frame slightly; at night the eye adapts (scotopic vision): the
     // exposure rises so a moonlit scene stays readable instead of going black
-    const float base = 1.f - 0.08f * params_.cloudCoverage - 0.22f * params_.stormIntensity;
+    const float base = 1.f - 0.08f * params_.cloudCoverage - 0.12f * params_.stormIntensity;
     // eye adaptation to the clear-sky illuminance: a high noon sun closes the "aperture"
     // (no blown-out meadows), a low sun opens it (cloud cover still darkens the frame — the
     // adaptation follows the geometric sun, not the visible one)
@@ -383,7 +383,7 @@ void WeatherSystem::applyVolumetricParams(float& density, float& cloudiness, flo
     // thickens with the cloud deck and the weather fog (rain, storm). (The old base density
     // 0.004 + 0.012 meant ~300 m visibility on a clear day — the whole frame washed out white.)
     cloudiness = w.cloudCoverage;
-    density = 0.0004f + 0.004f * w.cloudDensity * w.cloudCoverage + 0.5f * w.fogDensity;
+    density = 0.0004f + 0.004f * w.cloudDensity * w.cloudCoverage + 0.25f * w.fogDensity;
     strength = 0.55f + 0.45f * w.cloudCoverage;
 }
 
@@ -424,6 +424,26 @@ particles::EmitterConfig rainEmitterConfig(const WeatherParams& w) {
     cfg.drag = 0.15f;
     cfg.blend = particles::BlendMode::Alpha;
     cfg.flame = false;
+    return cfg;
+}
+
+particles::EmitterConfig rainVolumeConfig(const WeatherParams& w, const Vec3& center, float radius) {
+    particles::EmitterConfig cfg = rainEmitterConfig(w);
+    const float r = std::max(radius, 1.f);
+    cfg.position = center + Vec3{0.f, 14.f, 0.f};
+    cfg.spawnBox = {r, 6.f, r};
+    cfg.direction = {0.f, -1.f, 0.f};
+    cfg.speed = 9.f;      // terminal velocity of a ~2 mm drop
+    cfg.spread = 0.04f;
+    cfg.gravity = 0.f;    // already at terminal speed
+    cfg.drag = 0.f;
+    cfg.lifetime = 2.4f;  // 14 m (+-6 m) at 9 m/s
+    const float i = clamp(w.rainIntensity, 0.f, 1.f);
+    cfg.rate = (r * r / 324.f) * (300.f + 5200.f * i); // per area of the default 18 m box
+    cfg.size = 0.012f;    // streak width
+    cfg.streak = 0.045f;  // ~1/22 s exposure -> 0.4 m streaks
+    cfg.color = {0.72f, 0.78f, 0.88f};
+    cfg.alpha = 0.18f + 0.30f * i;
     return cfg;
 }
 

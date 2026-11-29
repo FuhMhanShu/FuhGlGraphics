@@ -230,7 +230,7 @@ void testApplyTo() {
     CHECK_NEAR(ep.wetnessAmount, w.params().wetness, 1e-6f);
     CHECK(ep.wetnessAmount > 0.5f);
     CHECK_NEAR(ep.volumetricCloudiness, 1.f, 1e-5f); // rain preset coverage = 1
-    CHECK(ep.volumetricDensity > 0.01f);
+    CHECK(ep.volumetricDensity > 0.006f); // rain: ~150 m visibility in the volume
     WeatherSystem storm(13u);
     storm.setTarget(WeatherType::Thunderstorm, 0.f);
     fuhglgraphics::scene::EffectParams epStorm;
@@ -258,6 +258,20 @@ void testRainEmitter() {
     w.windSpeed = 10.f;
     const auto c = rainEmitterConfig(w);
     CHECK(c.wind.z > 1.f && std::fabs(c.wind.x) < 1e-5f);
+    // G38 rain volume around the camera: streaks, box spawn above the center, terminal speed
+    {
+        using fuhglgraphics::weather::rainVolumeConfig;
+        const auto v = rainVolumeConfig(presetFor(WeatherType::Rain), {5.f, 2.f, -3.f}, 18.f);
+        CHECK(v.streak > 0.f);
+        CHECK_NEAR(v.spawnBox.x, 18.f, 1e-6f);
+        CHECK(v.position.y > 2.f + 8.f);
+        CHECK_NEAR(v.position.x, 5.f, 1e-6f);
+        CHECK(v.speed > 6.f && v.speed < 12.f);
+        // density follows the box area and the rain intensity
+        const auto small = rainVolumeConfig(presetFor(WeatherType::Rain), {0.f, 0.f, 0.f}, 9.f);
+        CHECK_NEAR(small.rate * 4.f, v.rate, v.rate * 1e-4f);
+        CHECK(rainVolumeConfig(downpour, {}, 18.f).rate > v.rate);
+    }
     // makeRainEmitter configures an existing system (setEmitter needs no GL context)
     fuhglgraphics::particles::ParticleSystem ps;
     makeRainEmitter(ps, downpour);

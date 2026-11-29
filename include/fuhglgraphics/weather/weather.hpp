@@ -185,6 +185,11 @@ private:
 /// along -Y + wind, spawn rate proportional to rainIntensity, alpha-blended bluish-white
 /// streaks, short lifetime, strong drag. Deterministic per params; no GL.
 particles::EmitterConfig rainEmitterConfig(const WeatherParams& w);
+/// @brief G38: rain volume around a point (usually the camera): drops spawn in a box of
+/// `radius` x 6 m x `radius` half extents 14 m above `center`, fall at ~9 m/s (terminal
+/// velocity) and are drawn as motion-blurred streaks (EmitterConfig::streak); the spawn rate
+/// scales with the box area so the density matches the rain intensity.
+particles::EmitterConfig rainVolumeConfig(const WeatherParams& w, const fuhgl::math::Vec3& center, float radius = 18.f);
 
 /// @brief Configures an existing G5 particle system as the rain emitter of `w`
 /// (calls system.setEmitter(rainEmitterConfig(w))). The system still needs create() once

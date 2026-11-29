@@ -68,6 +68,65 @@ inline float wetnessAlbedoScale(float wet) {
     return 1.f - 0.35f * w;
 }
 
+/// @brief How a surface class reacts to rain (G38 surface-dependent wetness). Sealed, smooth
+/// surfaces (cobblestones, asphalt, paving, stone, roof tiles, metal) carry a water film and
+/// collect puddles -> mirror-like reflections; porous ground (soil, sand, gravel) soaks the
+/// water up: it darkens a lot but stays matte, puddles only in hollows; vegetation (grass,
+/// leaves) neither forms a film nor puddles — it only darkens slightly.
+struct WetSurface {
+    float gloss = 1.f;   ///< 0..1: how far the roughness drops toward the 0.08 water film
+    float darken = 0.35f; ///< 0..1: albedo darkening at full wetness (water fills the pores)
+    float puddle = 1.f;  ///< 0..1: puddle formation on flat parts (0 = drains / soaks away)
+
+    static WetSurface sealed() { return {1.f, 0.45f, 1.f}; }      ///< cobble, asphalt, paving, stone, tiles
+    static WetSurface porous() { return {0.30f, 0.55f, 0.45f}; }  ///< soil, sand, gravel, dirt roads
+    static WetSurface vegetation() { return {0.12f, 0.22f, 0.f}; } ///< grass, leaves, moss
+    static WetSurface wood() { return {0.55f, 0.40f, 0.2f}; }     ///< boards, shingles, bark
+    static WetSurface dry() { return {0.f, 0.f, 0.f}; }           ///< sheltered / glass / water / interiors
+};
+
+/// @brief Vegetation weight 0..1 of an albedo (green-dominant = grass / leaves): used when a
+/// material ID mixes surfaces (a splat-textured terrain) to drop the film + puddles on the green
+/// parts. Mirror of wetVegetation() in kLightFragWetness.
+inline float wetnessVegetation(fuhgl::math::Vec3 albedo) {
+    const float g = albedo.y - std::max(albedo.x, albedo.z);
+    const float t = std::min(std::max((g - 0.015f) / (0.08f - 0.015f), 0.f), 1.f);
+    return t * t * (3.f - 2.f * t);
+}
+
+/// @brief Result of wetSurfaceResponse(): the shaded inputs after rain.
+struct WetResult {
+    fuhgl::math::Vec3 albedo;
+    float roughness = 1.f;
+    float film = 0.f;   ///< 0..1 water film
+    float puddle = 0.f; ///< 0..1 standing water (mirror)
+};
+
+/// @brief Surface-dependent rain response (mirror of applyWetness() in kLightFragWetness):
+/// `amount` = rain wetness 0..1, `ndotUp` = N.y, `puddleNoise` = wetnessNoise() at the point,
+/// `puddleStrength` = global puddle scale. A sustained rain (amount > ~0.3) fills puddles on
+/// flat (N.y > ~0.8, incl. bumpy pavement) sealed ground — the puddle normal is flat (N -> up); vegetation (by albedo) suppresses film and puddles.
+inline WetResult wetSurfaceResponse(fuhgl::math::Vec3 albedo, float roughness, WetSurface surf, float amount,
+                                    float ndotUp, float puddleNoise, float puddleStrength, bool vegetationFromAlbedo = true) {
+    auto sat = [](float v) { return v < 0.f ? 0.f : (v > 1.f ? 1.f : v); };
+    auto ss = [&](float a, float b, float x) { const float t = sat((x - a) / (b - a)); return t * t * (3.f - 2.f * t); };
+    const float veg = vegetationFromAlbedo ? wetnessVegetation(albedo) : 0.f;
+    const float gloss = surf.gloss * (1.f - 0.85f * veg);
+    const float pudAmt = surf.puddle * (1.f - veg);
+    const float a = sat(amount);
+    const float up = sat(ndotUp);
+    WetResult r;
+    r.film = a * up;
+    r.puddle = pudAmt * sat(puddleStrength) * ss(0.7f, 0.88f, up) * ss(0.55f, 0.72f, puddleNoise) * ss(0.3f, 0.8f, a);
+    const float dk = 1.f - surf.darken * r.film;
+    r.albedo = albedo * dk;
+    r.albedo = r.albedo + (r.albedo * 0.45f - r.albedo) * r.puddle; // deep water: dark
+    const float filmRough = roughness + (0.08f - roughness) * gloss;
+    r.roughness = roughness + (filmRough - roughness) * r.film;
+    r.roughness = r.roughness + (0.02f - r.roughness) * r.puddle;
+    return r;
+}
+
 /// @brief G38 bridge waterline band in [0, 1]: 1 at the waterline, smoothstep-fading to 0 over
 /// `bandWidth` world units above it (mirror of applyBridgeWaterline in kLightFragBridgeWaterline:
 /// band = 1 - smoothstep(0.05, 1.1, worldY - waterLevel)). <= 0 below/at the waterline handled

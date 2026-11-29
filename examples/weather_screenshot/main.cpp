@@ -141,7 +141,9 @@ int main(int argc, char** argv) {
     wcomp.system.setTarget(weatherType, args.transition);
     scene::ParticleEmitterComponent& rainComp =
         scene.root().createChild("rain").attach<scene::ParticleEmitterComponent>();
-    if (!rainComp.system.create(6000, weather::rainEmitterConfig(wcomp.system.params()))) {
+    // rain volume around the camera (streaks), see weather::rainVolumeConfig
+    const fuhgl::math::Vec3 rainCenter{0.5f, 0.f, 2.f};
+    if (!rainComp.system.create(24000, weather::rainVolumeConfig(wcomp.system.params(), rainCenter, 14.f))) {
         std::fprintf(stderr, "weather_screenshot: rain particle system create failed\n");
         return 1;
     }
@@ -215,10 +217,15 @@ int main(int argc, char** argv) {
     // --flash: the strike envelope decays in ~0.6 s of sim time, so render exactly the
     // frame in which the strike was found (not a later, decayed one)
     const int renderFrames = args.flash ? 1 : args.frames;
+    // pre-warm the rain so the volume is filled in the first frame
+    for (int i = 0; i < 75; ++i) {
+        rainComp.system.setEmitter(weather::rainVolumeConfig(wcomp.system.params(), rainCenter, 14.f));
+        rainComp.system.update(1.f / 30.f);
+    }
     for (int i = 0; i < renderFrames; ++i) {
         const float dt = 1.f / 30.f;
         wcomp.system.update(dt);
-        weather::makeRainEmitter(rainComp.system, wcomp.system.params());
+        rainComp.system.setEmitter(weather::rainVolumeConfig(wcomp.system.params(), rainCenter, 14.f));
         rainComp.system.update(dt);
         scene::FrameData frame;
         scene.fillFrame(frame, &cam, args.width, args.height);

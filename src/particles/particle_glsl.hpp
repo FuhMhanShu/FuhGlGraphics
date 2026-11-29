@@ -16,6 +16,7 @@ layout(location = 7) in vec4 aMaxLife;    // x = max life, y = per-particle seed
 uniform mat4 uViewProj;
 uniform mat4 uInvView; // camera view inverse: rotation part gives the billboard axes
 uniform int uFlame;    // G35: 1 = stretch the billboard vertically (flame teardrop in the FS)
+uniform float uStreak; // G38: > 0 = velocity-aligned streak, length = |vel| * uStreak (rain)
 out vec2 vUV;
 out vec4 vColor;
 out float vLifeFrac;
@@ -30,6 +31,26 @@ void main() {
     }
     vec3 right = vec3(uInvView[0].xyz);
     vec3 up = vec3(uInvView[1].xyz);
+    if (uStreak > 0.0) {
+        // motion-blurred rain streak: long axis = velocity (exposure time uStreak), short axis
+        // perpendicular to it and to the view direction, width = size
+        vec3 v = aVelLife.xyz;
+        float speed = length(v);
+        vec3 axis = speed > 1e-4 ? v / speed : vec3(0.0, -1.0, 0.0);
+        vec3 camPos = vec3(uInvView[3].xyz);
+        vec3 toCam = normalize(camPos - aPosSize.xyz);
+        vec3 side = cross(axis, toCam);
+        float sl = length(side);
+        side = sl > 1e-4 ? side / sl : right;
+        float halfLen = max(speed * uStreak * 0.5, aPosSize.w);
+        vec3 worldS = aPosSize.xyz + side * (aCorner.x * aPosSize.w * 0.5) + axis * (aCorner.y * halfLen);
+        gl_Position = uViewProj * vec4(worldS, 1.0);
+        vUV = aCorner;
+        vColor = aColorAlpha;
+        // drops right in front of the lens are out of focus: fade them out
+        vColor.a *= smoothstep(1.5, 4.5, length(camPos - aPosSize.xyz));
+        return;
+    }
     float stretch = (uFlame == 1) ? 1.55 : 1.0; // flames are taller than wide
     vec3 world = aPosSize.xyz + (right * aCorner.x + up * (aCorner.y * stretch)) * aPosSize.w;
     gl_Position = uViewProj * vec4(world, 1.0);
@@ -49,6 +70,7 @@ uniform float uCsZNear, uCsZFar;
 uniform int uBlendMode;        // 0 = additive (premultiplied), 1 = alpha
 uniform int uFlame;            // G35: 1 = teardrop flame shading instead of a soft round sprite
 uniform float uTime;           // G35: simulation time, scrolls the flame turbulence upward
+uniform float uStreak;         // G38: > 0 = rain streak shading (thin, fading ends)
 out vec4 FragColor;
 float linearize(float d) {
     return 2.0 * uCsZNear * uCsZFar / max(uCsZFar + uCsZNear - (2.0 * d - 1.0) * (uCsZFar - uCsZNear), 1e-6);
@@ -108,6 +130,16 @@ void main() {
         else FragColor = vec4(col * (0.8 + 0.2 * n), a);
         return;
     }
+    if (uStreak > 0.0) {
+        // streak: soft across, fading toward both ends (motion blur)
+        float across = 1.0 - abs(vUV.x);
+        float along = 1.0 - vUV.y * vUV.y;
+        float a = vColor.a * across * along * lifeFade * depthFade;
+        if (a <= 0.001) discard;
+        if (uBlendMode == 0) FragColor = vec4(vColor.rgb * a, a);
+        else FragColor = vec4(vColor.rgb, a);
+        return;
+    }
     float r = length(vUV);
     if (r > 1.0) discard;
     float soft = smoothstep(1.0, 0.15, r);                 // radial falloff
@@ -129,6 +161,7 @@ uniform uint uMax;
 uniform vec3 uPos; uniform vec3 uDir; uniform float uSpeed, uSpread, uLifetime, uSize;
 uniform vec3 uColor; uniform float uAlpha;
 uniform uint uSeed;
+uniform vec3 uSpawnBox; // G38: spawn volume half extents (0 = point)
 float hash(uint n) { // deterministic pseudo-random in [0,1)
     n = n * 1664525u + 1013904223u;
     n ^= n >> 16; n *= 2246822519u; n ^= n >> 13;
@@ -145,7 +178,10 @@ void main() {
     vec3 jitter = vec3(r1 - 0.5, r2 - 0.5, r3 - 0.5) * 2.0 * uSpread;
     vec3 vel = uDir * uSpeed + jitter * uSpeed;
     float life = uLifetime * (0.5 + r4);
-    p[idx].a = vec4(uPos, uSize);
+    vec3 pos = uPos;
+    if (any(greaterThan(uSpawnBox, vec3(0.0))))
+        pos += (vec3(hash(s + 4u), hash(s + 5u), hash(s + 6u)) * 2.0 - 1.0) * uSpawnBox;
+    p[idx].a = vec4(pos, uSize);
     p[idx].b = vec4(vel, life);
     p[idx].c = vec4(uColor, uAlpha);
     p[idx].d = vec4(life, float(s), 0.0, 0.0);

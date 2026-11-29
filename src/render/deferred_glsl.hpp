@@ -303,6 +303,8 @@ uniform sampler2D uHdr;     // unit 0: lit HDR scene
 uniform sampler2D uGNormal; // unit 1
 uniform sampler2D uGDepth;  // unit 2
 uniform sampler2D uGPbr;    // unit 3 (r=metallic, g=roughness)
+uniform sampler2D uGAlbedoW; // unit 4: G38 wetness (vegetation by albedo)
+uniform sampler2D uGMatIdW;  // unit 5: G38 wetness per material ID
 uniform mat4 uInvViewProj;
 uniform mat4 uViewProj;     // non-jittered camera viewProj (projection of march samples)
 uniform vec3 uCamPos;
@@ -330,6 +332,10 @@ void main() {
     vec3 P = wp.xyz / wp.w;
     vec3 N = normalize(texture(uGNormal, vUV).rgb * 2.0 - 1.0);
     vec4 pbr = texture(uGPbr, vUV);
+    {   // G38: reflect with the wet roughness / flat puddle normal of the lighting pass
+        vec3 alb = texture(uGAlbedoW, vUV).rgb;
+        applyWetness(alb, pbr.g, P, N, floor(texture(uGMatIdW, vUV).r * 255.0 + 0.5));
+    }
     vec3 V = normalize(uCamPos - P);
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
     // mask: rough surfaces reflect little, metals at all angles (schlick, F0 = mix(0.04,1,metal))
@@ -665,7 +671,7 @@ void main() {
     // G38: the flash illuminates the volume (fills the remaining transmittance gap, so a
     // strike is visible through the storm fog instead of being attenuated to zero)
     vec3 flashGlow = uFlashTint * uLightningFlash * (1.0 - T);
-    FragColor = vec4(hdr * T + inscatter + flashGlow * 0.45, 1.0);
+    FragColor = vec4(hdr * T + inscatter + flashGlow * 0.12, 1.0);
 }
 )GLSL";
 
@@ -701,16 +707,31 @@ float wetNoise(vec2 p) {
     float d = wetHash(i + vec2(1.0, 1.0));
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
-// combined wetness factor: rain amount * up-facing * puddle blend (mirror of wetness.hpp)
-void applyWetness(inout vec3 albedo, inout float roughness, vec3 worldPos, vec3 N) {
+uniform float uWetSurf[96];   // G38: per material ID (gloss, darken, puddle), 32 slots
+uniform int uWetVegAuto;      // green-dominant albedo = vegetation: no film / puddles
+float wetVegetation(vec3 a) { return smoothstep(0.015, 0.08, a.g - max(a.r, a.b)); }
+// surface-dependent rain response (mirror of wetSurfaceResponse() in render/wetness.hpp):
+// sealed ground gets a film + puddles (mirror), porous ground darkens, vegetation stays matte
+void applyWetness(inout vec3 albedo, inout float roughness, vec3 worldPos, inout vec3 N, float matId) {
     if (uWetnessEnabled != 1 || uWetness <= 0.0) return;
+    int id = clamp(int(matId + 0.5), 0, 31);
+    float gloss = uWetSurf[id * 3], darken = uWetSurf[id * 3 + 1], pudAmt = uWetSurf[id * 3 + 2];
+    float veg = uWetVegAuto == 1 ? wetVegetation(albedo) : 0.0;
+    gloss *= 1.0 - 0.85 * veg;
+    pudAmt *= 1.0 - veg;
+    float a = clamp(uWetness, 0.0, 1.0);
     float up = clamp(N.y, 0.0, 1.0);
+    float film = a * up;
     float n = wetNoise(worldPos.xz / max(uWetnessNoiseScale, 1e-6));
-    float m = n * n * (3.0 - 2.0 * n);
-    float puddle = mix(1.0, m, clamp(uWetnessPuddle, 0.0, 1.0));
-    float w = clamp(uWetness, 0.0, 1.0) * up * puddle;
-    albedo *= 1.0 - 0.35 * w;
-    roughness = mix(roughness, 0.06, w);
+    // puddles fill the gaps of a bumpy (normal / POM mapped) pavement too: tested against a
+    // relaxed up-facing threshold, and the water surface itself is flat (N -> up)
+    float puddle = pudAmt * clamp(uWetnessPuddle, 0.0, 1.0) * smoothstep(0.7, 0.88, up)
+                 * smoothstep(0.55, 0.72, n) * smoothstep(0.3, 0.8, a);
+    albedo *= 1.0 - darken * film;
+    albedo = mix(albedo, albedo * 0.45, puddle);
+    roughness = mix(roughness, mix(roughness, 0.08, gloss), film);
+    roughness = mix(roughness, 0.02, puddle);
+    N = normalize(mix(N, vec3(0.0, 1.0, 0.0), puddle));
 }
 )GLSL";
 
@@ -1152,6 +1173,8 @@ uniform vec3 uFlashTint;         // sky-flash color
 uniform vec3 uMoonDir;           // G38 night: direction TO the moon
 uniform float uMoonIllum;        // illuminated fraction 0..1
 uniform float uStarVis;          // star visibility 0..1 (night, clear sky)
+uniform int uCloudVolumetric;    // 1 = raymarched volumetric cloud layer, 0 = flat 2D layer
+uniform int uCloudSteps;         // primary raymarch steps through the cloud slab
 float skyHash(vec2 p) {
     p = fract(p * vec2(0.1031, 0.1030));
     p += dot(p, p.yx + 33.33);
@@ -1227,6 +1250,80 @@ vec3 skyMoon(vec3 ray) {
     float maria = 0.8 + 0.2 * skyNoise((off.xz + off.yx) / r * 2.5 + 3.0);
     return moonCol * (2.2 * (0.06 + 0.94 * lit) * maria * uMoonIllum + halo);
 }
+// --- volumetric cloud layer (G38): a slab 1.2 km .. 2.6 km (thunderstorms tower up to ~6 km)
+// above the camera, density = 3D fBm thresholded by the coverage, shaped by a height profile
+// (flat bases, rounded tops), self-shadowed by a short light march toward the sun (Beer +
+// powder term), lit with the same palette as the flat layer (warm at a low sun, dark at night).
+float vHash(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+float vNoise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(vHash(i), vHash(i + vec3(1, 0, 0)), f.x), mix(vHash(i + vec3(0, 1, 0)), vHash(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(vHash(i + vec3(0, 0, 1)), vHash(i + vec3(1, 0, 1)), f.x), mix(vHash(i + vec3(0, 1, 1)), vHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float vCloudBase() { return 1200.0; }
+float vCloudTop() { return 2600.0 + 3400.0 * uStormIntensity; }
+float vCloudDensity(vec3 p, int octaves) {
+    float h = clamp((p.y - vCloudBase()) / (vCloudTop() - vCloudBase()), 0.0, 1.0);
+    // flat base, rounded / anvil top; storms keep the column dense higher up
+    float profile = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.35 + 0.45 * uStormIntensity, 1.0, h));
+    vec2 wind = vec2(sin(uWindDir), cos(uWindDir)) * uWindSpeed * uSkyTime * 6.0;
+    vec3 q = (p + vec3(wind.x, 0.0, wind.y)) / 1300.0 + vec3(0.0, 0.0, uSkyTime * 0.004);
+    float n = 0.0, amp = 0.55, norm = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        if (i >= octaves) break;
+        n += amp * vNoise(q);
+        norm += amp;
+        amp *= 0.48;
+        q = q * 2.07 + vec3(4.1, 1.7, 9.3);
+    }
+    n /= max(norm, 1e-4);
+    // coverage threshold: 0 = no clouds, 1 = closed deck; denser toward the base
+    float c = clamp(uCloudCoverage, 0.0, 1.0);
+    // billowy cumulus: the profile erodes the noise toward base/top (rounded heads), steep remap
+    float d = clamp((n * profile - (1.0 - c) * 0.55 - 0.18) * 5.5, 0.0, 1.0);
+    return d * (0.6 + 0.8 * clamp(uCloudDensity, 0.0, 1.0));
+}
+// returns rgb = in-scattered cloud radiance, a = transmittance of the sky behind
+vec4 volumetricClouds(vec3 ray, vec3 litCol, vec3 shadeCol) {
+    if (ray.y <= 0.015 || uCloudCoverage <= 0.001) return vec4(0.0, 0.0, 0.0, 1.0);
+    float t0 = vCloudBase() / ray.y, t1 = vCloudTop() / ray.y;
+    t1 = min(t1, t0 + 9000.0);
+    if (t0 > 60000.0) return vec4(0.0, 0.0, 0.0, 1.0);
+    int steps = clamp(uCloudSteps, 8, 64);
+    float ds = (t1 - t0) / float(steps);
+    float t = t0 + ds * vHash(ray * 917.0 + vec3(uSkyTime)); // jitter: TAA resolves the banding
+    float T = 1.0;
+    vec3 col = vec3(0.0);
+    const float sigma = 0.0042; // extinction per metre at density 1
+    vec3 L = normalize(uSunDir.y > -0.05 ? uSunDir : vec3(uSunDir.x, 0.05, uSunDir.z));
+    for (int i = 0; i < 64; ++i) {
+        if (i >= steps || T < 0.03) break;
+        vec3 p = ray * t;
+        float d = vCloudDensity(p, 4);
+        if (d > 0.002) {
+            // light march toward the sun: optical depth of the cloud above this sample
+            float od = 0.0;
+            for (int k = 1; k <= 3; ++k) od += vCloudDensity(p + L * (float(k) * 180.0), 2) * 180.0;
+            float sunT = exp(-od * sigma * 0.9);
+            float powder = 1.0 - exp(-d * ds * sigma * 2.0);
+            float hFrac = clamp((p.y - vCloudBase()) / (vCloudTop() - vCloudBase()), 0.0, 1.0);
+            vec3 radiance = mix(shadeCol * (0.55 + 0.45 * hFrac), litCol, sunT * (0.35 + 0.65 * powder));
+            float a = 1.0 - exp(-d * ds * sigma);
+            col += T * radiance * a;
+            T *= 1.0 - a;
+        }
+        t += ds;
+    }
+    // aerial perspective: far clouds fade into the horizon haze
+    float fade = exp(-t0 / 38000.0);
+    return vec4(col * fade, mix(1.0, T, fade));
+}
 vec3 proceduralSky(vec3 ray) {
     float sunEl = uSunDir.y;
     float day = smoothstep(-0.05, 0.15, sunEl);
@@ -1247,7 +1344,23 @@ vec3 proceduralSky(vec3 ray) {
     // night: stars + moon (dimmed by the cloud deck)
     sky += vec3(0.9, 0.92, 1.0) * skyStars(ray) * uStarVis * 1.5;
     sky += skyMoon(ray) * (1.0 - 0.85 * uCloudCoverage * uCloudDensity);
-    float cover = skyCloudCover(ray);
+    float cover = uCloudVolumetric == 1 ? 0.0 : skyCloudCover(ray);
+    if (uCloudVolumetric == 1) {
+        // same palette as the flat layer: sunlit tops, shaded bases, warm at a low sun, dark at night
+        float sunUp = max(uSunDir.y, 0.0);
+        float warmth = (1.0 - smoothstep(0.0, 0.3, sunEl)) * smoothstep(-0.1, 0.0, sunEl);
+        vec3 litCol = mix(vec3(0.85, 0.86, 0.92), vec3(1.25, 1.2, 1.12), sunUp) * (0.45 + 0.55 * uSunVisibility);
+        litCol = mix(litCol, litCol * vec3(1.35, 0.68, 0.42), warmth);
+        vec3 shadeCol = mix(vec3(0.30, 0.33, 0.40), vec3(0.12, 0.13, 0.16), uStormIntensity) * (0.6 + 0.4 * day);
+        float cloudDay = smoothstep(-0.12, 0.06, sunEl);
+        vec3 nightCol = vec3(0.006, 0.008, 0.014) + vec3(0.016, 0.018, 0.026) * uMoonIllum;
+        litCol = mix(nightCol * 1.4, litCol * skyShade, cloudDay);
+        shadeCol = mix(nightCol, shadeCol * skyShade, cloudDay);
+        vec4 vc = volumetricClouds(ray, litCol, shadeCol);
+        sky = sky * vc.a + vc.rgb;
+        // lightning inside the clouds
+        if (uLightningEnabled == 1 && uLightningFlash > 0.0) sky += uFlashTint * uLightningFlash * (1.0 - vc.a) * 0.35;
+    }
     if (cover > 0.0) {
         float sunUp = max(uSunDir.y, 0.0);
         vec3 cloudLit = mix(vec3(0.75, 0.78, 0.85), vec3(1.05, 1.0, 0.92), sunUp)
@@ -1264,7 +1377,7 @@ vec3 proceduralSky(vec3 ray) {
         sky = mix(sky, cloud, clamp(cover, 0.0, 1.0));
     }
     if (uLightningEnabled == 1 && uLightningFlash > 0.0)
-        sky += uFlashTint * uLightningFlash * 2.5;
+        sky += uFlashTint * uLightningFlash * (uCloudVolumetric == 1 ? 0.12 : 2.5); // volumetric: lit inside the clouds
     return sky;
 }
 )GLSL";
@@ -1298,11 +1411,14 @@ void main() {
     vec4 pbr = texture(uGPbr, vUV);
     vec3 V = normalize(uCamPos - worldPos);
     // G22: wetness/rain film modulates albedo + roughness before shading
-    applyWetness(albedo, pbr.g, worldPos, N);
+    // the G-buffer stores the material ID byte-wise normalized (RGBA8, id / 255): decode the
+    // low byte (IDs 0..255) — comparing the raw .r against 4.5 etc. never matched before
+    float matIdF = floor(texture(uGMatId, vUV).r * 255.0 + 0.5);
+    applyWetness(albedo, pbr.g, worldPos, N, matIdF);
     // G31: building weathering (moss / soil splash stain / rain streaks / plaster chips)
-    applyWeathering(albedo, pbr.g, worldPos, N, texture(uGMatId, vUV).r);
+    applyWeathering(albedo, pbr.g, worldPos, N, matIdF);
     // G38: bridge waterline (wet dark algae band just above the water level, matId 10)
-    applyBridgeWaterline(albedo, pbr.g, worldPos, texture(uGMatId, vUV).r);
+    applyBridgeWaterline(albedo, pbr.g, worldPos, matIdF);
     // G15/G31: multiply the material AO with the screen-space AO factor (HBAO preferred when on)
     float ssao = (uHbaoEnabled == 1) ? texture(uHbao, vUV).r
                                      : ((uSsaoEnabled == 1) ? texture(uSsao, vUV).r : 1.0);
