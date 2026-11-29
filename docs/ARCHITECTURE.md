@@ -212,7 +212,49 @@ error and a matching centre pixel on every driver.
 Milestone A (A1–A4) complete: profiling, generic pass bypass, transient aliasing with read
 validation, resource registry. Images unchanged except the MSAA fix.
 
-## 4. Order after Milestone A
+## 4. Milestone B — shaders, materials, scene runtime, assets
+
+### B1 — Shader library (done)
+
+New Qt-free module `shader/` (`include/fuhglgraphics/shader/shader_library.hpp`):
+
+* **named sources** — the renderer's 40 GLSL blocks are registered under virtual names
+  (`deferred/gbuffer.frag`, `deferred/lighting/pbr.glsl`, `fx/fire.frag`,
+  `fuhgl/shadow_kit_funcs.glsl`, …). The former C++ string concatenation of the lighting
+  shader is now a composer source with 11 `#include`s (`deferred/lighting.frag`), SSR
+  includes the wetness block the same way. `exportSources(dir)` writes them as files,
+  `setSourceDirectory(dir)` lets edited files override the embedded text;
+* **preprocessor** (pure, unit-tested) — `#include` relative to the including file, then from
+  the root; `#pragma once`; cycle/depth/missing-file errors with `file:line`; `#version`
+  hoisted, defines (permutations) right after it; a per-line origin table maps driver logs
+  (Mesa `0:12(5)`, NVIDIA `0(12)`, generic `ERROR: 0:12:`) back to `file:line:col` — no
+  reliance on driver `#line` semantics;
+* **program-binary cache** — key = hash of the preprocessed stage texts + driver id
+  (content-addressed, edits never hit stale entries); in memory by default, on disk with
+  `setBinaryCacheDirectory()`; a binary the driver rejects falls back to compiling;
+* **hot reload** — `pollChanges()` watches the override files a program used;
+  `DeferredRenderer::reloadShadersIfChanged()` rebuilds; a broken edit keeps the previous
+  programs and reports the mapped error (`lastError()`);
+* **stats** — builds, compiles, memory/disk hits, rejects, failures, compile/load ms;
+  `dependenciesOf(program)`; reflection stays on `fuhgl::Program::activeUniforms()`.
+
+The renderer builds all 24 programs through `DeferredRenderer::shaderLibrary()` (default
+`ShaderLibrary::shared()`) and takes them over from the previous Impl when only sizes changed.
+
+Measured (llvmpipe, Mesa's own shader cache disabled — the situation on drivers without one):
+
+| | before | B1 |
+|---|---|---|
+| `resize()` / render-scale change | 240 ms (all 24 programs recompiled) | **2.8 ms** (programs reused) |
+| `create()`, cold | 289 ms | 253–262 ms |
+| `create()`, second process with disk cache | 289 ms | 74–104 ms (0 compiles, 24 disk hits) |
+
+Images: 109/112 CI reference shots bit-identical (the other 3 are non-deterministic already).
+
+Next in B: move the GLSL from C++ literals into `shaders/*.glsl` files embedded at build
+time (CMake), permutation sets per material feature, then the material system (B2).
+
+## 5. Order after Milestone B
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/
   permutations, program cache + binary cache, hot reload, readable errors) → material

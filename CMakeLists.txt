@@ -41,6 +41,7 @@ add_library(fuhglgraphics STATIC
     src/render/debug_hud.cpp
     src/render/gpu_profiler.cpp
     src/gpu/gpu_resources.cpp
+    src/shader/shader_library.cpp
     src/render/ssao.cpp
     src/render/fire.cpp
     src/render/glass.cpp

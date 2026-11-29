@@ -194,6 +194,13 @@ nothing on some Qt6 qmake versions).
   A4: `test_gpu_resources.cpp` (unit: registry, RAII handles, peaks, thread safety) and
   `gl_smoke_gpu_resources.cpp` (GL: renderer registrations per category, labels,
   resize/MSAA, empty registry after destruction).
+  B1: `test_shader_library.cpp` (unit: includes, line origins, defines, log mapping,
+  overrides/export) and `gl_smoke_shader_library.cpp` (GL: renderer programs, resize reuse,
+  mapped errors, disk binary cache incl. corrupted entry, hot reload incl. broken edit).
+
+Shader workflow: `ShaderLibrary::shared().exportSources("shaders_dev")`, then
+`setSourceDirectory("shaders_dev")` and call `DeferredRenderer::reloadShadersIfChanged()` per
+frame — edits to the exported files are picked up live; errors print as `file:line:col`.
 
 Run: `ctest --test-dir build --output-on-failure` (add `-L gl_context` where a GL
 implementation is installed, e.g. `libegl1 libgl1 libgl1-mesa-dri` + Mesa llvmpipe,
