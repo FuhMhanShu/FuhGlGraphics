@@ -153,3 +153,9 @@ der Möwenschwarm über dem See:
 | Wiese — Schmetterlinge, treibende Blätter | See — Möwenschwarm mit schlagenden Flügeln |
 | --- | --- |
 | ![G39c Schmetterlinge über der Wiese](../../images/g31_worldgen_life.png) | ![G39c Möwenschwarm über dem See](../../images/g31_worldgen_birds.png) |
+
+Dorf- und Weltmodus (`--mode village|world`, auch `daycycle` / `rain`) zeigen dieselbe
+Lebensschicht: Schwalben über dem Dorf und jeder Stadt/jedem Dorf, Schmetterlinge + Pollen im
+[Wiesen-Shot der Welt](../../images/g31_worldgen_world_meadow.png), siehe auch
+[Dorf](../../images/g31_worldgen_village.png) und
+[Dorf in der Welt](../../images/g31_worldgen_world_village.png).

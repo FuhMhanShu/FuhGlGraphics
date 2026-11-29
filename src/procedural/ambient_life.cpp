@@ -241,8 +241,8 @@ AmbientLifeSystem::AmbientLifeSystem(const std::vector<LifeZone>& zones, const W
                 ip.noiseScale = 0.3f;
                 ip.windWeight = 0.2f;
                 ip.ground = ground_;
-                ip.minHover = 0.45f;
-                ip.maxHover = 2.2f;
+                ip.minHover = 0.8f;  // above the grass tufts
+                ip.maxHover = 2.4f;
                 insects_.emplace_back(ip);
                 break;
             }
@@ -346,7 +346,8 @@ void AmbientLifeSystem::buildMesh(fuhgl::render::MeshData& body, fuhgl::render::
     const float maxD2 = p_.maxDrawDistance * p_.maxDrawDistance;
     const auto visible = [&](const Vec3& q) {
         const Vec3 d = q - viewer;
-        return dot(d, d) <= maxD2;
+        const float d2 = dot(d, d);
+        return d2 <= maxD2 && d2 >= p_.nearCullDistance * p_.nearCullDistance;
     };
     // birds: gulls over open water (zone biome 0 / any flock whose floor is water), dark
     // swallow-like birds elsewhere
@@ -401,7 +402,7 @@ void AmbientLifeSystem::buildMesh(fuhgl::render::MeshData& body, fuhgl::render::
         const float r2 = 2.25f * sim.params().halfExtent.x * sim.params().halfExtent.x;
         for (std::size_t i = 0; i < ps.size(); ++i) {
             const Vec3 d = ps[i] - viewer;
-            if (dot(d, d) > r2 || dot(d, d) < 0.04f) continue;
+            if (dot(d, d) > r2 || dot(d, d) < 0.25f) continue;
             const float age = sim.ages()[i];
             const float var = sim.variations()[i];
             const float fade = smooth01(age / 1.2f) * smooth01((maxAge - age) / 2.f);
