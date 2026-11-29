@@ -265,6 +265,12 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   `weather::makeLightningBolt(seed, dir, length)`), G21 volumetric coverage and G22 wetness
   follow the weather automatically, exposure scales with `exposureScale()`. Rain:
   `weather::makeRainEmitter(particleSystem, ws.params())` (G5, spawn ∝ `rainIntensity`).
+  Day/night: `setDayOfYear` (seasons), `setMoonPhase`; at night the key directional light is
+  the moon (`keyLight()`, shadows continue), `Effect::Sky` draws moon + stars, a static IBL probe
+  is dimmed (`environmentLightScale()`), the exposure adapts (`exposureScale()`); switch your own
+  lanterns / lit windows with `nightFactor()`. God rays (`EffectParams::godRays = true`), lens
+  flare and anamorphic streaks are scaled by the weather (`godRayStrength()`, sun visibility).
+  Call `DeferredRenderer::resetTemporalHistory()` after a time-of-day jump or camera cut.
   The state serializes via G19 (`"weather"` component JSON). CPU sky twins: `render/sky.hpp`.
   Quick start: [G38 weather tutorial](en/tutorials/g38_weather.md), demo
   `examples/weather_screenshot`, design: [docs/WEATHER_SYSTEM.md](WEATHER_SYSTEM.md),

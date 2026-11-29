@@ -807,7 +807,11 @@ int main(int argc, char** argv) {
     const bool doPipeline = args.mode == "pipeline";
     const bool doHouses = args.mode == "houses"; // HouseGenerator material/climate showcase
     // world (alias: panorama): the composed Mode::World — one generateWorld() call
-    const bool doWorld = args.mode == "both" || args.mode == "world" || args.mode == "panorama";
+    // --mode daycycle: the Mode::World village under a G38 weather state at dawn / noon /
+    // sunset / night (sun + moon key light, procedural sky with stars, volumetric clouds,
+    // god rays + lens flare toward the low sun, lit windows + street lanterns at night)
+    const bool dayCycle = args.mode == "daycycle";
+    const bool doWorld = args.mode == "both" || args.mode == "world" || args.mode == "panorama" || dayCycle;
     const bool doTropical = args.mode == "tropical";
 
     // --- landscape: generateWorld(Landscape) -> terrain + water + grass + trees + bushes ---
@@ -1773,8 +1777,8 @@ int main(int argc, char** argv) {
         renderer.godRays.strength = 0.18f; // crepuscular rays toward the sun, without hazing the sky
         renderer.godRays.decay = 0.95f;
         renderer.godRays.samples = 48;
-        renderer.lensFlareStrength = 0.35f;
-        renderer.anamorphicStrength = 0.25f;
+        scene.root().effects.params.lensFlareStrength = 0.35f; // (Effects::applyTo writes the renderer each frame)
+        scene.root().effects.params.anamorphicStrength = 0.25f;
         // exposure is applied via renderToPng's override (weather would overwrite the param)
         scene.root().effects.params.taaBlend = 0.08f;
         scene.root().effects.params.shadowCenter = {vc.x, plateauY, vc.y};
@@ -1951,6 +1955,105 @@ int main(int argc, char** argv) {
                                              : fuhgl::math::Vec2{0.f, 0.f};
         const fuhgl::math::Vec2 vilC = vil ? vil->center : fuhgl::math::Vec2{0.f, 0.f};
 
+        if (dayCycle && vil) {
+            // G38 weather drives the existing directional light (sun by day, moon by night),
+            // the procedural sky, fog, volumetric clouds and the sun optics
+            scene::WeatherComponent& wcomp = scene.root().createChild("weather").attach<scene::WeatherComponent>();
+            wcomp.system = weather::WeatherSystem(args.seed);
+            weather::WeatherParams wp = weather::presetFor(weather::WeatherType::PartlyCloudy);
+            wp.cloudCoverage = 0.38f;
+            wp.cloudDensity = 0.55f;
+            wp.fogDensity = 0.0012f;
+            wcomp.system.setParams(wp);
+            wcomp.system.setDayOfYear(172); // midsummer: long day, high noon sun
+            wcomp.system.setMoonPhase(0.5f);
+            scene.root().effects.enable(render::Effect::Sky);
+            scene.root().effects.enable(render::Effect::VolumetricFog);
+            scene.root().effects.enable(render::Effect::Bloom);
+            scene.root().effects.enable(render::Effect::Hbao);
+            scene.root().effects.enable(render::Effect::LensFlare);
+            scene.root().effects.enable(render::Effect::Anamorphic);
+            scene.root().effects.params.godRays = true;
+            scene.root().effects.params.godRaySamples = 48;
+            scene.root().effects.params.exposure = 1.f;
+            renderer.bloomThreshold = 1.4f;
+            renderer.bloomStrength = 0.5f;
+            renderer.volumetricSteps = 32;
+            renderer.volumetricMaxDist = 260.f;
+            scene.root().effects.params.shadowCenter = {vilC.x, world.heightAt(vilC.x, vilC.y), vilC.y};
+            scene.root().effects.params.shadowRadius = 140.f;
+
+            // night lighting: warm lit windows (a seeded subset) + lanterns at the village houses
+            std::vector<scene::MeshEntry*> windows;
+            std::function<void(scene::Node&)> collect = [&](scene::Node& n) {
+                for (scene::MeshComponent* mc : n.findAll<scene::MeshComponent>())
+                    for (scene::MeshEntry& e : mc->meshes)
+                        if (e.materialId == 9) windows.push_back(&e);
+                for (const auto& c : n.children()) collect(*c);
+            };
+            collect(scene.root());
+            std::vector<scene::LightComponent*> lanterns;
+            {
+                int placed = 0;
+                for (const auto& bd : world.buildings) {
+                    if (placed >= 24) break;
+                    if (std::hypot(bd.position.x - vilC.x, bd.position.z - vilC.y) > vil->radius * 1.3f) continue;
+                    // lantern a few metres in front of the house (its local +Z faces the road)
+                    const float fx = std::sin(bd.rotY), fz = std::cos(bd.rotY);
+                    const float lx = bd.position.x + fx * 5.f, lz = bd.position.z + fz * 5.f;
+                    scene::Node& ln = scene.root().createChild("nightlamp" + std::to_string(placed));
+                    ln.translation = {lx, world.heightAt(lx, lz) + 2.6f, lz};
+                    scene::LightComponent& lc = ln.attach<scene::LightComponent>();
+                    lc.light = fuhgl::render::Light::point({0.f, 0.f, 0.f}, {1.0f, 0.62f, 0.30f}, 0.f, 9.f);
+                    lanterns.push_back(&lc);
+                    ++placed;
+                }
+            }
+            auto setNight = [&](float night) {
+                for (std::size_t i = 0; i < windows.size(); ++i) {
+                    // ~60 % of the windows are lit, flickering-free warm interior light
+                    const unsigned h = static_cast<unsigned>(i) * 2654435761u;
+                    const bool lit = (h >> 16) % 10 < 6;
+                    const float k = lit ? night * (0.8f + 0.4f * static_cast<float>((h >> 8) % 100) / 100.f) : 0.f;
+                    windows[i]->emissive = fuhgl::math::Vec3{2.6f, 1.55f, 0.62f} * k;
+                }
+                for (scene::LightComponent* lc : lanterns) lc->light.intensity = 1.2f * night;
+            };
+
+            struct Shot { const char* name; float tod; bool intoSun; };
+            const Shot shots[] = {{"dawn", 4.9f, true}, {"noon", 13.f, false},
+                                  {"sunset", 19.3f, true}, {"night", 23.4f, false}};
+            for (const Shot& sh : shots) {
+                wcomp.system.setTimeOfDay(sh.tod);
+                setNight(wcomp.system.nightFactor());
+                const fuhgl::math::Vec3 sd = wcomp.system.sunDirection();
+                fuhgl::math::Vec2 toCam;
+                if (sh.intoSun) {
+                    // stand on the far side of the village and look across the roofs into the sun
+                    const float l = std::max(1e-3f, std::hypot(sd.x, sd.z));
+                    toCam = {-sd.x / l, -sd.z / l};
+                } else {
+                    const fuhgl::math::Vec2 toC{cityC.x - vilC.x, cityC.y - vilC.y};
+                    const float tl = std::max(1.f, std::hypot(toC.x, toC.y));
+                    toCam = {toC.x / tl, toC.y / tl};
+                }
+                const float r = vil->radius * 1.35f;
+                const float camX = vilC.x + toCam.x * r, camZ = vilC.y + toCam.y * r;
+                cam.position = {camX, groundY(camX, camZ) + 14.f, camZ};
+                aimAt(cam, {vilC.x, world.heightAt(vilC.x, vilC.y) + (sh.intoSun ? 6.f : 1.f), vilC.y});
+                const std::string path = args.prefix + "_daycycle_" + sh.name + ".png";
+                renderer.resetTemporalHistory(); // a new time of day: no ghosting of the last shot
+                if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, path,
+                                 &water->surface, &env, &wcomp.system)) {
+                    std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", path.c_str());
+                    return 1;
+                }
+                std::fprintf(stderr, "worldgen_screenshot: wrote %s (tod %.1f, sun el %.2f, night %.2f)\n",
+                             path.c_str(), wcomp.system.timeOfDay(), sd.y, wcomp.system.nightFactor());
+            }
+        }
+
+        if (!dayCycle) {
         // 1. world map: the whole world from high above (oblique), everything in one frame
         cam.position = {0.f, p.worldSize * 0.62f, p.worldSize * 0.62f};
         aimAt(cam, {0.f, world.waterLevelWorld, -p.worldSize * 0.04f});
@@ -2048,6 +2151,7 @@ int main(int argc, char** argv) {
             aimAt(cam, {camX + look.x * 30.f, groundY(camX + look.x * 30.f, camZ + look.y * 30.f) + 1.2f, camZ + look.y * 30.f});
             if (!shoot("_world_meadow.png")) return 1;
         }
+        } // !dayCycle
     }
 
     // --- houses: HouseGenerator showcase — one house per climate/material context on a lawn:

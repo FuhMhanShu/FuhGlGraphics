@@ -199,15 +199,30 @@ void testApplyTo() {
             CHECK_NEAR(l.direction.y, -view.sunDirection.y, 1e-5f);
         }
     CHECK(directional == 1);
-    // night: sun disk off, no new directional light pushed when intensity is 0
+    // new-moon night: sun disk off, no directional light at all
     WeatherSystem night(13u);
     night.setTimeOfDay(0.f);
+    night.setMoonPhase(0.f);
     night.setParams(presetFor(WeatherType::Clear));
     fuhgl::render::SceneView dark;
     night.applyTo(dark);
     CHECK(dark.sunColor.x == 0.f && dark.sunColor.y == 0.f && dark.sunColor.z == 0.f);
     CHECK(dark.lights.empty());
     CHECK(dark.ambient.x < 0.05f);
+    // full-moon midnight: the moon becomes the (dim, cool) key light
+    WeatherSystem moonNight(13u);
+    moonNight.setTimeOfDay(0.f);
+    moonNight.setMoonPhase(0.5f);
+    moonNight.setParams(presetFor(WeatherType::Clear));
+    fuhgl::render::SceneView moonlit;
+    moonNight.applyTo(moonlit);
+    CHECK(moonlit.lights.size() == 1);
+    if (!moonlit.lights.empty()) {
+        CHECK(moonlit.lights[0].type == fuhgl::render::LightType::Directional);
+        CHECK_NEAR(moonlit.lights[0].intensity, moonNight.moonIntensity(), 1e-5f);
+        CHECK(moonlit.lights[0].intensity < 0.5f); // far below the ~3.0 clear-day sun
+        CHECK(moonlit.lights[0].color.z >= moonlit.lights[0].color.x); // cool light
+    }
 
     // effect-param mapping: rain -> wetness + volumetric cloudiness, storm -> darker exposure
     fuhglgraphics::scene::EffectParams ep;
@@ -220,7 +235,8 @@ void testApplyTo() {
     storm.setTarget(WeatherType::Thunderstorm, 0.f);
     fuhglgraphics::scene::EffectParams epStorm;
     storm.applyTo(epStorm);
-    CHECK(epStorm.exposure < 0.8f);
+    CHECK(storm.exposureScale() < 0.8f);
+    CHECK_NEAR(epStorm.exposure, 1.f, 1e-6f); // applied by the renderer, not via EffectParams
     CHECK(epStorm.volumetricCloudiness > ep.volumetricCloudiness - 1e-6f);
 }
 
@@ -295,7 +311,7 @@ void testExposureVolumetricMapping() {
     CHECK_NEAR(ep.volumetricCloudiness, c2, 1e-6f);
     CHECK_NEAR(ep.volumetricDensity, d2, 1e-6f);
     CHECK_NEAR(ep.volumetricStrength, s2, 1e-6f);
-    CHECK_NEAR(ep.exposure, storm.exposureScale(), 1e-6f);
+    CHECK_NEAR(ep.exposure, 1.f, 1e-6f); // exposureScale() is applied once, by the tonemap pass
 }
 
 void testSkyTwins() {
@@ -345,6 +361,107 @@ void testSkyTwins() {
     CHECK_NEAR(day2.z, day.z, 1e-7f);
 }
 
+void testSeasonsMoonStars() {
+    // seasons: the summer noon sun stands higher than the winter noon sun
+    WeatherSystem summer(3u), winter(3u);
+    summer.setTimeOfDay(12.f); winter.setTimeOfDay(12.f);
+    summer.setDayOfYear(172); winter.setDayOfYear(355);
+    CHECK(summer.sunDirection().y > winter.sunDirection().y + 0.2f);
+    CHECK(summer.sunIntensity() >= winter.sunIntensity());
+
+    // moon: full moon fully lit, new moon dark; a full moon stands high at midnight
+    WeatherSystem m(3u);
+    m.setParams(presetFor(WeatherType::Clear));
+    m.setMoonPhase(0.5f);
+    CHECK_NEAR(m.moonIllumination(), 1.f, 1e-4f);
+    m.setTimeOfDay(0.f);
+    CHECK(std::fabs(fuhgl::math::length(m.moonDirection()) - 1.f) < 1e-4f);
+    CHECK(m.moonDirection().y > 0.3f);
+    CHECK(m.moonIntensity() > 0.05f);
+    CHECK(m.nightFactor() > 0.95f);
+    m.setTimeOfDay(12.f);
+    CHECK(m.moonDirection().y < 0.f); // full moon is below the horizon at noon
+    CHECK(m.moonIntensity() == 0.f);
+    CHECK(m.nightFactor() < 0.05f);
+    m.setMoonPhase(0.f);
+    CHECK(m.moonIllumination() < 1e-4f);
+
+    // stars: clear night >> overcast night, 0 by day
+    WeatherSystem clearNight(3u), cloudyNight(3u);
+    clearNight.setTimeOfDay(0.f); cloudyNight.setTimeOfDay(0.f);
+    clearNight.setMoonPhase(0.f); cloudyNight.setMoonPhase(0.f); // no moonlight washing out stars
+    clearNight.setParams(presetFor(WeatherType::Clear));
+    cloudyNight.setParams(presetFor(WeatherType::Overcast));
+    CHECK(clearNight.starVisibility() > 0.7f);
+    WeatherSystem fullMoon(3u);
+    fullMoon.setTimeOfDay(0.f);
+    fullMoon.setParams(presetFor(WeatherType::Clear));
+    CHECK(fullMoon.starVisibility() < clearNight.starVisibility()); // bright moon hides faint stars
+    CHECK(cloudyNight.starVisibility() < 0.5f * clearNight.starVisibility());
+    clearNight.setTimeOfDay(12.f);
+    CHECK(clearNight.starVisibility() < 0.01f);
+
+    // god rays: low sun with broken clouds > noon; 0 at night
+    WeatherSystem g(3u);
+    WeatherParams broken = presetFor(WeatherType::Clear);
+    broken.cloudCoverage = 0.5f;
+    g.setParams(broken);
+    g.setTimeOfDay(7.f);
+    const float low = g.godRayStrength();
+    g.setTimeOfDay(12.f);
+    const float noon = g.godRayStrength();
+    g.setTimeOfDay(0.f);
+    CHECK(low > noon);
+    CHECK(g.godRayStrength() == 0.f);
+    CHECK(inRange01(low));
+
+    // effect mapping: god rays + flare at low sun, a clear day keeps the air thin
+    WeatherSystem d(3u);
+    d.setParams(presetFor(WeatherType::Clear));
+    d.setTimeOfDay(12.f);
+    fuhglgraphics::scene::EffectParams ep;
+    d.applyTo(ep);
+    CHECK(ep.volumetricDensity < 0.01f);
+    CHECK(ep.lensFlareStrength > 0.f);
+}
+
+void testWindWrap() {
+    // the wind direction blends along the shortest arc: starting 0.2 rad (+2 pi) away from the
+    // target, a naive lerp would sweep almost a full turn; the blend stays within 0.2 rad
+    const float target = presetFor(WeatherType::Rain).windDirection;
+    WeatherSystem w(5u);
+    WeatherParams a = presetFor(WeatherType::Clear);
+    a.windDirection = target + 6.2831853f - 0.2f;
+    w.setParams(a);
+    w.setTarget(WeatherType::Rain, 10.f);
+    w.update(5.f);
+    const float dir = w.params().windDirection;
+    CHECK(std::cos(dir - target) > std::cos(0.21f));
+}
+
+void testNightSkyTwins() {
+    using fuhglgraphics::render::SkyNight;
+    using fuhglgraphics::render::skyMoon;
+    using fuhglgraphics::render::skyStarField;
+    // some stars exist on the upper dome, none below the horizon
+    int stars = 0;
+    for (int i = 0; i < 200000; ++i) {
+        const float a = i * 0.0013f, e = 0.2f + 0.7f * ((i * 7919) % 1000) / 1000.f;
+        const Vec3 r = fuhgl::math::normalize(Vec3{std::cos(a), e, std::sin(a)});
+        if (skyStarField(r) > 0.f) ++stars;
+    }
+    CHECK(stars > 10);
+    CHECK(skyStarField({0.f, -0.5f, 0.86f}) == 0.f);
+    // full moon disc is bright at its center, dark when new
+    SkyNight n;
+    n.moonDir = fuhgl::math::normalize(Vec3{0.2f, 0.7f, 0.3f});
+    n.moonIllumination = 1.f;
+    const Vec3 sunDir{0.f, -1.f, 0.f};
+    CHECK(skyMoon(n.moonDir, n, sunDir).x > 1.f);
+    n.moonIllumination = 0.f;
+    CHECK(skyMoon(n.moonDir, n, sunDir).x == 0.f);
+}
+
 } // namespace
 
 void runWeatherTests() {
@@ -359,4 +476,7 @@ void runWeatherTests() {
     testLightningBolt();
     testExposureVolumetricMapping();
     testSkyTwins();
+    testSeasonsMoonStars();
+    testWindWrap();
+    testNightSkyTwins();
 }

@@ -8,6 +8,10 @@
 //
 // Usage: fuhglgraphics_weather_screenshot --out g38_weather_rain.png --weather rain --tod 12
 //          [--transition 8] [--frames 24] [--width 1280] [--height 720] [--seed 7] [--flash]
+//          [--doy 172] [--moon 0.5] [--yaw 0]
+// The realism set is always on: CSM sun/moon shadows, HBAO, god rays (strength from the
+// weather: low sun + broken clouds), lens flare + anamorphic streaks while the sun is visible,
+// night sky with moon + stars.
 //
 // Exit code 2 when no headless GL context is available.
 
@@ -36,6 +40,9 @@ struct Args {
     int width = 1280, height = 720;
     unsigned seed = 7u;
     bool flash = false;
+    int doy = 80;      ///< day of year (seasons)
+    float moon = 0.5f; ///< moon phase (0 new, 0.5 full)
+    float yaw = 0.f;   ///< extra camera yaw in degrees (e.g. to look into the low sun)
 };
 
 Args parseArgs(int argc, char** argv) {
@@ -50,6 +57,9 @@ Args parseArgs(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--height") == 0 && i + 1 < argc) a.height = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc) a.seed = static_cast<unsigned>(std::atoi(argv[++i]));
         else if (std::strcmp(argv[i], "--flash") == 0) a.flash = true;
+        else if (std::strcmp(argv[i], "--doy") == 0 && i + 1 < argc) a.doy = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--moon") == 0 && i + 1 < argc) a.moon = std::atof(argv[++i]);
+        else if (std::strcmp(argv[i], "--yaw") == 0 && i + 1 < argc) a.yaw = std::atof(argv[++i]);
     }
     return a;
 }
@@ -126,6 +136,8 @@ int main(int argc, char** argv) {
     scene::WeatherComponent& wcomp = scene.root().createChild("weather").attach<scene::WeatherComponent>();
     wcomp.system = weather::WeatherSystem(args.seed);
     wcomp.system.setTimeOfDay(args.tod);
+    wcomp.system.setDayOfYear(args.doy);
+    wcomp.system.setMoonPhase(args.moon);
     wcomp.system.setTarget(weatherType, args.transition);
     scene::ParticleEmitterComponent& rainComp =
         scene.root().createChild("rain").attach<scene::ParticleEmitterComponent>();
@@ -139,7 +151,7 @@ int main(int argc, char** argv) {
     cam.fovY = fuhgl::math::radians(52.f);
     const fuhgl::math::Vec3 look{0.f, 2.5f, -1.f};
     const fuhgl::math::Vec3 d = fuhgl::math::normalize(look - cam.position);
-    cam.yaw = std::atan2(d.x, -d.z);
+    cam.yaw = std::atan2(d.x, -d.z) + fuhgl::math::radians(args.yaw);
     cam.pitch = std::asin(d.y);
     scene.root().createChild("camera").attach<scene::CameraComponent>().camera = &cam;
 
@@ -153,6 +165,17 @@ int main(int argc, char** argv) {
     scene.root().effects.enable(render::Effect::Particles);
     scene.root().effects.enable(render::Effect::Lightning);
     scene.root().effects.enable(render::Effect::Bloom);
+    // realism set: sun/moon shadows, AO, flare; god rays scaled by the weather
+    scene.root().effects.enable(render::Effect::CsmShadows);
+    scene.root().effects.enable(render::Effect::Hbao);
+    scene.root().effects.enable(render::Effect::LensFlare);
+    scene.root().effects.enable(render::Effect::Anamorphic);
+    scene.root().effects.params.godRays = true;
+    scene.root().effects.params.shadowCenter = {0.f, 1.f, -2.f};
+    scene.root().effects.params.shadowRadius = 30.f;
+    scene.root().effects.params.shadowZNear = 1.f;
+    scene.root().effects.params.shadowZFar = 200.f;
+    scene.root().effects.params.godRaySamples = 48;
 
     render::DeferredRenderer renderer;
     if (!renderer.create(args.width, args.height, 0)) return 1;
@@ -161,6 +184,7 @@ int main(int argc, char** argv) {
     renderer.bloomStrength = 0.7f;
     renderer.volumetricSteps = 24;
     renderer.volumetricMaxDist = 120.f;
+    renderer.enableCsmShadows(1024, 3);
 
     // --flash: advance the seeded schedule until a strike is active, then render that frame
     // with the emissive L-system bolt mesh in front of the camera
@@ -215,8 +239,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "weather_screenshot: failed to write %s\n", args.out.c_str());
         return 1;
     }
-    std::fprintf(stderr, "weather_screenshot: wrote %s (weather=%s tod=%.1f flash=%.2f)\n", args.out.c_str(),
-                 args.weather.c_str(), wcomp.system.timeOfDay(), wcomp.system.lightningFlash());
+    const fuhgl::math::Vec3 sd = wcomp.system.sunDirection(), md = wcomp.system.moonDirection();
+    std::fprintf(stderr, "weather_screenshot: wrote %s (weather=%s tod=%.1f flash=%.2f sun=(%.2f %.2f %.2f) moon=(%.2f %.2f %.2f))\n",
+                 args.out.c_str(), args.weather.c_str(), wcomp.system.timeOfDay(), wcomp.system.lightningFlash(),
+                 sd.x, sd.y, sd.z, md.x, md.y, md.z);
     std::fprintf(stderr, "weather_screenshot: done (GL %d.%d %s)\n", fuhgl::gl::version().major,
                  fuhgl::gl::version().minor, fuhgl::gl::queryDeviceInfo().renderer.c_str());
     return 0;

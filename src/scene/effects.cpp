@@ -75,6 +75,14 @@ void Effects::applyTo(render::DeferredRenderer& renderer) const {
     renderer.bridgeWaterlineStrength = params.bridgeWaterlineStrength;
     // G23 tonemap operator
     renderer.tonemapOperator = static_cast<render::TonemapOperator>(params.tonemapOperator);
+    // god rays (crepuscular rays): only when the scene asks for them, so apps that configure
+    // renderer.godRays directly keep their settings
+    if (params.godRays) {
+        renderer.godRays.enabled = true;
+        renderer.godRays.strength = params.godRayStrength;
+        renderer.godRays.decay = params.godRayDecay;
+        renderer.godRays.samples = params.godRaySamples;
+    }
     // G30 lens flare + anamorphic streaks
     renderer.lensFlareStrength = params.lensFlareStrength;
     renderer.anamorphicStrength = params.anamorphicStrength;

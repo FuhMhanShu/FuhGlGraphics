@@ -1,4 +1,4 @@
-# Tutorial G38 — Weather system (sun, sky, clouds, rain, thunderstorms)
+# Tutorial G38 — Weather system (sun, moon, sky, clouds, rain, thunderstorms, day/night)
 
 > 🇩🇪 **Deutsche Version:** [docs/de/tutorials/g38_weather.md](../../de/tutorials/g38_weather.md)
 
@@ -21,8 +21,29 @@ weather.update(dtSeconds);                                // transitions + time 
 // derived outputs (pure functions of the state):
 weather.sunDirection(); weather.sunColor(); weather.sunIntensity();
 weather.lightningFlash();   // 0..1 flash envelope of the current strike
-weather.applyTo(sceneView); // sun/ambient/fog + the sun directional light into a SceneView
+weather.applyTo(sceneView); // sun/ambient/fog + the key directional light (sun or moon)
 ```
+
+### Day/night cycle, seasons, moon
+
+```cpp
+weather.setDayOfYear(172);      // 1..365: solar declination 23.44 deg * sin(2 pi (284 + N) / 365)
+weather.setMoonPhase(0.5f);     // 0 new .. 0.5 full .. 1 new; the moon trails the sun by phase * 24 h
+weather.nightFactor();          // 0 day .. 1 night (smooth over civil twilight)
+weather.moonDirection(); weather.moonIllumination(); weather.moonIntensity();
+weather.keyLight();             // the sun by day, the (dim, cool) moon by night -> shadows all night
+weather.starVisibility();       // night + clear sky (a bright moon hides the faint stars)
+weather.godRayStrength();       // strong at a low sun with broken clouds, 0 at night / closed deck
+weather.exposureScale();        // eye adaptation: high noon sun closes, night opens (scotopic)
+weather.environmentLightScale();// dims a static (daytime) IBL probe at night / under clouds
+```
+
+The sun path is a real celestial path (hour angle, latitude `setLatitudeDeg()`, declination from
+the day of the year): summer noon stands higher than winter noon. At night the directional light
+of the scene becomes the moonlight (cool silver-blue, ~1/25 of the sun, scaled by the phase and
+the clouds), so CSM shadows and shading continue; `Effect::Sky` draws the moon disc with its
+phase terminator and a twinkling star field. Lights other than the first directional one (street
+lanterns, emissive windows) are untouched — switch them on with `nightFactor()`.
 
 `WeatherType` presets: `Clear`, `PartlyCloudy`, `Overcast`, `Rain`, `Thunderstorm`
 (`presetFor()`), each a `WeatherParams` set (cloudCoverage, cloudDensity, fogDensity,
@@ -64,7 +85,7 @@ renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.partic
 
 `Scene::fillFrame()` pushes the state of the first `WeatherComponent` into `frame.view`
 (sun/ambient/fog/lights) and `frame.effects.params` (G21 volumetric density/cloudiness, G22
-wetness, exposure) and exposes it as `frame.weather`. Passing it to
+wetness, sun optics) and exposes it as `frame.weather`. Passing it to
 `DeferredRenderer::render(..., weather)` additionally enables:
 
 | Pass | Effect | What the weather drives |
@@ -73,7 +94,10 @@ wetness, exposure) and exposes it as `frame.weather`. Passing it to
 | "volumetric" post pass | `Effect::VolumetricFog` | `WeatherSystem::applyVolumetricParams()` maps cloudCoverage/cloudDensity onto the volume density + cloudiness, so storm clouds build up in the volume |
 | lighting | `Effect::Wetness` | `wetnessAmount = max(wetnessAmount, weather.wetness)` — the lagged ground wetness with its decay tail |
 | lighting + temporary light | `Effect::Lightning` | sky-flash uniform `uLightningFlash` + a point light at the bolt for 1–2 frames while `lightningFlash() > 0` |
-| tonemap | — | `uExposure *= weather.exposureScale()` (storms darken the frame) |
+| lighting (background pixels) | `Effect::Sky` | night: moon disc (phase terminator, maria, halo) + star field; clouds glow orange-pink at a low sun and turn dark grey-blue after dusk |
+| lighting | `Effect::Ibl` | `uEnvIntensity *= weather.environmentLightScale()` — a static daytime sky probe does not light the night |
+| tonemap | — | `uExposure *= weather.exposureScale()` (applied once, here — not via `EffectParams::exposure`): storms darken, eye adaptation to the sun height, night adaptation |
+| tonemap / post | god rays, `Effect::LensFlare`, `Effect::Anamorphic` | `EffectParams::godRayStrength / lensFlareStrength / anamorphicStrength` are **scaled** by the weather (low sun + broken clouds → long shafts; flare only while the sun disc is visible); god rays need `EffectParams::godRays = true` |
 
 The weather state serializes through G19 (`scene::WeatherComponent` → `"weather"` JSON: seed,
 target type, params, time of day, day length, latitude). CPU twins of the procedural sky
@@ -85,6 +109,23 @@ target type, params, time of day, day length, latitude). CPU twins of the proced
 fuhgl::render::Mesh boltMesh;
 boltMesh.setMeshData(weather::makeLightningBolt(seed, ws.lightningDirection(), 60.f)); // G26 L-system
 // attach as a MeshEntry with a HDR emissive color while ws.lightningFlash() > 0 — bloom (G17) picks it up
+```
+
+## Realistic effect stack
+
+Recommended set for a weather-driven outdoor scene (as in `weather_screenshot` and
+`worldgen_screenshot --mode daycycle`):
+
+```cpp
+auto& fx = scene.root().effects;
+for (auto e : {render::Effect::Sky, render::Effect::VolumetricFog, render::Effect::CsmShadows,
+               render::Effect::Hbao, render::Effect::Bloom, render::Effect::LensFlare,
+               render::Effect::Anamorphic, render::Effect::Wetness, render::Effect::Lightning})
+    fx.enable(e);
+fx.params.godRays = true;          // crepuscular rays toward the sun, strength from the weather
+renderer.enableCsmShadows(1024, 3);
+// after a jump in the time of day / a camera cut:
+renderer.resetTemporalHistory();   // else TAA ghosts the previous image in
 ```
 
 ## Demo + result
@@ -100,8 +141,25 @@ state (`--weather clear|partly|overcast|rain|storm`, `--tod`, `--transition`, `-
   lightning flash + emissive bolt (`--flash`)
 - [g38_weather_transition.png](../../images/g38_weather_transition.png) — mid-transition frame
   (`--transition 8 --frames 32`)
+- [g38_weather_dawn.png](../../images/g38_weather_dawn.png) — morning sun with broken clouds
+- [g38_weather_night.png](../../images/g38_weather_night.png) — clear night: stars, moonlit
+  crates with moon shadows
+- [g38_weather_moonrise.png](../../images/g38_weather_moonrise.png) — the full moon rising in
+  the east (`--tod 19.9 --yaw -116`; `--moon <phase>`, `--doy <day>` set phase and season)
+
+**Day/night cycle of a generated world** — `worldgen_screenshot --mode daycycle` renders the
+Mode::World village under one weather state at four times of day (midsummer, broken clouds):
+lit windows (emissive glass, a seeded 60 % subset) and lanterns switch on with `nightFactor()`.
+
+| Dawn | Noon |
+| --- | --- |
+| ![dawn](../../images/g38_world_daycycle_dawn.png) | ![noon](../../images/g38_world_daycycle_noon.png) |
+| **Sunset** | **Night** |
+| ![sunset](../../images/g38_world_daycycle_sunset.png) | ![night](../../images/g38_world_daycycle_night.png) |
 
 CI renders all of them in the `docs-screenshots` job (`docs/images/ci/g38_weather_*.png`).
-Tests: `tests/test_weather.cpp` (unit: transitions, sun path, wetness lag, lightning schedule,
-rain-emitter config, bolt mesh, sky twins, serialization) and `tests/gl_smoke_weather.cpp`
+The day-cycle shots are rendered into `docs/images/ci/manual/` (not PSNR-gated, like the tropical
+shot). Tests: `tests/test_weather.cpp` (unit: transitions, sun path, seasons, moon path/phase,
+moonlight key light, stars, god-ray strength, wind shortest-arc blend, wetness lag, lightning
+schedule, rain-emitter config, bolt mesh, sky + night-sky twins, serialization) and `tests/gl_smoke_weather.cpp`
 (sky on/off, weather states, rain + wetness, flash frame brightness).

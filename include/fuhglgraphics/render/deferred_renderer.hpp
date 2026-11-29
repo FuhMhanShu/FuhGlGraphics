@@ -440,6 +440,12 @@ public:
 
     /// @brief Frames rendered with TAA so far (0 after reset) — introspection/tests.
     unsigned frameIndex() const { return frameIndex_; }
+    /// @brief Drops the TAA history (next frame starts fresh): call on a camera cut or a jump
+    /// in lighting (e.g. switching the time of day), else the old image ghosts in for a while.
+    void resetTemporalHistory() {
+        frameIndex_ = 0;
+        prevViewProj_ = fuhgl::math::Mat4{};
+    }
 
 private:
     struct Impl;

@@ -863,7 +863,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
             const fuhgl::math::Vec3 boltDir = curWeather_->lightningDirection();
             const fuhgl::math::Vec3 boltPos = s.camera->eye() - boltDir * 55.f;
             s.lights.push_back(fuhgl::render::Light::point(
-                boltPos, fuhgl::math::Vec3{0.75f, 0.82f, 1.0f} * (flash * 60.f), flash * 420.f, 220.f));
+                // tint x intensity (the old color * 60 on top of the intensity blew the frame white)
+                boltPos, fuhgl::math::Vec3{0.75f, 0.82f, 1.0f}, flash * 420.f, 220.f));
         }
     }
     curParticles_ = particleSystems;
@@ -953,8 +954,11 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         }
     }
 
-    // sky sun disk from the first directional light
+    // sky sun disk from the first directional light — unless a WeatherSystem drives the sky:
+    // it already set the sun (and at night the directional key light is the MOON, which
+    // would otherwise put a "sun" in the night sky and render a day sky)
     for (const fuhgl::render::Light& l : s.lights) {
+        if (curWeather_) break;
         if (l.type == fuhgl::render::LightType::Directional) {
             s.sunDirection = -fuhgl::math::normalize(l.direction);
             s.sunColor = l.color * (l.intensity * 4.f);
@@ -1324,10 +1328,16 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
             p.setUniform(p.uniformLocation("uLightningEnabled"), effectEnabled(Effect::Lightning) ? 1 : 0);
             p.setUniform("uLightningFlash", flash);
             p.setUniform("uFlashTint", fuhgl::math::Vec3{0.75f, 0.82f, 1.0f});
+            // night sky: moon + stars from the weather state (none without a weather system)
+            p.setUniform("uMoonDir", curWeather_ ? curWeather_->moonDirection() : fuhgl::math::Vec3{0.f, -1.f, 0.f});
+            p.setUniform("uMoonIllum", curWeather_ ? curWeather_->moonIllumination() * curWeather_->nightFactor() : 0.f);
+            p.setUniform("uStarVis", curWeather_ ? curWeather_->starVisibility() : 0.f);
         }
         p.setUniform(p.uniformLocation("uEnvEnabled"), (s.env && effectEnabled(Effect::Ibl)) ? 1 : 0);
         p.setUniform("uPrefilterMaxLod", s.env ? static_cast<float>(s.env->prefilterMaxLod()) : 0.f);
-        p.setUniform("uEnvIntensity", s.env ? s.env->intensity : 1.f);
+        // G38: a static (daytime) sky probe follows the weather's sky brightness (night, clouds)
+        p.setUniform("uEnvIntensity", (s.env ? s.env->intensity : 1.f) *
+                                          (curWeather_ ? curWeather_->environmentLightScale() : 1.f));
         const bool csm = s.cascades && s.cascades->cascadeCount() > 0;
         if (s.shadowMap || csm) {
             p.setUniform(p.uniformLocation("uShadowEnabled"), 1);
@@ -1446,7 +1456,9 @@ void DeferredRenderer::drawVolumetric(fuhgl::render::RenderGraph::PassContext& c
     ctx.bindInput(1, "gDepth");
     const fuhgl::render::SceneView& s = *curScene_;
     const bool on = effectEnabled(Effect::VolumetricFog);
-    const fuhgl::math::Vec3 ambient = (skyTop + skyBottom) * 0.25f;
+    // the volume scatters the sky ambient: the weather's (day/dusk/night) when one is active,
+    // else the static sky gradient
+    const fuhgl::math::Vec3 ambient = curWeather_ ? s.ambient : (skyTop + skyBottom) * 0.25f;
     // G38: an active WeatherSystem drives the volume coverage/density (storm clouds build
     // up in the volume too) via the same mapping as WeatherSystem::applyTo(EffectParams)
     float weatherDensity = volumetricDensity;

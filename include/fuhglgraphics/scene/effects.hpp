@@ -92,6 +92,11 @@ struct EffectParams {
     float bridgeWaterlineStrength = 1.f; ///< wet algae band strength on bridge meshes (matId 10) 0..1
     // --- G23 tonemapping operator (Effect::Tonemap) ---
     int tonemapOperator = 0;      ///< render::TonemapOperator: 0 = ACES, 1 = Reinhard, 2 = Uncharted2, 3 = linear
+    // --- god rays / crepuscular rays (tonemap pass radial blur toward the sun) ---
+    bool godRays = false;            ///< enable the renderer's godRays (no Effect enum: a renderer option)
+    float godRayStrength = 0.8f;     ///< added ray light (a WeatherSystem scales it by sun height + clouds)
+    float godRayDecay = 0.95f;       ///< per-sample decay along the ray
+    int godRaySamples = 40;          ///< radial blur samples (max 64)
     // --- G30 lens flare + anamorphic streaks (Effect::LensFlare / Effect::Anamorphic) ---
     float lensFlareStrength = 0.8f;   ///< glow/ghost/streak intensity around the sun
     float anamorphicStrength = 0.5f;  ///< horizontal streak intensity

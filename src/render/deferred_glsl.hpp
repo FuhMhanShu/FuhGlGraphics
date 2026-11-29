@@ -665,7 +665,7 @@ void main() {
     // G38: the flash illuminates the volume (fills the remaining transmittance gap, so a
     // strike is visible through the storm fog instead of being attenuated to zero)
     vec3 flashGlow = uFlashTint * uLightningFlash * (1.0 - T);
-    FragColor = vec4(hdr * T + inscatter + flashGlow * 0.9, 1.0);
+    FragColor = vec4(hdr * T + inscatter + flashGlow * 0.45, 1.0);
 }
 )GLSL";
 
@@ -1149,6 +1149,9 @@ uniform float uSunVisibility;    // attenuates the sun disc behind clouds
 uniform int uLightningEnabled;   // Effect::Lightning on
 uniform float uLightningFlash;   // 0..1 flash envelope of the current strike
 uniform vec3 uFlashTint;         // sky-flash color
+uniform vec3 uMoonDir;           // G38 night: direction TO the moon
+uniform float uMoonIllum;        // illuminated fraction 0..1
+uniform float uStarVis;          // star visibility 0..1 (night, clear sky)
 float skyHash(vec2 p) {
     p = fract(p * vec2(0.1031, 0.1030));
     p += dot(p, p.yx + 33.33);
@@ -1181,7 +1184,7 @@ float skyCloudField(vec3 dir) {
     vec2 p = dir.xz / y * 60.0;
     vec2 w = vec2(sin(uWindDir), cos(uWindDir)) * uWindSpeed * uSkyTime * 0.35; // 0 = +Z
     float warp = skyFbm(p * 0.11 + vec2(5.2, 1.3));
-    return skyFbm((p + w + vec2(warp * 1.6, -warp * 1.2)) / 6.0);
+    return skyFbm((p + w + vec2(warp * 1.6, -warp * 1.2)) / 16.0);
 }
 // cloud cover mask 0..1: coverage shifts the fBm threshold (0 = clear, 1 = overcast),
 // density scales how opaque the covered part is
@@ -1190,7 +1193,39 @@ float skyCloudCover(vec3 dir) {
     float f = skyCloudField(dir);
     float t = 1.0 - uCloudCoverage;
     float m = smoothstep(t - 0.12, t + 0.12, f);
-    return m * clamp(uCloudDensity, 0.0, 1.0);
+    // fade the layer into the horizon haze: the planar projection streaks near y = 0
+    return m * clamp(uCloudDensity, 0.0, 1.0) * smoothstep(0.0, 0.12, dir.y);
+}
+// star field (twin of render/sky.hpp skyStarField): hash per lat/lon cell, ~0.6 % stars
+float skyStars(vec3 ray) {
+    if (ray.y <= 0.0) return 0.0;
+    float lon = atan(ray.z, ray.x), lat = asin(clamp(ray.y, -1.0, 1.0));
+    vec2 g = vec2(lon, lat) * 320.0;
+    vec2 c = floor(g);
+    float hv = skyHash(c);
+    if (hv < 0.9988) return 0.0;
+    vec2 sp = c + vec2(skyHash(c + vec2(7.0, 0.0)), skyHash(c + vec2(0.0, 3.0)));
+    float d = length(g - sp);
+    float mag = (hv - 0.9988) / 0.0012;
+    float twinkle = 0.85 + 0.15 * sin(uSkyTime * 3.0 + hv * 400.0);
+    return max(0.0, 1.0 - d / 0.4) * (0.6 + 3.0 * mag * mag) * smoothstep(0.0, 0.25, ray.y) * twinkle;
+}
+// moon disc with the phase terminator (lit side towards the sun) + soft halo
+vec3 skyMoon(vec3 ray) {
+    if (uMoonIllum <= 0.001 || uMoonDir.y < -0.05) return vec3(0.0);
+    float c = dot(ray, uMoonDir);
+    const float r = 0.0115;
+    vec3 moonCol = vec3(0.85, 0.88, 0.95);
+    float halo = pow(max(c, 0.0), 900.0) * 0.18 * uMoonIllum;
+    if (c < cos(r)) return moonCol * halo;
+    vec3 off = ray - uMoonDir * c;
+    vec3 sunSide = uSunDir - uMoonDir * dot(uSunDir, uMoonDir);
+    sunSide = length(sunSide) > 1e-5 ? normalize(sunSide) : vec3(1.0, 0.0, 0.0);
+    float x = dot(off, sunSide) / r;
+    float lit = smoothstep(1.0 - 2.0 * uMoonIllum - 0.08, 1.0 - 2.0 * uMoonIllum + 0.08, x);
+    // a little surface mottling (maria)
+    float maria = 0.8 + 0.2 * skyNoise((off.xz + off.yx) / r * 2.5 + 3.0);
+    return moonCol * (2.2 * (0.06 + 0.94 * lit) * maria * uMoonIllum + halo);
 }
 vec3 proceduralSky(vec3 ray) {
     float sunEl = uSunDir.y;
@@ -1202,20 +1237,30 @@ vec3 proceduralSky(vec3 ray) {
     vec3 zen = mix(mix(vec3(0.008, 0.012, 0.030), vec3(0.10, 0.12, 0.30), dusk),
                    vec3(0.16, 0.34, 0.72), day) * skyShade;
     vec3 hor = mix(mix(vec3(0.020, 0.028, 0.060), vec3(0.95, 0.55, 0.28), dusk),
-                   vec3(0.72, 0.80, 0.92), day) * skyShade;
+                   vec3(0.60, 0.72, 0.90), day) * skyShade;
     float h = clamp(ray.y, 0.0, 1.0);
-    vec3 sky = mix(hor, zen, pow(h, 0.65));
+    vec3 sky = mix(hor, zen, pow(h, 0.5));
     // HDR sun disc + halo (bloom/god rays pick it up)
     float cosA = dot(ray, uSunDir);
     sky += uSunColor * (max(cosA, 0.0) > 0.99955 ? 1.0 : 0.0) * uSunVisibility;
     sky += uSunColor * pow(max(cosA, 0.0), 350.0) * 0.6 * uSunVisibility;
+    // night: stars + moon (dimmed by the cloud deck)
+    sky += vec3(0.9, 0.92, 1.0) * skyStars(ray) * uStarVis * 1.5;
+    sky += skyMoon(ray) * (1.0 - 0.85 * uCloudCoverage * uCloudDensity);
     float cover = skyCloudCover(ray);
     if (cover > 0.0) {
         float sunUp = max(uSunDir.y, 0.0);
         vec3 cloudLit = mix(vec3(0.75, 0.78, 0.85), vec3(1.05, 1.0, 0.92), sunUp)
                         * (0.55 + 0.45 * uSunVisibility);
         vec3 cloudDark = vec3(0.16, 0.17, 0.20);
+        // low sun: the cloud undersides glow orange-pink (sunrise / sunset)
+        float warmth = (1.0 - smoothstep(0.0, 0.3, sunEl)) * smoothstep(-0.1, 0.0, sunEl);
+        cloudLit = mix(cloudLit, cloudLit * vec3(1.25, 0.66, 0.42), warmth);
         vec3 cloud = mix(cloudLit, cloudDark, 1.0 - uCloudDensity * 0.5) * skyShade;
+        // after dusk the clouds lose the sun: dark grey-blue, faintly moonlit
+        float cloudDay = smoothstep(-0.12, 0.06, sunEl);
+        vec3 cloudNight = vec3(0.006, 0.008, 0.014) + vec3(0.016, 0.018, 0.026) * uMoonIllum;
+        cloud = mix(cloudNight, cloud, cloudDay);
         sky = mix(sky, cloud, clamp(cover, 0.0, 1.0));
     }
     if (uLightningEnabled == 1 && uLightningFlash > 0.0)

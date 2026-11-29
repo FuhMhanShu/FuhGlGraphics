@@ -31,7 +31,11 @@ WeatherParams lerpParams(const WeatherParams& a, const WeatherParams& b, float t
     r.rainIntensity = lerpField(a.rainIntensity, b.rainIntensity, t);
     r.stormIntensity = lerpField(a.stormIntensity, b.stormIntensity, t);
     r.windSpeed = lerpField(a.windSpeed, b.windSpeed, t);
-    r.windDirection = lerpField(a.windDirection, b.windDirection, t);
+    // shortest arc: blending 350 deg -> 10 deg turns 20 deg, not 340 deg the long way round
+    float dw = std::fmod(b.windDirection - a.windDirection, kTwoPi);
+    if (dw > fuhgl::math::kPi) dw -= kTwoPi;
+    if (dw < -fuhgl::math::kPi) dw += kTwoPi;
+    r.windDirection = a.windDirection + dw * t;
     r.sunVisibility = lerpField(a.sunVisibility, b.sunVisibility, t);
     r.wetness = lerpField(a.wetness, b.wetness, t);
     return r;
@@ -131,6 +135,12 @@ void WeatherSystem::setDayLengthSeconds(float seconds) { dayLength_ = seconds > 
 
 void WeatherSystem::setLatitudeDeg(float latitudeDeg) { latitude_ = clamp(latitudeDeg, -89.f, 89.f); }
 
+void WeatherSystem::setDayOfYear(int day) { dayOfYear_ = ((day - 1) % 365 + 365) % 365 + 1; }
+
+void WeatherSystem::setMoonPhase(float phase) {
+    moonPhase_ = phase - std::floor(phase);
+}
+
 void WeatherSystem::setAutoAdvance(bool on, float minSeconds, float maxSeconds, float transitionSeconds) {
     auto_ = on;
     autoMin_ = minSeconds;
@@ -215,14 +225,75 @@ void WeatherSystem::update(float dtSeconds) {
     }
 }
 
-Vec3 WeatherSystem::sunDirection() const {
-    // hour angle: 0 at noon, +pi at midnight; declination 0 (equinox) — latitude tilts the path
-    const float hourAngle = (timeOfDay_ - 12.f) / 12.f * fuhgl::math::kPi;
-    const float lat = radians(latitude_);
-    const float sinEl = std::cos(lat) * std::cos(hourAngle); // declination 0
+namespace {
+/// direction TO a body on the celestial sphere for an hour angle (0 = meridian / noon),
+/// declination and observer latitude (standard alt-az conversion; az 0 = +Z = south for the
+/// northern hemisphere, +X = west)
+Vec3 celestialDirection(float hourAngle, float declination, float latitude) {
+    const float sinEl = std::sin(latitude) * std::sin(declination) +
+                        std::cos(latitude) * std::cos(declination) * std::cos(hourAngle);
     const float el = std::asin(clamp(sinEl, -1.f, 1.f));
-    const float az = std::atan2(std::sin(hourAngle), std::cos(hourAngle) * std::sin(lat));
+    const float az = std::atan2(std::sin(hourAngle) * std::cos(declination),
+                                std::cos(hourAngle) * std::sin(latitude) * std::cos(declination) -
+                                    std::sin(declination) * std::cos(latitude));
     return Vec3{std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az)};
+}
+float solarDeclination(int dayOfYear) {
+    return radians(23.44f) * std::sin(kTwoPi * (284.f + static_cast<float>(dayOfYear)) / 365.f);
+}
+} // namespace
+
+Vec3 WeatherSystem::sunDirection() const {
+    // hour angle: 0 at noon, +pi at midnight; the day of the year sets the declination
+    // (seasons), the latitude tilts the path
+    const float hourAngle = (timeOfDay_ - 12.f) / 12.f * fuhgl::math::kPi;
+    return celestialDirection(hourAngle, solarDeclination(dayOfYear_), radians(latitude_));
+}
+
+Vec3 WeatherSystem::moonDirection() const {
+    // the moon trails the sun by phase * 24 h (full moon: opposite the sun, rises at
+    // sunset); its declination swings with the phase (simplified, no orbital inclination)
+    const float hourAngle = (timeOfDay_ - 12.f - moonPhase_ * 24.f) / 12.f * fuhgl::math::kPi;
+    const float decl = -solarDeclination(dayOfYear_) * std::cos(kTwoPi * moonPhase_);
+    return celestialDirection(hourAngle, decl, radians(latitude_));
+}
+
+float WeatherSystem::moonIllumination() const {
+    return 0.5f * (1.f - std::cos(kTwoPi * moonPhase_));
+}
+
+float WeatherSystem::nightFactor() const {
+    return 1.f - smoothstep(-0.12f, 0.04f, sunDirection().y); // civil twilight to sunset
+}
+
+float WeatherSystem::moonIntensity() const {
+    const float up = smoothstep(-0.02f, 0.2f, moonDirection().y);
+    const float clouds = (1.f - 0.85f * params_.cloudCoverage * params_.cloudDensity);
+    return 0.12f * moonIllumination() * up * nightFactor() * clouds;
+}
+
+Vec3 WeatherSystem::moonColor() const { return Vec3{0.62f, 0.72f, 0.98f}; }
+
+float WeatherSystem::starVisibility() const {
+    return nightFactor() * clamp(1.f - 1.3f * params_.cloudCoverage, 0.f, 1.f) *
+           (1.f - 0.6f * moonIllumination() * smoothstep(0.f, 0.3f, moonDirection().y));
+}
+
+float WeatherSystem::godRayStrength() const {
+    const float el = sunDirection().y;
+    if (el <= -0.02f) return 0.f;
+    // low sun = long shafts; broken clouds (coverage ~0.3-0.7) give the most visible beams
+    const float low = 1.f - smoothstep(0.15f, 0.75f, el);
+    const float broken = 1.f - std::fabs(params_.cloudCoverage - 0.45f) * 1.4f;
+    return clamp((0.35f + 0.65f * low) * (0.55f + 0.45f * clamp(broken, 0.f, 1.f)) * params_.sunVisibility *
+                     smoothstep(-0.02f, 0.06f, el),
+                 0.f, 1.2f);
+}
+
+fuhgl::render::Light WeatherSystem::keyLight() const {
+    if (sunIntensity() >= moonIntensity())
+        return sunLight();
+    return fuhgl::render::Light::directional(-moonDirection(), moonColor(), moonIntensity());
 }
 
 Vec3 WeatherSystem::sunColor() const {
@@ -244,7 +315,8 @@ float WeatherSystem::sunIntensity() const {
 Vec3 WeatherSystem::ambientColor() const {
     const float day = smoothstep(-0.05f, 0.15f, sunDirection().y);
     const Vec3 daySky{0.25f, 0.28f, 0.35f};
-    const Vec3 nightSky{0.010f, 0.015f, 0.030f};
+    // moonlit night: the moon brightens the night sky ambient (blue, scotopic)
+    const Vec3 nightSky = Vec3{0.012f, 0.018f, 0.040f} + Vec3{0.03f, 0.04f, 0.07f} * (moonIntensity() / 0.12f);
     const float shade = (1.f - 0.70f * params_.cloudCoverage) * (1.f - 0.45f * params_.stormIntensity);
     return lerp(nightSky, daySky, day) * shade;
 }
@@ -270,30 +342,49 @@ void WeatherSystem::applyTo(fuhgl::render::SceneView& view) const {
     view.ambient = ambientColor();
     view.fogColor = fogColor();
     view.fogDensity = params_.fogDensity;
-    // keep exactly one directional light in sync with the sun
+    // exactly one directional key light: the sun by day, the moon by night (shadows + shading
+    // keep working at night, in cool moonlight)
+    const fuhgl::render::Light key = keyLight();
     bool found = false;
     for (auto& light : view.lights) {
         if (light.type == fuhgl::render::LightType::Directional) {
-            light.direction = -view.sunDirection;
-            light.color = sunColor();
-            light.intensity = inten;
+            light.direction = key.direction;
+            light.color = key.color;
+            light.intensity = key.intensity;
             found = true;
         }
     }
-    if (!found && inten > 0.f) view.lights.push_back(sunLight());
+    if (!found && key.intensity > 0.f) view.lights.push_back(key);
 }
 
 float WeatherSystem::exposureScale() const {
-    // storms darken the frame slightly
-    return 1.f - 0.08f * params_.cloudCoverage - 0.22f * params_.stormIntensity;
+    // storms darken the frame slightly; at night the eye adapts (scotopic vision): the
+    // exposure rises so a moonlit scene stays readable instead of going black
+    const float base = 1.f - 0.08f * params_.cloudCoverage - 0.22f * params_.stormIntensity;
+    // eye adaptation to the clear-sky illuminance: a high noon sun closes the "aperture"
+    // (no blown-out meadows), a low sun opens it (cloud cover still darkens the frame — the
+    // adaptation follows the geometric sun, not the visible one)
+    const float illum = 3.f * std::max(sunDirection().y, 0.f);
+    const float adapt = 1.15f / (1.f + 0.25f * illum);
+    return base * adapt * (1.f + 0.4f * nightFactor());
+}
+
+float WeatherSystem::environmentLightScale() const {
+    const float day = smoothstep(-0.08f, 0.15f, sunDirection().y);
+    const float shade = (1.f - 0.6f * params_.cloudCoverage * params_.cloudDensity) * (1.f - 0.4f * params_.stormIntensity);
+    const float night = 0.03f + 0.12f * moonIntensity() / 0.12f;
+    return (night + (1.f - night) * day) * shade;
 }
 
 void WeatherSystem::applyVolumetricParams(float& density, float& cloudiness, float& strength) const {
     const WeatherParams& w = params_;
     // G21 volumetric fog/clouds: coverage drives cloudiness, density*coverage drives density
+    // a clear day is clear: only a light aerial haze (visibility of kilometres); the volume
+    // thickens with the cloud deck and the weather fog (rain, storm). (The old base density
+    // 0.004 + 0.012 meant ~300 m visibility on a clear day — the whole frame washed out white.)
     cloudiness = w.cloudCoverage;
-    density = 0.004f + 0.04f * w.cloudDensity * (0.3f + 0.7f * w.cloudCoverage) + w.fogDensity;
-    strength = 0.7f + 0.5f * w.cloudCoverage;
+    density = 0.0004f + 0.004f * w.cloudDensity * w.cloudCoverage + 0.5f * w.fogDensity;
+    strength = 0.55f + 0.45f * w.cloudCoverage;
 }
 
 void WeatherSystem::applyTo(fuhglgraphics::scene::EffectParams& p) const {
@@ -302,7 +393,15 @@ void WeatherSystem::applyTo(fuhglgraphics::scene::EffectParams& p) const {
     // G22 wetness follows the lagged ground wetness
     p.wetnessAmount = w.wetness;
     p.wetnessPuddle = clamp(0.4f + 0.6f * w.rainIntensity, 0.f, 1.f);
-    p.exposure = exposureScale();
+    // exposure: NOT written here — the renderer applies exposureScale() itself when the
+    // weather is passed to render() (writing it here as well applied it twice: x10 at night)
+    // sun-driven optics follow the sky: god rays strongest at a low sun with broken clouds,
+    // lens flare + anamorphic streaks only while the sun disc is visible
+    // (scales the app's chosen strengths — the weather decides WHEN, the app HOW STRONG)
+    p.godRayStrength *= godRayStrength();
+    const float sunVis = params_.sunVisibility * smoothstep(-0.02f, 0.08f, sunDirection().y);
+    p.lensFlareStrength *= sunVis;
+    p.anamorphicStrength *= sunVis;
 }
 
 particles::EmitterConfig rainEmitterConfig(const WeatherParams& w) {
