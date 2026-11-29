@@ -150,3 +150,9 @@ the gull flock over the lake:
 | Meadow — butterflies, drifting leaves | Lake — gull flock with beating wings |
 | --- | --- |
 | ![G39c butterflies over the meadow](../../images/g31_worldgen_life.png) | ![G39c gull flock over the lake](../../images/g31_worldgen_birds.png) |
+
+The village and world modes (`--mode village|world`, also `daycycle` / `rain`) run the same
+life layer: swallows above the village and every city/village, butterflies + pollen in the
+[world meadow shot](../../images/g31_worldgen_world_meadow.png), see also
+[village](../../images/g31_worldgen_village.png) and
+[world village](../../images/g31_worldgen_world_village.png).

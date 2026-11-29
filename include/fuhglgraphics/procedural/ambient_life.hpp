@@ -54,6 +54,8 @@ struct AmbientLifeParams {
     /// re-centered on the viewer (one global weather-like layer, e.g. a snow-only world).
     bool particlesFollowViewer = false;
     float maxDrawDistance = 220.f; ///< critters farther from the viewer are not emitted
+    float nearCullDistance = 1.2f; ///< critters closer than this are skipped (no wing
+                                   ///< filling the lens when one flies into the camera)
 };
 
 class AmbientLifeSystem {
