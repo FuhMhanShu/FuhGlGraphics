@@ -17,9 +17,15 @@
 #include <fuhgl/math.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace fuhglgraphics::procedural {
+
+/// @brief Ground height callback (world x, z) -> world y. Empty = flat ground at the sim's
+/// reference height (center.y for particles, -inf for flocks). Typically
+/// `[&](float x, float z) { return world.heightAt(x, z); }`.
+using GroundHeightFn = std::function<float(float x, float z)>;
 
 // --- global wind field ----------------------------------------------------------------
 
@@ -69,6 +75,11 @@ struct BoidsParams {
     float cohesionWeight = 0.8f;
     float windWeight = 0.35f;                 ///< how strongly the flock drifts with the wind
     float maxForce = 12.f;
+    float wanderWeight = 1.2f;                ///< smooth per-boid noise steering (organic paths)
+    float maxClimb = 0.45f;                   ///< |v.y| <= maxClimb * |v| (birds/fish fly level)
+    GroundHeightFn ground;                    ///< terrain/riverbed under the flock (optional)
+    float minAltitude = 3.f;                  ///< soft floor: ground + minAltitude
+    float maxY = 1e9f;                        ///< soft ceiling (fish: water surface - margin)
 };
 
 class BoidsSim {
@@ -78,10 +89,15 @@ public:
     void step(float dt, const WindField& wind, float t);
     const std::vector<fuhgl::math::Vec3>& positions() const { return pos_; }
     const std::vector<fuhgl::math::Vec3>& velocities() const { return vel_; }
+    /// @brief Per-boid wing-beat / tail-wiggle phase (radians, monotonic). Climbing boids
+    /// flap faster, descending ones glide — the renderer animates wings/tails from it.
+    const std::vector<float>& flapPhases() const { return phase_; }
     const BoidsParams& params() const { return p_; }
 private:
     BoidsParams p_;
     std::vector<fuhgl::math::Vec3> pos_, vel_;
+    std::vector<float> phase_;
+    Noise noise_;
     std::uint32_t rng_;
 };
 
@@ -100,6 +116,9 @@ struct InsectSwarmParams {
     float speed = 1.6f;          ///< advection speed through the curl field
     float noiseScale = 0.35f;    ///< curl field scale (1/world unit)
     float windWeight = 0.6f;
+    GroundHeightFn ground;       ///< terrain under the swarm (optional; flat 0 when empty)
+    float minHover = 0.25f;      ///< hover band above ground: [minHover, maxHover]
+    float maxHover = 3.0f;
 };
 
 class InsectSwarm {
@@ -107,12 +126,19 @@ public:
     explicit InsectSwarm(const InsectSwarmParams& p = {});
     void step(float dt, const WindField& wind, float t);
     const std::vector<fuhgl::math::Vec3>& positions() const { return pos_; }
+    const std::vector<fuhgl::math::Vec3>& velocities() const { return vel_; }
+    const InsectSwarmParams& params() const { return p_; }
 private:
     InsectSwarmParams p_;
     Noise noise_;
-    std::vector<fuhgl::math::Vec3> pos_;
+    std::vector<fuhgl::math::Vec3> pos_, vel_;
     std::uint32_t rng_;
 };
+
+/// @brief Firefly blink pattern in [0,1] for insect i at time t: each firefly has its own
+/// period (2.4..5.5 s) and phase and flashes briefly (~0.4 s smooth pulse), dark otherwise.
+/// Deterministic per (seed, i).
+float fireflyGlow(unsigned seed, int i, float t);
 
 // --- ambient particles -----------------------------------------------------------------
 
@@ -132,7 +158,10 @@ struct AmbientParticleParams {
     float fallSpeed = 0.35f;    ///< sink (leaf/snow) or rise (pollen) speed, m/s
     float flutterAmp = 0.5f;     ///< sideways sin flutter, m/s
     float windWeight = 1.0f;     ///< advection by the shared wind field
-    float respawn = true;        ///< dead particles respawn at the top of the box (continuous)
+    bool respawn = true;         ///< dead particles respawn (continuous atmosphere)
+    float maxAge = 30.f;         ///< particles older than this respawn
+    GroundHeightFn ground;       ///< terrain: box y is relative to ground; particles that
+                                 ///< touch it respawn (leaves land, snow settles)
 };
 
 class AmbientParticleSim {
@@ -143,10 +172,23 @@ public:
     const std::vector<fuhgl::math::Vec3>& positions() const { return pos_; }
     const std::vector<fuhgl::math::Vec3>& velocities() const { return vel_; }
     int alive() const;
+    /// @brief Moves the spawn box (e.g. to follow the camera). Particles that fall outside
+    /// horizontally are wrapped toroidally to the opposite side, so the volume never empties
+    /// and no respawn "pop" is visible.
+    void setCenter(const fuhgl::math::Vec3& c) { p_.center = c; }
+    const AmbientParticleParams& params() const { return p_; }
+    /// @brief Per-particle tumble angle (radians; leaves/seeds spin while they drift).
+    const std::vector<float>& spins() const { return spin_; }
+    /// @brief Per-particle age (seconds since (re)spawn) — fade-in/out for the renderer.
+    const std::vector<float>& ages() const { return age_; }
+    /// @brief Per-particle stable random value in [0,1) (size/color variation).
+    const std::vector<float>& variations() const { return var_; }
 private:
+    void spawn(int i, bool initial);
+    float floorAt(float x, float z) const;
     AmbientParticleParams p_;
     std::vector<fuhgl::math::Vec3> pos_, vel_;
-    std::vector<float> age_;
+    std::vector<float> age_, phase_, freq_, spin_, var_;
     std::uint32_t rng_;
 };
 

@@ -27,6 +27,8 @@
 //   writes <prefix>_landscape.png, <prefix>_roads.png (street-level at the main hamlet),
 //   <prefix>_clutter.png + <prefix>_shore.png (G39 ground-level close-ups: building/road-rim
 //   clutter at the hamlet, reeds/pebbles at the nearest waterline),
+//   <prefix>_life.png + <prefix>_birds.png (G39c ambient life runtime: butterflies + leaves
+//   over the meadow zone, the gull flock over the lake; the life layer is in every landscape shot),
 //   <prefix>_world_map.png / <prefix>_panorama.png / <prefix>_world_gate.png /
 //   <prefix>_world_village.png (Mode::World: whole world from above, city + road + village
 //   vista, the landscape road entering the city gate, a village with road-facing houses),
@@ -41,6 +43,7 @@
 // Exit code 2 when no headless GL context is available.
 
 #include <fuhglgraphics/graphics.hpp>
+#include <fuhglgraphics/procedural/ambient_life.hpp>
 #include <fuhglgraphics/procedural/building_materials.hpp>
 #include <fuhglgraphics/procedural/citygen.hpp>
 #include <fuhglgraphics/procedural/grass.hpp>
@@ -248,6 +251,58 @@ rescatterClutter(const fuhglgraphics::procedural::GeneratedWorld& world,
     pr::ClutterGenerator cg;
     return cg.generate(in, cp);
 }
+
+// G39c ambient life runtime: the LifeZones of the world as running sims (one shared wind,
+// fixed 1/60 s steps) whose per-frame geometry is re-uploaded into two dynamic meshes —
+// vertex-colored critters/particles + an emissive firefly-spark mesh.
+struct AmbientLifeLayer {
+    std::unique_ptr<fuhglgraphics::procedural::AmbientLifeSystem> sys;
+    fuhgl::render::Mesh body, glow;
+    fuhgl::render::MeshData bodyData, glowData;
+
+    void attach(fuhglgraphics::scene::Scene& scene, const fuhglgraphics::procedural::GeneratedWorld& world) {
+        namespace pr = fuhglgraphics::procedural;
+        if (world.lifeZones.empty()) return;
+        sys = std::make_unique<pr::AmbientLifeSystem>(pr::AmbientLifeSystem::fromWorld(world));
+        refresh(world.lifeZones.front().center);
+        fuhglgraphics::scene::Node& n = scene.root().createChild("ambient_life");
+        fuhglgraphics::scene::MeshComponent& mc = n.attach<fuhglgraphics::scene::MeshComponent>();
+        fuhglgraphics::scene::MeshEntry& be = mc.addMesh(&body);
+        be.albedo = {1.f, 1.f, 1.f};
+        be.roughness = 0.75f;
+        be.subsurface = 0.35f; // thin wings / leaves glow when back-lit
+        be.castShadow = false;
+        be.materialId = 32;
+        fuhglgraphics::scene::MeshEntry& ge = mc.addMesh(&glow);
+        ge.albedo = {1.f, 0.9f, 0.45f};
+        ge.emissive = {4.f, 3.4f, 1.2f};
+        ge.castShadow = false;
+        ge.materialId = 32;
+        std::fprintf(stderr, "worldgen_screenshot: ambient life: %d entities (%zu flocks, %zu schools, "
+                             "%zu swarms, %zu firefly swarms, %zu particle volumes)\n",
+                     sys->entityCount(), sys->birdFlocks().size(), sys->fishSchools().size(),
+                     sys->insectSwarms().size(), sys->fireflySwarms().size(), sys->particleSims().size());
+    }
+    // re-simulate and re-upload for the current viewer (empty frames keep one degenerate tri)
+    void refresh(const fuhgl::math::Vec3& viewer) {
+        if (!sys) return;
+        sys->setViewer(viewer);
+        sys->buildMesh(bodyData, glowData, viewer);
+        for (fuhgl::render::MeshData* md : {&bodyData, &glowData})
+            if (md->vertexCount() == 0) {
+                const float v[11] = {viewer.x, viewer.y - 1000.f, viewer.z, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+                for (int k = 0; k < 3; ++k) md->vertices.insert(md->vertices.end(), v, v + 11);
+                md->indices = {0u, 1u, 2u};
+            }
+        body.setMeshData(bodyData);
+        glow.setMeshData(glowData);
+    }
+    void step(float dt, const fuhgl::math::Vec3& viewer) {
+        if (!sys) return;
+        sys->update(dt);
+        refresh(viewer);
+    }
+};
 
 void printLifeZones(const std::vector<fuhglgraphics::procedural::LifeZone>& zones) {
     static const char* names[] = {"bird-flock", "fish-school", "insect-swarm", "fireflies", "ambient-particles"};
@@ -1032,6 +1087,35 @@ int main(int argc, char** argv) {
         if (haveClutterCam) eraseClutterNear(clutterCamX, clutterCamZ, 3.f);
         if (haveShoreCam) eraseClutterNear(shoreCamX, shoreCamZ, 3.f);
 
+        // G39c ambient-life close-ups: butterflies over the meadow swarm zone (sun behind the
+        // camera, so the wings are front-lit) and the bird flock over the lake from the shore
+        const fuhgl::math::Vec2 sunXZ = fuhgl::math::normalize(fuhgl::math::Vec2{0.30f, 0.85f});
+        bool haveLifeCam = false, haveBirdCam = false;
+        fuhgl::math::Vec3 lifeCam{}, lifeAim{}, birdCam{};
+        for (const auto& z : world.lifeZones) {
+            if (z.kind == procedural::LifeZone::Kind::InsectSwarm && !haveLifeCam) {
+                const float cx = z.center.x + sunXZ.x * 7.f, cz = z.center.z + sunXZ.y * 7.f;
+                lifeCam = {cx, std::max(world.heightAt(cx, cz), world.waterLevelWorld) + 1.7f, cz};
+                lifeAim = {z.center.x, world.heightAt(z.center.x, z.center.z) + 1.1f, z.center.z};
+                haveLifeCam = true;
+            }
+            if (z.kind == procedural::LifeZone::Kind::BirdFlock && !haveBirdCam) {
+                const float cx = z.center.x + sunXZ.x * 34.f, cz = z.center.z + sunXZ.y * 34.f;
+                birdCam = {cx, std::max(world.heightAt(cx, cz), world.waterLevelWorld) + 2.5f, cz};
+                haveBirdCam = true;
+            }
+        }
+        // keep the sight line to the swarm free (trees/bushes right in front of the lens)
+        const auto blocksLife = [&](const procedural::PlacedMesh& pm) {
+            if (!haveLifeCam) return false;
+            const float dx = lifeAim.x - lifeCam.x, dz = lifeAim.z - lifeCam.z;
+            const float l2 = dx * dx + dz * dz;
+            const float t = std::clamp(((pm.position.x - lifeCam.x) * dx + (pm.position.z - lifeCam.z) * dz) / l2, 0.f, 1.f);
+            return std::hypot(pm.position.x - (lifeCam.x + dx * t), pm.position.z - (lifeCam.z + dz * t)) < 3.f;
+        };
+        world.trees.erase(std::remove_if(world.trees.begin(), world.trees.end(), blocksLife), world.trees.end());
+        world.bushes.erase(std::remove_if(world.bushes.begin(), world.bushes.end(), blocksLife), world.bushes.end());
+
         scene::Scene scene;
         MeshArena arena;
 
@@ -1095,6 +1179,9 @@ int main(int argc, char** argv) {
         addPlant("bush", world.bushes, 31);
         addPlant("rock", world.rocks, 32);
         attachClutter(scene, arena, world.clutter); // G39a causal clutter, one baked mesh
+        AmbientLifeLayer life; // G39c running ambient life (birds, fish, butterflies, particles)
+        life.attach(scene, world);
+        const auto lifeTick = [&](float dt) { life.step(dt, cam.position); };
 
         // G38 organic road network: extruded road ribbons (vertex colors carry the surface
         // material), bridge decks/posts over water, and spline props (milestones, lanterns,
@@ -1135,7 +1222,7 @@ int main(int argc, char** argv) {
         aimAt(cam, {topSite.x, siteH + 3.f, topSite.y});
         const std::string path = args.prefix + "_landscape.png";
         if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, path,
-                         water ? &water->surface : nullptr, &env)) {
+                         water ? &water->surface : nullptr, &env, nullptr, 1.f, 0.f, lifeTick)) {
             std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", path.c_str());
             return 1;
         }
@@ -1148,7 +1235,7 @@ int main(int argc, char** argv) {
         aimAt(cam, {topSite.x - roadDir.x * 4.f, siteH + 2.f, topSite.y - roadDir.y * 4.f});
         const std::string rpath = args.prefix + "_roads.png";
         if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, rpath,
-                         water ? &water->surface : nullptr, &env)) {
+                         water ? &water->surface : nullptr, &env, nullptr, 1.f, 0.f, lifeTick)) {
             std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", rpath.c_str());
             return 1;
         }
@@ -1164,7 +1251,7 @@ int main(int argc, char** argv) {
             aimAt(cam, {clutterAimX, world.heightAt(clutterAimX, clutterAimZ) + 0.1f, clutterAimZ});
             const std::string cpath = args.prefix + "_clutter.png";
             if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, cpath,
-                             water ? &water->surface : nullptr, &env)) {
+                             water ? &water->surface : nullptr, &env, nullptr, 1.f, 0.f, lifeTick)) {
                 std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", cpath.c_str());
                 return 1;
             }
@@ -1177,11 +1264,44 @@ int main(int argc, char** argv) {
                         shoreAimZ});
             const std::string spath = args.prefix + "_shore.png";
             if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, spath,
-                             water ? &water->surface : nullptr, &env)) {
+                             water ? &water->surface : nullptr, &env, nullptr, 1.f, 0.f, lifeTick)) {
                 std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", spath.c_str());
                 return 1;
             }
             std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", spath.c_str());
+        }
+        if (haveLifeCam) {
+            cam.position = lifeCam;
+            aimAt(cam, lifeAim);
+            life.refresh(cam.position);
+            const std::string lpath = args.prefix + "_life.png";
+            if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, lpath,
+                             water ? &water->surface : nullptr, &env, nullptr, 1.f, 0.f, lifeTick)) {
+                std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", lpath.c_str());
+                return 1;
+            }
+            std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", lpath.c_str());
+        }
+        if (haveBirdCam && life.sys && !life.sys->birdFlocks().empty()) {
+            // aim at the live flock centroid (the flock roams inside its zone)
+            const auto& bp = life.sys->birdFlocks().front().positions();
+            fuhgl::math::Vec3 c{0.f, 0.f, 0.f};
+            for (const auto& q : bp) c = c + q;
+            c = c * (1.f / static_cast<float>(std::max<std::size_t>(1, bp.size())));
+            const fuhgl::math::Vec3 back = fuhgl::math::normalize(fuhgl::math::Vec3{birdCam.x - c.x, 0.f, birdCam.z - c.z});
+            // near eye level with the flock (slightly below), so lake + hills frame the birds
+            cam.position = {c.x + back.x * 18.f, 0.f, c.z + back.z * 18.f};
+            cam.position.y = std::max(std::max(world.heightAt(cam.position.x, cam.position.z),
+                                               world.waterLevelWorld) + 2.5f, c.y - 3.f);
+            aimAt(cam, {c.x, c.y - 2.f, c.z});
+            life.refresh(cam.position);
+            const std::string bpath = args.prefix + "_birds.png";
+            if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, bpath,
+                             water ? &water->surface : nullptr, &env, nullptr, 1.f, 0.f, lifeTick)) {
+                std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", bpath.c_str());
+                return 1;
+            }
+            std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", bpath.c_str());
         }
     }
 

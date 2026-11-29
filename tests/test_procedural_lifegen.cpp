@@ -6,6 +6,7 @@
 
 #include "test_framework.hpp"
 
+#include <fuhglgraphics/procedural/ambient_life.hpp>
 #include <fuhglgraphics/procedural/lifegen.hpp>
 
 #include <algorithm>
@@ -169,6 +170,145 @@ void testAmbientParticles() {
         CHECK(a.positions()[i].x == b.positions()[i].x && a.positions()[i].y == b.positions()[i].y);
 }
 
+void testSimsTerrainAware() {
+    // a hill under the flock: boids keep their altitude above the terrain
+    const GroundHeightFn hill = [](float x, float z) { return 12.f * std::exp(-(x * x + z * z) / 400.f); };
+    WindField wf;
+    BoidsParams bp;
+    bp.seed = 21u;
+    bp.count = 24;
+    bp.center = {0.f, 16.f, 0.f};
+    bp.radius = 20.f;
+    bp.ground = hill;
+    bp.minAltitude = 3.f;
+    BoidsSim birds(bp);
+    float minClear = 1e9f;
+    for (int i = 0; i < 900; ++i) {
+        birds.step(1.f / 60.f, wf, i / 60.f);
+        for (const auto& q : birds.positions()) minClear = std::min(minClear, q.y - hill(q.x, q.z));
+    }
+    CHECK(minClear > 0.1f);
+    CHECK(birds.flapPhases().size() == 24);
+    // fish stay below the water surface
+    BoidsParams fp = bp;
+    fp.seed = 22u;
+    fp.center = {0.f, -2.f, 0.f};
+    fp.radius = 5.f;
+    fp.speed = 1.3f;
+    fp.ground = [](float, float) { return -4.f; };
+    fp.minAltitude = 0.2f;
+    fp.maxY = -0.2f;
+    fp.windWeight = 0.f;
+    BoidsSim fish(fp);
+    for (int i = 0; i < 600; ++i) fish.step(1.f / 60.f, wf, i / 60.f);
+    for (const auto& q : fish.positions()) CHECK(q.y <= -0.2f + 1e-4f && q.y >= -4.f);
+    // insects hover inside their band above the terrain, velocities exported
+    InsectSwarmParams ip;
+    ip.seed = 23u;
+    ip.count = 30;
+    ip.center = {5.f, 0.f, 5.f};
+    ip.radius = 6.f;
+    ip.ground = hill;
+    InsectSwarm sw(ip);
+    for (int i = 0; i < 600; ++i) sw.step(1.f / 60.f, wf, i / 60.f);
+    CHECK(sw.velocities().size() == sw.positions().size());
+    for (const auto& q : sw.positions()) {
+        const float h = q.y - hill(q.x, q.z);
+        CHECK(h >= 0.05f && h < ip.maxHover + 1.5f);
+    }
+    // firefly blink: in [0,1], mostly dark, but every firefly flashes within ~6 s
+    int lit = 0, samples = 0;
+    for (int i = 0; i < 20; ++i) {
+        float best = 0.f;
+        for (int k = 0; k < 600; ++k) {
+            const float g = fireflyGlow(5u, i, k * 0.01f);
+            CHECK(g >= 0.f && g <= 1.f);
+            best = std::max(best, g);
+            lit += g > 0.05f;
+            ++samples;
+        }
+        CHECK(best > 0.5f);
+    }
+    CHECK(lit < samples / 3);
+}
+
+void testAmbientParticlesFollowAndRng() {
+    // respawn positions must not repeat (persistent rng) and the box can follow the viewer
+    AmbientParticleParams p;
+    p.seed = 31u;
+    p.count = 60;
+    p.kind = AmbientKind::Leaf;
+    p.halfExtent = {10.f, 6.f, 10.f};
+    p.maxAge = 1.0f; // force frequent respawns
+    AmbientParticleSim sim(p);
+    WindField wf;
+    std::set<float> xs;
+    for (int i = 0; i < 240; ++i) {
+        sim.step(1.f / 60.f, wf, i / 60.f);
+        for (const auto& q : sim.positions()) xs.insert(q.x);
+    }
+    CHECK(xs.size() > 1000);
+    sim.setCenter({200.f, 0.f, -50.f});
+    for (int i = 0; i < 60; ++i) sim.step(1.f / 60.f, wf, 4.f + i / 60.f);
+    for (const auto& q : sim.positions()) {
+        CHECK(std::fabs(q.x - 200.f) <= 10.f + 1e-3f);
+        CHECK(std::fabs(q.z + 50.f) <= 10.f + 1e-3f);
+    }
+    CHECK(sim.spins().size() == 60 && sim.ages().size() == 60 && sim.variations().size() == 60);
+}
+
+void testAmbientLifeSystem() {
+    std::vector<LifeZone> zones;
+    LifeZone b; b.kind = LifeZone::Kind::BirdFlock; b.center = {0.f, 12.f, 0.f}; b.radius = 20.f; b.count = 16;
+    LifeZone f; f.kind = LifeZone::Kind::FishSchool; f.center = {0.f, -1.f, 0.f}; f.radius = 4.f; f.count = 20;
+    LifeZone i; i.kind = LifeZone::Kind::InsectSwarm; i.center = {10.f, 2.f, 0.f}; i.radius = 6.f; i.count = 20;
+    LifeZone ff; ff.kind = LifeZone::Kind::Fireflies; ff.center = {-10.f, 1.f, 0.f}; ff.radius = 6.f; ff.count = 20;
+    LifeZone a; a.kind = LifeZone::Kind::AmbientParticles; a.center = {0.f, 0.f, 0.f}; a.count = 40;
+    a.ambientKind = static_cast<int>(AmbientKind::Leaf);
+    zones = {b, f, i, ff, a};
+    const GroundHeightFn ground = [](float, float) { return -3.f; };
+    AmbientLifeParams lp;
+    lp.warmup = 1.f;
+    AmbientLifeSystem life(zones, WindFieldParams{}, ground, 0.f, lp);
+    CHECK(life.birdFlocks().size() == 1 && life.fishSchools().size() == 1);
+    CHECK(life.insectSwarms().size() == 1 && life.fireflySwarms().size() == 1);
+    CHECK(life.particleSims().size() == 1);
+    CHECK(life.entityCount() == 16 + 20 + 20 + 20 + 120);
+    CHECK(std::fabs(life.time() - 1.f) < 0.05f);
+    // fixed-step accumulator: 0.5 s in odd frame steps -> 30 steps
+    const float t0 = life.time();
+    for (int k = 0; k < 10; ++k) life.update(0.05f);
+    CHECK(std::fabs(life.time() - t0 - 0.5f) < 1.5f / 60.f);
+    // hitch: a 10 s frame is capped by maxSubsteps
+    const float t1 = life.time();
+    life.update(10.f);
+    CHECK(life.time() - t1 <= lp.maxSubsteps * lp.fixedDt + 1e-4f);
+    life.setViewer({3.f, 0.f, 3.f});
+    fuhgl::render::MeshData body, glow;
+    life.buildMesh(body, glow, {0.f, 2.f, -15.f});
+    CHECK(body.vertexCount() > 1000);
+    CHECK(body.indices.size() % 3 == 0 && glow.indices.size() % 3 == 0);
+    for (std::size_t k = 0; k < body.vertices.size(); ++k) CHECK(std::isfinite(body.vertices[k]));
+    for (const unsigned idx : body.indices) CHECK(idx < body.vertexCount());
+    // distance culling
+    fuhgl::render::MeshData farBody, farGlow;
+    life.buildMesh(farBody, farGlow, {5000.f, 0.f, 5000.f});
+    CHECK(farBody.vertexCount() == 0);
+    // determinism
+    AmbientLifeSystem l2(zones, WindFieldParams{}, ground, 0.f, lp);
+    AmbientLifeSystem l3(zones, WindFieldParams{}, ground, 0.f, lp);
+    for (int k = 0; k < 30; ++k) { l2.update(1.f / 60.f); l3.update(1.f / 60.f); }
+    fuhgl::render::MeshData m2, g2, m3, g3;
+    l2.buildMesh(m2, g2, {0.f, 2.f, -15.f});
+    l3.buildMesh(m3, g3, {0.f, 2.f, -15.f});
+    CHECK(m2.vertices == m3.vertices && g2.vertices == g3.vertices);
+    // switches
+    AmbientLifeParams off = lp;
+    off.birds = off.fish = off.insects = off.fireflies = off.particles = false;
+    AmbientLifeSystem none(zones, WindFieldParams{}, ground, 0.f, off);
+    CHECK(none.entityCount() == 0);
+}
+
 } // namespace
 
 void runProceduralLifegenTests() {
@@ -176,4 +316,7 @@ void runProceduralLifegenTests() {
     testBoids();
     testCurlNoiseInsects();
     testAmbientParticles();
+    testSimsTerrainAware();
+    testAmbientParticlesFollowAndRng();
+    testAmbientLifeSystem();
 }

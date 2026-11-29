@@ -85,6 +85,34 @@ river flow, insect swarm over a meadow, fireflies in the wettest forest, ambient
 dominant-biome cell (`ambientKindFor`: desert→sand, snow/taiga→snow dust, coast→spray,
 forest→leaves/seeds, grassland→pollen).
 
+## G39c — the ambient life runtime (drop-in)
+
+`procedural::AmbientLifeSystem` (`procedural/ambient_life.hpp`) turns the life zones into
+running sims and per-frame render geometry — no app-side sim code needed:
+
+```cpp
+#include <fuhglgraphics/procedural/ambient_life.hpp>
+
+auto life = procedural::AmbientLifeSystem::fromWorld(world); // zones + wind + terrain + water
+fuhgl::render::Mesh lifeMesh, glowMesh;      // body: vertex colors; glow: emissive entry
+fuhgl::render::MeshData body, glow;
+// per frame:
+life.update(frameDt);                        // fixed 1/60 s steps (accumulator, hitch-capped)
+life.buildMesh(body, glow, cam.position);    // distance-culled, double-sided triangles
+lifeMesh.setMeshData(body);  glowMesh.setMeshData(glow);
+```
+
+What you get: **gulls** over the lake and **swallows** over the main settlement (body +
+wings that beat while climbing and glide while diving, banked into turns), a **fish school**
+below the water surface (wiggling tail), **butterflies** over a flat low meadow (five
+species colors, flapping wings), blinking **fireflies** (`fireflyGlow()`, glow mesh) and
+**particles** per zone: tumbling leaves/seeds, pollen, snow, sand, spray with fade-in/out.
+All sims follow the terrain (`GroundHeightFn`): flocks keep an altitude band with look-ahead,
+fish stay between riverbed and surface, insects hover in a band above the grass, particles
+land and respawn. `AmbientLifeParams` has per-kind switches, size multipliers, particle
+density, draw distance, a warm-up (first frame already alive) and
+`particlesFollowViewer` (one global layer around the camera).
+
 ## In the world generator
 
 ```cpp
@@ -115,3 +143,10 @@ The same world in the wide shots: [hamlet + road network](../../images/g31_world
 [landscape overview](../../images/g31_worldgen_landscape.png),
 [panorama — city at the river, village at the lake](../../images/g31_worldgen_panorama.png),
 [village on the lake shore](../../images/g31_worldgen_village.png).
+
+Ambient life (G39c) from the same run — butterflies + drifting leaves over the meadow zone,
+the gull flock over the lake:
+
+| Meadow — butterflies, drifting leaves | Lake — gull flock with beating wings |
+| --- | --- |
+| ![G39c butterflies over the meadow](../../images/g31_worldgen_life.png) | ![G39c gull flock over the lake](../../images/g31_worldgen_birds.png) |
