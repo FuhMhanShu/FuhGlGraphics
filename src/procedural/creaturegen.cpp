@@ -34,7 +34,7 @@ bool isKeratinPart(BodyPart p) {
 /// @brief Material mask: horns and hooves/claws are keratin; the jaw only blends sharply
 /// (teeth line) but keeps the skin material, otherwise the whole muzzle turned bone-white.
 SurfaceMaterial materialOf(BodyPart p) {
-    if (p == BodyPart::Horn || p == BodyPart::Foot) return SurfaceMaterial::Keratin;
+    if (p == BodyPart::Horn || p == BodyPart::Foot || p == BodyPart::Bone) return SurfaceMaterial::Keratin;
     if (p == BodyPart::Eye) return SurfaceMaterial::Eye;
     if (p == BodyPart::Hair) return SurfaceMaterial::Hair;
     return SurfaceMaterial::Skin;
@@ -280,20 +280,31 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     const float margin = an.skinBlendK + an.fatThickness + an.sagAmp +
                          2.f * (an.detailAmp + an.scaleAmp) + 0.05f;
     float dBone = 1e9f, dMuscle = 1e9f, dSkin = 1e9f;
-    float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, carveK = 0.f, eyeK = 0.f, overK = 0.f;
+    float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, dBoneX = 1e9f, carveK = 0.f, eyeK = 0.f, overK = 0.f;
     for (const Skeleton::Prim& prim : skel.prims()) {
         if (p.x < prim.aabbMin.x - margin || p.x > prim.aabbMax.x + margin ||
             p.y < prim.aabbMin.y - margin || p.y > prim.aabbMax.y + margin ||
             p.z < prim.aabbMin.z - margin || p.z > prim.aabbMax.z + margin)
             continue;
-        if (prim.carve) { // sockets/slits: subtracted after the union (below)
-            dCarve = std::fmin(dCarve, ellipsoidSdf(p, prim.a, prim.ra, prim.ell));
+        if (prim.carve) { // sockets/slits/wounds: subtracted after the union (below)
+            float dc = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
+            if (prim.wound) { // ragged, torn edge
+                const float f = 2.5f / prim.ra;
+                dc += 0.22f * prim.ra * nz.fbm3(p.x * f + 5.1f, p.y * f, p.z * f - 2.3f, 3, Noise::Base::Simplex);
+            }
+            dCarve = std::fmin(dCarve, dc);
             carveK = std::fmax(carveK, 0.35f * prim.ra * std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z)));
             continue;
         }
         if (prim.part == BodyPart::Eye && !prim.capsule) { // eyeballs sit IN the carved sockets
             const float de = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
             if (de < dEye) { dEye = de; eyeK = 0.12f * prim.ra; }
+            continue;
+        }
+        if (prim.part == BodyPart::Bone) { // exposed bone: survives the wound carving
+            const float db = prim.capsule ? capsuleSdf(p, prim.a, prim.b, prim.ra, prim.rb)
+                                          : ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
+            dBoneX = sminK(dBoneX, db, 0.3f * prim.ra);
             continue;
         }
         if (prim.overlay) { // unlinked surface features (lids, lips, cheeks) on top of the carving
@@ -340,6 +351,7 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     if (dCarve < 1e8f) d = -sminK(-d, dCarve, carveK);
     if (dOver < 1e8f) d = sminK(d, dOver, std::fmin(overK, 0.3f * an.skinBlendK));
     if (dEye < 1e8f) d = sminK(d, dEye, std::fmin(eyeK, 0.1f * an.skinBlendK));
+    if (dBoneX < 1e8f) d = std::fmin(d, dBoneX);
     // fine detail modulated directly into the field: simplex fBm folds + worley scale cones
     if (an.detailAmp != 0.f)
         d += an.detailAmp * nz.fbm3(p.x * an.detailFreq, p.y * an.detailFreq, p.z * an.detailFreq,
@@ -640,6 +652,7 @@ struct ShadeCtx {
     float bodyR = 1.f;      // torso radius (Murray coupling reference)
     float h = 0.01f;        // finite-difference step
     bool curvatureTerm = true;
+    WoundShader wounds;     // large open zombie wounds
 };
 
 /// @brief Bilinear sample of the pattern grid: periodic in u, mirrored ("ping-pong") in v so
@@ -711,7 +724,12 @@ void shadeAt(const ShadeCtx& c, const Vec3& ps, float u, float v, Vec3& colOut,
     const float var = 0.88f + 0.24f * nz.fbm3(ps.x * 2.f, ps.y * 2.f, ps.z * 2.f, 2,
                                               Noise::Base::Simplex);
     // material transitions: keratin (horns/hooves), accent eyes (<= a few % of the surface)
-    if (mat == SurfaceMaterial::Keratin) col = pal.keratin * (0.9f + 0.2f * var);
+    const int boneNode = (part == BodyPart::Bone && np >= 0) ? c.skel->prims()[np].node : c.wounds.boneAt(ps);
+    if (boneNode >= 0) {
+        part = BodyPart::Bone;
+        col = boneColor(*c.skel, boneNode, ps, nz.fbm3(ps.x * 30.f, ps.y * 30.f, ps.z * 30.f, 2, Noise::Base::Simplex));
+    }
+    else if (mat == SurfaceMaterial::Keratin) col = pal.keratin * (0.9f + 0.2f * var);
     else if (mat == SurfaceMaterial::Eye) col = pal.accent * (0.9f + 0.2f * var);
     else col = col * var;
     // zombie overlays: necrotic blotches, open wounds (raw flesh), dried blood
@@ -723,6 +741,7 @@ void shadeAt(const ShadeCtx& c, const Vec3& ps, float u, float v, Vec3& colOut,
         const float rm = fuhgl::math::smoothstep(t, t + 0.12f, r);
         col = fuhgl::math::lerp(col, pal.rotColor * (0.8f + 0.4f * var), 0.85f * rm);
     }
+    if (part != BodyPart::Bone) c.wounds.shade(ps, (var - 0.88f) / 0.12f, col);
     const float wm = woundMask(an, ps, nz);
     if (wm > 0.f) {
         const float deep = fuhgl::math::smoothstep(0.55f, 0.95f, wm);
@@ -765,6 +784,7 @@ ShadeCtx makeShadeCtx(const Skeleton& skel, const Anatomy& an, const Palette& pa
     c.PH = std::max(8, pt.gridV);
     c.bodyR = skel.nodes.empty() ? 1.f : std::fmax(1e-3f, skel.nodes[0].radius);
     c.h = h;
+    c.wounds.init(skel, an);
     return c;
 }
 
@@ -1091,6 +1111,166 @@ Skeleton applyPose(const Skeleton& skel, const std::vector<Vec3>& pose) {
 
 // --- 7. zombie mode -------------------------------------------------------------------
 
+namespace {
+
+/// @brief Adds a carve node (crater) for a large open wound to `parent`, centred slightly
+/// outside the surface point `surf` along `dir`.
+int addWoundCarve(Skeleton& s, int parent, const std::string& name, const Vec3& surf, const Vec3& dir,
+                  float size, const Vec3& ell = {1.f, 1.f, 1.f}) {
+    // centre outside the skin by 30 % of the radius along the (flattened) normal axis
+    const Vec3 dn = fuhgl::math::normalize(dir);
+    const float along = std::fabs(dn.x) * ell.x + std::fabs(dn.y) * ell.y + std::fabs(dn.z) * ell.z;
+    const Vec3 c = surf + dn * (0.3f * size * along);
+    const int i = s.addNode(name, parent, c - s.worldPos(parent), size, ell, BodyPart::Torso);
+    s.nodes[static_cast<std::size_t>(i)].carve = true;
+    s.nodes[static_cast<std::size_t>(i)].wound = true;
+    return i;
+}
+
+/// @brief Exposed bone chain through world points `pts` (first node unlinked, the rest linked
+/// -> Bone capsules between them).
+void addBoneChain(Skeleton& s, int parent, const std::string& name, const std::vector<Vec3>& pts, float r) {
+    int prev = parent;
+    Vec3 prevPos = s.worldPos(parent);
+    for (std::size_t k = 0; k < pts.size(); ++k) {
+        const int i = s.addNode(name + std::to_string(k), prev, pts[k] - prevPos, r, {1.f, 1.f, 1.f}, BodyPart::Bone);
+        if (k == 0) s.nodes[static_cast<std::size_t>(i)].linkToParent = false;
+        prev = i;
+        prevPos = pts[k];
+    }
+}
+
+/// @brief Large zombie wounds (skeleton must be finalized; adds nodes, caller re-finalizes):
+/// torn chest/flank with ribs, neck bite, torn cheek with teeth (humans), limb stripped to the
+/// bone, thigh chunk. Seeded choice and count.
+void addBigWounds(Skeleton& s, const ZombieParams& zp) {
+    const float d = clamp01(zp.decay);
+    int count = zp.bigWounds >= 0 ? zp.bigWounds : static_cast<int>(std::round(1.f + 3.2f * d));
+    if (count <= 0 || s.nodes.empty()) return;
+    const bool upright = s.nodes[0].ellipsoid.y > s.nodes[0].ellipsoid.z;
+    const auto find = [&](const std::string& nm) {
+        for (int i = 0; i < static_cast<int>(s.nodes.size()); ++i)
+            if (s.nodes[i].name == nm) return i;
+        return -1;
+    };
+    const unsigned sd = zp.seed * 7919u + 17u;
+    const float side = hash01(sd, 1u) < 0.5f ? -1.f : 1.f;
+    const std::string sideS = side < 0.f ? "L" : "R", otherS = side < 0.f ? "R" : "L";
+    // candidate order: chest first, then a seeded shuffle of the rest
+    std::vector<int> kinds = {1, 2, 3, 4};
+    for (int k = static_cast<int>(kinds.size()) - 1; k > 0; --k)
+        std::swap(kinds[static_cast<std::size_t>(k)], kinds[static_cast<std::size_t>(static_cast<int>(hash01(sd, 10u + k) * (k + 1)) % (k + 1))]);
+    kinds.insert(kinds.begin(), 0);
+    int made = 0;
+    for (int kind : kinds) {
+        if (made >= count) break;
+        switch (kind) {
+            case 0: { // torn chest (humans) / flank (animals) with exposed ribs
+                const SkeletonNode& t = s.nodes[0];
+                const Vec3 c = s.worldPos(0);
+                const Vec3 R = t.ellipsoid * t.radius;
+                const Vec3 dir = upright ? Vec3{side * 0.45f, -0.25f, 1.f} : Vec3{side, 0.15f, 0.15f};
+                const float size = 0.8f * std::fmin(R.x, std::fmin(R.y, R.z));
+                // large, torn-open chest/flank: wide across the body, flat in depth
+                addWoundCarve(s, 0, "woundChest", c + onEllipsoid(dir, R), dir, size,
+                              upright ? Vec3{1.2f, 1.4f, 0.7f} : Vec3{0.7f, 1.2f, 1.6f});
+                // ribs: arcs around the long axis just under the skin, across the wound
+                const Vec3 Ri = R * 0.84f;
+                const Vec3 dn = fuhgl::math::normalize(dir);
+                for (int k = 0; k < 4; ++k) {
+                    std::vector<Vec3> pts;
+                    const float off = (static_cast<float>(k) - 1.5f) * 0.55f * size;
+                    for (int j = -1; j <= 1; ++j) {
+                        const float a = 0.45f * static_cast<float>(j);
+                        Vec3 dd;
+                        if (upright) { // horizontal arcs around +Y, stacked in y
+                            const float az = std::atan2(dn.x, dn.z) + a;
+                            dd = Vec3{std::sin(az), 0.f, std::cos(az)};
+                            pts.push_back(c + onEllipsoid(dd, Ri) + Vec3{0.f, dn.y * R.y * 0.8f + off, 0.f});
+                        } else {          // vertical arcs around +Z, stacked in z
+                            const float az = std::atan2(dn.y, dn.x) + a;
+                            dd = Vec3{std::cos(az), std::sin(az), 0.f};
+                            pts.push_back(c + onEllipsoid(dd, Ri) + Vec3{0.f, 0.f, off});
+                        }
+                    }
+                    addBoneChain(s, 0, "rib" + std::to_string(k) + "_", pts, 0.05f * std::fmin(R.x, R.y));
+                }
+                ++made;
+                break;
+            }
+            case 1: { // neck / shoulder bite
+                const int nk = find("neck");
+                if (nk < 0) break;
+                const Vec3 c = s.worldPos(nk);
+                const Vec3 R = s.nodes[nk].ellipsoid * s.nodes[nk].radius;
+                const Vec3 dir = upright ? Vec3{side * 0.9f, 0.1f, 0.45f} : Vec3{side, 0.4f, 0.2f};
+                addWoundCarve(s, nk, "woundNeck", c + onEllipsoid(dir, R), dir, 1.1f * s.nodes[nk].radius,
+                              {1.f, 1.3f, 1.f});
+                ++made;
+                break;
+            }
+            case 2: { // torn cheek with teeth (humans) / torn hind thigh (animals)
+                const int hd = find("head");
+                if (upright && hd >= 0 && find("chin") >= 0) {
+                    const float hh = 2.f * s.nodes[hd].radius;
+                    const Vec3 hc = s.worldPos(hd);
+                    const Vec3 R = s.nodes[hd].ellipsoid * s.nodes[hd].radius;
+                    const Vec3 dir{side * 0.75f, -0.35f, 0.6f};
+                    addWoundCarve(s, hd, "woundCheek", hc + onEllipsoid(dir, R), dir, 0.13f * hh, {1.f, 0.9f, 1.2f});
+                    for (int row = 0; row < 2; ++row) { // upper + lower teeth rows on that side
+                        std::vector<Vec3> pts;
+                        const float y = row == 0 ? -0.175f : -0.205f;
+                        for (int j = 0; j < 4; ++j) {
+                            const float t = static_cast<float>(j) / 3.f;
+                            pts.push_back(hc + Vec3{side * (0.04f + 0.15f * t), y, 0.33f - 0.2f * t * t} * hh);
+                        }
+                        addBoneChain(s, hd, row == 0 ? "teethUpper" : "teethLower", pts, 0.022f * hh);
+                    }
+                    ++made;
+                    break;
+                }
+                [[fallthrough]];
+            }
+            case 3: { // limb stripped to the bone (forearm / front leg / hind leg)
+                const char* cands[3][2] = {{"elbow", "wrist"}, {"elbow", "footF"}, {"knee", "footH"}};
+                int a = -1, b = -1;
+                for (auto& cnd : cands) {
+                    a = find(std::string(cnd[0]) + otherS);
+                    b = find(std::string(cnd[1]) + otherS);
+                    if (a >= 0 && b >= 0) break;
+                }
+                if (a < 0 || b < 0) break;
+                const Vec3 pa = s.worldPos(a), pb = s.worldPos(b);
+                const float r = 0.85f * s.nodes[a].radius;
+                const Vec3 out{(otherS == "L" ? -1.f : 1.f), 0.f, 0.6f};
+                for (int j = 0; j < 3; ++j) {
+                    const float t = 0.25f + 0.25f * static_cast<float>(j);
+                    const Vec3 on = pa + (pb - pa) * t + fuhgl::math::normalize(out) * r;
+                    addWoundCarve(s, a, "woundLimb" + std::to_string(j), on, out, 1.05f * r);
+                }
+                addBoneChain(s, a, "limbBone", {pa + (pb - pa) * 0.12f, pa + (pb - pa) * 0.88f}, 0.33f * s.nodes[a].radius);
+                ++made;
+                break;
+            }
+            case 4: { // chunk bitten out of the thigh
+                int hp = find("hip" + sideS);
+                int kn = find("knee" + sideS);
+                if (hp < 0 || kn < 0) break;
+                const Vec3 pa = s.worldPos(hp), pb = s.worldPos(kn);
+                const float r = 0.85f * s.nodes[hp].radius;
+                const Vec3 out{side * 0.6f, 0.f, 1.f};
+                addWoundCarve(s, hp, "woundThigh", pa + (pb - pa) * 0.45f + fuhgl::math::normalize(out) * r, out, 0.8f * r);
+                addBoneChain(s, hp, "femur", {pa + (pb - pa) * 0.3f, pa + (pb - pa) * 0.6f}, 0.3f * s.nodes[hp].radius);
+                ++made;
+                break;
+            }
+            default: break;
+        }
+    }
+}
+
+} // namespace
+
 void zombifySkeleton(Skeleton& skel, const ZombieParams& zp) {
     const int n = static_cast<int>(skel.nodes.size());
     if (n == 0) return;
@@ -1172,6 +1352,10 @@ void zombifySkeleton(Skeleton& skel, const ZombieParams& zp) {
         }
     }
     skel.finalize();
+    if (zp.decay > 0.f) {
+        addBigWounds(skel, zp);
+        skel.finalize();
+    }
 }
 
 Anatomy zombifyAnatomy(const Anatomy& an, const Skeleton& skel, const ZombieParams& zp) {
@@ -1180,7 +1364,7 @@ Anatomy zombifyAnatomy(const Anatomy& an, const Skeleton& skel, const ZombiePara
     const float R = skel.nodes.empty() ? 0.3f : std::fmax(0.02f, skel.nodes[0].radius);
     z.woundDepth = 0.22f * R * d;
     z.woundFreq = 2.6f / R;
-    z.woundCoverage = 0.08f + 0.2f * d;
+    z.woundCoverage = 0.04f + 0.1f * d; // small rot pits; the big wounds are carve nodes
     z.detailAmp = an.detailAmp * (1.f + 1.5f * d);
     z.fatThickness = an.fatThickness * (1.f - 0.8f * d);
     z.sagAmp = an.sagAmp * (1.f + 0.8f * d);

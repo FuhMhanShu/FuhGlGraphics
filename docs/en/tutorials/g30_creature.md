@@ -187,6 +187,11 @@ Zombie mode on a herbivore, four humans and a carnivore:
 
 ![G32 lineup: zombies](../../images/g32_lineup_zombies.png)
 
+Large open wounds (torn chest with ribs, neck bite, torn cheek with teeth, limb stripped to the
+bone) and strand hair (`procedural/hairgen.hpp`, appended to the skinned mesh):
+
+![G32 lineup: wounds](../../images/g32_lineup_wounds.png)
+
 Walk-cycle poses (IK feet on the ground, arm swing; zombie shuffle with outstretched arms):
 
 ![G32 lineup: walk](../../images/g32_lineup_walk.png)

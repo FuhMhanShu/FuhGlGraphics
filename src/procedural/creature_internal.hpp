@@ -244,4 +244,81 @@ inline void rotateSubtree(Skeleton& s, int root, const fuhgl::math::Quat& q) {
     }
 }
 
+/// @brief Colors large open zombie wounds: depth below the *healed* surface (the same body
+/// without the wound carves) drives fresh red -> dark flesh, a yellowish fat rim at the edge and
+/// a bruise ring on the intact skin around it.
+struct WoundShader {
+    Skeleton healed;
+    Anatomy an;
+    std::vector<int> woundPrims;
+    const Skeleton* skel = nullptr;
+
+    void init(const Skeleton& s, const Anatomy& a) {
+        skel = &s;
+        an = a;
+        woundPrims.clear();
+        for (int i = 0; i < static_cast<int>(s.prims().size()); ++i)
+            if (s.prims()[i].wound) woundPrims.push_back(i);
+        if (woundPrims.empty()) return;
+        healed = s;
+        for (SkeletonNode& nd : healed.nodes)
+            if (nd.wound) { nd.radius = 1e-6f; nd.ellipsoid = {1.f, 1.f, 1.f}; }
+        healed.finalize();
+    }
+    bool any() const { return !woundPrims.empty(); }
+
+    /// @brief Node of the exposed bone at p (ribs/teeth lie INSIDE the body ellipsoids, so the
+    /// nearest-prim lookup would color them as flesh), -1 if none.
+    int boneAt(const Vec3& p) const {
+        if (!skel) return -1;
+        int best = -1;
+        float bd = 1e9f, br = 1.f;
+        for (const Skeleton::Prim& pr : skel->prims()) {
+            if (pr.part != BodyPart::Bone) continue;
+            const float d = pr.capsule ? capsuleSdf(p, pr.a, pr.b, pr.ra, pr.rb) : ellipsoidSdf(p, pr.a, pr.ra, pr.ell);
+            if (d < bd) { bd = d; best = pr.node; br = pr.ra; }
+        }
+        return (best >= 0 && bd < 0.3f * br) ? best : -1;
+    }
+
+    /// @brief Returns false when p is not near a wound; else blends `col` toward the wound
+    /// colors (fine = small-scale noise in [-1, 1] for mottling).
+    bool shade(const Vec3& p, float fine, Vec3& col) const {
+        if (woundPrims.empty()) return false;
+        float best = 1e9f, ra = 1.f;
+        for (int i : woundPrims) {
+            const Skeleton::Prim& pr = skel->prims()[i];
+            const float wd = ellipsoidSdf(p, pr.a, pr.ra, pr.ell);
+            if (wd < best) { best = wd; ra = pr.ra; }
+        }
+        if (best > 0.6f * ra) return false;
+        const float depth = std::fmax(0.f, -anatomySdf(healed, an, p));
+        // bruised, blood-smeared skin around the crater
+        const float ring = 1.f - fuhgl::math::smoothstep(0.f, 0.6f * ra, std::fmax(0.f, best));
+        col = fuhgl::math::lerp(col, Vec3{0.30f, 0.10f, 0.12f}, 0.55f * ring);
+        // fat/fascia rim, then flesh getting darker with depth
+        const float rim = fuhgl::math::smoothstep(0.015f * ra, 0.05f * ra, depth) *
+                          (1.f - fuhgl::math::smoothstep(0.08f * ra, 0.16f * ra, depth));
+        const float inner = fuhgl::math::smoothstep(0.06f * ra, 0.14f * ra, depth);
+        const Vec3 flesh = fuhgl::math::lerp(Vec3{0.55f, 0.08f, 0.07f}, Vec3{0.14f, 0.02f, 0.02f},
+                                             fuhgl::math::smoothstep(0.15f * ra, 0.7f * ra, depth)) *
+                           (0.85f + 0.3f * fine);
+        col = fuhgl::math::lerp(col, Vec3{0.66f, 0.55f, 0.32f} * (0.9f + 0.2f * fine), 0.8f * rim);
+        col = fuhgl::math::lerp(col, flesh, inner);
+        return true;
+    }
+};
+
+/// @brief Exposed bone / teeth color with blood staining.
+inline Vec3 boneColor(const Skeleton& s, int node, const Vec3& p, float fine) {
+    Vec3 c{0.86f, 0.81f, 0.66f};
+    const std::string& nm = s.nodes[static_cast<std::size_t>(node)].name;
+    if (nm.rfind("teeth", 0) == 0) { // tooth gaps
+        const float g = std::fabs(std::sin((p.x * 3.f + p.z) * 260.f));
+        c = c * (0.55f + 0.45f * fuhgl::math::smoothstep(0.1f, 0.35f, g));
+    }
+    const float blood = fuhgl::math::smoothstep(0.25f, 0.6f, fine);
+    return fuhgl::math::lerp(c * (0.92f + 0.1f * fine), Vec3{0.40f, 0.07f, 0.05f}, 0.45f * blood);
+}
+
 } // namespace fuhglgraphics::procedural::detail

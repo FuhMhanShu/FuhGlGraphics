@@ -135,7 +135,8 @@ void Skeleton::finalize() {
         e.part = nd.part;
         e.node = i;
         e.carve = nd.carve;
-        e.overlay = !nd.linkToParent && !nd.carve && nd.parent >= 0;
+        e.overlay = !nd.linkToParent && !nd.carve && nd.parent >= 0 && nd.part != BodyPart::Bone;
+        e.wound = nd.wound && nd.carve;
         const Vec3 ext = Vec3{nd.radius * nd.ellipsoid.x, nd.radius * nd.ellipsoid.y,
                               nd.radius * nd.ellipsoid.z};
         e.aabbMin = c - ext;

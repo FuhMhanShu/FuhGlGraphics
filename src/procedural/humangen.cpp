@@ -513,7 +513,7 @@ HumanLook zombifyLook(const HumanLook& look, const ZombieParams& zp) {
 void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& bp,
                 const HumanLook& look, const Anatomy& an) {
     if (!skel.finalized() || surf.mesh.vertexCount() == 0) return;
-    enum Region { Skin, Top, Bottom, Shoes, HairR, EyeR, Ear, Lips, Lid };
+    enum Region { Skin, Top, Bottom, Shoes, HairR, EyeR, Ear, Lips, Lid, BoneR };
     const int n = static_cast<int>(skel.nodes.size());
     // region per node from body part + clothing style
     std::vector<int> region(static_cast<std::size_t>(n), Skin);
@@ -533,6 +533,7 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
             case BodyPart::Foot: r = cl == Clothing::Onesie ? Top : Shoes; break;
             case BodyPart::Hair: r = HairR; break;
             case BodyPart::Eye: r = EyeR; break;
+            case BodyPart::Bone: r = BoneR; break;
             default: r = Skin; break;
         }
         if (nd.name == "earL" || nd.name == "earR") r = Ear;
@@ -561,6 +562,8 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
     const Vec3 nosL = nodePos("nostrilL", hc), nosR = nodePos("nostrilR", hc);
     const float mouthY = 0.5f * (lipU.y + lipL.y);
     const float adult = fuhgl::math::smoothstep(14.f, 20.f, bp.age);
+    WoundShader wounds;
+    wounds.init(skel, an);
 
     for (std::uint32_t vi = 0; vi < surf.mesh.vertexCount(); ++vi) {
         float* v = &surf.mesh.vertices[vi * 11];
@@ -721,6 +724,14 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                 col = fuhgl::math::lerp(col, look.hair * (0.85f + 0.3f * fine), hairMix);
                 break;
             }
+        }
+        // large open wounds (flesh by depth, fat rim, bruise ring) and exposed bone
+        const int boneNode = reg == BoneR ? prim.node : wounds.boneAt(p);
+        if (boneNode >= 0) {
+            col = boneColor(skel, boneNode, p, fine);
+            reg = BoneR;
+        } else {
+            wounds.shade(p, fine, col);
         }
         // zombie overlays on exposed skin + blood everywhere (mouth, hands, clothes)
         const bool skinLike = reg == Skin || reg == Ear || reg == Lid || (reg == HairR && hairMix < 0.5f);

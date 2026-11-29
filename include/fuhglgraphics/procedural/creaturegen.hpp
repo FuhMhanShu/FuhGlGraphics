@@ -342,6 +342,9 @@ struct ZombieParams {
     unsigned seed = 1u;          ///< which parts are missing/broken, wound placement
     float armRaise = 1.f;        ///< humans: 0 = arms hanging .. 1 = classic outstretched arms
     bool missingParts = true;    ///< allow lost ears/hand/tail tip/horn (seeded, decay-scaled)
+    /// @brief number of large open wounds (torn chest with ribs, neck bite, torn cheek with
+    /// teeth, limb stripped to the bone, thigh chunk); -1 = from decay (1 + 3.2 decay)
+    int bigWounds = -1;
 };
 
 /// @brief Zombie posture/anatomy on any skeleton (re-finalized): slouched spine + drooping,

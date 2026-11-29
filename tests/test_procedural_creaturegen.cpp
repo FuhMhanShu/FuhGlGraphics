@@ -12,6 +12,7 @@
 #include <fuhglgraphics/procedural/creaturegen.hpp>
 #include <fuhglgraphics/procedural/humangen.hpp>
 #include <fuhglgraphics/procedural/creature_rig.hpp>
+#include <fuhglgraphics/procedural/hairgen.hpp>
 #include <fuhglgraphics/io/gltf.hpp>
 
 #include <filesystem>
@@ -774,10 +775,13 @@ void testZombie() {
     zombifySkeleton(s1, zp);
     Skeleton s2 = s0;
     zombifySkeleton(s2, zp);
-    CHECK(s1.finalized() && s1.nodes.size() == s0.nodes.size());
-    CHECK(s1.prims().size() == s2.prims().size()); // deterministic
-    for (std::size_t i = 0; i < s1.nodes.size(); ++i) {
+    // original nodes kept in order; large wounds (+ exposed bone) are appended
+    CHECK(s1.finalized() && s1.nodes.size() > s0.nodes.size());
+    CHECK(s1.nodes.size() == s2.nodes.size() && s1.prims().size() == s2.prims().size()); // deterministic
+    for (std::size_t i = 0; i < s1.nodes.size(); ++i)
         CHECK(fuhgl::math::length(s1.nodes[i].offset - s2.nodes[i].offset) < 1e-7f);
+    for (std::size_t i = 0; i < s0.nodes.size(); ++i) {
+        CHECK(s1.nodes[i].name == s0.nodes[i].name);
         if (s0.nodes[i].part == BodyPart::LegUpper) CHECK(s1.nodes[i].radius < s0.nodes[i].radius);
     }
     const int head = nodeIndex(s0, "head");
@@ -957,6 +961,119 @@ void testRig() {
     std::filesystem::remove_all(dir);
 }
 
+
+void testHairAndBigWounds() {
+    using namespace fuhglgraphics::procedural;
+    const auto make = [](Sex sx, float age, unsigned seed, HairStyle hs) {
+        HumanTraits t;
+        t.sex = sx;
+        t.ageYears = age;
+        t.hair = hs;
+        return std::make_pair(t, deriveHumanBlueprint(t, seed));
+    };
+    // long hair: hangs below the head, strands stay outside the body, deterministic
+    auto [tw, bw] = make(Sex::Female, 30.f, 4u, HairStyle::Long);
+    const Skeleton sw = buildHumanSkeleton(bw);
+    const Anatomy aw = deriveHumanAnatomy(bw);
+    const HumanLook lw = deriveHumanLook(tw, 4u);
+    HairParams hp;
+    hp.strands = 900;
+    const auto hairW = generateHair(sw, bw, lw, aw, hp, 4u);
+    CHECK(hairW.vertexCount() > 1000 && hairW.indices.size() % 3 == 0);
+    CHECK(generateHair(sw, bw, lw, aw, hp, 4u).vertices == hairW.vertices);
+    const Vec3 hc = sw.worldPos(nodeIndex(sw, "head"));
+    float minY = 1e9f;
+    int inside = 0;
+    const std::size_t vc = hairW.vertexCount();
+    for (std::size_t v = 0; v < vc; v += 7) {
+        const Vec3 p{hairW.vertices[v * 11], hairW.vertices[v * 11 + 1], hairW.vertices[v * 11 + 2]};
+        minY = std::fmin(minY, p.y);
+        if (anatomySdf(sw, aw, p) < -0.004f) ++inside;
+    }
+    CHECK(minY < hc.y - 0.6f * bw.headHeight);
+    CHECK(inside < static_cast<int>(vc / 7 / 50) + 1); // < 2 % of the samples inside the body
+    // face stays free: no strand points right in front of the eyes
+    int overFace = 0;
+    for (std::size_t v = 0; v < vc; ++v) {
+        const Vec3 q = (Vec3{hairW.vertices[v * 11], hairW.vertices[v * 11 + 1], hairW.vertices[v * 11 + 2]} - hc) / bw.headHeight;
+        if (q.z > 0.3f && std::fabs(q.x) < 0.2f && q.y > -0.2f && q.y < 0.1f) ++overFace;
+    }
+    CHECK(overFace == 0);
+    // short hair stays close to the scalp; bald heads get at most a thin fringe
+    auto [tm, bm] = make(Sex::Male, 35.f, 6u, HairStyle::Short);
+    const Skeleton sm = buildHumanSkeleton(bm);
+    const auto hairM = generateHair(sm, bm, deriveHumanLook(tm, 6u), deriveHumanAnatomy(bm), hp, 6u);
+    CHECK(hairM.vertexCount() > 500);
+    const Vec3 hm = sm.worldPos(nodeIndex(sm, "head"));
+    float maxR = 0.f;
+    for (std::size_t v = 0; v < hairM.vertexCount(); ++v)
+        maxR = std::fmax(maxR, fuhgl::math::length(Vec3{hairM.vertices[v * 11], hairM.vertices[v * 11 + 1], hairM.vertices[v * 11 + 2]} - hm));
+    CHECK(maxR < 0.85f * bm.headHeight);
+    auto [tb, bb] = make(Sex::Male, 80.f, 6u, HairStyle::Bald);
+    const auto hairB = generateHair(buildHumanSkeleton(bb), bb, deriveHumanLook(tb, 6u), deriveHumanAnatomy(bb), hp, 6u);
+    CHECK(hairB.vertexCount() < hairM.vertexCount() / 2);
+    // zombie: thinner, patchy hair
+    ZombieParams zp;
+    zp.decay = 0.9f;
+    const auto hairZ = generateHair(sw, bw, zombifyLook(lw, zp), aw, hp, 4u);
+    CHECK(hairZ.vertexCount() < hairW.vertexCount());
+    // appendMesh keeps indices valid
+    fuhgl::render::MeshData m = hairM;
+    appendMesh(m, hairB);
+    bool idxOk = true;
+    for (unsigned int i : m.indices) idxOk = idxOk && i < m.vertexCount();
+    CHECK(idxOk && m.vertexCount() == hairM.vertexCount() + hairB.vertexCount());
+
+    // large zombie wounds: carve nodes + exposed bone, really carved into the body
+    Skeleton zs = sm;
+    zp.seed = 3u;
+    zp.bigWounds = 4;
+    zombifySkeleton(zs, zp);
+    int woundNodes = 0, boneNodes = 0, chest = -1;
+    for (int i = 0; i < static_cast<int>(zs.nodes.size()); ++i) {
+        if (zs.nodes[i].wound) ++woundNodes;
+        if (zs.nodes[i].part == BodyPart::Bone) ++boneNodes;
+        if (zs.nodes[i].name == "woundChest") chest = i;
+    }
+    CHECK(woundNodes >= 4 && boneNodes >= 12 && chest >= 0); // 4 ribs x 3 nodes at least
+    if (chest >= 0) {
+        Skeleton healed = zs;
+        for (SkeletonNode& nd : healed.nodes)
+            if (nd.wound) nd.radius = 1e-6f;
+        healed.finalize();
+        const Anatomy za = deriveHumanAnatomy(bm);
+        const Vec3 wc = zs.worldPos(chest);
+        const Vec3 in = wc + fuhgl::math::normalize(zs.worldPos(0) - wc) * (0.9f * zs.nodes[chest].radius);
+        CHECK(anatomySdf(healed, za, in) < 0.f);  // inside the intact chest ...
+        CHECK(anatomySdf(zs, za, in) > anatomySdf(healed, za, in) + 0.005f); // ... torn open
+    }
+    ZombieParams none = zp;
+    none.bigWounds = 0;
+    Skeleton zn = sm;
+    zombifySkeleton(zn, none);
+    bool anyWound = false;
+    for (const SkeletonNode& nd : zn.nodes) anyWound = anyWound || nd.wound;
+    CHECK(!anyWound);
+    // creatures get flank/neck/limb wounds too, and the rig still skins them
+    Ecology eco;
+    eco.bodyMassKg = 60.f;
+    Skeleton cs = buildBlueprintSkeleton(deriveBlueprint(eco, 8u));
+    zombifySkeleton(cs, zp);
+    int cw = 0;
+    for (const SkeletonNode& nd : cs.nodes) cw += nd.wound ? 1 : 0;
+    CHECK(cw >= 2);
+    const Anatomy ca = deriveAnatomy(deriveBlueprint(eco, 8u));
+    const SurfaceMasks csurf = extractSurface(cs, ca, 48);
+    const auto csw = computeSkinWeights(csurf.mesh, cs, 0.35f * ca.skinBlendK);
+    bool norm = true;
+    for (std::size_t v = 0; v < csurf.mesh.vertexCount(); ++v) {
+        float sum = 0.f;
+        for (int k = 0; k < 4; ++k) sum += csw.weights[v * 4 + k];
+        norm = norm && std::fabs(sum - 1.f) < 1e-4f;
+    }
+    CHECK(norm);
+}
+
 } // namespace
 
 void runProceduralCreaturegenTests() {
@@ -976,4 +1093,5 @@ void runProceduralCreaturegenTests() {
     testHumans();
     testZombie();
     testRig();
+    testHairAndBigWounds();
 }

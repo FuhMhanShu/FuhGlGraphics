@@ -24,8 +24,10 @@ namespace fuhglgraphics::procedural {
 /// @brief Body-part classification (drives blend strength / texturing accents).
 /// `ArmUpper/ArmLower/Hand` are free (non-weight-bearing) limbs (humans): the gait solver
 /// swings them instead of planting them; `Hair` is a hair volume (human head hair).
+/// `Bone` = exposed bone inside zombie wounds (ribs, stripped limb bones, teeth): united after
+/// all carving, so it stays visible where the flesh was torn away.
 enum class BodyPart { Torso, Neck, Head, Jaw, LegUpper, LegLower, Foot, Tail, Horn, Fin, Eye,
-                      ArmUpper, ArmLower, Hand, Hair };
+                      ArmUpper, ArmLower, Hand, Hair, Bone };
 
 /// @brief One skeleton node. Body axis = +Z (head forward), up = +Y. `offset` is relative to
 /// the parent node (translation only, parents accumulate).
@@ -44,6 +46,8 @@ struct SkeletonNode {
     /// @brief true: the node's ellipsoid is CARVED out of the body (smooth subtraction —
     /// eye sockets, mouth slit, nostrils, ear concha); it never links, colors or skins.
     bool carve = false;
+    /// @brief carve node that is a large open zombie wound (ragged edge, flesh coloring).
+    bool wound = false;
 };
 
 /// @brief Skeleton graph; `finalize()` computes world positions and the primitive list.
@@ -70,6 +74,7 @@ public:
         int node = -1;
         bool carve = false; ///< subtractive feature (see SkeletonNode::carve)
         bool overlay = false; ///< unlinked surface feature: united AFTER the carving (lids, lips)
+        bool wound = false;   ///< carve prim of a large open wound (SkeletonNode::wound)
         fuhgl::math::Vec3 aabbMin{0.f, 0.f, 0.f}, aabbMax{0.f, 0.f, 0.f};
     };
 

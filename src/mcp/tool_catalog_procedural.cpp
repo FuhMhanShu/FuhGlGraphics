@@ -3,6 +3,7 @@
 #include "fuhglgraphics/procedural/creature.hpp"
 #include "fuhglgraphics/procedural/creature_rig.hpp"
 #include "fuhglgraphics/procedural/creaturegen.hpp"
+#include "fuhglgraphics/procedural/hairgen.hpp"
 #include "fuhglgraphics/procedural/humangen.hpp"
 #include "fuhglgraphics/procedural/lsystem.hpp"
 #include "fuhglgraphics/procedural/marching_cubes.hpp"
@@ -314,6 +315,11 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
         surf = procedural::extractSurface(skel, an, res, Vec3{1.f, 1.f, 1.f});
         procedural::paintHuman(surf, skel, hb, look, an);
         extra["stature"] = jsonNumber(hb.stature);
+        if (argBool(a, "hair", true)) { // strand hair (+ full beard), part of the skinned mesh
+            const fuhgl::render::MeshData hair = procedural::generateHair(skel, hb, look, an, {}, seed);
+            extra["hairTriangles"] = jsonNumber(static_cast<double>(hair.indices.size() / 3));
+            procedural::appendMesh(surf.mesh, hair);
+        }
         procedural::Gait gait = procedural::deriveHumanGait(hb);
         if (zombie) gait = procedural::zombifyGait(gait, zp);
         rigSkel = skel;

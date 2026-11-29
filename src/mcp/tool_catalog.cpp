@@ -426,6 +426,7 @@ const std::vector<ToolDef>& catalog() {
                                       {"bodyFat", prop("number", "human: 0 lean .. 1 obese")},
                                       {"zombie", prop("boolean", "apply the zombie mode")},
                                       {"decay", prop("number", "zombie decay 0..1")},
+                                      {"hair", prop("boolean", "human: strand hair + beard geometry (default true)")},
                                       {"exportGlb", prop("string", "g32/human: write a rigged, skinned .glb with a baked walk clip to this path")},
                                       {"detailAmp", prop("number", "geometry noise detail amplitude")},
                                       {"attach", prop("boolean", "attach as scene node")},

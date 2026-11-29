@@ -189,6 +189,12 @@ Zombie-Modus auf einem Herbivoren, vier Menschen und einem Carnivoren:
 
 ![G32 Lineup: Zombies](../../images/g32_lineup_zombies.png)
 
+Großflächige Wunden (aufgerissene Brust mit Rippen, Halsbiss, aufgerissene Wange mit Zähnen,
+bis auf den Knochen abgenagte Gliedmaße) und Strähnen-Haare (`procedural/hairgen.hpp`, an das
+geskinnte Mesh angehängt):
+
+![G32 Lineup: Wunden](../../images/g32_lineup_wounds.png)
+
 Gang-Posen (IK-Füße auf dem Boden, Armschwung; Zombie-Schlurfen mit ausgestreckten Armen):
 
 ![G32 Lineup: Gehen](../../images/g32_lineup_walk.png)

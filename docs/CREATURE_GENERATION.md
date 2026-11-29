@@ -544,3 +544,33 @@ jaw angles and chin:
   incl. moustache and sideburns); forehead furrows, crow's feet and nasolabial folds with age.
 - **Detail region** (`extractSurfaceRegion`): meshes only a box (e.g. head + shoulders) at a fine
   voxel size for portraits; uvs/masks keep the full-body frame.
+
+## 13. Strand hair
+
+`procedural/hairgen.hpp` — `generateHair(skel, bp, look, an)` returns ribbon geometry that is
+appended to the body mesh (`appendMesh`), so it is skinned with the head and exported with the rig:
+
+1. **Roots**: Fibonacci directions over the upper/back head; each root is the first hit of a ray
+   marched on the anatomy SDF (real scalp incl. the hair-cap volume), kept only inside the
+   hairline the skin paint uses (forehead high, nape low, ears free; bald → horseshoe fringe).
+2. **Guide strands**: grown in segments — stiffness, comb direction (short: away from a seeded
+   side part and back; long: center part, front strands swept around the face; infants/bald:
+   down), gravity (strong for long hair), short hair projected onto the scalp; every step is
+   pushed out of the body along the SDF gradient (head, neck, shoulders) and out of a keep-out
+   box in front of the face.
+3. **Clumps**: 7 children per guide, offset at the root and converging toward the tip (locks),
+   seeded length variation, optional curls (helical offset growing with arc length).
+4. **Ribbons**: tapered, double-sided quads lying on the hair surface; normals = outward head
+   direction (flattened below the head) so the hair is lit like a volume; darker roots.
+5. Full beards grow short strands on the lower face; zombies get thinned, patchy hair.
+
+## 14. Large zombie wounds
+
+`ZombieParams::bigWounds` (default `1 + 3.2 · decay`) adds open wounds as **wound carve nodes**
+(`SkeletonNode::wound`, ragged edge via fBm on the carve distance) attached to the nearest
+joint, so they follow posing/skinning: torn chest (humans) / flank (animals) with **exposed
+ribs**, neck bite, torn cheek with **teeth rows** (humans), a limb stripped to the bone (forearm
+or leg) and a thigh chunk with the femur. Exposed bone uses the new `BodyPart::Bone`, united
+after all carving. Coloring (`WoundShader`): depth below the *healed* body (same skeleton
+without the wound carves) drives fresh red → dark flesh, a yellowish fat/fascia rim at the edge
+and a bruise ring on the intact skin; bone/teeth ivory with blood staining.
