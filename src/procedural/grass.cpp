@@ -48,11 +48,11 @@ struct Palette {
 
 Palette paletteFor(GrassKind k) {
     switch (k) {
-        case GrassKind::Lush: return {{0.06f, 0.20f, 0.05f}, {0.30f, 0.58f, 0.16f}, 0.45f, 0.75f, 0.035f, 0.f};
-        case GrassKind::Dry: return {{0.30f, 0.26f, 0.12f}, {0.78f, 0.68f, 0.38f}, 0.14f, 0.32f, 0.022f, 0.f};
-        case GrassKind::Alpine: return {{0.08f, 0.18f, 0.10f}, {0.34f, 0.48f, 0.30f}, 0.10f, 0.22f, 0.025f, 0.08f};
+        case GrassKind::Lush: return {{0.06f, 0.20f, 0.05f}, {0.30f, 0.58f, 0.16f}, 0.45f, 0.75f, 0.05f, 0.f};
+        case GrassKind::Dry: return {{0.30f, 0.26f, 0.12f}, {0.78f, 0.68f, 0.38f}, 0.14f, 0.32f, 0.035f, 0.f};
+        case GrassKind::Alpine: return {{0.08f, 0.18f, 0.10f}, {0.34f, 0.48f, 0.30f}, 0.10f, 0.22f, 0.04f, 0.08f};
         case GrassKind::Meadow:
-        default: return {{0.10f, 0.26f, 0.06f}, {0.48f, 0.66f, 0.22f}, 0.26f, 0.48f, 0.03f, 0.12f};
+        default: return {{0.10f, 0.26f, 0.06f}, {0.48f, 0.66f, 0.22f}, 0.26f, 0.48f, 0.045f, 0.12f};
     }
 }
 
@@ -77,7 +77,7 @@ fuhgl::render::MeshData makeGrassTuft(GrassKind kind, unsigned seed, int blades)
         const Vec3 side{-out.z, 0.f, out.x};
         const float h = rng.range(pal.hMin, pal.hMax);
         const float lean = rng.range(0.15f, 0.55f) * h; // blades lean outwards and curve over
-        const Vec3 base = out * rng.range(0.0f, 0.06f);
+        const Vec3 base = out * rng.range(0.0f, 0.12f); // a clump, not a single point
         const float w = pal.width * rng.range(0.75f, 1.25f);
         const float tone = rng.range(0.85f, 1.1f);
         // blade face normal (perpendicular to the blade plane) bent towards +y: soft, grass-like

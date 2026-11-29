@@ -103,6 +103,7 @@ for (const auto& c : w.cities) {
 ![G31 Welt-Panorama: Stadt auf ihrem Plateau am See, Dörfer dahinter, ein Straßennetz](../../images/g31_worldgen_panorama.png)
 ![G31 Welt: die Landstraße führt durch das Stadttor in die Stadt (Asphalt → Kopfstein)](../../images/g31_worldgen_world_gate.png)
 ![G31 Welt: Dorf mit straßenorientierten Häusern auf eigenen nivellierten Pads](../../images/g31_worldgen_world_village.png)
+![G31 Welt: Wiese in Augenhöhe — G37-Grasbüschel (mit Blüten), Bäume und Büsche aus dem Vegetationssystem](../../images/g31_worldgen_world_meadow.png)
 
 Das MCP-Tool `procedural_worldgen` akzeptiert `mode: "world"` (+ `cityCount`, `villageCount`,
 `housesPerVillage`) und hängt jede Stadt unter einen eigenen Knoten.
@@ -485,7 +486,7 @@ cmake --build build --target fuhglgraphics_worldgen_screenshot
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31_worldgen --width 1280 --height 720 --frames 16 --seed 777 --mode both
 #   (both = Landschaft + Stadt + Welt; --mode world rendert nur die komponierte Welt:
-#    g31_worldgen_{world_map,panorama,world_gate,world_village}.png)
+#    g31_worldgen_{world_map,panorama,world_gate,world_village,world_meadow}.png)
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \
     --prefix g31 --width 1280 --height 720 --frames 16 --seed 777 --mode pipeline
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot \

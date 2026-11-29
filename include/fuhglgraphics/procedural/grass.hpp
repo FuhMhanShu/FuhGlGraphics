@@ -39,7 +39,7 @@ GrassKind grassKindFor(const EcoEnvironment& eco);
 /// @brief One grass tuft (local space, base at y = 0): `blades` curved tapered blades,
 /// double-sided, root-dark -> tip-light gradient in the kind's palette, meadows get a few
 /// blossoms. Height ~0.15 m (alpine/dry) .. 0.7 m (lush).
-fuhgl::render::MeshData makeGrassTuft(GrassKind kind, unsigned seed, int blades = 7);
+fuhgl::render::MeshData makeGrassTuft(GrassKind kind, unsigned seed, int blades = 11);
 
 /// @brief A disc where grass is generated (e.g. around the camera views); outside of all
 /// discs nothing is placed. Empty list = the whole world.

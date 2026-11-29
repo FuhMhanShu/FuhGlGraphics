@@ -705,10 +705,9 @@ void attachGrass(fuhglgraphics::scene::Scene& scene, MeshArena& arena,
     namespace pr = fuhglgraphics::procedural;
     pr::GrassParams gp;
     gp.seed = seed;
-    gp.density = 3.f;
-    gp.maxTufts = 70000;
-    for (const auto& s : world.settlements) gp.focus.push_back({s.center, s.radius + 45.f});
-    if (!gp.focus.empty()) gp.focus.push_back({{0.f, 0.f}, world.sizeX * 0.3f});
+    gp.density = 7.f;       // tufts per m^2 near the views: a closed lawn at eye level
+    gp.maxTufts = 140000;
+    for (const auto& s : world.settlements) gp.focus.push_back({s.center, s.radius + 30.f});
     const pr::GrassField field = pr::scatterGrass(world, gp);
     for (const auto& layer : field.layers) {
         fuhglgraphics::scene::Node& gn = scene.root().createChild("grass_" + layer.name);
@@ -1998,6 +1997,56 @@ int main(int argc, char** argv) {
             cam.position = {camX, groundY(camX, camZ) + 20.f, camZ};
             aimAt(cam, {vilC.x, world.heightAt(vilC.x, vilC.y) + 1.f, vilC.y});
             if (!shoot("_world_village.png")) return 1;
+        }
+
+        // 5. meadow at eye level: G37 grass tufts + shrubs + trees at the village edge, looking
+        //    across the grassland towards the houses
+        if (vil) {
+            const fuhgl::math::Vec2 toC{cityC.x - vilC.x, cityC.y - vilC.y};
+            const float tl = std::max(1.f, std::hypot(toC.x, toC.y));
+            fuhgl::math::Vec2 dir{toC.x / tl, toC.y / tl};
+            // walk out from the village until the ground is grassland (no road, no water)
+            // stand point: ring search around the village, scored by the grass weight of the
+            // splatmap, clear of houses / roads / water, about level with the village
+            (void)dir;
+            const int gg = world.gridW;
+            auto grassAt = [&](float x, float z) {
+                const float u = std::min(1.f, std::max(0.f, x / world.sizeX + 0.5f)) * (gg - 1);
+                const float v = std::min(1.f, std::max(0.f, z / world.sizeZ + 0.5f)) * (gg - 1);
+                return world.splatmap[(static_cast<std::size_t>(u) + gg * static_cast<std::size_t>(v)) * 4] / 255.f;
+            };
+            const float vy = world.heightAt(vilC.x, vilC.y);
+            float camX = vilC.x, camZ = vilC.y, bestScore = -1e9f;
+            for (int k = 0; k < 48; ++k) {
+                const float a = k * 2.f * fuhgl::math::kPi / 48.f;
+                for (float r = vil->radius * 0.6f; r < vil->radius + 30.f; r += 3.f) {
+                    const float x = vilC.x + std::cos(a) * r, z = vilC.y + std::sin(a) * r;
+                    const float y = world.heightAt(x, z);
+                    if (y < world.waterLevelWorld + 1.f || world.roadDistanceAt(x, z) < 5.f) continue;
+                    float nearHouse = 1e9f;
+                    for (const auto& bd : world.buildings)
+                        nearHouse = std::min(nearHouse, std::hypot(bd.position.x - x, bd.position.z - z));
+                    if (nearHouse < 9.f) continue;
+                    // lush grass around the stand point, roughly level with the village
+                    float g = 0.f;
+                    for (int q = 0; q < 8; ++q)
+                        g += grassAt(x + std::cos(q * 0.785f) * 4.f, z + std::sin(q * 0.785f) * 4.f);
+                    const float score = g - std::fabs(y - vy) * 0.25f - nearHouse * 0.02f;
+                    if (score > bestScore) { bestScore = score; camX = x; camZ = z; }
+                }
+            }
+            // look at the village across the meadow when it is in view (level), else downhill
+            fuhgl::math::Vec2 look{vilC.x - camX, vilC.y - camZ};
+            if (world.heightAt(camX, camZ) > vy + 2.5f) {
+                const float e = 2.f;
+                look = {-(world.heightAt(camX + e, camZ) - world.heightAt(camX - e, camZ)),
+                        -(world.heightAt(camX, camZ + e) - world.heightAt(camX, camZ - e))};
+            }
+            const float ln = std::max(1e-3f, std::hypot(look.x, look.y));
+            look = {look.x / ln, look.y / ln};
+            cam.position = {camX, groundY(camX, camZ) + 1.6f, camZ};
+            aimAt(cam, {camX + look.x * 30.f, groundY(camX + look.x * 30.f, camZ + look.y * 30.f) + 1.2f, camZ + look.y * 30.f});
+            if (!shoot("_world_meadow.png")) return 1;
         }
     }
 
