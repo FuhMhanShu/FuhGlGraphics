@@ -114,6 +114,9 @@ struct WorldGenParams {
     /// memory and generation time, and instanceable. PlacedMesh::prototype indexes
     /// GeneratedWorld::vegetationPrototypes; use GeneratedWorld::meshOf().
     int vegetationVariants = 0;
+    /// Phase 11b: threads for the parallel parts (vegetation meshes); 0 = auto (<= 8),
+    /// 1 = sequential. The result does not depend on it (each job owns its output slot).
+    int workerThreads = 0;
     /// Phase 11: stop after this stage (fast previews: terrain only, terrain + climate, ...).
     WorldStage stopAfter = WorldStage::Done;
     /// Phase 11: hooks called after each stage (runtime-only, not serialized).
