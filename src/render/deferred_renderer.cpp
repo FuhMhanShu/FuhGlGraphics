@@ -944,7 +944,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     if (instanceBatches_ && !instanceBatches_->empty()) {
         // cull first: the GPU path dispatches a compute program (changes the current program)
         for (InstanceBatch* batch : *instanceBatches_)
-            if (batch && batch->instanceCount() > 0) batch->cull(viewProj);
+            if (batch && batch->instanceCount() > 0) batch->cull(viewProj, scene.camera->eye());
         prog.use();
         const fuhgl::math::Mat4 identity{};
         for (std::size_t b = 0; b < instanceBatches_->size(); ++b) {

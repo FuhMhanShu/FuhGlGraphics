@@ -6,6 +6,10 @@
 
 #include <fuhglgraphics/graphics.hpp>
 #include <fuhglgraphics/render/instance_batch.hpp>
+#include <fuhgl/render/lod.hpp>
+#include <fuhglgraphics/scene/component.hpp>
+#include <fuhglgraphics/scene/node.hpp>
+#include <fuhglgraphics/scene/scene.hpp>
 #include <fuhglgraphics/render/render_graph_info.hpp>
 
 #include <fuhgl/fuhgl.hpp>
@@ -149,6 +153,78 @@ int main() {
         renderer.setInstanceBatches(&batches);
         expect(diffPixels(ref, frame(base)) > W * H / 100, "no-shadow batch differs (shadows came from the batch)");
         renderer.setInstanceBatches(nullptr);
+    }
+    // C2b: LOD batch — level 0 = full box, level 1 = flat box beyond 18 m; GPU (F49 bands)
+    // and CPU paths give the CPU reference's per-level counts and the same frame
+    {
+        std::vector<fuhgl::render::Mesh> levels(2);
+        fuhgl::render::shapes::box(levels[0], {0.3f, 0.6f, 0.3f}, {1.f, 1.f, 1.f});
+        fuhgl::render::shapes::box(levels[1], {0.3f, 0.15f, 0.3f}, {1.f, 1.f, 1.f});
+        fuhgl::render::LodMesh lod;
+        expect(lod.create(std::move(levels), {18.f}), "LodMesh");
+        std::vector<int> ref0, ref1;
+        for (int i : vis)
+            (InstanceBatch::lodLevel(world[static_cast<std::size_t>(i)], lod.boundingSphere(), cam.eye(), lod.distances()) == 0
+                 ? ref0 : ref1).push_back(i);
+        std::vector<unsigned char> imgs[2];
+        for (int k = 0; k < 2; ++k) {
+            InstanceBatch batch;
+            expect(batch.create(lod, static_cast<int>(world.size()), k == 0), "LOD batch created");
+            batch.setTransforms(world.data(), static_cast<int>(world.size()));
+            batch.material = &boxMat;
+            std::vector<InstanceBatch*> batches = {&batch};
+            renderer.setInstanceBatches(&batches);
+            imgs[k] = frame(base);
+            renderer.setInstanceBatches(nullptr);
+            const int l0 = batch.visibleCount(0), l1 = batch.visibleCount(1);
+            std::fprintf(stderr, "gl_smoke_instancing: LOD %s path: level0 %d level1 %d (reference %zu / %zu)\n",
+                         batch.path() == InstanceBatch::Path::Gpu ? "gpu" : "cpu", l0, l1, ref0.size(), ref1.size());
+            expect(batch.levelCount() == 2 && l0 == static_cast<int>(ref0.size()) && l1 == static_cast<int>(ref1.size()) &&
+                       l0 > 0 && l1 > 0,
+                   "per-level visible counts = CPU reference");
+        }
+        expect(diffPixels(imgs[0], imgs[1]) <= W * H / 500, "LOD GPU frame = LOD CPU frame");
+        expect(diffPixels(imgs[0], ref) > 0, "far level visibly differs from full detail");
+    }
+
+    // C2: scene instancing through culled batches — same frame as the instanced draw item,
+    // transforms uploaded only when the node or its instances change
+    {
+        fuhglgraphics::scene::Scene sc;
+        fuhglgraphics::scene::Node& gn = sc.root().createChild("grid");
+        gn.instancing.enabled = true;
+        gn.instancing.layout = fuhglgraphics::scene::InstanceLayout::Explicit;
+        gn.instancing.transforms = world;
+        fuhglgraphics::scene::MeshEntry& me = gn.attach<fuhglgraphics::scene::MeshComponent>().addMesh(&batchBox);
+        me.material = &boxMat;
+        auto sceneFrame = [&](bool culled) {
+            gn.instancing.culled = culled;
+            fuhglgraphics::scene::FrameData f;
+            sc.fillFrame(f, &cam, W, H, false);
+            fuhgl::render::SceneView v = base;
+            for (const auto& it : f.view.items) v.items.push_back(it);
+            renderer.setInstanceBatches(&f.instanceBatches);
+            const auto img = frame(v);
+            renderer.setInstanceBatches(nullptr);
+            return std::make_pair(img, f.instanceBatches);
+        };
+        const auto plain = sceneFrame(false);
+        const auto culled = sceneFrame(true);
+        expect(plain.second.empty() && culled.second.size() == 1, "culled node -> one batch, no draw item");
+        expect(diffPixels(plain.first, culled.first) <= W * H / 500, "scene batch frame = instanced draw item frame");
+        InstanceBatch* sb = culled.second.empty() ? nullptr : culled.second[0];
+        fuhglgraphics::scene::FrameData f;
+        sc.fillFrame(f, &cam, W, H, false);
+        sc.fillFrame(f, &cam, W, H, false);
+        expect(sb && sb->uploads() == 1, "unchanged placement: uploaded once");
+        gn.translation = {0.f, 0.f, -1.f};
+        sc.fillFrame(f, &cam, W, H, false);
+        expect(sb && sb->uploads() == 2, "node moved: re-uploaded");
+        gn.instancing.transforms[5] = fuhgl::math::translate({100.f, 0.f, 0.f});
+        sc.fillFrame(f, &cam, W, H, false);
+        expect(sb && sb->uploads() == 3, "instance edited: re-uploaded");
+        sc.fillFrame(f, &cam, W, H, false);
+        expect(sb && sb->uploads() == 3 && f.instanceBatches.size() == 1, "and stable again");
     }
     expect(fuhgl::gl::functions().glGetError() == 0, "no GL error");
     if (failures) return 1;

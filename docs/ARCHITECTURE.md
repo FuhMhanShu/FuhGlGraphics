@@ -354,9 +354,37 @@ Frames are pixel-identical to the per-item reference on both paths; the visible 
 the CPU reference exactly. On llvmpipe the vertex work of the culled instances is the saving;
 on hardware the 20 000× fewer draw calls dominate.
 
-Next (C2): LOD selection inside the batch (per-instance distance → LOD buckets, one indirect
-command per level on the GPU path) and wiring `scene::Node::instancing` + the vegetation
-generator to batches; then world streaming (C3).
+### C2a — Scene instancing through culled batches (done)
+
+* `scene::Instancing::culled` (opt-in, serialized): a `MeshComponent` on such a node keeps one
+  persistent `InstanceBatch` per mesh entry and emits it in `FrameData::instanceBatches`
+  (→ `DeferredRenderer::setInstanceBatches()`) instead of an instanced draw item;
+* the world transforms are re-uploaded only when the node transform or the local instances
+  change (`InstanceBatch::uploads()`); with the explicit layout the transforms are compared in
+  place (no per-frame copy);
+* `worldgen_screenshot` and `vegetation_showcase` grass layers use it: CI shots ≥ 79 dB to
+  before (≤ 76 differing pixels — draw order of the grass vs. the other items).
+
+Measured (llvmpipe, 50 000 explicit grass instances, camera inside the field, 5 858 visible):
+G-buffer 24.1 → 7.4 ms (−69 %), frame CPU 25.5 → 8.7 ms, fill + upload 1.6 → 1.1 ms. With the
+camera seeing ~80 % of the field the batch path is only on par (nothing to cull).
+
+### C2b — LOD inside instance batches (done; GPU path needs FuhGLCore F49)
+
+* FuhGLCore F49: `GpuCuller::cull(viewProj, cameraPos)` + `setDistanceRange()` — the compute
+  test also checks the camera distance of the sphere centre; adjacent bands partition the
+  instances exactly; `setBoundingSphere()` shares level 0's sphere between the levels;
+* `InstanceBatch::create(LodMesh&)` — one culler (GPU) or one bucket + VAO (CPU) per level;
+  every visible instance is drawn with the level its distance selects (`lodLevel()`, the
+  `LodMesh::selectLevel` semantics); shadows use level 0; without F49 LOD batches fall back to
+  the CPU path (`FUHGL_GPU_CULLER_F49`);
+* scene: a `culled` mesh entry with `MeshEntry::lod` becomes a LOD batch automatically.
+
+Test: 10 000 boxes, level 1 (flat box) beyond 18 m — GPU and CPU paths both draw 95 / 7 969
+instances per level = the CPU reference, identical frames.
+
+Next: world streaming (C3) — regions → async generation → CPU cache → GPU upload queue,
+feeding batches and the asset database.
 
 ## 6. Order after Milestone C
 

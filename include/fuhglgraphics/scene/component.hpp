@@ -17,6 +17,7 @@
 #include "../render/decals.hpp"
 #include "../render/fire.hpp"
 #include "../render/glass.hpp"
+#include "../render/instance_batch.hpp"
 #include "../weather/weather.hpp"
 
 #include <fuhgl/cam/camera.hpp>
@@ -28,6 +29,7 @@
 #include <fuhgl/render/terrain.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -132,6 +134,13 @@ public:
 private:
     /// Owned preset materials, one per entry without an explicit `material` (synced at fill).
     mutable std::vector<fuhgl::render::Material> ownedPresets_;
+    /// C2: culled instance batches (one per entry) + what they were uploaded from.
+    struct CulledBatch {
+        std::unique_ptr<render::InstanceBatch> batch;
+        fuhgl::math::Mat4 world{};                 ///< node world * entry offset at upload
+        std::vector<fuhgl::math::Mat4> locals;     ///< local instances at upload
+    };
+    mutable std::vector<CulledBatch> batches_;
 };
 
 /// @brief Light component: one fuhgl::render::Light, placed at the node's world transform

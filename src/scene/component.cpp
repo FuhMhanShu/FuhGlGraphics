@@ -3,13 +3,18 @@
 #include "fuhglgraphics/scene/node.hpp"
 #include "fuhglgraphics/scene/scene.hpp"
 
+#include <cstring>
+
 namespace fuhglgraphics::scene {
 
 void MeshComponent::fill(const Node& node, FrameData& frame) const {
     if (meshes.empty()) return;
     const bool instanced = node.instancing.enabled && node.instancing.instanceCount() > 0;
-    const std::vector<fuhgl::math::Mat4> instances =
-        instanced ? node.instancing.makeLocalInstances() : std::vector<fuhgl::math::Mat4>{};
+    // C2: the culled path with an explicit layout reads the transforms in place (no per-frame copy)
+    const bool explicitCulled = instanced && node.instancing.culled && node.instancing.layout == InstanceLayout::Explicit;
+    const std::vector<fuhgl::math::Mat4> generated =
+        instanced && !explicitCulled ? node.instancing.makeLocalInstances() : std::vector<fuhgl::math::Mat4>{};
+    const std::vector<fuhgl::math::Mat4>& instances = explicitCulled ? node.instancing.transforms : generated;
     // B3: the owned presets persist across frames (one per entry, updated in place) — before,
     // every frame destroyed and re-created them (a heap allocation per mesh and frame). Sized
     // before any pointer is taken, so the DrawItem pointers stay stable.
@@ -37,6 +42,42 @@ void MeshComponent::fill(const Node& node, FrameData& frame) const {
             p.roughness = e.roughness;
             p.ao = e.ao;
             mat = &p;
+        }
+        if (instanced && node.instancing.culled) {
+            // C2: persistent culled batch; re-upload only when the placement changed
+            if (batches_.size() != meshes.size()) batches_.resize(meshes.size());
+            CulledBatch& cb = batches_[k];
+            const fuhgl::math::Mat4 world = node.worldMatrix() * e.localOffset;
+            const int n = static_cast<int>(instances.size());
+            bool dirty = !cb.batch || cb.batch->mesh() != mesh || cb.batch->maxInstances() < n ||
+                         cb.locals.size() != instances.size();
+            if (!cb.batch || cb.batch->mesh() != mesh || cb.batch->maxInstances() < n) {
+                cb.batch = std::make_unique<render::InstanceBatch>();
+                // C2b: a LOD entry becomes a LOD batch (level per instance by camera distance)
+                const bool ok = e.lod && e.lod->levelCount() > 1
+                                    ? cb.batch->create(*const_cast<fuhgl::render::LodMesh*>(e.lod), n)
+                                    : cb.batch->create(*mesh, n);
+                if (!ok) {
+                    cb.batch.reset(); // no GL: nothing to draw this frame
+                    continue;
+                }
+            }
+            for (int i = 0; !dirty && i < 16; ++i) dirty = cb.world.m[i] != world.m[i];
+            if (!dirty && n > 0)
+                dirty = std::memcmp(cb.locals.data(), instances.data(), sizeof(fuhgl::math::Mat4) * instances.size()) != 0;
+            if (dirty) {
+                std::vector<fuhgl::math::Mat4> w(instances.size());
+                for (std::size_t i = 0; i < instances.size(); ++i) w[i] = world * instances[i];
+                cb.batch->setTransforms(w.data(), n);
+                cb.world = world;
+                cb.locals = instances;
+            }
+            cb.batch->material = mat;
+            cb.batch->materialId = e.materialId;
+            cb.batch->castShadow = e.castShadow;
+            cb.batch->subsurface = e.subsurface;
+            frame.instanceBatches.push_back(cb.batch.get());
+            continue;
         }
         if (instanced) {
             mesh->setInstanceData(instances.data(), static_cast<fuhgl::gl::GLsizei>(instances.size()));

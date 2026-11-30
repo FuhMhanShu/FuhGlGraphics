@@ -135,6 +135,7 @@ bool renderToPng(fuhglgraphics::scene::Scene& scn, fuhgl::FirstPersonCamera& cam
         frame.view.env = env;
         frame.view.fogColor = {0.66f, 0.78f, 0.95f};
         frame.view.fogDensity = 0.0012f;
+        renderer.setInstanceBatches(&frame.instanceBatches); // C2 culled instancing
         renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems,
                         frame.lightProbes, &frame.decals, frame.water, &frame.skins, &frame.subsurface);
     }
@@ -285,6 +286,7 @@ int main(int argc, char** argv) {
             grassMeshes.back()->setMeshData(procedural::makeGrassTuft(kinds[k], 7u + k));
             scene::Node& gn = scene.root().createChild("grass" + std::to_string(k));
             gn.instancing.enabled = true;
+            gn.instancing.culled = true; // C2: frustum-culled instance batch
             gn.instancing.layout = scene::InstanceLayout::Explicit;
             std::uint32_t hs = 1234u + static_cast<std::uint32_t>(k) * 77u;
             auto rnd = [&]() {

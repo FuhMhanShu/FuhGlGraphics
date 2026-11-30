@@ -66,6 +66,7 @@ struct FrameData {
     const weather::WeatherSystem* weather = nullptr;               ///< G38 weather state (first WeatherComponent in the graph wins)
     std::vector<render::FireSource> fires;                         ///< G44 fires (FireComponent) -> DeferredRenderer::setFires
     std::vector<render::GlassItem> glass;                          ///< G45 glass items (GlassComponent) -> DeferredRenderer::setGlass
+    std::vector<render::InstanceBatch*> instanceBatches;           ///< C2 culled instancing (Instancing::culled) -> DeferredRenderer::setInstanceBatches
 };
 
 /// @brief The G9 scene graph (root node + frame filling with frustum culling).

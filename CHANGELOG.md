@@ -19,6 +19,14 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `DeferredRenderer` routes the post graph per frame: every pass has a rule (active? / pass-through?); inactive pass-through passes (gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom, flare, taa, upscale at render scale 1, ca, dof) are no longer executed as full-screen copies — readers are redirected to the upstream resource (`chainSource()`, also for custom `PostPass` inputs). SSAO/HBAO write their neutral 1.0 once after being switched off and are skipped afterwards. Default scene: 6 instead of 14 post passes, frame GPU time −35 % (llvmpipe). Replaces the hand-written bypass ternaries (`transparentsOutput()` removed).
 - Behaviour change: the output texture of a bypassed pass is not written any more; use `DeferredRenderer::chainResource(name)` / `postGraphInfo()` (`Resource::aliasOf`, `Pass::passthrough`, dotted alias edges in the DOT export) instead of reading e.g. `postGraph().texture("hdrB")` directly. Images differ from before by ≤ 1 LSB almost everywhere (the old copies were not lossless).
 
+### Added (Milestone C2b — LOD instance batches)
+
+- `InstanceBatch::create(LodMesh&)`: per-instance LOD by camera distance (`lodLevel()`), GPU path with one culler per level on FuhGLCore F49 distance bands (CPU path without F49); `cull(viewProj, cameraPos)`, `visibleCount(level)`, `levelCount()`. Culled scene mesh entries with `MeshEntry::lod` become LOD batches.
+
+### Added (Milestone C2a — culled scene instancing)
+
+- `scene::Instancing::culled` (serialized): instanced mesh entries become persistent `InstanceBatch`es in `FrameData::instanceBatches`, uploaded only when node or instances change (`InstanceBatch::uploads()`). Used by the `worldgen_screenshot` / `vegetation_showcase` grass layers. 50k grass instances, 5 858 visible: G-buffer 24.1 → 7.4 ms on llvmpipe.
+
 ### Added (Milestone C1 — culled instance batches)
 
 - `render/instance_batch.hpp`: `InstanceBatch` (one mesh × many transforms) frustum-culled per frame — GPU path on FuhGLCore's `GpuCuller` (compute + indirect draw, GL ≥ 4.3), CPU fallback with a compacted instance buffer; `cullSpheres()` (pure). `DeferredRenderer::setInstanceBatches()` (G-buffer culled, shadows full); profiler counter `instanceBatches`. 40k instances: 40 001 → 2 draws, G-buffer 62.8 → 40.6 ms on llvmpipe, pixel-identical. Tests `tests/test_instance_batch.cpp`, `tests/gl_smoke_instancing.cpp`.
