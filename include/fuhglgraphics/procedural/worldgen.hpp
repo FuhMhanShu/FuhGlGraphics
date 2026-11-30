@@ -66,6 +66,12 @@ struct WorldGenParams {
     float talus = 0.09f;          ///< thermal talus threshold (normalized height drop per cell; ~35° world slope at default grid/height)
     int treeCount = 120;          ///< scattered G37 vegetation trees (climate-map driven), poisson-disk sampled (0 = off)
     int bushCount = 160;          ///< scattered L-system bushes (0 = off)
+    /// C3b: vegetation prototype pools (0 = every tree/bush is a unique mesh, the default).
+    /// > 0: trees and bushes share meshes per ecology bucket (temperature x humidity x stand
+    /// density / shade) x `vegetationVariants` seed variants — same placement, a fraction of the
+    /// memory and generation time, and instanceable. PlacedMesh::prototype indexes
+    /// GeneratedWorld::vegetationPrototypes; use GeneratedWorld::meshOf().
+    int vegetationVariants = 0;
     int rockCount = 40;           ///< scattered rocks on steep/rocky splatmask areas (0 = off)
     int grassBlades = 4000;       ///< hint for the app: instanced grass blades over the terrain (scene-side)
     float treeMinDist = 6.f;      ///< min distance between scatter points (poisson disk)
@@ -185,6 +191,7 @@ struct PlacedMesh {
     fuhgl::math::Vec3 position{0.f, 0.f, 0.f}; ///< world position
     float rotY = 0.f;                      ///< rotation around +Y in radians
     float scale = 1.f;
+    int prototype = -1; ///< C3b: index into GeneratedWorld::vegetationPrototypes (mesh then empty), -1 = own mesh
     fuhgl::math::Vec3 tint{1.f, 1.f, 1.f}; ///< multiplies the vertex colors
 };
 
@@ -245,6 +252,13 @@ struct GeneratedWorld {
     // --- placed objects ---
     std::vector<PlacedMesh> trees;         ///< landscape: G37 vegetation trees (branches+leaves merged; species/crown from the site environment)
     std::vector<PlacedMesh> bushes;        ///< G37 multi-stem shrubs (landscape: grassland, forest edges, understory, road rims; city: parks)
+    std::vector<fuhgl::render::MeshData> vegetationPrototypes; ///< C3b shared tree/bush meshes (WorldGenParams::vegetationVariants)
+    /// @brief The local-space mesh of a placed mesh (its own, or its shared prototype).
+    const fuhgl::render::MeshData& meshOf(const PlacedMesh& pm) const {
+        return pm.prototype >= 0 && pm.prototype < static_cast<int>(vegetationPrototypes.size())
+                   ? vegetationPrototypes[static_cast<std::size_t>(pm.prototype)]
+                   : pm.mesh;
+    }
     std::vector<PlacedMesh> rocks;         ///< landscape: scattered rocks (splatmap rock/slope)
     std::vector<PlacedMesh> buildings;     ///< city: one procedural house per non-park "block" cell (mesh = walls+door+windows, roofMesh = gabled roof)
     int parkCellCount = 0;                 ///< city: number of cells turned into parks (plaza + converted blocks)

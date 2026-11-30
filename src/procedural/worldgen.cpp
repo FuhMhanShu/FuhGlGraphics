@@ -15,6 +15,7 @@
 #include <fuhgl/render.hpp>
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -1424,6 +1425,29 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
         return wgt;
     };
     VegetationGenerator vegGen;
+    // C3b: prototype pools — one mesh per (habit, ecology bucket, seed variant), reused by every
+    // placement in that bucket; the size difference goes into PlacedMesh::scale
+    std::map<std::uint64_t, std::pair<int, float>> protoOf; // key -> (prototype index, baked scale)
+    auto bucket = [](float v, int n) { return std::min(n - 1, std::max(0, static_cast<int>(v * static_cast<float>(n)))); };
+    auto placeVegetation = [&](PlacedMesh& pm, const VegetationParams& vp, std::uint64_t key) {
+        if (p.vegetationVariants <= 0) {
+            const VegetationMesh vm = vegGen.generate(vp);
+            pm.mesh = vm.branches;
+            appendMeshData(pm.mesh, vm.leaves); // one vertex-colored mesh per plant
+            return;
+        }
+        auto it = protoOf.find(key);
+        if (it == protoOf.end()) {
+            const VegetationMesh vm = vegGen.generate(vp);
+            fuhgl::render::MeshData mesh = vm.branches;
+            appendMeshData(mesh, vm.leaves);
+            w.vegetationPrototypes.push_back(std::move(mesh));
+            it = protoOf.emplace(key, std::make_pair(static_cast<int>(w.vegetationPrototypes.size()) - 1,
+                                                     std::max(vp.scale, 1e-3f))).first;
+        }
+        pm.prototype = it->second.first;
+        pm.scale = std::max(vp.scale, 1e-3f) / it->second.second; // relative to the baked size
+    };
     {
         const auto treePts = poissonScatter(half, p.treeMinDist, p.treeCount, grassWeight, rng);
         // local stand density: neighbours within 3x the min spacing (open meadow tree ~0,
@@ -1446,13 +1470,15 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
             vp.sca.attractors = 600 + static_cast<int>(local.nextf() * 300.f);
             vp.sca.maxNodes = 1200;
             vp.sca.maxIterations = 34;
-            const VegetationMesh vm = vegGen.generate(vp);
             PlacedMesh pm;
-            pm.mesh = vm.branches;
-            appendMeshData(pm.mesh, vm.leaves); // one vertex-colored mesh per tree
+            pm.scale = 1.f; // scale is already baked into the generated mesh
+            const std::uint64_t key = (0ull << 60) | (static_cast<std::uint64_t>(bucket(eco.temperature, 3)) << 40) |
+                                      (static_cast<std::uint64_t>(bucket(eco.humidity, 3)) << 32) |
+                                      (static_cast<std::uint64_t>(bucket(eco.standDensity, 2)) << 24) |
+                                      (p.vegetationVariants > 0 ? treeSeed % static_cast<std::uint32_t>(p.vegetationVariants) : 0u);
+            placeVegetation(pm, vp, key);
             pm.position = {s.x, w.heightAt(s.x, s.y), s.y};
             pm.rotY = rotYDraw * 2.f * fuhgl::math::kPi;
-            pm.scale = 1.f; // scale is already baked into the generated mesh
             w.trees.push_back(std::move(pm));
         }
     }
@@ -1466,13 +1492,15 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
         eco.shade = std::max(0.f, 1.f - nearest / 6.f); // under / beside a crown
         eco.seed = bushSeed;
         const VegetationParams vp = VegetationGenerator::randomParams(eco, bushSeed, PlantHabit::Shrub);
-        const VegetationMesh vm = vegGen.generate(vp);
         PlacedMesh pm;
-        pm.mesh = vm.branches;
-        appendMeshData(pm.mesh, vm.leaves);
+        pm.scale = 1.f;
+        const std::uint64_t key = (1ull << 60) | (static_cast<std::uint64_t>(bucket(eco.temperature, 3)) << 40) |
+                                  (static_cast<std::uint64_t>(bucket(eco.humidity, 3)) << 32) |
+                                  (static_cast<std::uint64_t>(bucket(eco.shade, 2)) << 24) |
+                                  (p.vegetationVariants > 0 ? bushSeed % static_cast<std::uint32_t>(p.vegetationVariants) : 0u);
+        placeVegetation(pm, vp, key);
         pm.position = {s.x, w.heightAt(s.x, s.y), s.y};
         pm.rotY = rotYDraw * 2.f * fuhgl::math::kPi;
-        pm.scale = 1.f;
         w.bushes.push_back(std::move(pm));
     }
     for (const auto& s : poissonScatter(half, p.treeMinDist * 0.8f, p.rockCount, rockWeight, rng)) {

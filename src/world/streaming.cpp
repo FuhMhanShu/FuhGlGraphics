@@ -328,7 +328,7 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
     auto batch = [&](const std::vector<PlacedMesh>& list, ChunkMeshKind kind) {
         MeshData merged;
         for (const PlacedMesh& pm : list)
-            if (inChunk(pm.position)) appendTransformed(merged, pm.mesh, pm.position, pm.rotY, pm.scale, pm.tint);
+            if (inChunk(pm.position)) appendTransformed(merged, w.meshOf(pm), pm.position, pm.rotY, pm.scale, pm.tint);
         if (merged.indices.empty()) return;
         growBounds(merged, out.boundsMin, out.boundsMax);
         out.meshes.push_back(objectLods(std::move(merged), kind, -1, p, unit));

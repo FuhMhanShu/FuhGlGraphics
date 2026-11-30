@@ -403,8 +403,26 @@ Result (2 ms budget, 512 MiB cache, A → B → A): mean update with uploads 5.4
 worst frame 19 → 9 ms (one large terrain level-0 buffer), returning to A 883 → 195 ms
 (8 of 10 chunks from the cache). Defaults unchanged (budget 0, cache off).
 
-Next: connect streaming with the asset database (derived chunk data on disk) and the culled
-instance batches (instanced vegetation per chunk instead of static batching).
+### C3b — Vegetation prototype pools (done)
+
+Measured on the same 400 m world: every tree and bush was a unique generated mesh — 600 bushes
+= 339 MiB, 600 trees = 123 MiB of CPU data inside `GeneratedWorld`, ~0.9 s of generation;
+nothing could be instanced. `WorldGenParams::vegetationVariants` (opt-in, default 0 = unchanged)
+generates one mesh per (habit, temperature × humidity × stand density / shade bucket, seed
+variant) and reuses it: `PlacedMesh::prototype` → `GeneratedWorld::vegetationPrototypes`,
+the size difference moves into `PlacedMesh::scale`, `GeneratedWorld::meshOf()` resolves either
+form (streaming, MCP and the worldgen example use it). The RNG stream is untouched, so the
+placement is identical; results stay deterministic.
+
+| variants | prototypes | vegetation data | generateWorld |
+|---|---|---|---|
+| 0 (unique, default) | — | 462 MiB | 907 ms |
+| 4 | 120 | 56 MiB | 245 ms |
+| 8 | 205 | 91 MiB | 304 ms |
+
+`worldgen_screenshot --vegetation-variants N`. Static chunk batching still merges every plant
+(`buildChunk` unchanged) — next (C3c): stream instanced vegetation through the culled LOD
+instance batches instead.
 
 ## 6. Order after Milestone C
 

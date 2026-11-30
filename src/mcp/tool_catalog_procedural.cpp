@@ -396,7 +396,7 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
             for (const procedural::PlacedMesh& pm : v) {
                 if (cap-- <= 0) break;
                 scene::Node* n = attachMeshData(host, std::string(prefix) + "_" + std::to_string(attached),
-                                                pm.mesh, into ? into : wnode, pm.position);
+                                                w.meshOf(pm), into ? into : wnode, pm.position);
                 if (n) {
                     n->rotation = fuhgl::math::fromEuler(pm.rotY, 0.f, 0.f);
                     n->scale = Vec3{pm.scale, pm.scale, pm.scale};

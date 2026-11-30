@@ -632,6 +632,46 @@ void testLandscapeAmbientLife() {
     CHECK(w0.clutter.empty() && w0.lifeZones.empty());
 }
 
+// C3b: vegetation prototype pools keep the placement, share the meshes, stay deterministic
+void testVegetationPrototypes() {
+    const WorldGenParams base = landscapeParams();
+    WorldGenParams pooled = base;
+    pooled.vegetationVariants = 2;
+    const GeneratedWorld u = generateWorld(base);
+    const GeneratedWorld a = generateWorld(pooled);
+    const GeneratedWorld b = generateWorld(pooled);
+    CHECK(u.vegetationPrototypes.empty());
+    CHECK(!a.vegetationPrototypes.empty());
+    CHECK(a.trees.size() == u.trees.size() && a.bushes.size() == u.bushes.size());
+    // same placement as without pooling (the RNG stream is untouched)
+    bool samePlacement = true;
+    for (std::size_t i = 0; i < a.trees.size(); ++i)
+        samePlacement = samePlacement && a.trees[i].position.x == u.trees[i].position.x &&
+                        a.trees[i].position.z == u.trees[i].position.z && a.trees[i].rotY == u.trees[i].rotY;
+    for (std::size_t i = 0; i < a.bushes.size(); ++i)
+        samePlacement = samePlacement && a.bushes[i].position.x == u.bushes[i].position.x;
+    CHECK(samePlacement);
+    // every plant references a prototype, has no own mesh, meshOf() resolves it
+    bool refs = true;
+    for (const auto* list : {&a.trees, &a.bushes})
+        for (const PlacedMesh& pm : *list)
+            refs = refs && pm.prototype >= 0 && pm.prototype < static_cast<int>(a.vegetationPrototypes.size()) &&
+                   pm.mesh.vertices.empty() && !a.meshOf(pm).vertices.empty() && pm.scale > 0.f;
+    CHECK(refs);
+    CHECK(a.vegetationPrototypes.size() < a.trees.size() + a.bushes.size()); // actually shared
+    // bounded by habit x 3 x 3 x 2 buckets x variants
+    CHECK(a.vegetationPrototypes.size() <= 2u * 3u * 3u * 2u * 2u);
+    // deterministic
+    bool same = a.vegetationPrototypes.size() == b.vegetationPrototypes.size();
+    for (std::size_t i = 0; same && i < a.vegetationPrototypes.size(); ++i)
+        same = a.vegetationPrototypes[i].vertices == b.vegetationPrototypes[i].vertices;
+    for (std::size_t i = 0; same && i < a.trees.size(); ++i)
+        same = a.trees[i].prototype == b.trees[i].prototype && a.trees[i].scale == b.trees[i].scale;
+    CHECK(same);
+    // unique mode: meshOf() is the plant's own mesh
+    CHECK(!u.trees.empty() && &u.meshOf(u.trees[0]) == &u.trees[0].mesh && u.trees[0].prototype == -1);
+}
+
 } // namespace
 
 // --- improvements: street-facing city houses, footprint-aware hamlets, city gates, Mode::World
@@ -831,6 +871,7 @@ void testWorldMode() {
 }
 
 void runProceduralWorldgenTests() {
+    testVegetationPrototypes();
     testLandscapeHeightmap();
     testHeightAt();
     testErosionAndScatter();
