@@ -1,0 +1,366 @@
+// Unit tests for Phase 12 world::WorldSimulation (label "unit"): the couplings between
+// weather, soil moisture, surface wetness, vegetation and fire are measured one by one
+// (each test changes one driver and checks the effect on the others). No GL.
+
+#include "test_framework.hpp"
+
+#include <fuhglgraphics/procedural/worldgen.hpp>
+#include <fuhglgraphics/render/fire.hpp>
+#include <fuhglgraphics/scene/effects.hpp>
+#include <fuhglgraphics/weather/weather.hpp>
+#include <fuhglgraphics/world/simulation.hpp>
+
+#include <chrono>
+#include <cstdio>
+
+namespace {
+
+using fuhglgraphics::world::SimInputs;
+using fuhglgraphics::world::SimParams;
+using fuhglgraphics::world::WorldSimulation;
+
+SimInputs calm() {
+    SimInputs in;
+    in.sun = 0.f;
+    in.windSpeed = 0.f;
+    return in;
+}
+
+void run(WorldSimulation& s, const SimInputs& in, float seconds) {
+    for (float t = 0.f; t < seconds; t += 1.f) s.step(in, 1.f);
+}
+
+/// burnt (char > 0.5) cells with x on either side of the centre column
+void burntSides(const WorldSimulation& s, int& left, int& right) {
+    left = right = 0;
+    const int cx = s.width() / 2;
+    for (int z = 0; z < s.height(); ++z)
+        for (int x = 0; x < s.width(); ++x) {
+            if (s.charMap()[static_cast<std::size_t>(x + s.width() * z)] <= 0.5f) continue;
+            if (x < cx) ++left;
+            else if (x > cx) ++right;
+        }
+}
+
+void testRainAndDrying() {
+    WorldSimulation s;
+    s.initUniform(16, 16, 2.f, 0.2f, 0.f);
+    SimInputs rain = calm();
+    rain.rain = 1.f;
+    run(s, rain, 60.f);
+    const auto wet = s.stats();
+    CHECK(wet.meanSurfaceWet > 0.95f); // surface wets within seconds
+    CHECK(wet.meanMoisture > 0.5f);    // soil soaks slowly
+    // sunny, warm, windy: surface dries much faster than the soil
+    SimInputs sun = calm();
+    sun.sun = 1.f;
+    sun.airTemperature = 0.8f;
+    sun.windSpeed = 5.f;
+    run(s, sun, 60.f);
+    const auto dry = s.stats();
+    CHECK(dry.meanSurfaceWet < 0.5f * wet.meanSurfaceWet);
+    CHECK(dry.meanMoisture < wet.meanMoisture);
+    CHECK(dry.meanMoisture > 0.8f * wet.meanMoisture);
+    // night without sun: hardly any drying
+    WorldSimulation n;
+    n.initUniform(16, 16, 2.f, 0.6f, 0.f);
+    run(n, calm(), 120.f);
+    CHECK_NEAR(n.stats().meanMoisture, 0.6f, 0.02f);
+}
+
+void testCanopyShade() {
+    // the same soil dries slower under a dense canopy
+    SimInputs sun = calm();
+    sun.sun = 1.f;
+    sun.airTemperature = 0.8f;
+    WorldSimulation bare, forest;
+    bare.initUniform(8, 8, 2.f, 0.5f, 0.f);
+    forest.initUniform(8, 8, 2.f, 0.5f, 1.f);
+    run(bare, sun, 100.f);
+    run(forest, sun, 100.f);
+    CHECK(forest.stats().meanMoisture > bare.stats().meanMoisture + 0.03f);
+}
+
+void testVegetationFollowsWater() {
+    SimInputs day = calm();
+    day.sun = 0.f; // no evaporation: moisture stays fixed
+    WorldSimulation wet, dry;
+    wet.initUniform(8, 8, 2.f, 0.5f, 0.2f);
+    dry.initUniform(8, 8, 2.f, 0.05f, 0.2f);
+    run(wet, day, 600.f);
+    run(dry, day, 600.f);
+    CHECK(wet.stats().meanVegetation > 0.35f); // grows towards capacity
+    CHECK(dry.stats().meanVegetation < 0.2f);  // wilts in drought
+}
+
+void testFireNeedsDryFuel() {
+    WorldSimulation dry, wet;
+    dry.initUniform(41, 41, 2.f, 0.1f, 0.8f);
+    wet.initUniform(41, 41, 2.f, 0.6f, 0.8f);
+    CHECK(dry.ignite(0.f, 0.f));
+    CHECK(!wet.ignite(0.f, 0.f)); // soaked fuel does not catch
+    run(dry, calm(), 120.f);
+    run(wet, calm(), 120.f);
+    const auto d = dry.stats();
+    CHECK(d.ignitions > 20);
+    CHECK(d.burntCells > 20);
+    CHECK(d.meanVegetation < 0.8f);          // fire consumed fuel
+    CHECK(wet.stats().burntCells == 0);
+    // burning dries the neighbourhood (radiant heat)
+    CHECK(dry.stats().meanMoisture < 0.1f);
+    // no fuel at all: nothing to burn
+    WorldSimulation bare;
+    bare.initUniform(9, 9, 2.f, 0.1f, 0.f);
+    CHECK(!bare.ignite(0.f, 0.f));
+}
+
+void testWindDrivesSpread() {
+    WorldSimulation s;
+    s.initUniform(61, 21, 2.f, 0.1f, 0.8f);
+    SimInputs wind = calm();
+    wind.windSpeed = 10.f;
+    wind.windDirection = 1.5707963f; // toward +X
+    CHECK(s.ignite(0.f, 0.f));
+    run(s, wind, 60.f);
+    int left = 0, right = 0;
+    burntSides(s, left, right);
+    CHECK(right > 3 * std::max(1, left));
+    // calm: roughly symmetric
+    WorldSimulation c;
+    c.initUniform(61, 21, 2.f, 0.1f, 0.8f);
+    c.ignite(0.f, 0.f);
+    run(c, calm(), 60.f);
+    int cl = 0, cr = 0;
+    burntSides(c, cl, cr);
+    CHECK(cl > 0 && cr > 0);
+    CHECK(std::abs(cl - cr) <= std::max(cl, cr) / 2 + 2);
+}
+
+void testRainExtinguishes() {
+    WorldSimulation s;
+    s.initUniform(41, 41, 2.f, 0.1f, 0.9f);
+    s.ignite(0.f, 0.f);
+    run(s, calm(), 40.f);
+    CHECK(s.stats().burningCells > 5);
+    SimInputs rain = calm();
+    rain.rain = 1.f;
+    run(s, rain, 30.f);
+    CHECK(s.stats().burningCells == 0);
+    const int burnt = s.stats().burntCells;
+    run(s, calm(), 60.f); // stays out, nothing new burns
+    CHECK(s.stats().burntCells == burnt);
+    CHECK(s.fireSources().empty());
+}
+
+void testWaterIsFirebreak() {
+    WorldSimulation s;
+    s.initUniform(41, 21, 2.f, 0.1f, 0.8f);
+    // a 3-cell wide channel at x = +10 m
+    for (int z = 0; z < 21; ++z)
+        for (float x = 8.f; x <= 12.f; x += 2.f) s.setWater(x, -21.f + 2.f * static_cast<float>(z) + 1.f, true);
+    CHECK(s.isWater(10.f, 0.f));
+    s.ignite(0.f, 0.f);
+    run(s, calm(), 400.f);
+    int beyond = 0, before = 0;
+    for (int z = 0; z < 21; ++z)
+        for (int x = 0; x < 41; ++x) {
+            if (s.charMap()[static_cast<std::size_t>(x + 41 * z)] <= 0.5f) continue;
+            if (x > 26) ++beyond; // cells east of the channel (x > 13 m)
+            else ++before;
+        }
+    CHECK(before > 30);
+    CHECK(beyond == 0);
+    CHECK(s.moistureAt(10.f, 0.f) == 1.f);
+}
+
+void testLightning() {
+    SimParams p;
+    p.seed = 9u;
+    WorldSimulation dry, wet;
+    dry.initUniform(32, 32, 2.f, 0.05f, 0.9f, 0.5f, p);
+    wet.initUniform(32, 32, 2.f, 0.7f, 0.9f, 0.5f, p);
+    SimInputs storm = calm();
+    for (int i = 0; i < 6; ++i) {
+        storm.lightningFlash = 1.f;
+        dry.step(storm, 0.5f);
+        wet.step(storm, 0.5f);
+        storm.lightningFlash = 0.f;
+        dry.step(storm, 0.5f);
+        wet.step(storm, 0.5f);
+    }
+    CHECK(dry.stats().strikes == 6);
+    CHECK(wet.stats().strikes == 6);
+    CHECK(dry.stats().ignitions >= 6);   // dry thunderstorm starts fires
+    CHECK(wet.stats().ignitions == 0);   // wet ground does not
+    // a held flash is one strike, not one per step
+    storm.lightningFlash = 1.f;
+    for (int i = 0; i < 5; ++i) wet.step(storm, 0.5f);
+    CHECK(wet.stats().strikes == 7);
+}
+
+void testWeatherCoupling() {
+    using fuhglgraphics::weather::WeatherSystem;
+    using fuhglgraphics::weather::WeatherType;
+    using fuhglgraphics::weather::presetFor;
+    WeatherSystem w(3u);
+    w.setTimeOfDay(12.f);
+    w.setParams(presetFor(WeatherType::Rain));
+    SimInputs in = SimInputs::fromWeather(w);
+    CHECK(in.rain > 0.5f);
+    CHECK(in.sun < 0.5f);
+    w.setParams(presetFor(WeatherType::Clear));
+    in = SimInputs::fromWeather(w);
+    CHECK(in.rain == 0.f);
+    CHECK(in.sun > 0.8f);
+    w.setTimeOfDay(0.f);
+    CHECK(SimInputs::fromWeather(w).sun == 0.f);
+    CHECK(SimInputs::fromWeather(w).airTemperature < in.airTemperature);
+
+    // the renderer's G22 wetness follows the local ground, not the global weather
+    WorldSimulation s;
+    s.initUniform(20, 20, 2.f, 0.3f, 0.5f);
+    SimInputs rain = calm();
+    rain.rain = 1.f;
+    run(s, rain, 20.f);
+    fuhglgraphics::scene::EffectParams fx;
+    fx.wetnessAmount = 0.f;
+    s.applyTo(fx, {0.f, 5.f, 0.f});
+    CHECK(fx.wetnessAmount > 0.9f);
+}
+
+void testFireSources() {
+    WorldSimulation s;
+    s.initUniform(40, 40, 2.f, 0.1f, 0.9f);
+    CHECK(s.fireSources().empty());
+    s.ignite(-20.f, -20.f);
+    s.ignite(20.f, 20.f);
+    run(s, calm(), 20.f);
+    const auto fires = s.fireSources(8, 4);
+    CHECK(fires.size() >= 2);
+    CHECK(fires.size() <= 8);
+    bool nearA = false, nearB = false;
+    for (const auto& f : fires) {
+        CHECK(f.temperature >= 1200.f && f.temperature <= 1600.f);
+        CHECK(f.radius > 0.f);
+        if (std::fabs(f.position.x + 20.f) < 8.f && std::fabs(f.position.z + 20.f) < 8.f) nearA = true;
+        if (std::fabs(f.position.x - 20.f) < 8.f && std::fabs(f.position.z - 20.f) < 8.f) nearB = true;
+    }
+    CHECK(nearA && nearB);
+    CHECK(s.fireSources(1).size() == 1);
+}
+
+void testDeterminism() {
+    auto runOnce = [](std::uint32_t seed) {
+        SimParams p;
+        p.seed = seed;
+        WorldSimulation s;
+        s.initUniform(48, 48, 2.f, 0.15f, 0.7f, 0.5f, p);
+        s.ignite(0.f, 0.f);
+        SimInputs in = calm();
+        in.windSpeed = 4.f;
+        in.windDirection = 0.6f;
+        in.sun = 0.7f;
+        // uneven dt: the fixed internal step makes the result independent of frame timing
+        for (int i = 0; i < 200; ++i) s.step(in, (i % 3 == 0) ? 0.25f : 0.375f);
+        return s.hash();
+    };
+    const std::uint64_t a = runOnce(5u), b = runOnce(5u), c = runOnce(6u);
+    CHECK(a == b);
+    CHECK(a != c);
+}
+
+void testGeneratedWorld() {
+    using namespace fuhglgraphics::procedural;
+    WorldGenParams p;
+    p.mode = WorldGenParams::Mode::Landscape;
+    p.seed = 42u;
+    p.worldSize = 120.f;
+    p.terrainGrid = 65;
+    p.terrainHeight = 12.f;
+    p.waterLevel = 0.35f;
+    p.treeCount = 0;
+    p.bushCount = 0;
+    p.settlementCount = 0;
+    p.stopAfter = WorldStage::Climate;
+    const GeneratedWorld world = generateWorld(p);
+    WorldSimulation s;
+    CHECK(!s.init(GeneratedWorld{}));
+    SimParams sp;
+    sp.resolution = 64;
+    CHECK(s.init(world, sp));
+    CHECK(s.width() == 64 && s.height() == 64);
+    const auto st = s.stats();
+    CHECK(st.waterCells > 0);              // the lake
+    CHECK(st.waterCells < st.cells);
+    CHECK(st.meanVegetation > 0.05f);
+    // water cells never burn
+    for (int i = 0; i < s.width() * s.height(); ++i)
+        if (s.moisture()[static_cast<std::size_t>(i)] == 1.f && s.vegetation()[static_cast<std::size_t>(i)] == 0.f) {
+            const float x = -60.f + (static_cast<float>(i % s.width()) + 0.5f) * s.cellSize();
+            const float z = -60.f + (static_cast<float>(i / s.width()) + 0.5f) * s.cellSize();
+            if (s.isWater(x, z)) { CHECK(!s.ignite(x, z)); break; }
+        }
+    // after rain and a long dry spell the drainage channels stay wetter than the rest
+    SimInputs rain = calm();
+    rain.rain = 1.f;
+    run(s, rain, 300.f);
+    SimInputs sun = calm();
+    sun.sun = 1.f;
+    sun.airTemperature = 0.7f;
+    run(s, sun, 600.f);
+    double chan = 0.0, open = 0.0;
+    int nc = 0, no = 0;
+    const auto& fm = world.flowmap;
+    for (int z = 0; z < s.height(); ++z)
+        for (int x = 0; x < s.width(); ++x) {
+            const float wx = -60.f + (static_cast<float>(x) + 0.5f) * s.cellSize();
+            const float wz = -60.f + (static_cast<float>(z) + 0.5f) * s.cellSize();
+            if (s.isWater(wx, wz)) continue;
+            const int gx = std::min(64, static_cast<int>((wx / 120.f + 0.5f) * 64.f + 0.5f));
+            const int gz = std::min(64, static_cast<int>((wz / 120.f + 0.5f) * 64.f + 0.5f));
+            const float flow = fm[static_cast<std::size_t>(gx + 65 * gz)];
+            const float m = s.moisture()[static_cast<std::size_t>(x + s.width() * z)];
+            if (flow > 0.3f) { chan += m; ++nc; }
+            else if (flow < 0.02f) { open += m; ++no; }
+        }
+    CHECK(nc > 0 && no > 0);
+    if (nc > 0 && no > 0) CHECK(chan / nc > open / no + 0.1);
+    // same world + same inputs -> same state
+    WorldSimulation s2;
+    s2.init(world, sp);
+    run(s2, rain, 300.f);
+    run(s2, sun, 600.f);
+    CHECK(s.hash() == s2.hash());
+}
+
+void testPerformance() {
+    WorldSimulation s;
+    s.initUniform(128, 128, 2.f, 0.15f, 0.8f);
+    s.ignite(0.f, 0.f);
+    SimInputs in = calm();
+    in.sun = 0.8f;
+    in.windSpeed = 3.f;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 200; ++i) s.step(in, 0.5f);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 200.0;
+    std::fprintf(stderr, "world simulation: 128x128 cells, %.3f ms per step\n", ms);
+    CHECK(ms < 50.0); // generous: Debug builds / slow CI
+}
+
+} // namespace
+
+void runWorldSimulationTests() {
+    testRainAndDrying();
+    testCanopyShade();
+    testVegetationFollowsWater();
+    testFireNeedsDryFuel();
+    testWindDrivesSpread();
+    testRainExtinguishes();
+    testWaterIsFirebreak();
+    testLightning();
+    testWeatherCoupling();
+    testFireSources();
+    testDeterminism();
+    testGeneratedWorld();
+    testPerformance();
+}

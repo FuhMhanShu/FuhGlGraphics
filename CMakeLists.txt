@@ -53,6 +53,7 @@ add_library(fuhglgraphics STATIC
     src/scene/node.cpp
     src/scene/scene.cpp
     src/world/streaming.cpp
+    src/world/simulation.cpp
     src/scene/picking.cpp
     src/scene/serialize.cpp
     src/io/json.cpp
