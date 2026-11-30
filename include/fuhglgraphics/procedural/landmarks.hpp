@@ -33,6 +33,28 @@ LandmarkMesh makeTemple(float lotSize, unsigned seed);
 /// @brief Era landmark of a city (church for Medieval, temple for Antique; empty for Modern).
 LandmarkMesh makeEraLandmark(Era era, float lotSize, unsigned seed);
 
+/// @brief Special (civic) building kinds placed on city lots / near settlements.
+enum class CivicKind { Church = 0, Temple, Manor, MarketHall, School, Castle };
+const char* civicKindName(CivicKind k);
+/// @brief Herrenhaus / villa: symmetric block, central projection with pediment, quoins,
+/// framed windows, hipped roof with chimneys, entrance stair (era materials).
+LandmarkMesh makeManor(Era era, float lotSize, unsigned seed);
+/// @brief Market hall: medieval arcade hall with a half-timbered upper hall + ridge turret,
+/// antique basilica (colonnade + clerestory), modern glass shopping hall.
+LandmarkMesh makeMarketHall(Era era, float lotSize, unsigned seed);
+/// @brief Modern school: three-storey wing with ribbon windows, stair tower with clock.
+LandmarkMesh makeSchool(float lotSize, unsigned seed);
+/// @brief Castle (`size` = side of the walled square): medieval Burg (keep, palas, curtain
+/// wall in masonry, round corner towers with cones, gatehouse), antique fort (square towers),
+/// modern palace (Schloss: U-shaped wings, hipped roofs, dome).
+LandmarkMesh makeCastle(Era era, float size, unsigned seed);
+/// @brief Builds one civic building of `kind` in the style of `era`.
+LandmarkMesh makeCivicBuilding(CivicKind kind, Era era, float lotSize, unsigned seed);
+/// @brief The civic buildings a city of `era` gets, most important first (medieval: church,
+/// market hall, manors; antique: temple, basilica, villa, second temple; modern: school,
+/// shopping hall, church).
+std::vector<CivicKind> eraCivicBuildings(Era era);
+
 /// @brief City wall around a square city plate (city-local, plate top at y = 0): curtain
 /// wall at `halfExtent` on all four sides, towers at the corners and about every
 /// `towerSpacing` world units, gaps + flanking gate towers at the border cells listed in

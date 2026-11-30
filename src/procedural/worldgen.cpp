@@ -1868,18 +1868,33 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
     Noise noise(p.seed ^ 0xC17u);
     Rng rng(p.seed ^ 0xB05u);
     const int dirX[4] = {1, 0, -1, 0}, dirZ[4] = {0, 1, 0, -1};
-    // era landmark lot: the interior "block" cell nearest the city centre (none in the modern era)
-    int landmarkCell = -1;
-    if (p.era != Era::Modern) {
-        float best = 1e30f;
+    // civic buildings (church / temple / market hall / manor / school ...): the era's list,
+    // most important first, on interior "block" cells ordered by distance to the centre and
+    // kept at least two cells apart (the main one at the centre, the others spread out)
+    std::vector<std::pair<int, CivicKind>> civic;
+    if (p.civicBuildings && gw >= 5) {
+        std::vector<std::pair<float, int>> cand;
         for (int z = 1; z + 1 < gw; ++z)
             for (int x = 1; x + 1 < gw; ++x) {
                 const WfcCell& c = w.cells[static_cast<std::size_t>(x) + gw * z];
                 if (c.tile < 0 || w.tiles[c.tile].name != "block") continue;
-                const float d = std::hypot(x - (gw - 1) * 0.5f, z - (gw - 1) * 0.5f);
-                if (d < best - 1e-4f) { best = d; landmarkCell = x + gw * z; }
+                cand.push_back({std::hypot(x - (gw - 1) * 0.5f, z - (gw - 1) * 0.5f) + 1e-4f * (x + gw * z), x + gw * z});
             }
+        std::sort(cand.begin(), cand.end());
+        const std::vector<CivicKind> kinds = eraCivicBuildings(p.era);
+        for (const auto& cd : cand) {
+            if (civic.size() >= kinds.size()) break;
+            bool spaced = true;
+            for (const auto& cv : civic)
+                spaced &= std::max(std::abs(cv.first % gw - cd.second % gw), std::abs(cv.first / gw - cd.second / gw)) >= 2;
+            if (spaced) civic.push_back({cd.second, kinds[civic.size()]});
+        }
     }
+    auto civicAt = [&](int ci) -> const std::pair<int, CivicKind>* {
+        for (const auto& cv : civic)
+            if (cv.first == ci) return &cv;
+        return nullptr;
+    };
     for (int z = 0; z < gw; ++z)
         for (int x = 0; x < gw; ++x) {
             const WfcCell& c = w.cells[static_cast<std::size_t>(x) + gw * z];
@@ -1894,7 +1909,7 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                                 (name == "block" && x > 0 && z > 0 && x + 1 < gw && z + 1 < gw &&
                                  rng.nextf() < (p.era == Era::Medieval ? std::max(p.parkFraction, 0.2f)
                                                                        : p.parkFraction));
-            if (x + gw * z == landmarkCell) {
+            if (const auto* cv = civicAt(x + gw * z)) {
                 // era landmark on a paved lot, facing the first adjacent street
                 fuhgl::render::MeshData lot =
                     fuhgl::render::shapes::boxData({p.cellSize * 0.48f, 0.03f, p.cellSize * 0.48f},
@@ -1902,13 +1917,15 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                                                                          : fuhgl::math::Vec3{0.46f, 0.44f, 0.40f});
                 shiftY(lot, 0.03f);
                 appendTransformed(w.pavements, lot, place);
-                const LandmarkMesh lm = makeEraLandmark(p.era, p.cellSize * 0.92f, p.seed ^ 0x1A2Du);
+                const LandmarkMesh lm =
+                    makeCivicBuilding(cv->second, p.era, p.cellSize * 0.92f, p.seed ^ 0x1A2Du ^ static_cast<unsigned>(cv->first));
                 PlacedMesh pm;
                 pm.mesh = lm.walls;
                 pm.roofMesh = lm.roof;
                 pm.detailMesh = lm.details;
                 pm.facade = static_cast<int>(FacadeMaterial::Stone);
                 pm.roofMaterial = static_cast<int>(p.era == Era::Antique ? RoofMaterial::ClayTiles : RoofMaterial::Slate);
+                pm.roofType = static_cast<int>(cv->second); // CivicKind (introspection)
                 pm.position = {wx, 0.06f, wz};
                 for (int d = 0; d < 4; ++d) {
                     const int nx = x + dirX[d], nz = z + dirZ[d];

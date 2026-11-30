@@ -220,7 +220,8 @@ void testCityLayout() {
     for (const auto& c : w.cells)
         if (c.tile >= 0 && w.tiles[c.tile].name == "plaza") ++plazaTiles;
     CHECK(w.parkCellCount >= plazaTiles);
-    CHECK(w.buildings.size() + static_cast<std::size_t>(w.parkCellCount) ==
+    // every block cell is a house, a park or a civic building (school / hall / church ...)
+    CHECK(w.buildings.size() + static_cast<std::size_t>(w.parkCellCount) + w.landmarks.size() ==
           static_cast<std::size_t>(blocks));
     std::set<int> roofTypes;
     int withGlass = 0, facades[6] = {0, 0, 0, 0, 0, 0};

@@ -95,6 +95,11 @@ struct WorldGenParams {
     /// (cobbled / Roman paved highways, no lane markings; Asphalt city streets become Cobble
     /// / Paving) and the bridges (no steel). Modern = the default rules, unchanged worlds.
     Era era = Era::Modern;
+    /// Cities get the era's civic buildings (landmarks.hpp eraCivicBuildings: medieval church,
+    /// market hall, manors; antique temples, basilica, villa; modern school, shopping hall,
+    /// church) on lots near the centre, plus (era != Modern) a city wall; landscape worlds get
+    /// a castle (Burg / fort / Schloss) on a hill near the main settlement.
+    bool civicBuildings = true;
 
     // --- shared ---
     float worldSize = 200.f;      ///< X/Z extent of the world in world units (centered at origin)
@@ -318,9 +323,9 @@ struct GeneratedWorld {
     }
     std::vector<PlacedMesh> rocks;         ///< landscape: scattered rocks (splatmap rock/slope)
     std::vector<PlacedMesh> buildings;     ///< city: one procedural house per non-park "block" cell (mesh = walls+door+windows, roofMesh = gabled roof)
-    /// @brief City mode, era != Modern: the city's landmark (medieval church / antique temple)
-    /// on the block cell nearest the centre (mesh = masonry, roofMesh = roof, detailMesh =
-    /// columns/windows/door; plain vertex colors).
+    /// @brief City mode: the civic buildings (WorldGenParams::civicBuildings; church / temple /
+    /// market hall / manor / school, PlacedMesh::roofType = CivicKind) on lots near the centre
+    /// (mesh = masonry, roofMesh = roof, detailMesh = ornaments/windows/doors; vertex colors).
     std::vector<PlacedMesh> landmarks;
     /// @brief City mode, era != Modern: city wall with towers and gate towers (vertex colors).
     fuhgl::render::MeshData cityWalls;
