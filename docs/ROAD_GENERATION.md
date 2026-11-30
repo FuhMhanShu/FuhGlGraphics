@@ -120,19 +120,39 @@ if existingMask(b) > 0:  step *= 1 − existingRoadDiscount · existingMask(b)  
 - Vertex colors carry the **material**: per class + local biome (mountains → stone slabs,
   forest country road → dirt, flatland highway → asphalt); rut vertices are darkened
   (`color·0.5`) so the shader can lower roughness there and **puddles form in the ruts**
-  after rain. UVs are world-space (`pos·uvScale`) so textures tile along the road.
+  after rain.
+- **Ribbon quality (2026-11):** the first version extruded only the 3–7 profile points per
+  spline sample (~one terrain cell apart) on the bilinear terrain height — the terrain mesh
+  pierced the ribbon between its vertices, which rendered as jagged, saw-toothed road edges.
+  Now:
+  - *dense stations*: every segment is subdivided to ≤ half a terrain cell; *dense columns*:
+    every profile interval to ≤ 0.5 m;
+  - every ribbon vertex sits on the **conservative terrain height** (max of the bilinear
+    sample and both triangle splits of the grid cell) + a class lift (highway 0.10, country
+    0.085, trail 0.07 m — crossing ribbons of different classes never z-fight); ruts/ditches
+    dip into the ribbon but stay ≥ 0.03 m above the terrain;
+  - **skirts**: one extra column per edge hangs straight down (same XZ) below the terrain,
+    closing the gap on cross slopes without reaching outward (over water it would be an apron);
+  - terrain-following normals (central differences), world-space wear noise in the vertex
+    colors (patches + grain), highway shoulders in gravel;
+  - **lane markings** on highways: dashed centre line (3 m dash / 3 m gap) and continuous edge
+    lines as thin raised strips following the crown;
+  - UVs along/across the road (`u` = metres across, `v` = arc length) × `uvScale`.
 
 ## 4. Terrain & environment blending (the realism factor)
 
 - **Bench carving** (`carveTerrain`): every spline sample stamps a soft disc
-  (`m = 1 − smoothstep(halfWidth·0.85, halfWidth+blendMargin, d)`) into the normalized
+  (`m = 1 − smoothstep(halfWidth+0.3, halfWidth+blendMargin, d)` — full strength under the
+  whole ribbon, so the road sits on a level cross-section) into the normalized
   heightmap: uphill cells are cut toward the centerline height (max `benchCut` —
   *Hanganschnitt*), downhill cells are filled (max `embankment` — *Damm*). Water cells and
   the outermost grid ring (island falloff) are never modified; bridges cross water instead.
 - **Road mask**: `1` on the corridor, fading over `blendMargin`, and at the rim
   (`m ≤ 0.85`) multiplied by `0.45 + 0.95·noise(x,z)` — **noise-frayed edges** so grass,
-  earth and stones blend organically in the terrain shader (G31 merges it into the splatmap:
-  dirt replaces grass, frayed edges go into the sand channel).
+  earth and stones blend organically in the terrain shader (G31 merges it into the splatmap
+  as a worn verge: grass thins by 65 %, gravel (rock) and sand rise to 35 % / 30 % — the first
+  version pushed the full mask into the bright sand channel, a pale frayed halo around every
+  road).
 - **Rut mask**: two narrow strips at `±rutOffset` along country roads/trails (puddles).
 - **Props** along the spline with jitter: *milestones* every `milestoneEvery` on
   highway/country, *lanterns* every `lanternEvery` within `lanternRadius` of a site,

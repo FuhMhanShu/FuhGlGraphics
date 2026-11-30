@@ -3102,9 +3102,23 @@ int main(int argc, char** argv) {
                 }
             }
             const auto& nd = world.roads.nodes[best];
-            const float gy = world.heightAt(nd.x, nd.y);
-            cam.position = {nd.x, gy + 3.2f, nd.y + 9.f};
-            aimAt(cam, {0.f, world.heightAt(0.f, 0.f) + 2.2f, 0.f});
+            // stand ON the street: walk back along the longest edge leaving this node (the
+            // old fixed +9 m z offset put the camera inside a house wall) and look down it
+            fuhgl::math::Vec2 far = {nd.x, nd.y + 9.f};
+            float farD = 0.f;
+            for (const auto& e : world.roads.edges) {
+                const int o = e.first == best ? e.second : (e.second == best ? e.first : -1);
+                if (o < 0) continue;
+                const auto& on = world.roads.nodes[static_cast<std::size_t>(o)];
+                const float d = std::hypot(on.x - nd.x, on.y - nd.y);
+                if (d > farD) { farD = d; far = on; }
+            }
+            const float dl = std::max(1e-3f, std::hypot(far.x - nd.x, far.y - nd.y));
+            const float back = std::min(14.f, dl * 0.6f);
+            const float cx = nd.x + (far.x - nd.x) / dl * back, cz = nd.y + (far.y - nd.y) / dl * back;
+            cam.position = {cx, world.heightAt(cx, cz) + 2.2f, cz};
+            aimAt(cam, {nd.x - (far.x - nd.x) / dl * 20.f, world.heightAt(nd.x, nd.y) + 3.f,
+                        nd.y - (far.y - nd.y) / dl * 20.f});
             const std::string stPath = args.prefix + "_pipeline_street.png";
             if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, stPath, &wc.surface, &env)) {
                 std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", stPath.c_str());

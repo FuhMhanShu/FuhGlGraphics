@@ -867,7 +867,8 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                     y = std::min(heightWorld(in, px, pz) - 0.1f, edgeY - 0.3f); // tuck under the terrain
                     col = verge;
                 } else {
-                    y = heightConservative(in, px, pz) + lift + cc.y;
+                    // ruts/ditches dip into the ribbon but never below the terrain surface
+                    y = heightConservative(in, px, pz) + std::max(lift + cc.y, 0.03f);
                 }
                 // terrain-following normal (central differences of the terrain)
                 const float e = 0.5f;
