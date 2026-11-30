@@ -545,7 +545,45 @@ tint or sample the sim fields in its shader).
 
 Open (12c+): sim state in serialization and MCP, live terrain-shader sampling.
 
-## 8. Phase 17 groundwork — determinism
+## 8. Phase 16 — rendering 2.0
+
+### 16a — Lighting quality (done)
+
+**Finding (why scenes looked flat and washed out):** authored colors (material constants,
+vertex colors, 8-bit textures) are sRGB values, but the G-buffer stored them unchanged, the
+lighting pass treated them as linear and the tonemap pass gamma-encoded once more — every
+color was lifted towards white (mid grey 0.5 displayed as ~0.73), contrast and saturation
+dropped. Second, G-buffer normals were RGBA8 (8 bit per axis → banded highlights on smooth
+surfaces). The BRDF lost energy on rough metals and ignored AO for reflections; without IBL
+a flat ambient lit every normal the same.
+
+`DeferredRenderer::lighting` (`LightingParams`, all on by default, each switchable):
+
+| Term | What changes |
+|---|---|
+| `srgbAlbedo` | G-buffer pass decodes albedo (constant × vertex color × texture) from sRGB to linear |
+| G-buffer normals `GL_RGB10_A2` | 10 bit per axis (same memory as RGBA8), no shader change |
+| `specularAA` | geometric specular AA (Tokuyoshi/Kaplanyan): screen-space normal variance widens α² (capped) — no sparkling of sub-pixel normal detail |
+| `multiScatter` | energy compensation 1 + F0 (1/E_ss − 1) (Fdez-Agüera) for direct lights and IBL; analytic DFG fit, so it works without the BRDF LUT |
+| `specularOcclusion` | Lagarde's AO → specular occlusion for IBL / ambient specular |
+| `hemisphereAmbient` | without IBL: sky/ground hemisphere around the scene ambient (mean preserved) + hemisphere specular |
+| `minRoughness` | shading roughness ≥ 0.045 (no GGX singularity / fireflies) |
+
+Measured (`tests/gl_smoke_lighting.cpp`, each term on/off on the same scene): albedo 0.5 →
+G-buffer 128 → 55 (= 0.22 linear); corrugated plate roughness 38 → 166 with spec AA; rough
+metal (F0 0.95, roughness 0.9) +53 % brighter with multi-scatter; ambient top/bottom face
+277/277 (flat) → 354/219 (hemisphere).
+
+All screenshot references were re-rendered (the sRGB decode changes every image: more
+contrast/saturation, darker mid tones). Scenes whose colors had been tuned against the
+washed-out look (some dark foliage) render darker now; per-scene retuning is follow-up work.
+`gl_smoke_procedural`'s brightness threshold was lowered (orange blob centre is darker after the
+decode; its visibility check is unchanged).
+
+Next (16b+): tiled/clustered light culling (today ≤ 64 lights, every pixel loops all of them),
+per-scene light/exposure retuning, temporal framework.
+
+## 9. Phase 17 groundwork — determinism
 
 The master plan requires: same seed + parameters ⇒ same world. Findings and fixes:
 
@@ -571,7 +609,7 @@ The master plan requires: same seed + parameters ⇒ same world. Findings and fi
   vegetation stage, quantization tolerance), `gl_smoke_particles` replay (60k particles/s, 3
   replays bit-identical — fails with the old shader).
 
-## 9. Order after Milestone C
+## 10. Order after Milestone C
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/
   permutations, program cache + binary cache, hot reload, readable errors) → material
