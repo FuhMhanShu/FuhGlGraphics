@@ -572,7 +572,8 @@ a flat ambient lit every normal the same.
 Measured (`tests/gl_smoke_lighting.cpp`, each term on/off on the same scene): albedo 0.5 →
 G-buffer 128 → 55 (= 0.22 linear); corrugated plate roughness 38 → 166 with spec AA; rough
 metal (F0 0.95, roughness 0.9) +53 % brighter with multi-scatter; ambient top/bottom face
-277/277 (flat) → 354/219 (hemisphere).
+277/277 (flat) → 354/219 (hemisphere). Cost: `scene_screenshot` 1280×720, 60 frames —
+6.0–6.2 s before, 5.8–6.7 s after (llvmpipe, 3 runs each): within run-to-run noise.
 
 All screenshot references were re-rendered (the sRGB decode changes every image: more
 contrast/saturation, darker mid tones). Scenes whose colors had been tuned against the
