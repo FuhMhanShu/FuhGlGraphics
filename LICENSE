@@ -1,21 +1,375 @@
-MIT License
+FuhGlGraphics Source-Available License v1.0
 
-Copyright (c) 2026 FuhMhanShu
+Copyright © 2026 FuhMhanShu. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+⸻
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Purpose
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+FuhGlGraphics is source-available software developed by FuhMhanShu.
+
+This license is intended to allow individuals to freely study, learn from, experiment with, and use FuhGlGraphics for personal, educational, research, hobby, and other non-commercial purposes.
+
+Commercial use is permitted only under the commercial-use conditions described in this license.
+
+This is a source-available license and is not an OSI-approved Open Source license.
+
+⸻
+
+2. Definitions
+
+For this license:
+
+“Software” means FuhGlGraphics and the source code, binaries, shaders, tools, documentation, examples, assets, and other materials distributed by the Copyright Holder as part of the project.
+
+“Copyright Holder” means FuhMhanShu and any other respective rights holder of material included in the Software.
+
+“FuhGlGraphics” means the graphics engine, runtime, libraries, rendering systems, procedural systems, tools, editor components, and other software components distributed as part of the project.
+
+“Product” means any game, application, software, service, tool, framework, engine, or other work that incorporates or uses FuhGlGraphics or a substantial portion of it.
+
+“Commercial Use” means use of FuhGlGraphics in a Product or project that is intended to generate revenue or is developed as part of a commercial business activity.
+
+Commercial Use includes, but is not limited to:
+
+* paid software;
+* commercial games;
+* software sold to customers;
+* software developed for a paying client;
+* subscription-based services;
+* commercial SaaS or hosted services;
+* applications generating advertising revenue;
+* applications containing paid content or in-app purchases;
+* software developed or distributed by a company for commercial purposes.
+
+“Hobby Use” means personal use that is not intended to generate revenue or commercial benefit.
+
+“Non-Commercial Use” means use for learning, education, research, experimentation, personal projects, hobby projects, prototypes, demonstrations, or other activities that do not constitute Commercial Use.
+
+⸻
+
+3. Free Hobby and Non-Commercial Use
+
+You may use FuhGlGraphics free of charge for:
+
+* learning;
+* education;
+* research;
+* experimentation;
+* personal projects;
+* hobby projects;
+* private projects;
+* non-commercial games;
+* non-commercial applications;
+* prototypes;
+* demonstrations;
+* evaluation and testing.
+
+You may modify the Software for these purposes.
+
+You may create private forks for these purposes.
+
+No payment or prior permission from the Copyright Holder is required for these uses, provided that the terms of this license are respected.
+
+⸻
+
+4. Attribution
+
+If FuhGlGraphics is used in a publicly released Product or project, the use of the engine must be acknowledged.
+
+The following attribution should be used:
+
+Powered by FuhGlGraphics by FuhMhanShu
+
+The attribution must include a link to the official project repository:
+
+https://github.com/FuhMhanShu/FuhGlGraphics
+
+For games and applications, the attribution should appear in the credits, acknowledgements, about screen, or another reasonably visible location.
+
+For source-code distributions, the attribution must also be retained in the relevant documentation or notices.
+
+The attribution may not be presented in a way that falsely implies that FuhGlGraphics was created, maintained, or endorsed by another person or organization.
+
+The Copyright Holder may permit alternative attribution wording in writing.
+
+⸻
+
+5. Commercial Use
+
+Commercial Use requires a commercial-use agreement with the Copyright Holder before the commercial Product is publicly released.
+
+A commercial-use agreement may require one or more of the following:
+
+* a donation to support FuhGlGraphics development;
+* a commercial license fee;
+* sponsorship;
+* another financial contribution;
+* another contribution agreed upon with the Copyright Holder.
+
+The exact terms may be agreed individually.
+
+The amount or type of contribution may depend on factors including:
+
+* project size;
+* company size;
+* number of developers;
+* revenue;
+* distribution scale;
+* type of Product;
+* intended commercial use.
+
+A donation or payment does not automatically grant unlimited rights unless the Copyright Holder explicitly confirms the applicable commercial permission in writing.
+
+⸻
+
+6. Commercial License
+
+The Copyright Holder may grant a separate commercial license.
+
+A commercial license may grant rights beyond those provided by this license, including:
+
+* commercial distribution;
+* distribution of modified versions;
+* private modifications;
+* redistribution rights;
+* technical support;
+* alternative attribution arrangements;
+* other rights specifically agreed upon.
+
+A commercial license does not transfer copyright ownership unless explicitly agreed otherwise in writing.
+
+⸻
+
+7. Attribution After Commercial Licensing
+
+Commercial licensing does not automatically remove the attribution requirement.
+
+Unless explicitly agreed otherwise in writing, a commercial Product must retain the following attribution:
+
+Powered by FuhGlGraphics by FuhMhanShu
+
+together with a link to:
+
+https://github.com/FuhMhanShu/FuhGlGraphics
+
+⸻
+
+8. Source Code
+
+The source code of FuhGlGraphics may be viewed and studied for learning, research, evaluation, and development purposes.
+
+Access to the source code does not grant permission to copy substantial portions of the Software into another project.
+
+All rights not expressly granted by this license remain reserved.
+
+⸻
+
+9. Modifications
+
+You may modify FuhGlGraphics for Hobby and Non-Commercial Use.
+
+Private modifications are permitted for those purposes.
+
+Public distribution of a modified version of the FuhGlGraphics engine requires prior written permission from the Copyright Holder.
+
+A permitted public modified version must:
+
+1. retain applicable copyright notices;
+2. retain the applicable license;
+3. clearly identify substantial modifications;
+4. retain the required FuhGlGraphics attribution;
+5. not falsely imply that it is an official release of FuhGlGraphics.
+
+⸻
+
+10. Forks
+
+Private forks are permitted for learning, research, experimentation, Hobby Use, and Non-Commercial Use.
+
+Public forks of the FuhGlGraphics engine require prior written permission from the Copyright Holder.
+
+A permitted public fork must clearly state that it is derived from FuhGlGraphics.
+
+The name “FuhGlGraphics” may not be used to imply that a fork is an official release unless explicitly authorized.
+
+⸻
+
+11. Redistribution
+
+You may not redistribute FuhGlGraphics itself, or a substantial portion of its source code, as a standalone product without prior written permission.
+
+This includes:
+
+* selling the engine;
+* selling modified versions of the engine;
+* sublicensing the engine;
+* offering the engine as a paid download;
+* distributing the engine as a competing framework or engine;
+* distributing a modified version as a standalone commercial product.
+
+Use of FuhGlGraphics inside an allowed Product is governed by the applicable Hobby, Non-Commercial, or Commercial terms of this license.
+
+⸻
+
+12. Name and Branding
+
+The name:
+
+FuhGlGraphics
+
+and associated logos, branding, and visual identity remain reserved to the respective rights holders.
+
+You may refer to FuhGlGraphics as the engine used by your Product.
+
+You may not use the name or branding in a way that falsely implies:
+
+* official endorsement;
+* official partnership;
+* official support;
+* authorship by another party;
+* that a derivative engine is an official FuhGlGraphics release.
+
+The name “FuhGlGraphics” may not be used as the name of a derivative engine without explicit written permission.
+
+⸻
+
+13. Copyright Notices
+
+You may not remove or intentionally obscure copyright notices contained in the Software.
+
+Where applicable, the following notice must remain:
+
+Copyright © 2026 FuhMhanShu
+
+Copyright notices belonging to third-party components must also be preserved according to their respective licenses.
+
+⸻
+
+14. AI-Assisted Development
+
+FuhGlGraphics has been developed with the assistance of artificial intelligence tools.
+
+Artificial intelligence has been used as a development and productivity tool, including for programming assistance, code generation, debugging, documentation, research, design exploration, and related development activities.
+
+The Copyright Holder does not claim copyright in material that is not protectable under applicable law.
+
+To the extent permitted by applicable law, the Copyright Holder reserves rights in the human-authored and human-controlled aspects of FuhGlGraphics, including original architecture, system design, creative decisions, software structure, integration, selection and arrangement of components, modifications, documentation, original assets, and other original contributions.
+
+The use of artificial intelligence as a development tool does not grant third parties any additional rights to FuhGlGraphics.
+
+Third-party material or AI-generated material that is subject to separate rights or licenses remains subject to those rights and licenses.
+
+Nothing in this license grants rights that the Copyright Holder does not legally possess.
+
+⸻
+
+15. Third-Party Components
+
+This license applies only to components for which the Copyright Holder has the necessary rights.
+
+Third-party libraries, dependencies, assets, fonts, tools, shaders, examples, and other components may be subject to separate licenses.
+
+Those licenses remain applicable.
+
+Nothing in this license overrides or replaces a valid third-party license.
+
+⸻
+
+16. Previous MIT-Licensed Releases
+
+Earlier versions or copies of FuhGlGraphics that were validly distributed under the MIT License remain subject to the terms of the license under which they were distributed.
+
+This license applies only to versions and materials explicitly distributed under this license.
+
+Nothing in this license is intended to retroactively revoke rights that were validly granted under an earlier license.
+
+⸻
+
+17. Future Versions
+
+The Copyright Holder may change the licensing terms for future versions of FuhGlGraphics.
+
+Each release is governed by the license accompanying that release unless explicitly stated otherwise.
+
+⸻
+
+18. Termination
+
+The rights granted under this license terminate automatically if you materially violate its terms.
+
+Upon termination, you must cease uses that are no longer authorized by this license or another applicable written agreement.
+
+Rights that cannot legally be terminated remain unaffected.
+
+⸻
+
+19. No Transfer of Ownership
+
+This license does not transfer ownership of the Software, copyright, trademarks, or other intellectual property rights.
+
+All rights not expressly granted by this license are reserved by the Copyright Holder.
+
+⸻
+
+20. Disclaimer
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW.
+
+THE COPYRIGHT HOLDER SHALL NOT BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM THE USE OF THE SOFTWARE, TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW.
+
+⸻
+
+21. Simple Summary
+
+You may use FuhGlGraphics for free for:
+
+* learning;
+* education;
+* research;
+* experimentation;
+* hobby projects;
+* personal projects;
+* non-commercial games;
+* non-commercial applications;
+* private development;
+* prototypes.
+
+For commercial use:
+
+You must contact the Copyright Holder and obtain a commercial-use agreement before publicly releasing the commercial Product.
+
+A contribution such as a donation, sponsorship, or license fee may be required.
+
+When publicly using FuhGlGraphics:
+
+You must acknowledge the engine:
+
+Powered by FuhGlGraphics by FuhMhanShu
+
+Official repository:
+
+https://github.com/FuhMhanShu/FuhGlGraphics
+
+Without permission you may not:
+
+* sell FuhGlGraphics itself;
+* publicly distribute the engine as a standalone project;
+* publish a public engine fork;
+* commercially release a Product without the required commercial agreement;
+* sublicense the engine;
+* present FuhGlGraphics as your own engine;
+* remove applicable copyright notices;
+* use the FuhGlGraphics name to falsely imply an official relationship.
+
+⸻
+
+22. Contact
+
+For commercial use, licensing questions, permission requests, sponsorship, or other licensing arrangements, contact the Copyright Holder through the official project repository:
+
+https://github.com/FuhMhanShu/FuhGlGraphics
+
+⸻
+
+Copyright © 2026 FuhMhanShu. All rights reserved.
