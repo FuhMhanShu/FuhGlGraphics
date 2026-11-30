@@ -403,7 +403,10 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
     // (t across the half width, y offset vs deck; BOT = soffit bottom, varies per station)
     constexpr float BOT = -1e9f;
     struct SecPt { float t, y; int role; }; // role: 0 deck, 1 structure, 2 parapet, 3 curb, 4 gutter
-    const float ph = span.type == BridgeType::WoodBeam ? 0.5f : bp.parapetHeight;
+    // stone bridges keep a solid masonry parapet; wood / steel bridges get a low edge beam and
+    // an open railing (posts + rails, built below) — a solid wall read as a concrete block
+    const bool solidParapet = span.type == BridgeType::StoneArch;
+    const float ph = solidParapet ? bp.parapetHeight : 0.14f;
     const float ch = bp.curbHeight;
     const SecPt prof[14] = {
         {-1.00f, BOT, 1}, { 1.00f, BOT, 1},   // 0/1: slab bottom (arch soffit)
@@ -436,9 +439,47 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
         }
         const Vec3 mid{(c.x + c2.x) * 0.5f, (deckY[k].y + deckY[k + 1].y) * 0.5f,
                        (c.z + c2.z) * 0.5f};
+        // masonry / plank variation per segment (deterministic): every stone course or plank
+        // row is slightly lighter or darker
+        std::uint32_t hv = static_cast<std::uint32_t>(k) * 0x9E3779B1u ^ seed;
+        hv ^= hv >> 15; hv *= 0x2C1B3C6Du; hv ^= hv >> 12;
+        const float var = 0.9f + 0.2f * static_cast<float>(hv & 0xffu) / 255.f;
         for (int j = 0; j < 14; ++j) {
             const int j2 = (j + 1) % 14;
-            addQuad(md, secA[j], secA[j2], secB[j2], secB[j], secColor(prof[j].role), mid);
+            const int role = prof[j].role;
+            const Vec3 col = (role == 2 || role == 1 || (role == 0 && span.type == BridgeType::WoodBeam))
+                                 ? secColor(role) * var
+                                 : secColor(role);
+            addQuad(md, secA[j], secA[j2], secB[j2], secB[j], col, mid);
+        }
+    }
+
+    // --- 1b. railing on wood / steel decks: posts every railEvery m + top and mid rail ---
+    if (!solidParapet) {
+        const bool wood = span.type == BridgeType::WoodBeam;
+        const float railEvery = wood ? 1.6f : 2.0f;
+        const float postR = wood ? 0.055f : 0.035f, railR = wood ? 0.04f : 0.025f;
+        const float railH = wood ? 0.95f : 1.05f;
+        const Vec3 railCol = wood ? colParapet : colSteel;
+        const int nPosts = std::max(2, static_cast<int>(std::ceil(spanLen / railEvery)) + 1);
+        for (int side = -1; side <= 1; side += 2) {
+            Vec3 prevTop{0.f, 0.f, 0.f}, prevMid{0.f, 0.f, 0.f};
+            for (int i = 0; i < nPosts; ++i) {
+                const float a = spanLen * static_cast<float>(i) / static_cast<float>(nPosts - 1);
+                Vec3 c, nr;
+                float dy;
+                pointAtArc(a, c, nr, dy);
+                const float nl = std::max(1e-4f, std::hypot(nr.x, nr.z));
+                const float px = c.x + nr.x / nl * 0.94f * hw * side, pz = c.z + nr.z / nl * 0.94f * hw * side;
+                const Vec3 base{px, dy + ph, pz}, top{px, dy + railH, pz}, midP{px, dy + railH * 0.5f, pz};
+                addBeam(md, base, top, postR, railCol);
+                if (i > 0) {
+                    addBeam(md, prevTop, top, railR, railCol);
+                    addBeam(md, prevMid, midP, railR * 0.8f, railCol);
+                }
+                prevTop = top;
+                prevMid = midP;
+            }
         }
     }
 

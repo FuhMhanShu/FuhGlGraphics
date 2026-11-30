@@ -1026,6 +1026,14 @@ int main(int argc, char** argv) {
                      world.rocks.size(), world.settlements.size(), world.buildings.size(),
                      world.roadProps.size(), world.clutter.size(), world.lifeZones.size());
         printLifeZones(world.lifeZones);
+        {
+            // phase 17: per-stage world hash (CI vs local determinism diagnosis)
+            const procedural::WorldHash wh = procedural::worldHash(world);
+            std::fprintf(stderr, "worldgen_screenshot: landscape world hash %s", wh.hex().c_str());
+            for (const auto& part : wh.parts)
+                std::fprintf(stderr, " %s=%016llx", part.first.c_str(), static_cast<unsigned long long>(part.second));
+            std::fprintf(stderr, "\n");
+        }
 
         // lake center of the central basin (fallback frame when no settlements were placed).
         // Only the central basin counts as "lake" (the island falloff puts the whole border

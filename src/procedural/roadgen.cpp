@@ -792,7 +792,9 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
         // dense cross columns (t, y, rut) + skirt columns at both sides
         struct Col { float t, y; bool rut; bool skirt; };
         std::vector<Col> cols;
-        const float skirtT = 1.f + 0.35f / std::max(hw, 0.3f);
+        // skirts hang straight down from the ribbon edges (same XZ): they close the gap to the
+        // terrain on cross slopes but never reach outward (over water they would show as aprons)
+        const float skirtT = 1.f;
         cols.push_back({-skirtT, 0.f, false, true});
         for (std::size_t k = 0; k + 1 < prof.size(); ++k) {
             const ProfPt& a = prof[k];
@@ -861,7 +863,8 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                 col = col * (0.86f + 0.28f * n);
                 float y;
                 if (cc.skirt) {
-                    y = heightWorld(in, px, pz) - 0.15f; // tuck under the terrain
+                    const float edgeY = heightConservative(in, px, pz) + lift;
+                    y = std::min(heightWorld(in, px, pz) - 0.1f, edgeY - 0.3f); // tuck under the terrain
                     col = verge;
                 } else {
                     y = heightConservative(in, px, pz) + lift + cc.y;
