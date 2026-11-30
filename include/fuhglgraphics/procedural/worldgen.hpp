@@ -269,6 +269,8 @@ struct PlacedCity {
     fuhgl::render::MeshData districts;       ///< voronoi district plates (blocksPerDistrict > 0)
     std::vector<PlacedMesh> buildings;       ///< city houses (street-facing), city-local
     std::vector<PlacedMesh> bushes;          ///< park greenery, city-local
+    std::vector<PlacedMesh> landmarks;       ///< era landmark (church / temple; mesh = masonry, roofMesh, detailMesh), city-local
+    fuhgl::render::MeshData walls;           ///< era city wall + towers (vertex colors), city-local
     int parkCellCount = 0;
     RoadSurface roadSurface = RoadSurface::Asphalt;
     bool wetRoads = false;
@@ -316,6 +318,12 @@ struct GeneratedWorld {
     }
     std::vector<PlacedMesh> rocks;         ///< landscape: scattered rocks (splatmap rock/slope)
     std::vector<PlacedMesh> buildings;     ///< city: one procedural house per non-park "block" cell (mesh = walls+door+windows, roofMesh = gabled roof)
+    /// @brief City mode, era != Modern: the city's landmark (medieval church / antique temple)
+    /// on the block cell nearest the centre (mesh = masonry, roofMesh = roof, detailMesh =
+    /// columns/windows/door; plain vertex colors).
+    std::vector<PlacedMesh> landmarks;
+    /// @brief City mode, era != Modern: city wall with towers and gate towers (vertex colors).
+    fuhgl::render::MeshData cityWalls;
     int parkCellCount = 0;                 ///< city: number of cells turned into parks (plaza + converted blocks)
 
     // --- landscape splatmap (mode == Landscape) ---

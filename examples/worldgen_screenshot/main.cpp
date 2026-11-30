@@ -2393,6 +2393,30 @@ int main(int argc, char** argv) {
             for (std::size_t i = 0; i < c.buildings.size(); ++i)
                 addHouse(cn, "chouse" + std::to_string(i), c.buildings[i]);
             addPlaced(cn, "parkbush", c.bushes, {0.8f, 1.f, 0.8f}, 7);
+            // era landmarks (church / temple) + city wall: plain vertex-colored masonry
+            for (std::size_t i = 0; i < c.landmarks.size(); ++i) {
+                const procedural::PlacedMesh& lm = c.landmarks[i];
+                scene::Node& ln = cn.createChild("landmark" + std::to_string(i));
+                ln.translation = lm.position;
+                ln.rotation = fuhgl::math::fromAxisAngle(lm.rotY, {0.f, 1.f, 0.f});
+                scene::MeshComponent& mc = ln.attach<scene::MeshComponent>();
+                for (const fuhgl::render::MeshData* md : {&lm.mesh, &lm.roofMesh, &lm.detailMesh}) {
+                    if (md->vertexCount() == 0) continue;
+                    scene::MeshEntry& e = mc.addMesh(arena.add(*md));
+                    e.albedo = {1.f, 1.f, 1.f};
+                    e.roughness = md == &lm.detailMesh ? 0.55f : 0.85f;
+                    e.castShadow = true;
+                    e.materialId = 5;
+                }
+            }
+            if (c.walls.vertexCount() > 0) {
+                scene::Node& wn = cn.createChild("citywall");
+                scene::MeshEntry& e = wn.attach<scene::MeshComponent>().addMesh(arena.add(c.walls));
+                e.albedo = {1.f, 1.f, 1.f};
+                e.roughness = 0.9f;
+                e.castShadow = true;
+                e.materialId = 5;
+            }
         }
         addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{-0.35f, 0.62f, 0.45f}));
         scene.root().effects.params.shadowRadius = 220.f;
@@ -2716,6 +2740,20 @@ int main(int argc, char** argv) {
             cam.position = {camX, groundY(camX, camZ) + 7.f, camZ};
             aimAt(cam, {g.x - out.x * 14.f, city->origin.y + 2.5f, g.y - out.y * 14.f});
             if (!shoot("_world_gate.png")) return 1;
+        }
+
+        // 3b. era landmark (church / temple) of the first city, seen from the street in front
+        for (const procedural::PlacedCity& c : world.cities) {
+            if (c.landmarks.empty()) continue;
+            const procedural::PlacedMesh& lm = c.landmarks.front();
+            const fuhgl::math::Vec3 lp = c.origin + lm.position;
+            const float fx = std::sin(lm.rotY), fz = std::cos(lm.rotY); // facing direction (local +z)
+            // above the roofs of the dense city, in front of the portal / pronaos
+            const float camX = lp.x + fx * 26.f + fz * 9.f, camZ = lp.z + fz * 26.f - fx * 9.f;
+            cam.position = {camX, c.origin.y + 21.f, camZ};
+            aimAt(cam, {lp.x, c.origin.y + 7.f, lp.z});
+            if (!shoot("_world_landmark.png")) return 1;
+            break;
         }
 
         // 4. village: road-facing houses on their pads along the village road

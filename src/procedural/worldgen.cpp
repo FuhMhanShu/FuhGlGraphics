@@ -8,6 +8,7 @@
 // (Mesh::setMeshData + node transforms).
 
 #include <fuhglgraphics/procedural/worldgen.hpp>
+#include <fuhglgraphics/procedural/landmarks.hpp>
 
 #include <fuhglgraphics/procedural/plant.hpp>
 #include <fuhglgraphics/procedural/vegetation.hpp>
@@ -1055,6 +1056,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             pc.districts = std::move(cw.districts);
             pc.buildings = std::move(cw.buildings);
             pc.bushes = std::move(cw.bushes);
+            pc.landmarks = std::move(cw.landmarks);
+            pc.walls = std::move(cw.cityWalls);
             pc.parkCellCount = cw.parkCellCount;
             pc.roadSurface = p.roadSurface;
             pc.wetRoads = p.wetRoads;
@@ -1864,6 +1867,18 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
     Noise noise(p.seed ^ 0xC17u);
     Rng rng(p.seed ^ 0xB05u);
     const int dirX[4] = {1, 0, -1, 0}, dirZ[4] = {0, 1, 0, -1};
+    // era landmark lot: the interior "block" cell nearest the city centre (none in the modern era)
+    int landmarkCell = -1;
+    if (p.era != Era::Modern) {
+        float best = 1e30f;
+        for (int z = 1; z + 1 < gw; ++z)
+            for (int x = 1; x + 1 < gw; ++x) {
+                const WfcCell& c = w.cells[static_cast<std::size_t>(x) + gw * z];
+                if (c.tile < 0 || w.tiles[c.tile].name != "block") continue;
+                const float d = std::hypot(x - (gw - 1) * 0.5f, z - (gw - 1) * 0.5f);
+                if (d < best - 1e-4f) { best = d; landmarkCell = x + gw * z; }
+            }
+    }
     for (int z = 0; z < gw; ++z)
         for (int x = 0; x < gw; ++x) {
             const WfcCell& c = w.cells[static_cast<std::size_t>(x) + gw * z];
@@ -1877,6 +1892,32 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
             const bool isPark = name == "plaza" ||
                                 (name == "block" && x > 0 && z > 0 && x + 1 < gw && z + 1 < gw &&
                                  rng.nextf() < p.parkFraction);
+            if (x + gw * z == landmarkCell) {
+                // era landmark on a paved lot, facing the first adjacent street
+                fuhgl::render::MeshData lot =
+                    fuhgl::render::shapes::boxData({p.cellSize * 0.48f, 0.03f, p.cellSize * 0.48f},
+                                                   p.era == Era::Antique ? fuhgl::math::Vec3{0.74f, 0.71f, 0.64f}
+                                                                         : fuhgl::math::Vec3{0.46f, 0.44f, 0.40f});
+                shiftY(lot, 0.03f);
+                appendTransformed(w.pavements, lot, place);
+                const LandmarkMesh lm = makeEraLandmark(p.era, p.cellSize * 0.92f, p.seed ^ 0x1A2Du);
+                PlacedMesh pm;
+                pm.mesh = lm.walls;
+                pm.roofMesh = lm.roof;
+                pm.detailMesh = lm.details;
+                pm.facade = static_cast<int>(FacadeMaterial::Stone);
+                pm.roofMaterial = static_cast<int>(p.era == Era::Antique ? RoofMaterial::ClayTiles : RoofMaterial::Slate);
+                pm.position = {wx, 0.06f, wz};
+                for (int d = 0; d < 4; ++d) {
+                    const int nx = x + dirX[d], nz = z + dirZ[d];
+                    if (nx < 0 || nz < 0 || nx >= gw || nz >= gw) continue;
+                    if (!isRoadCell(w.cells[static_cast<std::size_t>(nx) + gw * nz], w.tiles)) continue;
+                    pm.rotY = std::atan2(static_cast<float>(dirX[d]), static_cast<float>(dirZ[d]));
+                    break;
+                }
+                w.landmarks.push_back(std::move(pm));
+                continue;
+            }
             if (isPark) {
                 ++w.parkCellCount;
                 fuhgl::render::MeshData lawn =
@@ -2039,6 +2080,8 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
         const Voronoi2D v = voronoi2d(p.blocksPerDistrict, {-half, -half}, {half, half}, p.seed ^ 0xB10Cu);
         w.districts = extrudeCells(v, -0.25f, -0.02f, 0.12f, 0.f, 0, {0.36f, 0.34f, 0.30f}, 0.1f);
     }
+    // era city wall around the plate with gate openings + gate towers (none in the modern era)
+    w.cityWalls = makeCityWall(p.era, size * 0.5f, gw, p.cellSize, gateCells, p.seed ^ 0x3A11u);
 }
 
 
@@ -2370,6 +2413,13 @@ WorldHash worldHash(const GeneratedWorld& w, float quantum) {
     stage("city", [&](DualHash& h) {
         h.i(w.cityW); h.i(w.cityH);
         h.i(static_cast<long long>(w.cells.size()));
+        // era landmarks + walls (empty in the modern era -> modern hashes unchanged)
+        if (!w.landmarks.empty()) h.placed(w.landmarks, false);
+        if (w.cityWalls.vertexCount() > 0) h.i(static_cast<long long>(w.cityWalls.vertexCount()));
+        for (const auto& c : w.cities) {
+            if (!c.landmarks.empty()) h.placed(c.landmarks, false);
+            if (c.walls.vertexCount() > 0) h.i(static_cast<long long>(c.walls.vertexCount()));
+        }
     });
     stage("vegetation", [&](DualHash& h) {
         h.placed(w.trees, true);
