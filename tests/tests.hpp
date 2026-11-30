@@ -51,3 +51,4 @@ void runSceneRuntimeTests();
 void runAssetDatabaseTests();
 void runInstanceBatchTests();
 void runWorldSimulationTests();
+void runProceduralLandmarkTests();

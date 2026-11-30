@@ -632,6 +632,61 @@ void testMaterialTextureSets() {
     CHECK(makeFacadeTextures(FacadeMaterial::Wood, 32).albedo == makeFacadeTextures(FacadeMaterial::Wood, 32).albedo);
 }
 
+void testEraRules() {
+    // the same 120 sites (styles incl. Highrise, all densities / wealth / climates) per era
+    CHECK(std::string(eraName(Era::Medieval)) == "medieval");
+    Era e = Era::Modern;
+    CHECK(eraFromName("antique", e) && e == Era::Antique);
+    CHECK(!eraFromName("futuristic", e));
+    HouseGenerator gen;
+    int modernModern = 0; // modern installations seen in the modern era (the rules must remove them)
+    for (Era era : {Era::Modern, Era::Medieval, Era::Antique}) {
+        int gable = 0, total = 0;
+        for (unsigned i = 0; i < 120; ++i) {
+            BuildingContext ctx;
+            ctx.era = era;
+            ctx.temperature = (i % 7) / 6.f;
+            ctx.humidity = (i % 5) / 4.f;
+            ctx.precipitation = (i % 3) / 2.f;
+            ctx.wealth = (i % 11) / 10.f;
+            ctx.density = (i % 13) / 12.f;
+            const HouseStyle style = i % 3 == 0 ? HouseStyle::Highrise : (i % 3 == 1 ? HouseStyle::Town : HouseStyle::Village);
+            HouseGenerator::Params hp = HouseGenerator::randomParams(style, 10.f, 100u + i, ctx);
+            hp.interior = false;
+            const HouseMesh hm = gen.generate(hp);
+            const HouseSpec& sp = hm.spec;
+            CHECK(sp.context.era == era);
+            ++total;
+            const bool modernStuff = sp.hasSolar || sp.hasGarage || sp.hasShopFront || sp.hasGutter || sp.hasRoofWindow;
+            if (era == Era::Modern) {
+                if (modernStuff) ++modernModern;
+                continue;
+            }
+            CHECK(!modernStuff);
+            CHECK(sp.facade != FacadeMaterial::Concrete);
+            CHECK(sp.roofMaterial != RoofMaterial::Metal && sp.roofMaterial != RoofMaterial::Membrane);
+            if (era == Era::Medieval) {
+                CHECK(sp.floors <= 4);
+            } else {
+                CHECK(sp.floors <= 3);
+                CHECK(sp.facade == FacadeMaterial::Plaster || sp.facade == FacadeMaterial::Stone ||
+                      sp.facade == FacadeMaterial::Adobe);
+                CHECK(sp.roofMaterial == RoofMaterial::ClayTiles);
+                CHECK(sp.roofType == RoofType::Hipped || sp.roofType == RoofType::Flat);
+                if (sp.roofType != RoofType::Flat) CHECK(sp.roofHeight <= hp.depth * 0.5f * 0.36f + 0.2f + 1e-4f);
+            }
+            if (sp.roofType == RoofType::Gable) ++gable;
+        }
+        CHECK(total == 120);
+    }
+    CHECK(modernModern > 20); // the modern rules really produce these installations
+    // determinism per era
+    BuildingContext ctx;
+    ctx.era = Era::Medieval;
+    const HouseGenerator::Params hp = HouseGenerator::randomParams(HouseStyle::Town, 10.f, 7u, ctx);
+    CHECK(gen.generate(hp).walls.vertices == gen.generate(hp).walls.vertices);
+}
+
 void runProceduralHouseTests() {
     testValidityAndDeterminism();
     testVariantRichness();
@@ -647,4 +702,5 @@ void runProceduralHouseTests() {
     testMetricUVsAndGables();
     testEnvironmentMaterials();
     testMaterialTextureSets();
+    testEraRules();
 }

@@ -87,6 +87,7 @@ add_library(fuhglgraphics STATIC
     src/procedural/lifegen.cpp
     src/procedural/ambient_life.cpp
     src/procedural/house.cpp
+    src/procedural/landmarks.cpp
     src/procedural/building_materials.cpp
     src/procedural/citygen.cpp
     src/procedural/plant.cpp

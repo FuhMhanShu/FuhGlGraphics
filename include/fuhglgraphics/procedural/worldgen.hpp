@@ -19,6 +19,7 @@
 #include "lifegen.hpp"
 #include "lsystem.hpp"
 #include "noise.hpp"
+#include "era.hpp"
 #include "roadgen.hpp"
 #include "voronoi.hpp"
 #include "wfc.hpp"
@@ -89,6 +90,16 @@ struct WorldGenParams {
 
     Mode mode = Mode::Landscape;  ///< what generateWorld() builds
     unsigned seed = 1;            ///< same seed -> identical world on every platform
+    /// Historical scenario (era.hpp): Medieval / Antique apply era rules to every house
+    /// (no high-rises, period materials, no modern installations), the road network
+    /// (cobbled / Roman paved highways, no lane markings; Asphalt city streets become Cobble
+    /// / Paving) and the bridges (no steel). Modern = the default rules, unchanged worlds.
+    Era era = Era::Modern;
+    /// Cities get the era's civic buildings (landmarks.hpp eraCivicBuildings: medieval church,
+    /// market hall, manors; antique temples, basilica, villa; modern school, shopping hall,
+    /// church) on lots near the centre, plus (era != Modern) a city wall; landscape worlds get
+    /// a castle (Burg / fort / Schloss) on a hill near the main settlement.
+    bool civicBuildings = true;
 
     // --- shared ---
     float worldSize = 200.f;      ///< X/Z extent of the world in world units (centered at origin)
@@ -263,6 +274,8 @@ struct PlacedCity {
     fuhgl::render::MeshData districts;       ///< voronoi district plates (blocksPerDistrict > 0)
     std::vector<PlacedMesh> buildings;       ///< city houses (street-facing), city-local
     std::vector<PlacedMesh> bushes;          ///< park greenery, city-local
+    std::vector<PlacedMesh> landmarks;       ///< era landmark (church / temple; mesh = masonry, roofMesh, detailMesh), city-local
+    fuhgl::render::MeshData walls;           ///< era city wall + towers (vertex colors), city-local
     int parkCellCount = 0;
     RoadSurface roadSurface = RoadSurface::Asphalt;
     bool wetRoads = false;
@@ -310,6 +323,12 @@ struct GeneratedWorld {
     }
     std::vector<PlacedMesh> rocks;         ///< landscape: scattered rocks (splatmap rock/slope)
     std::vector<PlacedMesh> buildings;     ///< city: one procedural house per non-park "block" cell (mesh = walls+door+windows, roofMesh = gabled roof)
+    /// @brief City mode: the civic buildings (WorldGenParams::civicBuildings; church / temple /
+    /// market hall / manor / school, PlacedMesh::roofType = CivicKind) on lots near the centre
+    /// (mesh = masonry, roofMesh = roof, detailMesh = ornaments/windows/doors; vertex colors).
+    std::vector<PlacedMesh> landmarks;
+    /// @brief City mode, era != Modern: city wall with towers and gate towers (vertex colors).
+    fuhgl::render::MeshData cityWalls;
     int parkCellCount = 0;                 ///< city: number of cells turned into parks (plaza + converted blocks)
 
     // --- landscape splatmap (mode == Landscape) ---

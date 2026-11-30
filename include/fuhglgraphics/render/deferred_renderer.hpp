@@ -624,7 +624,11 @@ private:
     void drawDof(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawTonemap(fuhgl::render::RenderGraph::PassContext& ctx);   ///< G40: writes the "ldr" resource now
     void drawComic(fuhgl::render::RenderGraph::PassContext& ctx);       ///< G40, final chain (Effect::ComicLook)
-    void drawPresent(fuhgl::render::RenderGraph::PassContext& ctx);     ///< G40: last pass, copies the chain end into output()
+    void drawPresent(fuhgl::render::RenderGraph::PassContext& ctx);
+    /// @brief Sky seen in mirror reflections (planar reflection + water): the procedural
+    /// weather sky gradient when Effect::Sky is on, else the static sky dimmed by the weather.
+    struct ReflSky { fuhgl::math::Vec3 top, bottom; bool useCube = false; float scale = 1.f; };
+    ReflSky reflectionSky() const;     ///< G40: last pass, copies the chain end into output()
     void drawHud(); ///< G10 HUD, called from render() after the post graph
     void applyCapabilities();
     void gate(Effect e, bool& flag);

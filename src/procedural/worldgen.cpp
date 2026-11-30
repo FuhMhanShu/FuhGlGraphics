@@ -8,6 +8,7 @@
 // (Mesh::setMeshData + node transforms).
 
 #include <fuhglgraphics/procedural/worldgen.hpp>
+#include <fuhglgraphics/procedural/landmarks.hpp>
 
 #include <fuhglgraphics/procedural/plant.hpp>
 #include <fuhglgraphics/procedural/vegetation.hpp>
@@ -1055,6 +1056,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             pc.districts = std::move(cw.districts);
             pc.buildings = std::move(cw.buildings);
             pc.bushes = std::move(cw.bushes);
+            pc.landmarks = std::move(cw.landmarks);
+            pc.walls = std::move(cw.cityWalls);
             pc.parkCellCount = cw.parkCellCount;
             pc.roadSurface = p.roadSurface;
             pc.wetRoads = p.wetRoads;
@@ -1237,6 +1240,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     if (w.heightAt(hx, hz) < w.waterLevelWorld + 0.35f) continue;
                     if (slopeMap[gridIdxAt(hx, hz)] > (relaxed ? 1.2f : 0.75f)) continue; // no houses on cliffs
                     BuildingContext ctx;
+                    ctx.era = p.era;
                     ctx.temperature = temp;
                     ctx.humidity = hum;
                     ctx.precipitation = hum;
@@ -1298,6 +1302,57 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             }
             w.settlements.push_back(set);
         }
+        // castle (Burg / Roman fort / Schloss) on a hill near the most important settlement:
+        // highest, gentle ground 40..110 m from its centre, clear of roads, water and houses;
+        // a leveled pad like the houses below
+        if (p.civicBuildings && !w.settlements.empty()) {
+            const Settlement* main = &w.settlements.front();
+            for (const auto& st : w.settlements)
+                if (st.importance > main->importance) main = &st;
+            const float size = 26.f, padR = size * 0.78f;
+            float bestScore = -1e30f;
+            fuhgl::math::Vec2 best{0.f, 0.f};
+            for (int j = 2; j + 2 < g; j += 2)
+                for (int i = 2; i + 2 < g; i += 2) {
+                    const auto xz = cellPos(i, j);
+                    const float dc = std::hypot(xz.x - main->center.x, xz.y - main->center.y);
+                    if (dc < 40.f || dc > 110.f) continue;
+                    const std::size_t idx = static_cast<std::size_t>(i) + g * j;
+                    if (w.heightmap[idx] < waterN + 0.03f) continue;
+                    if (!w.roadDistance.empty() && w.roadDistance[idx] < padR + 4.f) continue;
+                    if (std::fabs(xz.x) > w.sizeX * 0.5f - padR - 6.f || std::fabs(xz.y) > w.sizeZ * 0.5f - padR - 6.f) continue;
+                    bool clear = true;
+                    for (const auto& bl : blockers)
+                        if (bl.contains(xz.x, xz.y, padR + 3.f)) { clear = false; break; }
+                    if (!clear) continue;
+                    // relief over the footprint: lower is better (less leveling, no cliff edge)
+                    float hmin = 1e9f, hmax = -1e9f;
+                    for (int a = 0; a < 8; ++a) {
+                        const float ang = a * fuhgl::math::kPi * 0.25f;
+                        const float hh = w.heightAt(xz.x + std::cos(ang) * padR, xz.y + std::sin(ang) * padR);
+                        hmin = std::min(hmin, hh);
+                        hmax = std::max(hmax, hh);
+                    }
+                    if (hmin < w.waterLevelWorld + 0.5f) continue;
+                    const float score = w.heightAt(xz.x, xz.y) - 1.6f * (hmax - hmin) - 0.02f * dc;
+                    if (score > bestScore) { bestScore = score; best = xz; }
+                }
+            if (bestScore > -1e29f) {
+                const LandmarkMesh lm = makeCastle(p.era, size, p.seed ^ 0xCA57u);
+                PlacedMesh pm;
+                pm.mesh = lm.walls;
+                pm.roofMesh = lm.roof;
+                pm.detailMesh = lm.details;
+                pm.facade = static_cast<int>(FacadeMaterial::Stone);
+                pm.roofType = static_cast<int>(CivicKind::Castle);
+                pm.position = {best.x, 0.f, best.y};
+                // gate (+z local) towards the settlement
+                pm.rotY = std::atan2(main->center.x - best.x, main->center.y - best.y);
+                w.landmarks.push_back(std::move(pm));
+                pads.push_back({best, padR});
+                blockers.push_back(Blocker::disc(best, padR + 2.f));
+            }
+        }
         // level a pad under every house (no house hangs over a slope or sinks into it): target
         // = mean ground over the footprint, full weight inside, smooth blend ring outside;
         // the blend fades out on the road bench so the carriageway stays as carved
@@ -1336,6 +1391,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 }
         }
         for (auto& b : w.buildings) b.position.y = w.heightAt(b.position.x, b.position.z);
+        for (auto& b : w.landmarks) b.position.y = w.heightAt(b.position.x, b.position.z) - 0.1f;
         // no grass under the city plates (the plate covers the terrain; grass would poke through)
         for (const auto& pc : w.cities)
             for (int j = 0; j < g; ++j)
@@ -1864,6 +1920,33 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
     Noise noise(p.seed ^ 0xC17u);
     Rng rng(p.seed ^ 0xB05u);
     const int dirX[4] = {1, 0, -1, 0}, dirZ[4] = {0, 1, 0, -1};
+    // civic buildings (church / temple / market hall / manor / school ...): the era's list,
+    // most important first, on interior "block" cells ordered by distance to the centre and
+    // kept at least two cells apart (the main one at the centre, the others spread out)
+    std::vector<std::pair<int, CivicKind>> civic;
+    if (p.civicBuildings && gw >= 5) {
+        std::vector<std::pair<float, int>> cand;
+        for (int z = 1; z + 1 < gw; ++z)
+            for (int x = 1; x + 1 < gw; ++x) {
+                const WfcCell& c = w.cells[static_cast<std::size_t>(x) + gw * z];
+                if (c.tile < 0 || w.tiles[c.tile].name != "block") continue;
+                cand.push_back({std::hypot(x - (gw - 1) * 0.5f, z - (gw - 1) * 0.5f) + 1e-4f * (x + gw * z), x + gw * z});
+            }
+        std::sort(cand.begin(), cand.end());
+        const std::vector<CivicKind> kinds = eraCivicBuildings(p.era);
+        for (const auto& cd : cand) {
+            if (civic.size() >= kinds.size()) break;
+            bool spaced = true;
+            for (const auto& cv : civic)
+                spaced &= std::max(std::abs(cv.first % gw - cd.second % gw), std::abs(cv.first / gw - cd.second / gw)) >= 2;
+            if (spaced) civic.push_back({cd.second, kinds[civic.size()]});
+        }
+    }
+    auto civicAt = [&](int ci) -> const std::pair<int, CivicKind>* {
+        for (const auto& cv : civic)
+            if (cv.first == ci) return &cv;
+        return nullptr;
+    };
     for (int z = 0; z < gw; ++z)
         for (int x = 0; x < gw; ++x) {
             const WfcCell& c = w.cells[static_cast<std::size_t>(x) + gw * z];
@@ -1876,7 +1959,36 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
             // green spaces even when the WFC layout contains no plaza tiles)
             const bool isPark = name == "plaza" ||
                                 (name == "block" && x > 0 && z > 0 && x + 1 < gw && z + 1 < gw &&
-                                 rng.nextf() < p.parkFraction);
+                                 rng.nextf() < (p.era == Era::Medieval ? std::max(p.parkFraction, 0.2f)
+                                                                       : p.parkFraction));
+            if (const auto* cv = civicAt(x + gw * z)) {
+                // era landmark on a paved lot, facing the first adjacent street
+                fuhgl::render::MeshData lot =
+                    fuhgl::render::shapes::boxData({p.cellSize * 0.48f, 0.03f, p.cellSize * 0.48f},
+                                                   p.era == Era::Antique ? fuhgl::math::Vec3{0.74f, 0.71f, 0.64f}
+                                                                         : fuhgl::math::Vec3{0.46f, 0.44f, 0.40f});
+                shiftY(lot, 0.03f);
+                appendTransformed(w.pavements, lot, place);
+                const LandmarkMesh lm =
+                    makeCivicBuilding(cv->second, p.era, p.cellSize * 0.92f, p.seed ^ 0x1A2Du ^ static_cast<unsigned>(cv->first));
+                PlacedMesh pm;
+                pm.mesh = lm.walls;
+                pm.roofMesh = lm.roof;
+                pm.detailMesh = lm.details;
+                pm.facade = static_cast<int>(FacadeMaterial::Stone);
+                pm.roofMaterial = static_cast<int>(p.era == Era::Antique ? RoofMaterial::ClayTiles : RoofMaterial::Slate);
+                pm.roofType = static_cast<int>(cv->second); // CivicKind (introspection)
+                pm.position = {wx, 0.06f, wz};
+                for (int d = 0; d < 4; ++d) {
+                    const int nx = x + dirX[d], nz = z + dirZ[d];
+                    if (nx < 0 || nz < 0 || nx >= gw || nz >= gw) continue;
+                    if (!isRoadCell(w.cells[static_cast<std::size_t>(nx) + gw * nz], w.tiles)) continue;
+                    pm.rotY = std::atan2(static_cast<float>(dirX[d]), static_cast<float>(dirZ[d]));
+                    break;
+                }
+                w.landmarks.push_back(std::move(pm));
+                continue;
+            }
             if (isPark) {
                 ++w.parkCellCount;
                 fuhgl::render::MeshData lawn =
@@ -1924,6 +2036,7 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                     (static_cast<std::uint32_t>(z) * 19349663u);
                 const float lat = std::fabs(wz) / (size * 0.5f);
                 BuildingContext ctx;
+                ctx.era = p.era;
                 ctx.temperature = std::min(1.f, std::max(0.f, 1.f - lat * 0.85f +
                     noise.fbm2(wx * 0.008f + 51.3f, wz * 0.008f + 17.9f, 3, Noise::Base::Simplex) * 0.3f));
                 ctx.precipitation = std::min(1.f, std::max(0.f,
@@ -1959,6 +2072,12 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                 hp.seed = houseSeed;
                 hp.width *= (0.8f + 0.4f * n);
                 hp.depth *= (0.8f + 0.4f * noise.value2(wz * 0.07f, wx * 0.07f));
+                if (p.era == Era::Medieval) {
+                    // medieval towns: narrow gabled town houses with yards / alleys between
+                    // them instead of block-edge rows filling every lot
+                    hp.width = std::min(hp.width, p.cellSize * (0.5f + 0.1f * n));
+                    hp.depth = std::min(hp.depth, p.cellSize * 0.66f);
+                }
                 const HouseMesh hm = houseGen.generate(hp);
                 PlacedMesh pm;
                 pm.mesh = hm.walls;
@@ -2038,6 +2157,8 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
         const Voronoi2D v = voronoi2d(p.blocksPerDistrict, {-half, -half}, {half, half}, p.seed ^ 0xB10Cu);
         w.districts = extrudeCells(v, -0.25f, -0.02f, 0.12f, 0.f, 0, {0.36f, 0.34f, 0.30f}, 0.1f);
     }
+    // era city wall around the plate with gate openings + gate towers (none in the modern era)
+    w.cityWalls = makeCityWall(p.era, size * 0.5f, gw, p.cellSize, gateCells, p.seed ^ 0x3A11u);
 }
 
 
@@ -2235,7 +2356,12 @@ WorldGenParams worldPresetParams(unsigned seed) {
 
 GeneratedWorld generateWorld(const WorldGenParams& params) { return generateWorld(params, nullptr); }
 
-GeneratedWorld generateWorld(const WorldGenParams& params, WorldGenReport* report) {
+GeneratedWorld generateWorld(const WorldGenParams& paramsIn, WorldGenReport* report) {
+    // era rule layer on the parameters (no-op for Era::Modern -> worlds unchanged)
+    WorldGenParams params = paramsIn;
+    params.roads.era = params.era;
+    if (params.era != Era::Modern && params.roadSurface == RoadSurface::Asphalt)
+        params.roadSurface = params.era == Era::Medieval ? RoadSurface::Cobble : RoadSurface::Paving;
     GeneratedWorld w;
     w.mode = params.mode;
     w.seed = params.seed;
@@ -2364,6 +2490,13 @@ WorldHash worldHash(const GeneratedWorld& w, float quantum) {
     stage("city", [&](DualHash& h) {
         h.i(w.cityW); h.i(w.cityH);
         h.i(static_cast<long long>(w.cells.size()));
+        // era landmarks + walls (empty in the modern era -> modern hashes unchanged)
+        if (!w.landmarks.empty()) h.placed(w.landmarks, false);
+        if (w.cityWalls.vertexCount() > 0) h.i(static_cast<long long>(w.cityWalls.vertexCount()));
+        for (const auto& c : w.cities) {
+            if (!c.landmarks.empty()) h.placed(c.landmarks, false);
+            if (c.walls.vertexCount() > 0) h.i(static_cast<long long>(c.walls.vertexCount()));
+        }
     });
     stage("vegetation", [&](DualHash& h) {
         h.placed(w.trees, true);
