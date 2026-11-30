@@ -569,7 +569,7 @@ void testCreatures() {
     for (std::uint32_t v = 0; v < c.lods[0].mesh.vertexCount; ++v)
         anyMask = std::fmax(anyMask, static_cast<float>(c.lods[0].mesh.wrinkleMask0[v] | c.lods[0].mesh.wrinkleMask1[v]));
     CHECK(anyMask == 0.f); // no human face zones on animals
-    CHECK(ch::bakeCharacterTextures(c).size() == 1);
+    CHECK(ch::bakeCharacterTextures(c).size() == 3); // detail + iris albedo/height
     CHECK(c.lods[0].mesh.vertexCount > 0);
     pg::ZombieParams zp;
     zp.decay = 0.7f;

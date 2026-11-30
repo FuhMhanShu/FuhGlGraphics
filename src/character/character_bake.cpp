@@ -255,6 +255,10 @@ MeshStreams buildStreams(const BakeInput& in, int resolution, unsigned threads) 
         m.color[v] = packRgba8(f[6], f[7], f[8]);
         m.uv[v] = Vec2{f[9], f[10]};
         m.material[v] = v < surf.material.size() ? surf.material[v] : 0;
+        // the few lid-opening eye vertices of the body surface lie under the dedicated
+        // eyeball spheres (appended below): shade them as (non-scattering) skin
+        if (m.material[v] == static_cast<std::uint8_t>(procedural::SurfaceMaterial::Eye))
+            m.material[v] = static_cast<std::uint8_t>(procedural::SurfaceMaterial::Skin);
         m.skin[v] = toInfluence(sw, v);
         m.boundsMin = Vec3{std::fmin(m.boundsMin.x, f[0]), std::fmin(m.boundsMin.y, f[1]), std::fmin(m.boundsMin.z, f[2])};
         m.boundsMax = Vec3{std::fmax(m.boundsMax.x, f[0]), std::fmax(m.boundsMax.y, f[1]), std::fmax(m.boundsMax.z, f[2])};
@@ -556,10 +560,11 @@ void addTexture(CharacterMaterials& mat, const std::string& key, MaterialSlot sl
     mat.textures.push_back(t);
 }
 
-void addBaseTextures(CharacterMaterials& mat, const std::string& key, std::uint32_t size, bool face, float detailTiling) {
+void addBaseTextures(CharacterMaterials& mat, const std::string& key, std::uint32_t size, bool face, bool eyes,
+                     float detailTiling) {
     addTexture(mat, key, MaterialSlot::DetailNormal, TextureFormat::BC5, size, detailTiling);
-    if (!face) return;
-    addTexture(mat, key, MaterialSlot::WrinkleNormal, TextureFormat::BC5, size, 1.f);
+    if (face) addTexture(mat, key, MaterialSlot::WrinkleNormal, TextureFormat::BC5, size, 1.f);
+    if (!eyes) return;
     addTexture(mat, key, MaterialSlot::IrisAlbedo, TextureFormat::BC7_sRGB, size, 1.f);
     addTexture(mat, key, MaterialSlot::IrisHeight, TextureFormat::BC4, std::max(64u, size / 2u), 1.f);
 }
@@ -1427,7 +1432,7 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
         in.hasPosture = true;
     }
 
-    addBaseTextures(in.materials, in.name, opt.textureSize, true, in.materials.skin.detailTiling);
+    addBaseTextures(in.materials, in.name, opt.textureSize, true, true, in.materials.skin.detailTiling);
     in.materials.eye.irisColor = look.iris;
     in.materials.eye.scleraColor = look.sclera;
     if (zombie) {
@@ -1515,7 +1520,9 @@ CharacterAsset bakeCreatureCharacter(const procedural::Ecology& eco, unsigned se
         in.hasPosture = true;
     }
     in.materials.skin.detailTiling = 20.f / std::fmax(0.2f, bp0.bodyRadius * 3.f); // scales/hide grain
-    addBaseTextures(in.materials, in.name, opt.textureSize, false, in.materials.skin.detailTiling);
+    addBaseTextures(in.materials, in.name, opt.textureSize, false,
+                    findNode(in.base.skel, "eyeL") >= 0 && findNode(in.base.skel, "eyeR") >= 0,
+                    in.materials.skin.detailTiling);
     SkinMaterial& sk = in.materials.skin;
     sk.lobeRoughness0 = std::fmax(0.3f, pal.roughness);
     sk.lobeMix = 0.08f;

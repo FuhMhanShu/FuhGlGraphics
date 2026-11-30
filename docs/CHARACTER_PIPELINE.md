@@ -149,6 +149,13 @@ the cornea is a clear GGX coat over the whole eye; the iris is lit with the iris
 normal, the sclera with the sphere normal; limbal blend; tearline/lid AO from the baked AO;
 zombie milkiness clouds iris and yellows the sclera.
 
+**Screenshot** (`examples/character_screenshot`, headless llvmpipe, real GPU path: morph
+compute → PSD driver compute → DQS/PSD vertex shader → skin/eye pixel shaders → ACES
+composite; no SSSS yet):
+
+![Portrait: LOD0, smile + brow raise](images/character_portrait.png)
+![Lineup: woman (idle), man (walk, Weight + Muscle), zombie (attack, JawOpen, Decay), creature (walk) at LOD1](images/character_lineup.png)
+
 **Permutations.** `skinFragmentShaderGlsl(lod.features)` / `eyeFragmentShaderGlsl()` compile
 only what the LOD uses (FEATURE_SSS, FEATURE_DETAIL, FEATURE_WRINKLES, FEATURE_DUAL_LOBE,
 FEATURE_EYE_POM). The shader test compiles all permutations and links each with the VS.
