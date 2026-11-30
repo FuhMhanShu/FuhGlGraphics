@@ -15,6 +15,7 @@
 #include <fuhgl/render.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <cmath>
 #include <cstdint>
@@ -515,7 +516,31 @@ std::vector<fuhgl::math::Vec2> poissonScatter(float half, float minDist, int max
     return pts;
 }
 
-void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
+// Phase 11: stage bookkeeping — timing, cumulative hash (when a report is requested), hooks,
+// stopAfter. stage() returns false when the pipeline must stop here.
+struct StageRunner {
+    const WorldGenParams& p;
+    GeneratedWorld& w;
+    WorldGenReport* report = nullptr;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    bool stage(WorldStage s) {
+        const auto now = std::chrono::steady_clock::now();
+        for (const WorldStageHook& hook : p.stageHooks)
+            if (hook) hook(s, w);
+        if (report) {
+            WorldStageRecord r;
+            r.stage = s;
+            r.ms = std::chrono::duration<double, std::milli>(now - t0).count();
+            r.hash = worldHash(w).quantized; // after the hooks: what later stages will see
+            report->stages.push_back(r);
+            report->totalMs += r.ms;
+        }
+        t0 = std::chrono::steady_clock::now(); // hooks + hashing are not billed to the next stage
+        return p.stopAfter != s;
+    }
+};
+
+void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& stages) {
     Noise noise(p.seed);
     const int g = std::max(2, p.terrainGrid);
     w.gridW = g;
@@ -592,6 +617,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
             w.heightmap[static_cast<std::size_t>(i) + g * j] = h;
         }
 
+    if (!stages.stage(WorldStage::Terrain)) return;
+
     // 2. erosion: hydraulic droplets carve valleys/riverbeds (and fill the flow map),
     //    thermal passes relax slopes above the talus angle into debris fans
     Rng rng(p.seed ^ 0x7EE5u);
@@ -616,6 +643,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
     // 2c. rivers: gradient descent from mountain sources carves V channels into the heightmap
     //     and the flow map; sinks above the water level become filled ponds (mountain lakes)
     carveRivers(w.heightmap, g, p, rng, w.flowmap, w.pondMask);
+    if (!stages.stage(WorldStage::Hydrology)) return;
 
     // 3. splatmap: per-cell material weights from height, slope and the erosion flow map.
     // Slope is measured in world units (dh_world/dx); the rock band is relative to the
@@ -723,6 +751,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
     }
     }; // computeSurfaceMaps
     computeSurfaceMaps();
+    if (!stages.stage(WorldStage::Climate)) return;
 
     // 3c. settlements + G38 organic road network — the closed world loop: terrain & climate
     //     pick the settlement sites (Mode::World: a hierarchy of WFC cities on leveled pads,
@@ -1327,6 +1356,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
         }
     }
 
+    if (!stages.stage(WorldStage::Settlements)) return;
+
     // 4. poisson-disk scatter weighted by the splatmap (+ biome density): trees on grass,
     //    rocks on rock/steep; the road mask suppresses vegetation on the roads (weeds at edges)
     const float half = p.worldSize * 0.5f;
@@ -1512,6 +1543,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
         pm.scale = 0.4f + 1.2f * rng.nextf();
         w.rocks.push_back(std::move(pm));
     }
+
+    if (!stages.stage(WorldStage::Vegetation)) return;
 
     // 5. ambient life (G39): causal clutter scatter reads slope/flow/humidity/biome/road
     //    mask/trees/buildings; life zones are derived from the same maps (lake -> birds,
@@ -1742,6 +1775,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w) {
         }
         (void)n;
     }
+    stages.stage(WorldStage::Life);
 }
 /// @brief City stage 1: WFC solve over makeCityTiles() (+ connectivity repair) into w.cells.
 void solveCityLayout(const WorldGenParams& p, GeneratedWorld& w) {
@@ -2162,15 +2196,43 @@ WorldGenParams worldPresetParams(unsigned seed) {
     return p;
 }
 
-GeneratedWorld generateWorld(const WorldGenParams& params) {
+GeneratedWorld generateWorld(const WorldGenParams& params) { return generateWorld(params, nullptr); }
+
+GeneratedWorld generateWorld(const WorldGenParams& params, WorldGenReport* report) {
     GeneratedWorld w;
     w.mode = params.mode;
     w.seed = params.seed;
-    if (params.mode == WorldGenParams::Mode::City)
+    if (report) *report = WorldGenReport{};
+    StageRunner stages{params, w, report};
+    if (params.mode == WorldGenParams::Mode::City) {
         generateCity(params, w);
-    else
-        generateLandscape(params, w);
+        stages.stage(WorldStage::City);
+    } else {
+        generateLandscape(params, w, stages);
+    }
     return w;
+}
+
+const char* worldStageName(WorldStage s) {
+    switch (s) {
+    case WorldStage::Terrain: return "terrain";
+    case WorldStage::Hydrology: return "hydrology";
+    case WorldStage::Climate: return "climate";
+    case WorldStage::Settlements: return "settlements";
+    case WorldStage::Vegetation: return "vegetation";
+    case WorldStage::Life: return "life";
+    case WorldStage::City: return "city";
+    case WorldStage::Done: return "done";
+    }
+    return "?";
+}
+
+WorldStage WorldGenReport::firstDivergence(const WorldGenReport& other) const {
+    const std::size_t n = std::min(stages.size(), other.stages.size());
+    for (std::size_t i = 0; i < n; ++i)
+        if (stages[i].stage != other.stages[i].stage || stages[i].hash != other.stages[i].hash) return stages[i].stage;
+    if (stages.size() != other.stages.size()) return n < stages.size() ? stages[n].stage : other.stages[n].stage;
+    return WorldStage::Done;
 }
 
 } // namespace fuhglgraphics::procedural

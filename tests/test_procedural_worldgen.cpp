@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <set>
+#include <string>
 
 namespace {
 
@@ -712,6 +713,65 @@ void testWorldHash() {
     CHECK(worldHash(nudged).quantized != base.quantized);
 }
 
+// Phase 11: explicit pipeline stages — order, timing/hash report, stopAfter previews, hooks
+// that modify the shared world data, divergence detection, city mode
+void testWorldPipeline() {
+    WorldGenParams p = landscapeParams();
+    p.settlementCount = 1;
+    p.housesPerSettlement = 2;
+    WorldGenReport r1, r2;
+    const GeneratedWorld full = generateWorld(p, &r1);
+    generateWorld(p, &r2);
+    const WorldStage order[] = {WorldStage::Terrain, WorldStage::Hydrology, WorldStage::Climate,
+                                WorldStage::Settlements, WorldStage::Vegetation, WorldStage::Life};
+    CHECK(r1.stages.size() == 6);
+    bool inOrder = r1.stages.size() == 6;
+    for (std::size_t k = 0; inOrder && k < 6; ++k) inOrder = r1.stages[k].stage == order[k] && r1.stages[k].ms >= 0.0;
+    CHECK(inOrder);
+    CHECK(r1.firstDivergence(r2) == WorldStage::Done);             // deterministic, stage by stage
+    CHECK(r1.stages.back().hash == worldHash(full).quantized);       // last stage = final world
+    CHECK(std::string(worldStageName(WorldStage::Hydrology)) == "hydrology");
+    // the plain overload produces the same world
+    CHECK(worldHash(generateWorld(p)).quantized == worldHash(full).quantized);
+
+    // stopAfter: terrain-only / climate previews
+    WorldGenParams t = p;
+    t.stopAfter = WorldStage::Terrain;
+    WorldGenReport rt;
+    const GeneratedWorld terrainOnly = generateWorld(t, &rt);
+    CHECK(rt.stages.size() == 1 && !terrainOnly.heightmap.empty() && terrainOnly.trees.empty() &&
+          terrainOnly.splatmap.empty() && rt.stages[0].hash == r1.stages[0].hash);
+    t.stopAfter = WorldStage::Climate;
+    const GeneratedWorld climate = generateWorld(t);
+    CHECK(!climate.splatmap.empty() && climate.trees.empty() && climate.settlements.empty());
+
+    // hooks: called once per stage with the shared data; an edit after Hydrology reaches the
+    // later stages (here: the whole world is lifted -> the climate/vegetation results change)
+    int calls = 0;
+    WorldGenParams h = p;
+    h.stageHooks.push_back([&](WorldStage, GeneratedWorld&) { ++calls; });
+    generateWorld(h);
+    CHECK(calls == 6);
+    WorldGenParams lifted = p;
+    lifted.stageHooks.push_back([](WorldStage s, GeneratedWorld& w) {
+        if (s == WorldStage::Vegetation)
+            for (PlacedMesh& tree : w.trees) tree.position.y += 1.f; // a custom "planting" pass
+    });
+    WorldGenReport rl;
+    const GeneratedWorld lw = generateWorld(lifted, &rl);
+    CHECK(rl.firstDivergence(r1) == WorldStage::Vegetation); // earlier stages untouched
+    CHECK(!lw.trees.empty() && lw.trees[0].position.y == full.trees[0].position.y + 1.f);
+
+    // city mode: one stage
+    WorldGenParams c;
+    c.mode = WorldGenParams::Mode::City;
+    c.seed = 3u;
+    c.cityGrid = 8;
+    WorldGenReport rc;
+    generateWorld(c, &rc);
+    CHECK(rc.stages.size() == 1 && rc.stages[0].stage == WorldStage::City);
+}
+
 } // namespace
 
 // --- improvements: street-facing city houses, footprint-aware hamlets, city gates, Mode::World
@@ -913,6 +973,7 @@ void testWorldMode() {
 void runProceduralWorldgenTests() {
     testVegetationPrototypes();
     testWorldHash();
+    testWorldPipeline();
     testLandscapeHeightmap();
     testHeightAt();
     testErosionAndScatter();

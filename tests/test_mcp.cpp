@@ -390,6 +390,21 @@ void testProceduralTools() {
     CHECK(scene.root().childCount() == nodesBefore2 + 2);
     r1 = mcp::callTool("procedural_worldgen", obj({{"mode", jsonString("galaxy")}}), host, &err);
     CHECK(r1.isNull());
+    // phase 11: pipeline preview + stage report + world hash
+    io::Json small = obj({{"mode", jsonString("landscape")}, {"seed", jsonNumber(9)}, {"worldSize", jsonNumber(60)},
+                          {"terrainGrid", jsonNumber(33)}, {"treeCount", jsonNumber(5)}, {"bushCount", jsonNumber(4)},
+                          {"rockCount", jsonNumber(2)}});
+    const io::Json fullRun = mcp::callTool("procedural_worldgen", small, host, &err);
+    CHECK(fullRun.at("stages").size() == 6 && fullRun.at("worldHash").asString().size() == 16);
+    CHECK(mcp::callTool("procedural_worldgen", small, host, &err).at("worldHash").asString() ==
+          fullRun.at("worldHash").asString()); // same args, same world
+    io::Json preview = small;
+    preview.obj["stopAfter"] = jsonString("climate");
+    const io::Json pr = mcp::callTool("procedural_worldgen", preview, host, &err);
+    CHECK(pr.at("stages").size() == 3 && pr.at("stages")[2].at("stage").asString() == "climate");
+    CHECK(pr.at("trees").asNumber() == 0);
+    preview.obj["stopAfter"] = jsonString("bogus");
+    CHECK(mcp::callTool("procedural_worldgen", preview, host, &err).isNull() && err.find("stopAfter") != std::string::npos);
 }
 
 void testMcpServer() {

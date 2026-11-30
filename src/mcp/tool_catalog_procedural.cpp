@@ -379,7 +379,24 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
     p.villageCount = clampInt(argInt(a, "villageCount", p.villageCount), 0, 8);
     p.housesPerVillage = clampInt(argInt(a, "housesPerVillage", p.housesPerVillage), 0, 40);
     p.clutterCount = clampInt(argInt(a, "clutterCount", 1200), 0, 4000); // G39a causal clutter
-    procedural::GeneratedWorld w = procedural::generateWorld(p);
+    p.vegetationVariants = clampInt(argInt(a, "vegetationVariants", 0), 0, 32); // C3b prototype pools
+    // Phase 11: stop after a pipeline stage (fast previews: "terrain", "climate", ...)
+    const std::string stopAfter = argStr(a, "stopAfter", "");
+    if (!stopAfter.empty()) {
+        bool known = false;
+        for (int k = 0; k <= static_cast<int>(procedural::WorldStage::Done); ++k)
+            if (stopAfter == procedural::worldStageName(static_cast<procedural::WorldStage>(k))) {
+                p.stopAfter = static_cast<procedural::WorldStage>(k);
+                known = true;
+            }
+        if (!known) {
+            if (err) *err = "unknown stopAfter stage: " + stopAfter +
+                            " (terrain|hydrology|climate|settlements|vegetation|life|city|done)";
+            return jsonNull();
+        }
+    }
+    procedural::WorldGenReport report;
+    procedural::GeneratedWorld w = procedural::generateWorld(p, &report);
     int attached = 0;
     scene::Node* parent = host.scene ? findNode(*host.scene, argStr(a, "parent", "root")) : nullptr;
     const bool doAttach = argBool(a, "attach", false) && parent && host.meshDataResolver && host.meshArena;
@@ -466,7 +483,15 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
                     {"roadProps", jsonNumber(static_cast<double>(w.roadProps.size()))},
                     {"clutter", jsonNumber(static_cast<double>(w.clutter.size()))},
                     {"lifeZones", jsonNumber(static_cast<double>(w.lifeZones.size()))},
-                    {"attachedNodes", jsonNumber(attached)}});
+                    {"attachedNodes", jsonNumber(attached)},
+                    {"worldHash", jsonString(procedural::worldHash(w).hex())},
+                    {"stages", [&] {
+                         std::vector<io::Json> st;
+                         for (const procedural::WorldStageRecord& r : report.stages)
+                             st.push_back(jsonObject({{"stage", jsonString(procedural::worldStageName(r.stage))},
+                                                      {"ms", jsonNumber(r.ms)}}));
+                         return jsonArray(std::move(st));
+                     }()}});
 }
 
 } // namespace tc
