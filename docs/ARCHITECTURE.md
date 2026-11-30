@@ -254,6 +254,34 @@ Images: 109/112 CI reference shots bit-identical (the other 3 are non-determinis
 Next in B: move the GLSL from C++ literals into `shaders/*.glsl` files embedded at build
 time (CMake), permutation sets per material feature, then the material system (B2).
 
+### B2a — Material blocks (done)
+
+`render/material_block.hpp`:
+
+* `MaterialBlock` — one std140 block per material (96 B): base color + opacity, emission,
+  metallic / roughness / AO / parallax scale, texture flags + parallax layers, transmission
+  + IOR, four custom parameters — the common parameter set the special materials (glass,
+  water, terrain, vegetation, …) will map onto;
+* `materialBlockFrom(const fuhgl::render::Material*)` maps the FuhGLCore preset materials;
+* `MaterialInstance` — overrides selected parameters of a base material (or of the item's
+  material) without copying textures/programs; `DeferredRenderer::setMaterialInstances()`
+  (parallel to `SceneView::items`, like `materialIds`);
+* `MaterialBlockBuffer` — per frame all used materials are deduplicated into slots and
+  uploaded in **one** orphaned UBO update; per draw one `glBindBufferRange` (binding 2);
+* GLSL: `material/block.glsl` (`kMaterialBlockGlsl`) declares the block and aliases the old
+  uniform names (`uAlbedo`, `uMetallic`, …), so the G-buffer shader body is unchanged.
+
+G-buffer pass per draw: before 14 `glUniform*` calls with 14 name lookups; now 4
+`glUniform*` through locations looked up once per frame + 1 `glBindBufferRange`, textures only
+re-bound when they change. On llvmpipe this is not measurable (2000 draws ≈ 13 ms both ways —
+the driver's ≈ 6.5 µs per draw dominates); the point is the data layout: material parameters
+now live in a GPU buffer indexed per draw, which GPU-driven rendering (C, indirect draws with a
+material index) needs. Profiler counter `FrameCounters::materialSlots`. Images: 109/112
+bit-identical (the 3 others non-deterministic already).
+
+Found on the way: `fuhgl::Buffer::setData/setSubData` act on whatever buffer is bound to the
+target — callers must `bind()` first (the material upload initially overwrote the lights UBO).
+
 ## 5. Order after Milestone B
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/

@@ -31,6 +31,7 @@ struct FrameCounters {
     std::uint32_t instances = 0;      ///< instances submitted (1 per non-instanced draw)
     std::uint32_t passesRun = 0;      ///< post-graph passes executed
     std::uint32_t passesSkipped = 0;  ///< post-graph passes disabled this frame
+    std::uint32_t materialSlots = 0;  ///< B2: distinct material blocks uploaded (incl. default)
 };
 
 /// @brief One resolved scope of a frame (pre-order: parents before their children).

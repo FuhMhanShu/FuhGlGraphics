@@ -19,6 +19,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `DeferredRenderer` routes the post graph per frame: every pass has a rule (active? / pass-through?); inactive pass-through passes (gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom, flare, taa, upscale at render scale 1, ca, dof) are no longer executed as full-screen copies — readers are redirected to the upstream resource (`chainSource()`, also for custom `PostPass` inputs). SSAO/HBAO write their neutral 1.0 once after being switched off and are skipped afterwards. Default scene: 6 instead of 14 post passes, frame GPU time −35 % (llvmpipe). Replaces the hand-written bypass ternaries (`transparentsOutput()` removed).
 - Behaviour change: the output texture of a bypassed pass is not written any more; use `DeferredRenderer::chainResource(name)` / `postGraphInfo()` (`Resource::aliasOf`, `Pass::passthrough`, dotted alias edges in the DOT export) instead of reading e.g. `postGraph().texture("hdrB")` directly. Images differ from before by ≤ 1 LSB almost everywhere (the old copies were not lossless).
 
+### Added (Milestone B2a — material blocks)
+
+- `render/material_block.hpp`: std140 `MaterialBlock` (base color, emission, metallic/roughness/AO, parallax, texture flags, transmission/IOR, custom), `materialBlockFrom()`, `MaterialInstance` (parameter overrides on a base material), `MaterialBlockBuffer` (per-frame dedup + one UBO upload, `glBindBufferRange` per draw), GLSL `material/block.glsl` with aliases for the old uniform names.
+- G-buffer pass reads material parameters from the block (4 instead of 14 uniforms per draw, no per-draw name lookups, texture re-binds only on change); `DeferredRenderer::setMaterialInstances()`; profiler counter `materialSlots`.
+- Tests `tests/test_material_block.cpp`, `tests/gl_smoke_materials.cpp`.
+
 ### Added (Milestone B1 — shader library)
 
 - New module `shader/` (`shader/shader_library.hpp`): `ShaderLibrary` with named embedded sources + directory overrides (`addSource`, `source`, `setSourceDirectory`, `exportSources`), preprocessor (`#include` relative/root, `#pragma once`, cycle/missing errors with file:line, `#version` hoisting, defines), `mapCompilerLog()` (Mesa/NVIDIA/generic logs → `file:line:col`), program-binary cache in memory and on disk (`setBinaryCacheDirectory`, content-addressed, falls back to compiling on rejected binaries), hot reload (`pollChanges`, `generation`), `ShaderStats`, `dependenciesOf()`.

@@ -44,6 +44,7 @@ add_executable(fuhglgraphics_tests
     test_profiler.cpp
     test_gpu_resources.cpp
     test_shader_library.cpp
+    test_material_block.cpp
 )
 target_link_libraries(fuhglgraphics_tests PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_tests COMMAND fuhglgraphics_tests)
@@ -333,3 +334,11 @@ add_executable(fuhglgraphics_gl_smoke_shader_library gl_smoke_shader_library.cpp
 target_link_libraries(fuhglgraphics_gl_smoke_shader_library PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_shader_library COMMAND fuhglgraphics_gl_smoke_shader_library)
 set_tests_properties(fuhglgraphics_gl_smoke_shader_library PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# Milestone B2 material system smoke test (label "gl_context"): MaterialBlock UBO path in the
+# G-buffer pass — shared materials deduplicated, per-item MaterialInstance overrides visible in
+# the G-buffer, profiler counter, many materials over several frames.
+add_executable(fuhglgraphics_gl_smoke_materials gl_smoke_materials.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_materials PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_materials COMMAND fuhglgraphics_gl_smoke_materials)
+set_tests_properties(fuhglgraphics_gl_smoke_materials PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)

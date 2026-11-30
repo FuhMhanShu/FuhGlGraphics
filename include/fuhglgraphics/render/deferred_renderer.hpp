@@ -25,6 +25,7 @@
 #include "glass.hpp"
 #include "gbuffer.hpp"
 #include "gpu_profiler.hpp"
+#include "material_block.hpp"
 #include "../gpu/gpu_resources.hpp"
 #include "../shader/shader_library.hpp"
 #include "render_graph_info.hpp"
@@ -221,6 +222,12 @@ public:
     /// plume, max 4 used per frame). Add a render::fireLight() to the scene lights yourself
     /// (scene::FireComponent does both).
     void setFires(const std::vector<FireSource>* fires) { fires_ = fires; }
+    /// @brief B2: per-item material instances of the next render() calls, parallel to
+    /// SceneView::items (nullptr entries / a shorter vector = the item's material as is). An
+    /// instance overrides parameters of its `base` (or, when `base` is nullptr, of the item's
+    /// material); textures always come from the item's material. The vector must stay alive
+    /// until render() returns.
+    void setMaterialInstances(const std::vector<const MaterialInstance*>* instances) { materialInstances_ = instances; }
 
     // --- settings --------------------------------------------------------------------
     /// @brief Render scale in (0, 1]: G-buffer/lighting/TAA run at output*scale and are
@@ -625,6 +632,7 @@ private:
     bool hazeEnabled_ = false;       ///< Effect::HeatHaze (off by default)
     const std::vector<GlassItem>* glass_ = nullptr;  ///< G45 glass items (setGlass)
     const std::vector<FireSource>* fires_ = nullptr; ///< G44 fires (setFires)
+    const std::vector<const MaterialInstance*>* materialInstances_ = nullptr; ///< B2 (setMaterialInstances)
     bool glassActive_ = false, fireActive_ = false, hazeActive_ = false; ///< resolved per frame
     std::vector<PostPass> customPasses_; ///< G40: user post passes (survive createInternal/resize)
     const weather::WeatherSystem* curWeather_ = nullptr; ///< G38: active weather state this frame
