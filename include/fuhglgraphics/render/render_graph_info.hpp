@@ -22,6 +22,7 @@ inline std::size_t bytesPerTexel(std::uint32_t internalFormat) {
     case 0x8229: return 1;  // GL_R8
     case 0x822B: return 2;  // GL_RG8
     case 0x8058: return 4;  // GL_RGBA8
+    case 0x8059: return 4;  // GL_RGB10_A2
     case 0x8C43: return 4;  // GL_SRGB8_ALPHA8
     case 0x822D: return 2;  // GL_R16F
     case 0x822F: return 4;  // GL_RG16F
@@ -44,6 +45,7 @@ inline const char* formatName(std::uint32_t internalFormat) {
     case 0x8229: return "R8";
     case 0x822B: return "RG8";
     case 0x8058: return "RGBA8";
+    case 0x8059: return "RGB10_A2";
     case 0x8C43: return "SRGB8_A8";
     case 0x822D: return "R16F";
     case 0x822F: return "RG16F";

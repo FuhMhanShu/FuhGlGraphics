@@ -26,6 +26,8 @@
 
 namespace fuhglgraphics::render {
 namespace {
+/// rendering 2.0: G-buffer normals as GL_RGB10_A2 (10 bit per axis; RGBA8 banded smooth highlights)
+constexpr fuhgl::gl::GLenum kNormalFormat = 0x8059;
 
 void makeTarget(fuhgl::Texture& tex, fuhgl::gl::GLenum internal, int w, int h, int msaa) {
     if (msaa > 0) {
@@ -233,7 +235,7 @@ bool DeferredRenderer::createInternal() {
 
     // --- G-buffer targets (multisampled when requested) ---
     makeTarget(im.texAlbedo, fuhgl::gl::GL_RGBA8, iw, ih, msaa_);
-    makeTarget(im.texNormal, fuhgl::gl::GL_RGBA8, iw, ih, msaa_);
+    makeTarget(im.texNormal, kNormalFormat, iw, ih, msaa_); // rendering 2.0: 10-bit normals
     makeTarget(im.texPbr, fuhgl::gl::GL_RGBA8, iw, ih, msaa_);
     makeTarget(im.texEmissive, fuhgl::gl::GL_RGBA16F, iw, ih, msaa_);
     makeTarget(im.texMotion, fuhgl::gl::GL_RG16F, iw, ih, msaa_);
@@ -301,7 +303,7 @@ bool DeferredRenderer::createInternal() {
     // --- resolve target (MSAA only) ---
     if (msaa_ > 0) {
         makeTarget(im.rAlbedo, fuhgl::gl::GL_RGBA8, iw, ih, 0);
-        makeTarget(im.rNormal, fuhgl::gl::GL_RGBA8, iw, ih, 0);
+        makeTarget(im.rNormal, kNormalFormat, iw, ih, 0);
         makeTarget(im.rPbr, fuhgl::gl::GL_RGBA8, iw, ih, 0);
         makeTarget(im.rEmissive, fuhgl::gl::GL_RGBA16F, iw, ih, 0);
         makeTarget(im.rMotion, fuhgl::gl::GL_RG16F, iw, ih, 0);
@@ -497,7 +499,7 @@ void DeferredRenderer::registerGpuResources() {
         im.tracked.push_back(gpu::trackTexture(reg, t, std::string("FGG.") + name, c, fmt, w, h, d, 1, samples));
     };
     tex(im.texAlbedo, "gbuffer.albedo", C::GBuffer, g::GL_RGBA8, iw, ih, 1, msaa_);
-    tex(im.texNormal, "gbuffer.normal", C::GBuffer, g::GL_RGBA8, iw, ih, 1, msaa_);
+    tex(im.texNormal, "gbuffer.normal", C::GBuffer, kNormalFormat, iw, ih, 1, msaa_);
     tex(im.texPbr, "gbuffer.pbr", C::GBuffer, g::GL_RGBA8, iw, ih, 1, msaa_);
     tex(im.texEmissive, "gbuffer.emissive", C::GBuffer, g::GL_RGBA16F, iw, ih, 1, msaa_);
     tex(im.texMotion, "gbuffer.motion", C::GBuffer, g::GL_RG16F, iw, ih, 1, msaa_);
@@ -507,7 +509,7 @@ void DeferredRenderer::registerGpuResources() {
         im.tracked.push_back(gpu::trackRenderbuffer(reg, im.depthMsaa, "FGG.gbuffer.depth_msaa", C::GBuffer,
                                                     g::GL_DEPTH24_STENCIL8, iw, ih, msaa_));
         tex(im.rAlbedo, "gbuffer.resolve.albedo", C::GBuffer, g::GL_RGBA8, iw, ih);
-        tex(im.rNormal, "gbuffer.resolve.normal", C::GBuffer, g::GL_RGBA8, iw, ih);
+        tex(im.rNormal, "gbuffer.resolve.normal", C::GBuffer, kNormalFormat, iw, ih);
         tex(im.rPbr, "gbuffer.resolve.pbr", C::GBuffer, g::GL_RGBA8, iw, ih);
         tex(im.rEmissive, "gbuffer.resolve.emissive", C::GBuffer, g::GL_RGBA16F, iw, ih);
         tex(im.rMotion, "gbuffer.resolve.motion", C::GBuffer, g::GL_RG16F, iw, ih);
@@ -848,6 +850,12 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     prog.setUniform("uCamPos", scene.camera->eye()); // POM view ray
     prog.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
                                                       static_cast<float>(internalHeight_)));
+    auto setSpecAA = [&](fuhgl::Program& gp) {
+        gp.setUniform(gp.uniformLocation("uSpecularAA"), lighting.specularAA ? 1 : 0);
+        gp.setUniform("uSpecularAAVariance", lighting.specularAAVariance);
+        gp.setUniform("uSpecularAAMax", lighting.specularAAMax);
+    };
+    setSpecAA(prog);
     // B2: material parameters come from one uniform buffer (MaterialBlock, one slot per
     // material of this frame, uploaded once) — per item only the slot is bound and the
     // per-item uniforms are set through locations looked up once per frame. Textures are
@@ -920,6 +928,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             sp.setUniform("uCamPos", scene.camera->eye()); // POM view ray
             sp.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
                                                            static_cast<float>(internalHeight_)));
+            setSpecAA(sp);
             setItemUniforms(sp, skinLocs, item, i, 0);
             skin->bindPalette();
             skin->draw();
@@ -1831,6 +1840,11 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         p.setUniform("uInvViewProj", s.camera->viewProj(s.aspect).inverse());
         p.setUniform("uCamPos", s.camera->eye());
         p.setUniform("uAmbient", s.ambient);
+        p.setUniform(p.uniformLocation("uMultiScatter"), lighting.multiScatter ? 1 : 0);
+        p.setUniform(p.uniformLocation("uSpecOcclusion"), lighting.specularOcclusion ? 1 : 0);
+        p.setUniform(p.uniformLocation("uHemiAmbient"), lighting.hemisphereAmbient ? 1 : 0);
+        p.setUniform("uHemiGround", lighting.hemisphereGround);
+        p.setUniform("uMinRoughness", lighting.minRoughness);
         p.setUniform("uLightCount", static_cast<int>(std::min(s.lights.size(), static_cast<std::size_t>(fuhgl::render::kMaxLights))));
         p.setUniform("uSkyTop", skyTop);
         p.setUniform("uSkyBottom", skyBottom);

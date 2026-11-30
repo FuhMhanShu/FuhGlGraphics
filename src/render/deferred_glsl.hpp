@@ -53,6 +53,9 @@ uniform float uSss;            // G33: subsurface scattering factor 0..1 -> oPbr
 uniform uint uMaterialId;      // -> GBufferAttachment::MaterialId
 uniform mat4 uPrevViewProj;     // previous frame's (jittered) view-projection, for motion vectors
 uniform vec2 uResolution;       // internal G-buffer resolution in pixels
+uniform int uSpecularAA;        // rendering 2.0: geometric specular AA on/off
+uniform float uSpecularAAVariance;
+uniform float uSpecularAAMax;
 layout(location = 0) out vec4 oAlbedo;
 layout(location = 1) out vec4 oNormal;
 layout(location = 2) out vec4 oPbr;
@@ -113,7 +116,17 @@ void main() {
     }
     oAlbedo = vec4(albedo, 1.0);
     oNormal = vec4(N * 0.5 + 0.5, 1.0);
-    oPbr = vec4(uMetallic, uRoughness, uAo, uSss); // .a = subsurface factor (G33)
+    // geometric specular AA (Tokuyoshi & Kaplanyan 2019): widen alpha^2 by the screen-space
+    // variance of the shading normal so sub-pixel normal detail cannot alias into sparkles
+    float rough = uRoughness;
+    if (uSpecularAA == 1) {
+        vec3 dndx = dFdx(N), dndy = dFdy(N);
+        float variance = uSpecularAAVariance * (dot(dndx, dndx) + dot(dndy, dndy));
+        float kernel = min(2.0 * variance, uSpecularAAMax);
+        float a2 = rough * rough * rough * rough;
+        rough = sqrt(sqrt(clamp(a2 + kernel, 0.0, 1.0)));
+    }
+    oPbr = vec4(uMetallic, rough, uAo, uSss); // .a = subsurface factor (G33)
     oEmissive = vec4(uEmissive, 1.0);
     vec2 curUV = gl_FragCoord.xy / uResolution;
     vec4 prevClip = uPrevViewProj * vec4(vWorldPos, 1.0);
@@ -959,6 +972,30 @@ vec3 probeIrradiance(vec3 worldPos, vec3 N) {
 )GLSL";
 
 constexpr const char* kLightFragPbr = R"GLSL(
+// rendering 2.0 lighting quality (DeferredRenderer::LightingParams)
+uniform int uMultiScatter;
+uniform int uSpecOcclusion;
+uniform int uHemiAmbient;
+uniform float uHemiGround;
+uniform float uMinRoughness;
+// analytic split-sum DFG (Karis 2014 mobile fit): x = F0 scale, y = bias; works without the LUT
+vec2 dfgApprox(float ndotv, float roughness) {
+    const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+    const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+    vec4 r = roughness * c0 + c1;
+    float a004 = min(r.x * r.x, exp2(-9.28 * ndotv)) * r.x + r.y;
+    return vec2(-1.04, 1.04) * a004 + r.zw;
+}
+// multiple-scattering energy compensation (Fdez-Aguera 2019): 1 + F0 (1 / E_ss - 1)
+vec3 energyCompensation(vec3 F0, vec2 dfg) {
+    if (uMultiScatter == 0) return vec3(1.0);
+    return 1.0 + F0 * (1.0 / max(dfg.x + dfg.y, 1e-3) - 1.0);
+}
+// specular occlusion from AO (Lagarde & de Rousiers 2014)
+float specularOcclusion(float ndotv, float ao, float roughness) {
+    if (uSpecOcclusion == 0) return ao;
+    return clamp(pow(ndotv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
+}
 // G33 subsurface scattering (Effect::Subsurface): wrap diffuse + backlit translucency
 uniform int uSssEnabled;
 uniform float uSssDistortion; // how much the "light through the object" shifts toward the normal
@@ -1100,6 +1137,7 @@ vec3 pbrDirect(vec3 albedo, float metallic, float roughness, vec3 N, vec3 V, vec
     vec3 F = fresnelSchlick(hdotv, F0);
     vec3 spec = (distributionGGX(ndoth, roughness) * geometrySmith(ndotv, ndotl, roughness) * F) /
                 max(4.0 * ndotv * ndotl, 1e-4);
+    spec *= energyCompensation(F0, dfgApprox(ndotv, roughness));
     vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
     return (kD * albedo + spec) * radiance * ndotl;
 }
@@ -1109,13 +1147,26 @@ vec3 pbrAmbient(vec3 albedo, float metallic, float roughness, float ao, vec3 N, 
     vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
     vec3 spec = vec3(0.0);
     vec3 diff;
+    float ndotv = max(dot(N, V), 0.0);
+    float specAO = specularOcclusion(ndotv, ao, roughness);
     if (uEnvEnabled == 1) {
         vec3 irradiance = texture(uIrradianceMap, N).rgb;
         vec3 R = reflect(-V, N);
         vec3 prefiltered = textureLod(uPrefilterMap, R, roughness * uPrefilterMaxLod).rgb;
-        vec2 brdf = texture(uBrdfLut, vec2(max(dot(N, V), 0.0), roughness)).rg;
-        spec = prefiltered * (F * brdf.x + vec3(brdf.y)) * ao * uEnvIntensity;
+        vec2 brdf = texture(uBrdfLut, vec2(ndotv, roughness)).rg;
+        spec = prefiltered * (F * brdf.x + vec3(brdf.y)) * energyCompensation(F0, brdf) * specAO * uEnvIntensity;
         diff = kD * irradiance * albedo * ao * uEnvIntensity;
+    } else if (uHemiAmbient == 1) {
+        // sky above, darker ground bounce below; normalized so the mean over all normals
+        // equals the flat ambient (same overall brightness as before)
+        float norm = 2.0 / (1.0 + uHemiGround);
+        vec3 sky = uAmbient * norm, ground = uAmbient * (uHemiGround * norm);
+        diff = kD * albedo * mix(ground, sky, N.y * 0.5 + 0.5) * ao;
+        vec3 R = reflect(-V, N);
+        // glossy reflections sharpen toward the reflected direction, rough ones see the average
+        vec3 env = mix(mix(ground, sky, R.y * 0.5 + 0.5), uAmbient, roughness);
+        vec2 dfg = dfgApprox(ndotv, roughness);
+        spec = env * (F0 * dfg.x + dfg.y) * energyCompensation(F0, dfg) * specAO;
     } else {
         diff = albedo * uAmbient * ao;
     }
@@ -1127,6 +1178,7 @@ vec3 pbrAmbient(vec3 albedo, float metallic, float roughness, float ao, vec3 N, 
     return diff + spec;
 }
 vec3 shade(vec3 albedo, float metallic, float roughness, float ao, float sss, vec3 N, vec3 worldPos, vec3 V) {
+    roughness = max(roughness, uMinRoughness);
     vec3 acc = pbrAmbient(albedo, metallic, roughness, ao, N, V, worldPos);
     for (int i = 0; i < uLightCount && i < 64; ++i) {
         vec3 L;
