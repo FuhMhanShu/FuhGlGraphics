@@ -26,6 +26,7 @@
 #include "gbuffer.hpp"
 #include "gpu_profiler.hpp"
 #include "material_block.hpp"
+#include "instance_batch.hpp"
 #include "../gpu/gpu_resources.hpp"
 #include "../shader/shader_library.hpp"
 #include "render_graph_info.hpp"
@@ -228,6 +229,11 @@ public:
     /// material); textures always come from the item's material. The vector must stay alive
     /// until render() returns.
     void setMaterialInstances(const std::vector<const MaterialInstance*>* instances) { materialInstances_ = instances; }
+    /// @brief C1: instance batches of the next render() calls — frustum-culled per frame (GPU
+    /// compute + indirect draw on GL >= 4.3, CPU fallback below) and drawn into the G-buffer;
+    /// casters are drawn in full by the shadow passes. Not drawn in the water reflection.
+    /// The vector and the batches must stay alive until render() returns.
+    void setInstanceBatches(const std::vector<InstanceBatch*>* batches) { instanceBatches_ = batches; }
 
     // --- settings --------------------------------------------------------------------
     /// @brief Render scale in (0, 1]: G-buffer/lighting/TAA run at output*scale and are
@@ -633,6 +639,7 @@ private:
     const std::vector<GlassItem>* glass_ = nullptr;  ///< G45 glass items (setGlass)
     const std::vector<FireSource>* fires_ = nullptr; ///< G44 fires (setFires)
     const std::vector<const MaterialInstance*>* materialInstances_ = nullptr; ///< B2 (setMaterialInstances)
+    const std::vector<InstanceBatch*>* instanceBatches_ = nullptr; ///< C1 (setInstanceBatches)
     bool glassActive_ = false, fireActive_ = false, hazeActive_ = false; ///< resolved per frame
     std::vector<PostPass> customPasses_; ///< G40: user post passes (survive createInternal/resize)
     const weather::WeatherSystem* curWeather_ = nullptr; ///< G38: active weather state this frame

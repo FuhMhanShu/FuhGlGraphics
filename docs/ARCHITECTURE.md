@@ -327,7 +327,38 @@ Not yet: GPU-side asset objects (textures/meshes created from derived data), the
 browser, wiring the shader library to read through the database — next steps once the world
 streaming (C) needs asynchronous asset loads.
 
-## 5. Order after Milestone B
+## 5. Milestone C — GPU culling, indirect rendering, LOD, streaming
+
+### C1 — Culled instance batches (done)
+
+FuhGLCore already had a GPU culler (F34: compute frustum test, compaction, indirect draw) —
+unused by FuhGlGraphics. `render/instance_batch.hpp` puts it to work:
+
+* `InstanceBatch` — one mesh × many world transforms (vegetation, rocks, props, buildings);
+  GL ≥ 4.3: `fuhgl::render::GpuCuller` (one compute dispatch + one `glDraw*Indirect`);
+  GL 3.3: the same sphere test on the CPU (`cullSpheres()`, pure) + a compacted divisor-1
+  instance buffer on its own VAO over the mesh buffers;
+* `DeferredRenderer::setInstanceBatches()` — batches are culled once per frame and drawn
+  into the G-buffer through the material block path (B2); shadow passes draw all instances
+  (the mesh's own instance data), so off-screen casters still cast;
+* profiler counter `instanceBatches`.
+
+Measured (llvmpipe, 192×108, boxes on a ground plane, shadows on):
+
+| instances | per-item draw items | batch GPU path | batch CPU path |
+|---|---|---|---|
+| 10 000 (8 064 visible) | 10 001 draws, 14.8 ms | 2 draws, 10.9 ms | 2 draws, 9.3 ms |
+| 40 000 (31 164 visible) | 40 001 draws, 62.8 ms | 2 draws, 40.6 ms | 2 draws, 39.3 ms |
+
+Frames are pixel-identical to the per-item reference on both paths; the visible count equals
+the CPU reference exactly. On llvmpipe the vertex work of the culled instances is the saving;
+on hardware the 20 000× fewer draw calls dominate.
+
+Next (C2): LOD selection inside the batch (per-instance distance → LOD buckets, one indirect
+command per level on the GPU path) and wiring `scene::Node::instancing` + the vegetation
+generator to batches; then world streaming (C3).
+
+## 6. Order after Milestone C
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/
   permutations, program cache + binary cache, hot reload, readable errors) → material

@@ -325,7 +325,8 @@ std::string frameProfileToJson(const FrameProfile& f) {
          ",\"instances\":" + std::to_string(f.counters.instances) +
          ",\"passesRun\":" + std::to_string(f.counters.passesRun) +
          ",\"passesSkipped\":" + std::to_string(f.counters.passesSkipped) +
-         ",\"materialSlots\":" + std::to_string(f.counters.materialSlots) + "},\"scopes\":[";
+         ",\"materialSlots\":" + std::to_string(f.counters.materialSlots) +
+         ",\"instanceBatches\":" + std::to_string(f.counters.instanceBatches) + "},\"scopes\":[";
     for (std::size_t i = 0; i < f.scopes.size(); ++i) {
         const ProfileScope& s = f.scopes[i];
         if (i) o += ',';

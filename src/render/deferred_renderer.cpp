@@ -860,6 +860,9 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             materialInstances_ && i < materialInstances_->size() ? (*materialInstances_)[i] : nullptr;
         itemSlot[i] = inst ? mats.slotFor(inst, scene.items[i].material) : mats.slotFor(scene.items[i].material);
     }
+    std::vector<int> batchSlot;
+    if (instanceBatches_)
+        for (const InstanceBatch* b : *instanceBatches_) batchSlot.push_back(b ? mats.slotFor(b->material) : 0);
     mats.upload();
     profiler_.counters().materialSlots = static_cast<std::uint32_t>(mats.slotCount());
     struct ItemLocs {
@@ -934,6 +937,35 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             ++c.drawCalls;
             c.instances += static_cast<std::uint32_t>(inst);
             c.triangles += prims * inst;
+        }
+    }
+
+    // --- C1: instance batches — culled per frame, one (indirect) instanced draw each ---
+    if (instanceBatches_ && !instanceBatches_->empty()) {
+        // cull first: the GPU path dispatches a compute program (changes the current program)
+        for (InstanceBatch* batch : *instanceBatches_)
+            if (batch && batch->instanceCount() > 0) batch->cull(viewProj);
+        prog.use();
+        const fuhgl::math::Mat4 identity{};
+        for (std::size_t b = 0; b < instanceBatches_->size(); ++b) {
+            InstanceBatch* batch = (*instanceBatches_)[b];
+            if (!batch || batch->instanceCount() <= 0) continue;
+            prog.setUniform(plainLocs.model, identity);
+            prog.setUniform(plainLocs.instanced, 1);
+            prog.setUniform(plainLocs.materialId, batch->materialId);
+            const bool preset = batch->material && batch->material->builtinShader;
+            prog.setUniform(plainLocs.sss, preset ? batch->subsurface : 0.f);
+            mats.bind(batchSlot[b]);
+            if (preset) {
+                bindTex(0, fuhgl::render::kTextureUnitAlbedo, batch->material->albedoTexture);
+                bindTex(1, fuhgl::render::kTextureUnitNormalMap, batch->material->normalMap);
+                bindTex(2, fuhgl::render::kTextureUnitHeightMap, batch->material->heightMap);
+            }
+            batch->draw();
+            FrameCounters& c = profiler_.counters();
+            ++c.drawCalls;
+            ++c.instanceBatches;
+            c.instances += static_cast<std::uint32_t>(batch->instanceCount()); // submitted (pre-cull)
         }
     }
 
@@ -1203,7 +1235,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     // per-item shadow casting (G9): the depth pass only draws items flagged castShadow
     fuhgl::render::SceneView shadowScene;
     const fuhgl::render::SceneView* shadowView = &s;
-    if ((castShadow && !castShadow->empty()) || curWater_) {
+    const bool haveBatches = instanceBatches_ && !instanceBatches_->empty();
+    if ((castShadow && !castShadow->empty()) || curWater_ || haveBatches) {
         shadowScene = s;
         std::vector<fuhgl::render::DrawItem> items;
         items.reserve(s.items.size());
@@ -1212,6 +1245,11 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
             if (castShadow && !castShadow->empty() && (i >= castShadow->size() || !(*castShadow)[i])) continue;
             items.push_back(s.items[i]);
         }
+        // C1: instance batches cast with all their instances (the mesh's own instance data)
+        if (haveBatches)
+            for (const InstanceBatch* b : *instanceBatches_)
+                if (b && b->castShadow && b->instanceCount() > 0 && b->mesh())
+                    items.push_back(fuhgl::render::DrawItem{b->mesh(), b->material, fuhgl::math::Mat4{}, nullptr});
         shadowScene.items = std::move(items);
         shadowView = &shadowScene;
     }
