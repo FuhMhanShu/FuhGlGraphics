@@ -28,7 +28,27 @@ void Scene::updateWorldTransforms() {
 void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, int height, bool cull) {
     if (!camera) camera = findCamera(root_);
     updateWorldTransforms();
-    frame = FrameData{}; // reset; tweak frame.view fields (env, fog, sun, ...) afterwards
+    // reset; tweak frame.view fields (env, fog, sun, ...) afterwards. B3: the per-item vectors
+    // keep their capacity across frames (no reallocation of ~5 arrays per frame)
+    auto items = std::move(frame.view.items);
+    auto lights = std::move(frame.view.lights);
+    auto materialIds = std::move(frame.materialIds);
+    auto castShadow = std::move(frame.castShadow);
+    auto skins = std::move(frame.skins);
+    auto subsurface = std::move(frame.subsurface);
+    frame = FrameData{};
+    items.clear();
+    lights.clear();
+    materialIds.clear();
+    castShadow.clear();
+    skins.clear();
+    subsurface.clear();
+    frame.view.items = std::move(items);
+    frame.view.lights = std::move(lights);
+    frame.materialIds = std::move(materialIds);
+    frame.castShadow = std::move(castShadow);
+    frame.skins = std::move(skins);
+    frame.subsurface = std::move(subsurface);
     frame.view.camera = camera;
     frame.view.width = width;
     frame.view.height = height;

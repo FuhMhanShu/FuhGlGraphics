@@ -19,6 +19,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `DeferredRenderer` routes the post graph per frame: every pass has a rule (active? / pass-through?); inactive pass-through passes (gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom, flare, taa, upscale at render scale 1, ca, dof) are no longer executed as full-screen copies — readers are redirected to the upstream resource (`chainSource()`, also for custom `PostPass` inputs). SSAO/HBAO write their neutral 1.0 once after being switched off and are skipped afterwards. Default scene: 6 instead of 14 post passes, frame GPU time −35 % (llvmpipe). Replaces the hand-written bypass ternaries (`transparentsOutput()` removed).
 - Behaviour change: the output texture of a bypassed pass is not written any more; use `DeferredRenderer::chainResource(name)` / `postGraphInfo()` (`Resource::aliasOf`, `Pass::passthrough`, dotted alias edges in the DOT export) instead of reading e.g. `postGraph().texture("hdrB")` directly. Images differ from before by ≤ 1 LSB almost everywhere (the old copies were not lossless).
 
+### Changed (Milestone B3a — scene runtime hot paths)
+
+- `Scene::fillFrame()` −56 % instructions (20k nodes): inline preset materials persist and are synced in place (no per-frame allocation), `FrameData` vectors keep their capacity, exact centre/extent world AABBs instead of 8 transformed corners, `Component::asMesh()/asWater()/asTerrain()` instead of `dynamic_cast`, direct TRS composition in `Node::localMatrix()`. Images unchanged. Test `tests/test_scene_runtime.cpp`.
+
 ### Added (Milestone B2a — material blocks)
 
 - `render/material_block.hpp`: std140 `MaterialBlock` (base color, emission, metallic/roughness/AO, parallax, texture flags, transmission/IOR, custom), `materialBlockFrom()`, `MaterialInstance` (parameter overrides on a base material), `MaterialBlockBuffer` (per-frame dedup + one UBO upload, `glBindBufferRange` per draw), GLSL `material/block.glsl` with aliases for the old uniform names.

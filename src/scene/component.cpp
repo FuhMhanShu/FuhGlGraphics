@@ -10,16 +10,21 @@ void MeshComponent::fill(const Node& node, FrameData& frame) const {
     const bool instanced = node.instancing.enabled && node.instancing.instanceCount() > 0;
     const std::vector<fuhgl::math::Mat4> instances =
         instanced ? node.instancing.makeLocalInstances() : std::vector<fuhgl::math::Mat4>{};
-    ownedPresets_.clear();
-    ownedPresets_.reserve(meshes.size()); // stable pointers for the DrawItems below
-    for (const MeshEntry& e : meshes) {
+    // B3: the owned presets persist across frames (one per entry, updated in place) — before,
+    // every frame destroyed and re-created them (a heap allocation per mesh and frame). Sized
+    // before any pointer is taken, so the DrawItem pointers stay stable.
+    if (ownedPresets_.size() != meshes.size()) {
+        ownedPresets_.clear();
+        ownedPresets_.resize(meshes.size());
+    }
+    for (std::size_t k = 0; k < meshes.size(); ++k) {
+        const MeshEntry& e = meshes[k];
         fuhgl::render::Mesh* mesh = e.mesh;
         if (!mesh) continue;
         const fuhgl::render::Material* mat = e.material;
         if (!mat) {
-            // no explicit preset: sync the inline entry fields into an owned preset
-            ownedPresets_.push_back(fuhgl::render::Material{});
-            fuhgl::render::Material& p = ownedPresets_.back();
+            // no explicit preset: sync the inline entry fields into the owned preset
+            fuhgl::render::Material& p = ownedPresets_[k];
             p.builtinShader = true;
             p.albedo = e.albedo;
             p.emissive = e.emissive;

@@ -47,3 +47,4 @@ void runProfilerTests();
 void runGpuResourceTests();
 void runShaderLibraryTests();
 void runMaterialBlockTests();
+void runSceneRuntimeTests();

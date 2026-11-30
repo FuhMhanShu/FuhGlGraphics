@@ -282,6 +282,27 @@ bit-identical (the 3 others non-deterministic already).
 Found on the way: `fuhgl::Buffer::setData/setSubData` act on whatever buffer is bound to the
 target — callers must `bind()` first (the material upload initially overwrote the lights UBO).
 
+### B3a — Scene runtime hot paths (done)
+
+Measured first (callgrind, 20k nodes with one mesh each, 40 fills): `computeAabb` 27 %,
+`localMatrix` 10 %, `MeshComponent::fill` 10 %, `dynamic_cast` ≈ 15 %, malloc/free ≈ 10 %
+(the inline preset materials were destroyed and re-created every frame). Fixes, no API change:
+
+* inline presets persist per mesh entry and are synced in place (stable pointers);
+* `FrameData` keeps the capacity of its per-item vectors across frames;
+* world AABB of a mesh box via the exact centre/|M|·extent transform instead of 8 corners;
+* `Component::asMesh()/asWater()/asTerrain()` virtual queries instead of `dynamic_cast` in
+  the per-frame paths;
+* `Node::localMatrix()` composes TRS directly instead of three 4×4 products.
+
+Result: **2.20 G → 0.96 G instructions (−56 %)**; wall time (min of 3, noisy shared machine)
+10k nodes 2.5 → 1.9 ms, 100k nodes 42.5 → 30.6 ms. Images: 109/112 bit-identical.
+Tried and dropped: an identity fast path for `world * localOffset` (−1.5 %, not worth the code).
+
+Still pointer-chasing (100k nodes scale super-linearly): the next step is the flat runtime
+view of the plan — transforms/AABBs/draw records in contiguous arrays, rebuilt on structural
+change, updated linearly — which GPU-driven culling (C) will consume directly.
+
 ## 5. Order after Milestone B
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/

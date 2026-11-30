@@ -44,8 +44,16 @@ std::vector<fuhgl::math::Mat4> Instancing::makeLocalInstances() const {
 Node::Node(std::string name) : name_(std::move(name)) {}
 
 fuhgl::math::Mat4 Node::localMatrix() const {
-    return fuhgl::math::translate(translation) * fuhgl::math::toMat4(fuhgl::math::normalize(rotation)) *
-           fuhgl::math::scale(scale);
+    // translate * rotate * scale composed directly (B3): scale the rotation columns, set the
+    // translation column — the same values as the three 4x4 products, without 128 mul-adds
+    fuhgl::math::Mat4 m = fuhgl::math::toMat4(fuhgl::math::normalize(rotation));
+    const float s[3] = {scale.x, scale.y, scale.z};
+    for (int c = 0; c < 3; ++c)
+        for (int r = 0; r < 3; ++r) m.m[c * 4 + r] *= s[c];
+    m.m[12] = translation.x;
+    m.m[13] = translation.y;
+    m.m[14] = translation.z;
+    return m;
 }
 
 Node& Node::addChild(std::unique_ptr<Node> child) {
@@ -113,19 +121,28 @@ void Node::computeAabb() {
         }
     };
     for (const auto& comp : components_) {
-        const MeshComponent* mc = dynamic_cast<const MeshComponent*>(comp.get());
+        const MeshComponent* mc = comp->asMesh(); // B3: virtual query instead of dynamic_cast
         if (!mc) continue;
         for (const MeshEntry& e : mc->meshes) {
             const fuhgl::math::Mat4 m = worldMatrix_ * e.localOffset;
             if (e.hasAabb) {
-                // transform the 8 corners of the local AABB
-                for (int i = 0; i < 8; ++i) {
-                    const fuhgl::math::Vec3 c{(i & 1) ? e.aabbMax.x : e.aabbMin.x,
-                                              (i & 2) ? e.aabbMax.y : e.aabbMin.y,
-                                              (i & 4) ? e.aabbMax.z : e.aabbMin.z};
-                    const fuhgl::math::Vec4 w = m * fuhgl::math::Vec4{c.x, c.y, c.z, 1.f};
-                    unionPoint({w.x, w.y, w.z});
+                // B3: exact world AABB of the transformed box (Arvo): centre transformed,
+                // half extents through |M| — instead of transforming all 8 corners
+                const float c[3] = {(e.aabbMin.x + e.aabbMax.x) * 0.5f, (e.aabbMin.y + e.aabbMax.y) * 0.5f,
+                                    (e.aabbMin.z + e.aabbMax.z) * 0.5f};
+                const float h[3] = {(e.aabbMax.x - e.aabbMin.x) * 0.5f, (e.aabbMax.y - e.aabbMin.y) * 0.5f,
+                                    (e.aabbMax.z - e.aabbMin.z) * 0.5f};
+                float wc[3], we[3];
+                for (int r = 0; r < 3; ++r) {
+                    wc[r] = m.m[12 + r];
+                    we[r] = 0.f;
+                    for (int k = 0; k < 3; ++k) {
+                        wc[r] += m.m[k * 4 + r] * c[k];
+                        we[r] += std::fabs(m.m[k * 4 + r]) * h[k];
+                    }
                 }
+                unionPoint({wc[0] - we[0], wc[1] - we[1], wc[2] - we[2]});
+                unionPoint({wc[0] + we[0], wc[1] + we[1], wc[2] + we[2]});
             } else if (e.mesh) {
                 const fuhgl::math::Vec4 s = fuhgl::math::transformSphere(m, e.mesh->boundingSphere());
                 unionPoint({s.x - s.w, s.y - s.w, s.z - s.w});
@@ -135,7 +152,7 @@ void Node::computeAabb() {
     }
     // G13: a water surface contributes its grid AABB padded by the max wave height
     for (const auto& comp : components_) {
-        const WaterComponent* wc = dynamic_cast<const WaterComponent*>(comp.get());
+        const WaterComponent* wc = comp->asWater();
         if (!wc) continue;
         const float margin = wc->surface.maxWaveHeight();
         const fuhgl::math::Vec4 s =
@@ -165,7 +182,7 @@ void Node::computeAabb() {
     }
     // G20: a terrain contributes the world AABB of its LOD level-0 bounding sphere
     for (const auto& comp : components_) {
-        const TerrainComponent* tc = dynamic_cast<const TerrainComponent*>(comp.get());
+        const TerrainComponent* tc = comp->asTerrain();
         if (!tc || tc->lodMesh.levelCount() <= 0) continue;
         const fuhgl::math::Vec4 s =
             fuhgl::math::transformSphere(worldMatrix_, tc->lodMesh.boundingSphere());
