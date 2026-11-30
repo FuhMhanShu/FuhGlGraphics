@@ -762,6 +762,22 @@ void testWorldPipeline() {
     CHECK(rl.firstDivergence(r1) == WorldStage::Vegetation); // earlier stages untouched
     CHECK(!lw.trees.empty() && lw.trees[0].position.y == full.trees[0].position.y + 1.f);
 
+    // phase 11b: parallel vegetation meshes — the world does not depend on the thread count
+    std::uint64_t byThreads[3] = {0, 0, 0};
+    const int counts[3] = {1, 3, 8};
+    for (int k = 0; k < 3; ++k) {
+        WorldGenParams tp = p;
+        tp.workerThreads = counts[k];
+        byThreads[k] = worldHash(generateWorld(tp)).exact;
+    }
+    CHECK(byThreads[0] == byThreads[1] && byThreads[1] == byThreads[2]);
+    WorldGenParams pooledThreads = p;
+    pooledThreads.vegetationVariants = 2;
+    pooledThreads.workerThreads = 1;
+    const std::uint64_t seqPooled = worldHash(generateWorld(pooledThreads)).exact;
+    pooledThreads.workerThreads = 4;
+    CHECK(worldHash(generateWorld(pooledThreads)).exact == seqPooled);
+
     // city mode: one stage
     WorldGenParams c;
     c.mode = WorldGenParams::Mode::City;

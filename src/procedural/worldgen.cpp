@@ -15,6 +15,8 @@
 #include <fuhgl/render.hpp>
 
 #include <algorithm>
+#include <thread>
+#include <atomic>
 #include <chrono>
 #include <map>
 #include <cmath>
@@ -1461,19 +1463,25 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
     // placement in that bucket; the size difference goes into PlacedMesh::scale
     std::map<std::uint64_t, std::pair<int, float>> protoOf; // key -> (prototype index, baked scale)
     auto bucket = [](float v, int n) { return std::min(n - 1, std::max(0, static_cast<int>(v * static_cast<float>(n)))); };
-    auto placeVegetation = [&](PlacedMesh& pm, const VegetationParams& vp, std::uint64_t key) {
+    // phase 11b: placement + parameters stay sequential (same RNG stream), the meshes are
+    // collected as jobs and generated in parallel after the scatter (VegetationGenerator is
+    // stateless) — each job owns its output slot, so the result does not depend on scheduling
+    struct VegJob {
+        VegetationParams vp;
+        std::vector<PlacedMesh>* list = nullptr; ///< unique mesh: list[index].mesh
+        std::size_t index = 0;                   ///< (prototype: index into vegetationPrototypes)
+    };
+    std::vector<VegJob> vegJobs;
+    auto placeVegetation = [&](PlacedMesh& pm, const VegetationParams& vp, std::uint64_t key,
+                               std::vector<PlacedMesh>& list) {
         if (p.vegetationVariants <= 0) {
-            const VegetationMesh vm = vegGen.generate(vp);
-            pm.mesh = vm.branches;
-            appendMeshData(pm.mesh, vm.leaves); // one vertex-colored mesh per plant
+            vegJobs.push_back({vp, &list, list.size()}); // pm becomes list[list.size()]
             return;
         }
         auto it = protoOf.find(key);
         if (it == protoOf.end()) {
-            const VegetationMesh vm = vegGen.generate(vp);
-            fuhgl::render::MeshData mesh = vm.branches;
-            appendMeshData(mesh, vm.leaves);
-            w.vegetationPrototypes.push_back(std::move(mesh));
+            w.vegetationPrototypes.emplace_back(); // filled by the job
+            vegJobs.push_back({vp, nullptr, w.vegetationPrototypes.size() - 1});
             it = protoOf.emplace(key, std::make_pair(static_cast<int>(w.vegetationPrototypes.size()) - 1,
                                                      std::max(vp.scale, 1e-3f))).first;
         }
@@ -1508,7 +1516,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                                       (static_cast<std::uint64_t>(bucket(eco.humidity, 3)) << 32) |
                                       (static_cast<std::uint64_t>(bucket(eco.standDensity, 2)) << 24) |
                                       (p.vegetationVariants > 0 ? treeSeed % static_cast<std::uint32_t>(p.vegetationVariants) : 0u);
-            placeVegetation(pm, vp, key);
+            placeVegetation(pm, vp, key, w.trees);
             pm.position = {s.x, w.heightAt(s.x, s.y), s.y};
             pm.rotY = rotYDraw * 2.f * fuhgl::math::kPi;
             w.trees.push_back(std::move(pm));
@@ -1530,10 +1538,34 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                                   (static_cast<std::uint64_t>(bucket(eco.humidity, 3)) << 32) |
                                   (static_cast<std::uint64_t>(bucket(eco.shade, 2)) << 24) |
                                   (p.vegetationVariants > 0 ? bushSeed % static_cast<std::uint32_t>(p.vegetationVariants) : 0u);
-        placeVegetation(pm, vp, key);
+        placeVegetation(pm, vp, key, w.bushes);
         pm.position = {s.x, w.heightAt(s.x, s.y), s.y};
         pm.rotY = rotYDraw * 2.f * fuhgl::math::kPi;
         w.bushes.push_back(std::move(pm));
+    }
+    {
+        // phase 11b: generate the collected vegetation meshes in parallel
+        std::vector<fuhgl::render::MeshData> meshes(vegJobs.size());
+        std::atomic<std::size_t> next{0};
+        auto work = [&]() {
+            for (std::size_t j = next++; j < vegJobs.size(); j = next++) {
+                const VegetationMesh vm = vegGen.generate(vegJobs[j].vp);
+                meshes[j] = vm.branches;
+                appendMeshData(meshes[j], vm.leaves); // one vertex-colored mesh per plant
+            }
+        };
+        const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+        const unsigned threads = std::min<unsigned>(
+            p.workerThreads > 0 ? static_cast<unsigned>(p.workerThreads) : std::min(hw, 8u),
+            static_cast<unsigned>(std::max<std::size_t>(vegJobs.size(), 1)));
+        std::vector<std::thread> pool;
+        for (unsigned t = 1; t < threads; ++t) pool.emplace_back(work);
+        work(); // the calling thread helps
+        for (std::thread& th : pool) th.join();
+        for (std::size_t j = 0; j < vegJobs.size(); ++j) {
+            if (vegJobs[j].list) (*vegJobs[j].list)[vegJobs[j].index].mesh = std::move(meshes[j]);
+            else w.vegetationPrototypes[vegJobs[j].index] = std::move(meshes[j]);
+        }
     }
     for (const auto& s : poissonScatter(half, p.treeMinDist * 0.8f, p.rockCount, rockWeight, rng)) {
         PlacedMesh pm;

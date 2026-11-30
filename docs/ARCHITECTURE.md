@@ -469,6 +469,18 @@ Worlds are bit-identical to before (all stage hashes equal). The first profile a
 at the next target — 400 m world: terrain 52 ms, hydrology 7, climate 17, settlements 44,
 **vegetation 836**, life 28 (with 8 vegetation variants: vegetation 143, total 984 → 281 ms).
 
+### 11b — Parallel vegetation stage (done)
+
+Profiled (callgrind): 80 % of the whole world generation was `VegetationGenerator::generate`
+(space colonization + leaf geometry), one plant after the other. The generator is stateless, so
+the stage now runs in three phases: placement + parameters sequentially (the RNG stream is
+unchanged), mesh generation as jobs on a small thread pool (`WorldGenParams::workerThreads`,
+0 = auto ≤ 8, 1 = sequential; every job owns its output slot), assignment sequentially.
+Worlds are bit-identical for any thread count (test: 1 / 3 / 8 threads, unique and pooled).
+
+400 m world, 4 cores: vegetation 836 → 202 ms, **total 984 → 398 ms**; with 8 vegetation
+variants: vegetation 143 → 76 ms, total 281 → 224 ms.
+
 ## 7. Phase 17 groundwork — determinism
 
 The master plan requires: same seed + parameters ⇒ same world. Findings and fixes:
