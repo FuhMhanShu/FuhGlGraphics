@@ -82,6 +82,52 @@ float hash01(unsigned seed, unsigned k) {
     return static_cast<float>(h & 0xffffu) / 65535.f;
 }
 
+/// @brief Ashlar / rubble masonry on one wall face: courses of individual stones (staggered
+/// joints, random lengths), every stone its own slightly irregular block (corners jittered a
+/// few cm, so the wall looks hand-built, not cast) with its own tone; the joints show the
+/// darker mortar core behind. The face spans `len` along `u` and `height` along +y from
+/// `origin`; stones protrude along `n`.
+void masonryFace(MeshData& md, const Vec3& origin, const Vec3& u, const Vec3& n, float len, float height,
+                 const Vec3& stone, unsigned seed, float roughness) {
+    unsigned k = seed * 7919u;
+    float y = 0.f;
+    int course = 0;
+    while (y < height - 0.05f) {
+        const float ch = std::min(height - y, 0.38f + 0.22f * hash01(seed, ++k));
+        float x = (course % 2) ? -0.35f * hash01(seed, ++k) : 0.f; // staggered joints
+        while (x < len - 0.02f) {
+            const float bl = std::min(len - std::max(x, 0.f), 0.55f + 0.7f * hash01(seed, ++k));
+            const float x0 = std::max(x, 0.f), x1 = x0 + bl;
+            if (bl > 0.06f) {
+                // one stone: 8 corners, the front ones jittered (rough, bulging face)
+                const float gap = 0.035f; // mortar joint
+                const float depth = 0.10f + 0.06f * hash01(seed, ++k);
+                Vec3 c[8];
+                for (int i = 0; i < 8; ++i) {
+                    const float fx = (i & 1) ? x1 - gap : x0 + gap;
+                    const float fy = (i & 2) ? y + ch - gap : y + gap;
+                    const float fz = (i & 4) ? depth : 0.f;
+                    const float jx = (hash01(seed, ++k) - 0.5f) * roughness;
+                    const float jy = (hash01(seed, ++k) - 0.5f) * roughness;
+                    const float jz = (i & 4) ? (hash01(seed, ++k) - 0.5f) * roughness * 1.5f : 0.f;
+                    c[i] = origin + u * (fx + jx) + Vec3{0.f, fy + jy, 0.f} + n * (fz + jz);
+                }
+                const float tone = 0.8f + 0.35f * hash01(seed, ++k);
+                const Vec3 col{stone.x * tone, stone.y * tone * (0.97f + 0.06f * hash01(seed, ++k)), stone.z * tone};
+                // front, top, bottom, two ends (back is hidden by the core)
+                quad(md, c[4], c[5], c[7], c[6], col);
+                quad(md, c[6], c[7], c[3], c[2], col);
+                quad(md, c[0], c[1], c[5], c[4], col);
+                quad(md, c[0], c[4], c[6], c[2], col);
+                quad(md, c[5], c[1], c[3], c[7], col);
+            }
+            x += bl;
+        }
+        y += ch;
+        ++course;
+    }
+}
+
 } // namespace
 
 void appendCylinder(MeshData& md, float x, float z, float y0, float y1, float r, int sides, const Vec3& color) {
@@ -239,32 +285,64 @@ MeshData makeCityWall(Era era, float halfExtent, int grid, float cellSize, const
             default: return {t, 0.f, -he - off};
         }
     };
+    const Vec3 mortar = stone * 0.55f;
     unsigned k = 0;
     for (int side = 0; side < 4; ++side) {
-        // wall pieces between gaps, 2 m long (merlons every second piece on the medieval wall)
-        const float step = 2.f;
-        for (float t = -he; t < he - 1e-3f; t += step) {
-            const float tm = t + step * 0.5f;
-            if (inGap(side, tm)) continue;
-            const Vec3 c = sidePoint(side, tm, 0.f);
-            const bool alongZ = side < 2;
-            const float var = 0.86f + 0.2f * hash01(seed, ++k);
-            const Vec3 half = alongZ ? Vec3{thick * 0.5f, wallH * 0.5f, step * 0.5f} : Vec3{step * 0.5f, wallH * 0.5f, thick * 0.5f};
-            box(md, half, {c.x, wallH * 0.5f, c.z}, stone * var);
-            // outer parapet: merlons (medieval) or a continuous low parapet (antique)
-            const Vec3 po = sidePoint(side, tm, thick * 0.35f);
-            if (medieval) {
-                const Vec3 mh = alongZ ? Vec3{0.25f, 0.45f, 0.5f} : Vec3{0.5f, 0.45f, 0.25f};
-                box(md, mh, {po.x, wallH + 0.45f, po.z}, stone * var * 0.97f);
-            } else {
-                const Vec3 ph = alongZ ? Vec3{0.2f, 0.35f, step * 0.5f} : Vec3{step * 0.5f, 0.35f, 0.2f};
-                box(md, ph, {po.x, wallH + 0.35f, po.z}, stone * var);
+        const bool alongZ = side < 2;
+        const Vec3 u = alongZ ? Vec3{0.f, 0.f, 1.f} : Vec3{1.f, 0.f, 0.f};
+        const Vec3 nOut = side == 0 ? Vec3{1.f, 0.f, 0.f} : side == 1 ? Vec3{-1.f, 0.f, 0.f}
+                        : side == 2 ? Vec3{0.f, 0.f, 1.f} : Vec3{0.f, 0.f, -1.f};
+        // wall runs between gaps: [a, b] intervals along the side
+        std::vector<std::pair<float, float>> runs;
+        {
+            float a = -he;
+            std::vector<std::pair<float, float>> gs;
+            for (const Gap& g : gaps)
+                if (g.side == side) gs.push_back({g.c - gapHalf, g.c + gapHalf});
+            std::sort(gs.begin(), gs.end());
+            for (const auto& g : gs) {
+                if (g.first > a) runs.push_back({a, g.first});
+                a = std::max(a, g.second);
+            }
+            if (a < he) runs.push_back({a, he});
+        }
+        for (const auto& r : runs) {
+            const float len = r.second - r.first;
+            if (len < 0.2f) continue;
+            const Vec3 mid = sidePoint(side, 0.5f * (r.first + r.second), 0.f);
+            // mortar core (slightly thinner than the masonry skin)
+            const Vec3 half = alongZ ? Vec3{thick * 0.5f - 0.08f, wallH * 0.5f, len * 0.5f}
+                                     : Vec3{len * 0.5f, wallH * 0.5f, thick * 0.5f - 0.08f};
+            box(md, half, {mid.x, wallH * 0.5f, mid.z}, mortar);
+            // stone skins on the outer + inner face
+            for (int face = -1; face <= 1; face += 2) {
+                const Vec3 n = nOut * static_cast<float>(face);
+                const Vec3 o = sidePoint(side, r.first, 0.f) + n * (thick * 0.5f - 0.09f);
+                // inner face runs the other way round so its stones face inwards correctly
+                masonryFace(md, face > 0 ? o : o + u * len, face > 0 ? u : u * -1.f, n, len, wallH, stone,
+                            seed ^ (static_cast<unsigned>(side * 2 + (face > 0)) * 0x9E37u) ^ ++k,
+                            medieval ? 0.05f : 0.025f);
+            }
+            // wall walk cap + parapet: merlons (medieval) / continuous parapet (antique)
+            box(md, alongZ ? Vec3{thick * 0.5f, 0.06f, len * 0.5f} : Vec3{len * 0.5f, 0.06f, thick * 0.5f},
+                {mid.x, wallH + 0.06f, mid.z}, stone * 0.9f);
+            for (float t = r.first + 0.6f; t < r.second - 0.3f; t += medieval ? 1.6f : 2.f) {
+                const Vec3 po = sidePoint(side, t, thick * 0.35f);
+                const float var = 0.85f + 0.25f * hash01(seed, ++k);
+                if (medieval) {
+                    const float mh = 0.45f + 0.08f * hash01(seed, ++k); // slightly uneven merlons
+                    const Vec3 m = alongZ ? Vec3{0.24f, mh, 0.42f} : Vec3{0.42f, mh, 0.24f};
+                    box(md, m, {po.x, wallH + 0.12f + mh, po.z}, stone * var);
+                } else {
+                    const Vec3 ph = alongZ ? Vec3{0.2f, 0.35f, 1.f} : Vec3{1.f, 0.35f, 0.2f};
+                    box(md, ph, {po.x, wallH + 0.47f, po.z}, stone * var);
+                }
             }
         }
-        // towers: corners + spacing + both sides of every gate
+        // towers: corners + spacing + both sides of every gate; masonry on all four faces
         std::vector<float> towersAt;
-        const int n = std::max(1, static_cast<int>(std::round(2.f * he / towerSpacing)));
-        for (int i = 0; i <= n; ++i) towersAt.push_back(-he + 2.f * he * static_cast<float>(i) / n);
+        const int nt = std::max(1, static_cast<int>(std::round(2.f * he / towerSpacing)));
+        for (int i = 0; i <= nt; ++i) towersAt.push_back(-he + 2.f * he * static_cast<float>(i) / nt);
         for (const Gap& g : gaps)
             if (g.side == side) {
                 towersAt.push_back(g.c - gapHalf - towerW * 0.4f);
@@ -273,13 +351,21 @@ MeshData makeCityWall(Era era, float halfExtent, int grid, float cellSize, const
         for (float t : towersAt) {
             if (inGap(side, t)) continue;
             const Vec3 c = sidePoint(side, t, 0.2f);
-            box(md, {towerW * 0.5f, towerH * 0.5f, towerW * 0.5f}, {c.x, towerH * 0.5f, c.z}, stone * 0.98f);
+            const float th = towerH + 0.4f * hash01(seed, ++k);
+            box(md, {towerW * 0.5f - 0.08f, th * 0.5f, towerW * 0.5f - 0.08f}, {c.x, th * 0.5f, c.z}, mortar);
+            const Vec3 dirs[4] = {{1.f, 0.f, 0.f}, {-1.f, 0.f, 0.f}, {0.f, 0.f, 1.f}, {0.f, 0.f, -1.f}};
+            for (int f = 0; f < 4; ++f) {
+                const Vec3 n = dirs[f];
+                const Vec3 uu{n.z, 0.f, -n.x}; // tangent (right-handed around the tower)
+                const Vec3 o = Vec3{c.x, 0.f, c.z} + n * (towerW * 0.5f - 0.09f) - uu * (towerW * 0.5f);
+                masonryFace(md, o, uu, n, towerW, th, stone * 0.96f, seed ^ (++k * 0x51EDu), medieval ? 0.05f : 0.025f);
+            }
+            box(md, {towerW * 0.5f, 0.07f, towerW * 0.5f}, {c.x, th + 0.07f, c.z}, stone * 0.9f);
             if (medieval) {
-                // four corner merlons on the tower top
                 for (int a = -1; a <= 1; a += 2)
                     for (int b = -1; b <= 1; b += 2)
-                        box(md, {0.35f, 0.5f, 0.35f}, {c.x + a * (towerW * 0.5f - 0.35f), towerH + 0.5f,
-                                                       c.z + b * (towerW * 0.5f - 0.35f)}, stone * 0.95f);
+                        box(md, {0.35f, 0.5f, 0.35f}, {c.x + a * (towerW * 0.5f - 0.35f), th + 0.64f,
+                                                       c.z + b * (towerW * 0.5f - 0.35f)}, stone * (0.85f + 0.2f * hash01(seed, ++k)));
             }
         }
     }
