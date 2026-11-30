@@ -1,0 +1,1174 @@
+// Character pipeline, step 1 bake: procedural generators -> CharacterAsset (shared topology
+// per LOD, body/face/expression/zombie morph targets, joint regressor, bind data, clips,
+// material descriptors). Pure CPU, deterministic per seed, multi-threaded projection.
+
+#include <fuhglgraphics/character/character_bake.hpp>
+
+#include "../procedural/creature_internal.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <thread>
+
+namespace fuhglgraphics::character {
+
+using fuhgl::math::Quat;
+using fuhgl::math::Vec2;
+using fuhgl::math::Vec3;
+using fuhgl::math::Vec4;
+using procedural::Anatomy;
+using procedural::BodyPart;
+using procedural::Skeleton;
+namespace pd = procedural::detail;
+
+namespace {
+
+// --- small helpers ----------------------------------------------------------------------
+
+unsigned threadCount(unsigned requested) {
+    if (requested > 0) return requested;
+    const unsigned hc = std::thread::hardware_concurrency();
+    return hc == 0 ? 1u : std::min(hc, 32u);
+}
+
+/// @brief Runs fn(begin, end) over [0, n) in contiguous chunks on up to `threads` threads.
+void parallelFor(std::uint32_t n, unsigned threads, const std::function<void(std::uint32_t, std::uint32_t)>& fn) {
+    const unsigned t = std::max(1u, std::min(threadCount(threads), std::max(1u, n / 256u)));
+    if (t <= 1) {
+        fn(0, n);
+        return;
+    }
+    std::vector<std::thread> pool;
+    pool.reserve(t);
+    const std::uint32_t chunk = (n + t - 1) / t;
+    for (unsigned i = 0; i < t; ++i) {
+        const std::uint32_t b = i * chunk, e = std::min(n, b + chunk);
+        if (b >= e) break;
+        pool.emplace_back(fn, b, e);
+    }
+    for (std::thread& th : pool) th.join();
+}
+
+Quat shortestArc(const Vec3& a, const Vec3& b) {
+    const float la = fuhgl::math::length(a), lb = fuhgl::math::length(b);
+    if (la < 1e-9f || lb < 1e-9f) return Quat{};
+    const Vec3 u = a / la, v = b / lb;
+    const float d = fuhgl::math::dot(u, v);
+    if (d > 0.999999f) return Quat{};
+    if (d < -0.999999f) {
+        Vec3 ax = fuhgl::math::cross(u, Vec3{1.f, 0.f, 0.f});
+        if (fuhgl::math::length(ax) < 1e-4f) ax = fuhgl::math::cross(u, Vec3{0.f, 1.f, 0.f});
+        return fuhgl::math::fromAxisAngle(fuhgl::math::kPi, fuhgl::math::normalize(ax));
+    }
+    const Vec3 c = fuhgl::math::cross(u, v);
+    return fuhgl::math::normalize(Quat{c.x, c.y, c.z, 1.f + d});
+}
+
+std::uint32_t packRgba8(float r, float g, float b) {
+    const auto q = [](float v) {
+        return static_cast<std::uint32_t>(std::lround(fuhgl::math::clamp(v, 0.f, 1.f) * 255.f));
+    };
+    return q(r) | (q(g) << 8) | (q(b) << 16) | (255u << 24);
+}
+
+int findNode(const Skeleton& s, const std::string& name) {
+    for (std::size_t i = 0; i < s.nodes.size(); ++i)
+        if (s.nodes[i].name == name) return static_cast<int>(i);
+    return -1;
+}
+
+/// @brief Descendant mask of `root` (root included).
+std::vector<char> subtreeMask(const Skeleton& s, int root) {
+    std::vector<char> in(s.nodes.size(), 0);
+    if (root < 0) return in;
+    in[static_cast<std::size_t>(root)] = 1;
+    for (std::size_t i = static_cast<std::size_t>(root) + 1; i < s.nodes.size(); ++i) {
+        const int p = s.nodes[i].parent;
+        if (p >= 0 && in[static_cast<std::size_t>(p)]) in[i] = 1;
+    }
+    return in;
+}
+
+float gauss(const Vec3& d, float sigma) {
+    return std::exp(-fuhgl::math::dot(d, d) / (sigma * sigma));
+}
+
+Vec3 rotateAroundX(const Vec3& v, float ang) {
+    const float c = std::cos(ang), s = std::sin(ang);
+    return {v.x, v.y * c - v.z * s, v.y * s + v.z * c};
+}
+
+// --- base shape, variants ---------------------------------------------------------------
+
+/// @brief Everything that defines one shape on the shared topology.
+struct ShapeDef {
+    Skeleton skel;
+    Anatomy anatomy;
+};
+
+/// @brief One body/face/zombie target: info + its shape.
+struct ShapeVariant {
+    MorphTargetInfo info;
+    ShapeDef shape;
+};
+
+/// @brief Analytic morph target (facial expressions): displacement at weight 1.
+struct AnalyticVariant {
+    MorphTargetInfo info;
+    std::function<Vec3(const Vec3& p, std::uint8_t material)> displacement;
+};
+
+/// @brief Inputs of the generic bake.
+struct BakeInput {
+    CharacterKind kind = CharacterKind::Human;
+    bool zombie = false;
+    std::string name;
+    unsigned seed = 1u;
+    ShapeDef base;
+    std::function<void(procedural::SurfaceMasks&)> paint;
+    std::vector<ShapeVariant> variants;
+    std::vector<AnalyticVariant> analytic;
+    Skeleton posture;          ///< zombie: rest skeleton with the clip posture (raised arms)
+    bool hasPosture = false;
+    procedural::Gait gait;
+    CharacterMaterials materials;
+};
+
+// --- LOD streams ------------------------------------------------------------------------
+
+BodyRegion regionOf(const Skeleton& skel, const Vec3& p) {
+    for (const Skeleton::Prim& pr : skel.prims()) {
+        if (!pr.wound) continue;
+        const float minEll = std::fmin(pr.ell.x, std::fmin(pr.ell.y, pr.ell.z));
+        if (pd::ellipsoidSdf(p, pr.a, pr.ra, pr.ell) < 0.25f * pr.ra * minEll) return BodyRegion::Wound;
+    }
+    const int np = pd::nearestPrim(skel, p);
+    if (np < 0) return BodyRegion::Body;
+    switch (skel.prims()[static_cast<std::size_t>(np)].part) {
+        case BodyPart::Head: case BodyPart::Jaw: return BodyRegion::Face;
+        case BodyPart::Hair: return BodyRegion::Scalp;
+        case BodyPart::Eye: return BodyRegion::Eye;
+        case BodyPart::Hand: return BodyRegion::Hand;
+        case BodyPart::Foot: return BodyRegion::Foot;
+        case BodyPart::Bone: return BodyRegion::Bone;
+        default: return BodyRegion::Body;
+    }
+}
+
+SkinInfluence toInfluence(const anim::SkinWeights& sw, std::size_t v) {
+    SkinInfluence s;
+    int largest = 0;
+    std::uint32_t sum = 0;
+    for (int k = 0; k < 4; ++k) {
+        const std::size_t i = v * 4 + static_cast<std::size_t>(k);
+        s.joint[static_cast<std::size_t>(k)] = sw.joints[i];
+        const float w = fuhgl::math::clamp(sw.weights[i], 0.f, 1.f);
+        s.weight[static_cast<std::size_t>(k)] = static_cast<std::uint16_t>(std::lround(w * 65535.f));
+        sum += s.weight[static_cast<std::size_t>(k)];
+        if (sw.weights[i] > sw.weights[v * 4 + static_cast<std::size_t>(largest)]) largest = k;
+    }
+    // exact partition of unity in unorm16: the largest influence takes the rounding error
+    const int fix = static_cast<int>(s.weight[static_cast<std::size_t>(largest)]) + (65535 - static_cast<int>(sum));
+    s.weight[static_cast<std::size_t>(largest)] = static_cast<std::uint16_t>(std::clamp(fix, 0, 65535));
+    return s;
+}
+
+MeshStreams buildStreams(const BakeInput& in, int resolution, unsigned threads) {
+    procedural::SurfaceMasks surf = procedural::extractSurface(in.base.skel, in.base.anatomy, resolution);
+    if (in.paint) in.paint(surf);
+    MeshStreams m;
+    const std::uint32_t n = static_cast<std::uint32_t>(surf.mesh.vertexCount());
+    m.resize(n);
+    m.indices = surf.mesh.indices;
+    const anim::SkinWeights sw = procedural::computeSkinWeights(surf.mesh, in.base.skel,
+                                                                0.35f * in.base.anatomy.skinBlendK);
+    m.boundsMin = Vec3{1e9f, 1e9f, 1e9f};
+    m.boundsMax = Vec3{-1e9f, -1e9f, -1e9f};
+    for (std::uint32_t v = 0; v < n; ++v) {
+        const float* f = &surf.mesh.vertices[static_cast<std::size_t>(v) * 11u];
+        m.px[v] = f[0]; m.py[v] = f[1]; m.pz[v] = f[2];
+        m.nx[v] = f[3]; m.ny[v] = f[4]; m.nz[v] = f[5];
+        m.color[v] = packRgba8(f[6], f[7], f[8]);
+        m.uv[v] = Vec2{f[9], f[10]};
+        m.material[v] = v < surf.material.size() ? surf.material[v] : 0;
+        m.skin[v] = toInfluence(sw, v);
+        m.boundsMin = Vec3{std::fmin(m.boundsMin.x, f[0]), std::fmin(m.boundsMin.y, f[1]), std::fmin(m.boundsMin.z, f[2])};
+        m.boundsMax = Vec3{std::fmax(m.boundsMax.x, f[0]), std::fmax(m.boundsMax.y, f[1]), std::fmax(m.boundsMax.z, f[2])};
+    }
+    parallelFor(n, threads, [&](std::uint32_t b, std::uint32_t e) {
+        for (std::uint32_t v = b; v < e; ++v) m.region[v] = regionOf(in.base.skel, m.position(v));
+    });
+    computeTangents(m);
+    return m;
+}
+
+// --- morph deltas -----------------------------------------------------------------------
+
+/// @brief Appends one target's deltas (dense or sparse by coverage) to `d`.
+void appendDeltas(MorphDeltas& d, const MeshStreams& base, const float* tx, const float* ty, const float* tz,
+                  const float* tnx, const float* tny, const float* tnz, float eps, float denseCoverage) {
+    const std::uint32_t n = base.vertexCount;
+    std::vector<std::uint32_t> touched;
+    touched.reserve(n);
+    float maxDisp = 0.f;
+    for (std::uint32_t v = 0; v < n; ++v) {
+        const float dx = tx[v] - base.px[v], dy = ty[v] - base.py[v], dz = tz[v] - base.pz[v];
+        const float dnx = tnx[v] - base.nx[v], dny = tny[v] - base.ny[v], dnz = tnz[v] - base.nz[v];
+        const float dp = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const float dn = std::sqrt(dnx * dnx + dny * dny + dnz * dnz);
+        if (dp > eps || dn > 1e-3f) touched.push_back(v);
+        maxDisp = std::fmax(maxDisp, dp);
+    }
+    MorphRange r;
+    r.offset = static_cast<std::uint32_t>(d.vertex.size());
+    r.maxDisplacement = maxDisp;
+    const bool dense = n > 0 && static_cast<float>(touched.size()) > denseCoverage * static_cast<float>(n);
+    r.storage = dense ? MorphStorage::Dense : MorphStorage::Sparse;
+    const auto push = [&](std::uint32_t v, bool keep) {
+        d.vertex.push_back(v);
+        d.dpx.push_back(keep ? tx[v] - base.px[v] : 0.f);
+        d.dpy.push_back(keep ? ty[v] - base.py[v] : 0.f);
+        d.dpz.push_back(keep ? tz[v] - base.pz[v] : 0.f);
+        d.dnx.push_back(keep ? tnx[v] - base.nx[v] : 0.f);
+        d.dny.push_back(keep ? tny[v] - base.ny[v] : 0.f);
+        d.dnz.push_back(keep ? tnz[v] - base.nz[v] : 0.f);
+    };
+    if (dense) {
+        std::size_t k = 0;
+        for (std::uint32_t v = 0; v < n; ++v) {
+            const bool keep = k < touched.size() && touched[k] == v;
+            if (keep) ++k;
+            push(v, keep);
+        }
+        r.count = n;
+    } else {
+        for (std::uint32_t v : touched) push(v, true);
+        r.count = static_cast<std::uint32_t>(touched.size());
+    }
+    d.ranges.push_back(r);
+}
+
+void appendEmptyRange(MorphDeltas& d) {
+    MorphRange r;
+    r.offset = static_cast<std::uint32_t>(d.vertex.size());
+    d.ranges.push_back(r);
+}
+
+/// @brief Dense (per vertex) position deltas of target t (zeros where not stored).
+void denseDelta(const MorphDeltas& d, std::size_t t, std::uint32_t n, std::vector<Vec3>& out) {
+    out.assign(n, Vec3{0.f, 0.f, 0.f});
+    if (t >= d.ranges.size()) return;
+    const MorphRange& r = d.ranges[t];
+    for (std::uint32_t k = r.offset; k < r.offset + r.count; ++k)
+        out[d.vertex[k]] = Vec3{d.dpx[k], d.dpy[k], d.dpz[k]};
+}
+
+// --- clips ------------------------------------------------------------------------------
+
+/// @brief Joint rotations for posed positions (bone shortest arc); the root takes its
+/// rotation from the spine reference child ("neck" if present) so chest/torso vertices turn
+/// with leans and lunges instead of shearing.
+void solveRotations(const SkeletonData& sk, const std::vector<Vec3>& pos, int spineRef, std::vector<Quat>& rot) {
+    const std::size_t n = sk.jointCount();
+    rot.assign(n, Quat{});
+    for (std::size_t i = 0; i < n; ++i) {
+        const int c = sk.primaryChild[i];
+        const int p = sk.parent[i];
+        if (p < 0) {
+            if (spineRef >= 0)
+                rot[i] = shortestArc(sk.bindPos[static_cast<std::size_t>(spineRef)] - sk.bindPos[i],
+                                     pos[static_cast<std::size_t>(spineRef)] - pos[i]);
+        } else if (c >= 0) {
+            rot[i] = shortestArc(sk.bindPos[static_cast<std::size_t>(c)] - sk.bindPos[i],
+                                 pos[static_cast<std::size_t>(c)] - pos[i]);
+        } else {
+            rot[i] = rot[static_cast<std::size_t>(p)];
+        }
+    }
+}
+
+/// @brief Bakes a clip from a positional pose function (local TRS per joint, hemisphere-
+/// continuous quaternions; a looping clip repeats its first key at the end).
+CharacterClip bakeClip(const SkeletonData& sk, const std::string& name, float duration, int frames, bool loop,
+                       float rootSpeed, int spineRef, const std::function<std::vector<Vec3>(float)>& poseAt) {
+    CharacterClip cc;
+    cc.loop = loop;
+    cc.rootSpeed = rootSpeed;
+    cc.clip.name = name;
+    cc.clip.duration = duration;
+    const std::size_t n = sk.jointCount();
+    cc.clip.channels.resize(n);
+    for (std::size_t i = 0; i < n; ++i) cc.clip.channels[i].nodeName = sk.names[i];
+    frames = std::max(2, frames);
+    std::vector<Quat> rot;
+    for (int f = 0; f <= frames; ++f) {
+        const float key = duration * static_cast<float>(f) / static_cast<float>(frames);
+        const float t = loop ? duration * static_cast<float>(f % frames) / static_cast<float>(frames) : key;
+        std::vector<Vec3> pos = poseAt(t);
+        if (pos.size() != n) pos = sk.bindPos;
+        solveRotations(sk, pos, spineRef, rot);
+        for (std::size_t i = 0; i < n; ++i) {
+            anim::TrsChannel& ch = cc.clip.channels[i];
+            const int p = sk.parent[i];
+            Vec3 lt = pos[i];
+            Quat lr = rot[i];
+            if (p >= 0) {
+                const Quat ip = fuhgl::math::inverse(rot[static_cast<std::size_t>(p)]);
+                lt = ip * (pos[i] - pos[static_cast<std::size_t>(p)]);
+                lr = fuhgl::math::normalize(ip * rot[i]);
+            }
+            if (!ch.rotations.empty() && fuhgl::math::dot(ch.rotations.back(), lr) < 0.f) lr = lr * -1.f;
+            ch.times.push_back(key);
+            ch.translations.push_back(lt);
+            ch.rotations.push_back(lr);
+        }
+    }
+    return cc;
+}
+
+/// @brief Rotates the positions of a node subtree around `pivot`.
+void rotateSubtreePositions(std::vector<Vec3>& pos, const std::vector<char>& mask, const Vec3& pivot, const Quat& q) {
+    for (std::size_t i = 0; i < pos.size(); ++i)
+        if (mask[i]) pos[i] = pivot + q * (pos[i] - pivot);
+}
+
+std::vector<CharacterClip> bakeClips(const BakeInput& in, const SkeletonData& sk, int frames) {
+    std::vector<CharacterClip> clips;
+    const Skeleton& rest = in.base.skel;
+    const Skeleton& posed = in.hasPosture ? in.posture : rest;
+    const int spineRef = findNode(rest, "neck");
+    const procedural::Gait& g = in.gait;
+    const float walkSpeed = 2.f * g.strideLength * g.cycleHz;
+    const int head = findNode(rest, "head");
+    const int neck = spineRef;
+    const std::vector<char> headMask = subtreeMask(posed, head);
+
+    // idle: planted feet, breathing, slow sway; zombies loll the head and keep swaying
+    procedural::Gait idle = g;
+    idle.strideLength = 0.f;
+    idle.liftHeight = 0.f;
+    idle.cycleHz = 0.25f;
+    idle.breathHz = 0.25f;
+    idle.breathAmp = in.zombie ? 0.f : std::fmax(g.breathAmp, 0.02f);
+    idle.spineWaveAmp = in.zombie ? 2.5f * std::fmax(g.spineWaveAmp, 0.01f) : 0.5f * g.spineWaveAmp;
+    idle.armSwing = 0.03f;
+    const float idleDur = 1.f / idle.cycleHz;
+    clips.push_back(bakeClip(sk, "idle", idleDur, frames, true, 0.f, spineRef, [&](float t) {
+        std::vector<Vec3> p = procedural::creatureGaitPose(posed, idle, t, {});
+        if (in.zombie && head >= 0 && neck >= 0 && p.size() == headMask.size()) {
+            const float ph = fuhgl::math::kPi * 2.f * t / idleDur;
+            const Quat roll = fuhgl::math::fromAxisAngle(0.16f * std::sin(ph), Vec3{0.f, 0.f, 1.f}) *
+                              fuhgl::math::fromAxisAngle(0.08f * std::sin(2.f * ph + 0.7f), Vec3{1.f, 0.f, 0.f});
+            rotateSubtreePositions(p, headMask, p[static_cast<std::size_t>(neck)], roll);
+        }
+        return p;
+    }));
+
+    // walk (zombies: the shambling, limping gait from zombifyGait)
+    clips.push_back(bakeClip(sk, "walk", 1.f / std::fmax(1e-3f, g.cycleHz), frames, true, walkSpeed, spineRef,
+                             [&](float t) { return procedural::creatureGaitPose(posed, g, t, {}); }));
+
+    if (!in.zombie) {
+        procedural::Gait run = g;
+        run.cycleHz = 1.7f * g.cycleHz;
+        run.strideLength = 1.6f * g.strideLength;
+        run.liftHeight = 1.8f * g.liftHeight;
+        run.armSwing = 1.5f * g.armSwing;
+        run.spineWaveAmp = 1.4f * g.spineWaveAmp;
+        clips.push_back(bakeClip(sk, "run", 1.f / std::fmax(1e-3f, run.cycleHz), frames, true,
+                                 2.f * run.strideLength * run.cycleHz, spineRef,
+                                 [&](float t) { return procedural::creatureGaitPose(posed, run, t, {}); }));
+        return clips;
+    }
+
+    // attack (zombies, one shot): humans lean in from the pelvis and reach with both arms;
+    // creatures dip the head forward/down for a bite
+    const float dur = 1.2f;
+    const int pelvis = findNode(rest, "pelvis");
+    const std::vector<char> pelvisMask = subtreeMask(posed, pelvis);
+    std::vector<int> shoulders;
+    for (std::size_t i = 0; i < posed.nodes.size(); ++i) {
+        const procedural::SkeletonNode& nd = posed.nodes[i];
+        if (nd.part == BodyPart::ArmUpper && (nd.parent < 0 || posed.nodes[static_cast<std::size_t>(nd.parent)].part != BodyPart::ArmUpper))
+            shoulders.push_back(static_cast<int>(i));
+    }
+    std::vector<std::vector<char>> armMasks;
+    for (int s : shoulders) armMasks.push_back(subtreeMask(posed, s));
+    const std::vector<char> neckMask = subtreeMask(posed, neck);
+    clips.push_back(bakeClip(sk, "attack", dur, frames, false, 0.f, spineRef, [&](float t) {
+        std::vector<Vec3> p(posed.nodes.size());
+        for (std::size_t i = 0; i < p.size(); ++i) p[i] = posed.worldPos(static_cast<int>(i));
+        const float e = t < 0.35f * dur ? fuhgl::math::smoothstep(0.f, 0.35f * dur, t)
+                                        : fuhgl::math::smoothstep(dur, 0.55f * dur, t);
+        if (pelvis >= 0 && !shoulders.empty()) {
+            std::vector<char> upper(p.size(), 0);
+            for (std::size_t i = 0; i < p.size(); ++i) upper[i] = pelvisMask[i] ? 0 : 1;
+            const Vec3 pv = p[static_cast<std::size_t>(pelvis)];
+            rotateSubtreePositions(p, upper, pv, fuhgl::math::fromAxisAngle(0.38f * e, Vec3{1.f, 0.f, 0.f}));
+            for (std::size_t k = 0; k < shoulders.size(); ++k) {
+                const Vec3 sp = p[static_cast<std::size_t>(shoulders[k])];
+                rotateSubtreePositions(p, armMasks[k], sp, fuhgl::math::fromAxisAngle(-0.45f * e, Vec3{1.f, 0.f, 0.f}));
+            }
+        } else if (neck >= 0) {
+            const Vec3 np = p[static_cast<std::size_t>(neck)];
+            rotateSubtreePositions(p, neckMask, np, fuhgl::math::fromAxisAngle(0.5f * e, Vec3{1.f, 0.f, 0.f}));
+        }
+        return p;
+    }));
+    return clips;
+}
+
+// --- materials --------------------------------------------------------------------------
+
+std::uint8_t mipsFor(std::uint32_t size) {
+    std::uint8_t m = 1;
+    while (size > 1) { size >>= 1; ++m; }
+    return m;
+}
+
+void addTexture(CharacterMaterials& mat, const std::string& key, MaterialSlot slot, TextureFormat fmt,
+                std::uint32_t size, float tiling) {
+    static const char* const kSlotNames[] = {"albedo", "normal", "rough_cavity_ao", "detail_normal",
+                                             "wrinkle_normal", "wrinkle_mask0", "wrinkle_mask1",
+                                             "iris_albedo", "iris_height"};
+    TextureDesc t;
+    t.slot = slot;
+    t.format = fmt;
+    t.width = t.height = std::max<std::uint32_t>(4u, size);
+    t.mipCount = mipsFor(t.width);
+    t.tiling = tiling;
+    t.streamingKey = key + "/" + kSlotNames[static_cast<int>(slot)];
+    mat.textures.push_back(t);
+}
+
+void addBaseTextures(CharacterMaterials& mat, const std::string& key, std::uint32_t size, bool face) {
+    addTexture(mat, key, MaterialSlot::Albedo, TextureFormat::BC7_sRGB, size, 1.f);
+    addTexture(mat, key, MaterialSlot::Normal, TextureFormat::BC5, size, 1.f);
+    addTexture(mat, key, MaterialSlot::RoughCavityAo, TextureFormat::BC7, size / 2u, 1.f);
+    addTexture(mat, key, MaterialSlot::DetailNormal, TextureFormat::BC5, 512u, 24.f);
+    if (!face) return;
+    addTexture(mat, key, MaterialSlot::WrinkleNormal, TextureFormat::BC5, size / 2u, 1.f);
+    addTexture(mat, key, MaterialSlot::WrinkleMask0, TextureFormat::BC7, size / 4u, 1.f);
+    addTexture(mat, key, MaterialSlot::WrinkleMask1, TextureFormat::BC7, size / 4u, 1.f);
+    addTexture(mat, key, MaterialSlot::IrisAlbedo, TextureFormat::BC7_sRGB, 512u, 1.f);
+    addTexture(mat, key, MaterialSlot::IrisHeight, TextureFormat::BC4, 512u, 1.f);
+}
+
+std::uint32_t lodFeatures(float minDistance) {
+    std::uint32_t f = 0;
+    if (minDistance < 10.f) f |= LodSsss | LodDetailNormals | LodWrinkles | LodEyePom;
+    if (minDistance < 25.f) f |= LodDualLobe | LodExpressions | LodPsd;
+    if (minDistance < 60.f) f |= LodDqs;
+    return f;
+}
+
+// --- generic bake -----------------------------------------------------------------------
+
+CharacterAsset bakeGeneric(const BakeInput& in, const CharacterBakeOptions& opt) {
+    CharacterAsset a;
+    a.kind = in.kind;
+    a.zombie = in.zombie;
+    a.name = in.name;
+    a.seed = in.seed;
+    a.skeleton = skeletonFromProcedural(in.base.skel);
+    a.materials = in.materials;
+    for (const ShapeVariant& v : in.variants) a.morphTargets.push_back(v.info);
+    for (const AnalyticVariant& v : in.analytic) a.morphTargets.push_back(v.info);
+
+    const std::size_t nl = opt.lodResolutions.size();
+    float prevDist = 0.f;
+    for (std::size_t li = 0; li < nl; ++li) {
+        CharacterLod lod;
+        lod.maxDistance = li < opt.lodDistances.size() ? opt.lodDistances[li] : 1e9f;
+        lod.features = lodFeatures(prevDist);
+        prevDist = lod.maxDistance;
+        lod.mesh = buildStreams(in, opt.lodResolutions[li], opt.threads);
+        const MeshStreams& m = lod.mesh;
+        MorphedMesh tgt;
+        for (const ShapeVariant& v : in.variants) {
+            transferToShape(m, in.base.skel, v.shape.skel, v.shape.anatomy, opt.projectionIterations, opt.threads, tgt);
+            appendDeltas(lod.morphs, m, tgt.px.data(), tgt.py.data(), tgt.pz.data(), tgt.nx.data(), tgt.ny.data(),
+                         tgt.nz.data(), opt.deltaEpsilon, opt.denseCoverage);
+        }
+        // analytic expressions: displaced positions, normals = mesh normals of the displaced
+        // surface rebased on the bind normals (unaffected vertices get exactly zero delta)
+        FloatStream bnx, bny, bnz;
+        if (!in.analytic.empty() && (lod.features & LodExpressions))
+            computeVertexNormals(m, m.px.data(), m.py.data(), m.pz.data(), bnx, bny, bnz);
+        for (const AnalyticVariant& v : in.analytic) {
+            if (!(lod.features & LodExpressions)) {
+                appendEmptyRange(lod.morphs);
+                continue;
+            }
+            tgt.resize(m.vertexCount);
+            for (std::uint32_t i = 0; i < m.vertexCount; ++i) {
+                const Vec3 d = v.displacement(m.position(i), m.material[i]);
+                tgt.px[i] = m.px[i] + d.x; tgt.py[i] = m.py[i] + d.y; tgt.pz[i] = m.pz[i] + d.z;
+            }
+            FloatStream enx, eny, enz;
+            computeVertexNormals(m, tgt.px.data(), tgt.py.data(), tgt.pz.data(), enx, eny, enz);
+            for (std::uint32_t i = 0; i < m.vertexCount; ++i) {
+                Vec3 nn = m.normal(i) + Vec3{enx[i] - bnx[i], eny[i] - bny[i], enz[i] - bnz[i]};
+                const float l = fuhgl::math::length(nn);
+                nn = l > 1e-8f ? nn / l : m.normal(i);
+                tgt.nx[i] = nn.x; tgt.ny[i] = nn.y; tgt.nz[i] = nn.z;
+            }
+            appendDeltas(lod.morphs, m, tgt.px.data(), tgt.py.data(), tgt.pz.data(), tgt.nx.data(), tgt.ny.data(),
+                         tgt.nz.data(), opt.deltaEpsilon, opt.denseCoverage);
+        }
+        a.lods.push_back(std::move(lod));
+    }
+
+    // joint regressor on LOD0 + per-target joint deltas (linear retargeting shortcut)
+    if (!a.lods.empty()) {
+        const CharacterLod& l0 = a.lods.front();
+        a.regressor = buildJointRegressor(l0.mesh, a.skeleton, opt.regressorClusterSize);
+        const std::size_t nj = a.skeleton.jointCount();
+        a.jointDeltas.assign(a.morphTargets.size() * nj, Vec3{0.f, 0.f, 0.f});
+        std::vector<Vec3> dd;
+        for (std::size_t t = 0; t < a.morphTargets.size(); ++t) {
+            denseDelta(l0.morphs, t, l0.mesh.vertexCount, dd);
+            for (std::size_t j = 0; j < nj; ++j) {
+                Vec3 s{0.f, 0.f, 0.f};
+                for (std::uint32_t k = a.regressor.offset[j]; k < a.regressor.offset[j + 1]; ++k)
+                    s += dd[a.regressor.vertex[k]] * a.regressor.weight[k];
+                a.jointDeltas[t * nj + j] = s;
+            }
+        }
+    }
+    a.clips = bakeClips(in, a.skeleton, opt.clipFrames);
+    return a;
+}
+
+// --- human expressions ------------------------------------------------------------------
+
+std::vector<AnalyticVariant> humanExpressions(const Skeleton& s, bool zombie) {
+    std::vector<AnalyticVariant> out;
+    const int head = findNode(s, "head");
+    const int lipU = findNode(s, "lipUpper"), lipL = findNode(s, "lipLower");
+    const int browL = findNode(s, "browL"), browR = findNode(s, "browR");
+    const int cheekL = findNode(s, "cheekL"), cheekR = findNode(s, "cheekR");
+    const int eyeL = findNode(s, "eyeL"), eyeR = findNode(s, "eyeR");
+    if (head < 0 || lipU < 0 || lipL < 0 || browL < 0 || browR < 0 || eyeL < 0 || eyeR < 0 || cheekL < 0 || cheekR < 0)
+        return out;
+    const Vec3 hc = s.worldPos(head);
+    const float hh = 2.f * s.nodes[static_cast<std::size_t>(head)].radius;
+    const Vec3 mouth = (s.worldPos(lipU) + s.worldPos(lipL)) * 0.5f;
+    const float lipZ = s.worldPos(lipU).z;
+    const auto info = [](const char* n, WrinkleChannel wc, float maxW) {
+        MorphTargetInfo i;
+        i.name = n;
+        i.category = MorphCategory::Expression;
+        i.maxWeight = maxW;
+        i.wrinkleChannel = static_cast<std::int8_t>(wc);
+        return i;
+    };
+    const std::uint8_t eyeMat = static_cast<std::uint8_t>(procedural::SurfaceMaterial::Eye);
+
+    // jaw open: rotation about the jaw hinge (below the ears) of the region under the mouth
+    // line, fading out toward the neck and the back of the head
+    const Vec3 hinge = hc + Vec3{0.f, -0.06f, -0.06f} * hh;
+    const float jawAngle = zombie ? 0.32f : 0.22f;
+    out.push_back({info("JawOpen", WrinkleChannel::ChinNeck, 1.f), [=](const Vec3& p, std::uint8_t mat) {
+        if (mat == eyeMat) return Vec3{0.f, 0.f, 0.f};
+        const Vec3 q = (p - hc) / hh;
+        const float my = (mouth.y - hc.y) / hh;
+        const float w = fuhgl::math::smoothstep(my + 0.012f, my - 0.022f, q.y) *
+                        fuhgl::math::smoothstep(-0.78f, -0.46f, q.y) *
+                        fuhgl::math::smoothstep(-0.25f, 0.02f, q.z) *
+                        fuhgl::math::smoothstep(0.44f, 0.30f, std::fabs(q.x));
+        if (w <= 0.f) return Vec3{0.f, 0.f, 0.f};
+        return (hinge + rotateAroundX(p - hinge, jawAngle) - p) * w;
+    }});
+    // smile: lip corners up/out/back + cheek raise (nasolabial fold wrinkles)
+    for (int sd = 0; sd < 2; ++sd) {
+        const float sx = sd == 0 ? -1.f : 1.f;
+        const Vec3 corner{hc.x + sx * 0.10f * hh, mouth.y, lipZ - 0.03f * hh};
+        const Vec3 cheek = s.worldPos(sd == 0 ? cheekL : cheekR);
+        out.push_back({info(sd == 0 ? "SmileL" : "SmileR", sd == 0 ? WrinkleChannel::NasolabialL : WrinkleChannel::NasolabialR, 1.f),
+                       [=](const Vec3& p, std::uint8_t mat) {
+                           if (mat == eyeMat) return Vec3{0.f, 0.f, 0.f};
+                           return Vec3{sx * 0.010f, 0.016f, -0.010f} * hh * gauss(p - corner, 0.075f * hh) +
+                                  Vec3{0.f, 0.010f, 0.005f} * hh * gauss(p - cheek, 0.075f * hh);
+                       }});
+    }
+    // frown (corrugator): brows down and together, glabella bunches up
+    const Vec3 bl = s.worldPos(browL), br = s.worldPos(browR);
+    const Vec3 glab = (bl + br) * 0.5f - Vec3{0.f, 0.01f * hh, 0.f};
+    out.push_back({info("Frown", WrinkleChannel::Glabella, 1.f), [=](const Vec3& p, std::uint8_t mat) {
+        if (mat == eyeMat) return Vec3{0.f, 0.f, 0.f};
+        return Vec3{0.012f, -0.014f, 0.004f} * hh * gauss(p - bl, 0.08f * hh) +
+               Vec3{-0.012f, -0.014f, 0.004f} * hh * gauss(p - br, 0.08f * hh) +
+               Vec3{0.f, -0.004f, 0.006f} * hh * gauss(p - glab, 0.05f * hh);
+    }});
+    // brow raise (frontalis): brows and forehead up
+    const Vec3 forehead = (bl + br) * 0.5f + Vec3{0.f, 0.12f * hh, 0.f};
+    out.push_back({info("BrowRaise", WrinkleChannel::Forehead, 1.f), [=](const Vec3& p, std::uint8_t mat) {
+        if (mat == eyeMat) return Vec3{0.f, 0.f, 0.f};
+        return Vec3{0.f, 0.020f, 0.f} * hh * (gauss(p - bl, 0.10f * hh) + gauss(p - br, 0.10f * hh)) +
+               Vec3{0.f, 0.006f, 0.f} * hh * gauss(p - forehead, 0.16f * hh);
+    }});
+    // blinks: the upper lid rotates down over the eyeball around the eye center
+    for (int sd = 0; sd < 2; ++sd) {
+        const int e = sd == 0 ? eyeL : eyeR;
+        const Vec3 ec = s.worldPos(e);
+        const float er = s.nodes[static_cast<std::size_t>(e)].radius;
+        out.push_back({info(sd == 0 ? "BlinkL" : "BlinkR", sd == 0 ? WrinkleChannel::CrowsFeetL : WrinkleChannel::CrowsFeetR, 1.f),
+                       [=](const Vec3& p, std::uint8_t mat) {
+                           if (mat == eyeMat) return Vec3{0.f, 0.f, 0.f};
+                           const Vec3 r = p - ec;
+                           const float w = fuhgl::math::smoothstep(1.8f * er, 1.2f * er, fuhgl::math::length(r)) *
+                                           fuhgl::math::smoothstep(-0.15f * er, 0.35f * er, r.y) *
+                                           fuhgl::math::smoothstep(-0.2f * er, 0.3f * er, r.z);
+                           if (w <= 0.f) return Vec3{0.f, 0.f, 0.f};
+                           return (rotateAroundX(r, 0.85f) - r) * w;
+                       }});
+    }
+    return out;
+}
+
+// --- zombie helpers ---------------------------------------------------------------------
+
+/// @brief Zombie params of the bind pose: same decay/wounds/missing parts, arms hanging.
+procedural::ZombieParams restZombie(const procedural::ZombieParams& zp) {
+    procedural::ZombieParams r = zp;
+    r.armRaise = 0.f;
+    if (r.bigWounds < 0) r.bigWounds = static_cast<int>(std::round(1.f + 3.2f * pd::clamp01(zp.decay)));
+    return r;
+}
+
+/// @brief The clip posture: the rest skeleton with the outstretched zombie arms (same
+/// rule as zombifySkeleton, applied as a rotation of the arm subtrees).
+Skeleton zombiePosture(const Skeleton& rest, const procedural::ZombieParams& zp) {
+    Skeleton s = rest;
+    const float d = pd::clamp01(zp.decay);
+    if (zp.armRaise > 0.f) {
+        for (std::size_t i = 0; i < s.nodes.size(); ++i) {
+            const procedural::SkeletonNode& nd = s.nodes[i];
+            if (nd.part != BodyPart::ArmUpper) continue;
+            if (nd.parent >= 0 && s.nodes[static_cast<std::size_t>(nd.parent)].part == BodyPart::ArmUpper) continue;
+            const bool left = !nd.name.empty() && nd.name.back() == 'L';
+            const bool high = left == (pd::hash01(zp.seed, 2u) < 0.5f);
+            const float ang = (high ? 1.45f : 1.1f) * pd::clamp01(zp.armRaise) * (0.6f + 0.4f * d);
+            pd::rotateSubtree(s, static_cast<int>(i), fuhgl::math::fromAxisAngle(-ang, Vec3{1.f, 0.f, 0.f}));
+        }
+    }
+    s.finalize();
+    return s;
+}
+
+} // namespace
+
+// --- public building blocks -------------------------------------------------------------
+
+SkeletonData skeletonFromProcedural(const Skeleton& skel) {
+    SkeletonData sk;
+    const procedural::CreatureRig rig = procedural::buildRig(skel);
+    const std::size_t n = skel.nodes.size();
+    sk.names = rig.names;
+    sk.parent.resize(n);
+    sk.primaryChild.resize(n);
+    sk.mirror.resize(n);
+    sk.part.resize(n);
+    sk.side.resize(n);
+    sk.bindPos = rig.restPos;
+    for (std::size_t i = 0; i < n; ++i) {
+        sk.parent[i] = static_cast<std::int16_t>(rig.parents[i]);
+        sk.primaryChild[i] = static_cast<std::int16_t>(rig.primaryChild[i]);
+        sk.part[i] = skel.nodes[i].part;
+        sk.mirror[i] = static_cast<std::int16_t>(i);
+        sk.side[i] = JointSide::Center;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::string& nm = sk.names[i];
+        if (nm.empty() || (nm.back() != 'L' && nm.back() != 'R')) continue;
+        std::string other = nm;
+        other.back() = nm.back() == 'L' ? 'R' : 'L';
+        const int m = sk.find(other);
+        if (m < 0) continue;
+        sk.mirror[i] = static_cast<std::int16_t>(m);
+        sk.side[i] = nm.back() == 'L' ? JointSide::Left : JointSide::Right;
+    }
+    sk.updateBindData();
+    return sk;
+}
+
+void computeTangents(MeshStreams& m) {
+    const std::uint32_t n = m.vertexCount;
+    std::vector<Vec3> tan(n, Vec3{0.f, 0.f, 0.f}), bit(n, Vec3{0.f, 0.f, 0.f});
+    for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        const std::uint32_t i0 = m.indices[t], i1 = m.indices[t + 1], i2 = m.indices[t + 2];
+        const Vec3 p0 = m.position(i0), e1 = m.position(i1) - p0, e2 = m.position(i2) - p0;
+        float du1 = m.uv[i1].x - m.uv[i0].x, du2 = m.uv[i2].x - m.uv[i0].x;
+        // u wraps around the body: unwrap seam triangles
+        du1 -= std::round(du1);
+        du2 -= std::round(du2);
+        const float dv1 = m.uv[i1].y - m.uv[i0].y, dv2 = m.uv[i2].y - m.uv[i0].y;
+        const float det = du1 * dv2 - du2 * dv1;
+        if (std::fabs(det) < 1e-12f) continue;
+        const float r = 1.f / det;
+        const Vec3 sdir = (e1 * dv2 - e2 * dv1) * r;
+        const Vec3 tdir = (e2 * du1 - e1 * du2) * r;
+        // area weighting: |e1 x e2| scales both by the triangle size in 3D vs uv
+        const float area = fuhgl::math::length(fuhgl::math::cross(e1, e2));
+        const float sl = fuhgl::math::length(sdir), tl = fuhgl::math::length(tdir);
+        const Vec3 sw = sl > 1e-12f ? sdir * (area / sl) : Vec3{0.f, 0.f, 0.f};
+        const Vec3 tw = tl > 1e-12f ? tdir * (area / tl) : Vec3{0.f, 0.f, 0.f};
+        for (std::uint32_t i : {i0, i1, i2}) {
+            tan[i] += sw;
+            bit[i] += tw;
+        }
+    }
+    for (std::uint32_t v = 0; v < n; ++v) {
+        const Vec3 nn = m.normal(v);
+        Vec3 t = tan[v] - nn * fuhgl::math::dot(nn, tan[v]);
+        float l = fuhgl::math::length(t);
+        if (l < 1e-8f) {
+            t = fuhgl::math::cross(nn, std::fabs(nn.y) < 0.9f ? Vec3{0.f, 1.f, 0.f} : Vec3{1.f, 0.f, 0.f});
+            l = fuhgl::math::length(t);
+        }
+        t = t / l;
+        const float hand = fuhgl::math::dot(fuhgl::math::cross(nn, t), bit[v]) < 0.f ? -1.f : 1.f;
+        m.tangent[v] = Vec4{t.x, t.y, t.z, hand};
+    }
+}
+
+void computeVertexNormals(const MeshStreams& topo, const float* px, const float* py, const float* pz,
+                          FloatStream& nx, FloatStream& ny, FloatStream& nz) {
+    const std::uint32_t n = topo.vertexCount;
+    nx.assign(n, 0.f); ny.assign(n, 0.f); nz.assign(n, 0.f);
+    for (std::size_t t = 0; t + 2 < topo.indices.size(); t += 3) {
+        const std::uint32_t i0 = topo.indices[t], i1 = topo.indices[t + 1], i2 = topo.indices[t + 2];
+        const Vec3 p0{px[i0], py[i0], pz[i0]};
+        const Vec3 c = fuhgl::math::cross(Vec3{px[i1], py[i1], pz[i1]} - p0, Vec3{px[i2], py[i2], pz[i2]} - p0);
+        for (std::uint32_t i : {i0, i1, i2}) { nx[i] += c.x; ny[i] += c.y; nz[i] += c.z; }
+    }
+    for (std::uint32_t v = 0; v < n; ++v) {
+        const float l = std::sqrt(nx[v] * nx[v] + ny[v] * ny[v] + nz[v] * nz[v]);
+        if (l > 1e-20f) { nx[v] /= l; ny[v] /= l; nz[v] /= l; }
+        else { nx[v] = topo.nx[v]; ny[v] = topo.ny[v]; nz[v] = topo.nz[v]; }
+    }
+}
+
+JointRegressor buildJointRegressor(const MeshStreams& m, const SkeletonData& sk, int clusterSize) {
+    JointRegressor reg;
+    const std::size_t nj = sk.jointCount();
+    reg.offset.assign(nj + 1, 0u);
+    const std::uint32_t nv = m.vertexCount;
+    if (nv == 0) return reg;
+    const std::uint32_t K = std::min<std::uint32_t>(nv, static_cast<std::uint32_t>(std::max(8, clusterSize)));
+    std::vector<std::pair<float, std::uint32_t>> dist(nv);
+    for (std::size_t j = 0; j < nj; ++j) {
+        const Vec3 J = sk.bindPos[j];
+        for (std::uint32_t v = 0; v < nv; ++v) {
+            const Vec3 d = m.position(v) - J;
+            dist[v] = {fuhgl::math::dot(d, d), v};
+        }
+        std::nth_element(dist.begin(), dist.begin() + (K - 1), dist.end());
+        std::sort(dist.begin(), dist.begin() + K);
+        const float sigma2 = std::fmax(1e-10f, 0.5f * dist[K - 1].first);
+        // prior: Gaussian of the distance, boosted by the vertex' skin weight to the joint
+        std::vector<double> a0(K);
+        double sum = 0.0;
+        for (std::uint32_t k = 0; k < K; ++k) {
+            const std::uint32_t v = dist[k].second;
+            float sw = 0.f;
+            for (int i = 0; i < 4; ++i)
+                if (m.skin[v].joint[static_cast<std::size_t>(i)] == j) sw += m.skin[v].weightF(i);
+            a0[k] = std::exp(-dist[k].first / sigma2) * (0.25 + sw);
+            sum += a0[k];
+        }
+        for (double& w : a0) w /= sum;
+        // weighted minimum-norm correction a = a0 + D A^T mu with D = diag(a0),
+        // A = [V - J; 1]: (A D A^T) mu = b - A a0, b = (0, 0, 0, 1)
+        double M[4][5] = {};
+        double r[4] = {0.0, 0.0, 0.0, 0.0};
+        for (std::uint32_t k = 0; k < K; ++k) {
+            const Vec3 d = m.position(dist[k].second) - J;
+            const double col[4] = {d.x, d.y, d.z, 1.0};
+            for (int i = 0; i < 4; ++i) {
+                r[i] += col[i] * a0[k];
+                for (int c = 0; c < 4; ++c) M[i][c] += col[i] * a0[k] * col[c];
+            }
+        }
+        const double b[4] = {0.0, 0.0, 0.0, 1.0};
+        double trace = 0.0;
+        for (int i = 0; i < 4; ++i) trace += M[i][i];
+        for (int i = 0; i < 4; ++i) {
+            M[i][i] += 1e-12 * trace;
+            M[i][4] = b[i] - r[i];
+        }
+        for (int c = 0; c < 4; ++c) { // Gaussian elimination with partial pivoting
+            int piv = c;
+            for (int i = c + 1; i < 4; ++i)
+                if (std::fabs(M[i][c]) > std::fabs(M[piv][c])) piv = i;
+            for (int k = 0; k < 5; ++k) std::swap(M[c][k], M[piv][k]);
+            const double dpiv = std::fabs(M[c][c]) > 1e-300 ? M[c][c] : 1e-300;
+            for (int i = 0; i < 4; ++i) {
+                if (i == c) continue;
+                const double f = M[i][c] / dpiv;
+                for (int k = c; k < 5; ++k) M[i][k] -= f * M[c][k];
+            }
+        }
+        double mu[4];
+        for (int i = 0; i < 4; ++i) mu[i] = M[i][4] / (std::fabs(M[i][i]) > 1e-300 ? M[i][i] : 1e-300);
+        reg.offset[j] = static_cast<std::uint32_t>(reg.vertex.size());
+        for (std::uint32_t k = 0; k < K; ++k) {
+            const Vec3 d = m.position(dist[k].second) - J;
+            const double w = a0[k] * (1.0 + mu[0] * d.x + mu[1] * d.y + mu[2] * d.z + mu[3]);
+            reg.vertex.push_back(dist[k].second);
+            reg.weight.push_back(static_cast<float>(w));
+        }
+    }
+    reg.offset[nj] = static_cast<std::uint32_t>(reg.vertex.size());
+    return reg;
+}
+
+void transferToShape(const MeshStreams& base, const Skeleton& baseSkel, const Skeleton& targetSkel,
+                     const Anatomy& targetAnatomy, int iterations, unsigned threads, MorphedMesh& out) {
+    const std::uint32_t n = base.vertexCount;
+    out.resize(n);
+    const std::size_t nj = baseSkel.nodes.size();
+    const procedural::CreatureRig rig = procedural::buildRig(baseSkel);
+
+    // per base joint: affine bone map into the target skeleton
+    struct JointMap {
+        Vec3 o0, o1, u0, u1;
+        Quat q;
+        float axial = 1.f, radial = 1.f;
+        Vec3 ell{1.f, 1.f, 1.f};
+        bool bone = false;
+    };
+    std::vector<int> match(nj, -1);
+    for (std::size_t j = 0; j < nj; ++j) match[j] = findNode(targetSkel, baseSkel.nodes[j].name);
+    std::vector<JointMap> maps(nj);
+    for (std::size_t j = 0; j < nj; ++j) {
+        int src = static_cast<int>(j);
+        while (src >= 0 && match[static_cast<std::size_t>(src)] < 0) src = baseSkel.nodes[static_cast<std::size_t>(src)].parent;
+        if (src < 0) { // no common ancestor: identity relative to the roots
+            maps[j].o0 = baseSkel.worldPos(0);
+            maps[j].o1 = targetSkel.nodes.empty() ? maps[j].o0 : targetSkel.worldPos(0);
+            continue;
+        }
+        const std::size_t sj = static_cast<std::size_t>(src);
+        const int tj = match[sj];
+        const procedural::SkeletonNode& b0 = baseSkel.nodes[sj];
+        const procedural::SkeletonNode& b1 = targetSkel.nodes[static_cast<std::size_t>(tj)];
+        JointMap& M = maps[j];
+        M.o0 = baseSkel.worldPos(static_cast<int>(sj));
+        M.o1 = targetSkel.worldPos(tj);
+        const int c = rig.primaryChild[sj];
+        const int tc = c >= 0 ? match[static_cast<std::size_t>(c)] : -1;
+        if (c >= 0 && tc >= 0) {
+            const Vec3 d0 = baseSkel.worldPos(c) - M.o0, d1 = targetSkel.worldPos(tc) - M.o1;
+            const float l0 = fuhgl::math::length(d0), l1 = fuhgl::math::length(d1);
+            if (l0 > 1e-6f && l1 > 1e-6f) {
+                M.bone = true;
+                M.u0 = d0 / l0;
+                M.u1 = d1 / l1;
+                M.q = shortestArc(d0, d1);
+                M.axial = l1 / l0;
+                const float r0 = b0.radius + baseSkel.nodes[static_cast<std::size_t>(c)].radius;
+                const float r1 = b1.radius + targetSkel.nodes[static_cast<std::size_t>(tc)].radius;
+                M.radial = r0 > 1e-6f ? r1 / r0 : 1.f;
+            }
+        }
+        if (!M.bone) {
+            const Vec3 e0 = b0.ellipsoid * b0.radius, e1 = b1.ellipsoid * b1.radius;
+            M.ell = Vec3{e0.x > 1e-6f ? e1.x / e0.x : 1.f, e0.y > 1e-6f ? e1.y / e0.y : 1.f,
+                         e0.z > 1e-6f ? e1.z / e0.z : 1.f};
+        }
+    }
+    const auto mapPoint = [&](const JointMap& M, const Vec3& p) {
+        const Vec3 r = p - M.o0;
+        if (!M.bone) return M.o1 + r * M.ell;
+        const float ax = fuhgl::math::dot(r, M.u0);
+        const Vec3 rad = r - M.u0 * ax;
+        return M.o1 + M.u1 * (ax * M.axial) + (M.q * rad) * M.radial;
+    };
+
+    const procedural::AnatomyField field(targetSkel, targetAnatomy);
+    const float k = std::fmax(1e-4f, targetAnatomy.skinBlendK);
+    const float h = std::fmax(1e-4f, 0.05f * k);
+    const float maxStep = std::fmax(0.5f * k, 4.f * h);
+    parallelFor(n, threads, [&](std::uint32_t b, std::uint32_t e) {
+        for (std::uint32_t v = b; v < e; ++v) {
+            const Vec3 p0 = base.position(v);
+            Vec3 p{0.f, 0.f, 0.f};
+            float wsum = 0.f;
+            const SkinInfluence& s = base.skin[v];
+            for (int i = 0; i < 4; ++i) {
+                const float w = s.weightF(i);
+                const std::size_t j = s.joint[static_cast<std::size_t>(i)];
+                if (w <= 0.f || j >= nj) continue;
+                p += mapPoint(maps[j], p0) * w;
+                wsum += w;
+            }
+            p = wsum > 0.f ? p / wsum : p0;
+            // Newton projection onto the target's zero level set (step limited)
+            for (int it = 0; it < iterations; ++it) {
+                const float f = field(p);
+                if (std::fabs(f) < 1e-5f) break;
+                const Vec3 g = field.gradient(p, h);
+                const float g2 = fuhgl::math::dot(g, g);
+                if (g2 < 1e-12f) break;
+                Vec3 step = g * (f / g2);
+                const float sl = fuhgl::math::length(step);
+                if (sl > maxStep) step = step * (maxStep / sl);
+                p -= step;
+            }
+            Vec3 nn = field.gradient(p, h);
+            const float nl = fuhgl::math::length(nn);
+            nn = nl > 1e-9f ? nn / nl : base.normal(v);
+            out.px[v] = p.x; out.py[v] = p.y; out.pz[v] = p.z;
+            out.nx[v] = nn.x; out.ny[v] = nn.y; out.nz[v] = nn.z;
+            out.tangent[v] = base.tangent[v];
+        }
+    });
+}
+
+fuhgl::render::MeshData toMeshData(const MeshStreams& m, const MorphedMesh* morphed) {
+    fuhgl::render::MeshData md;
+    md.vertices.resize(static_cast<std::size_t>(m.vertexCount) * 11u);
+    const bool useM = morphed && morphed->vertexCount == m.vertexCount;
+    for (std::uint32_t v = 0; v < m.vertexCount; ++v) {
+        float* f = &md.vertices[static_cast<std::size_t>(v) * 11u];
+        f[0] = useM ? morphed->px[v] : m.px[v];
+        f[1] = useM ? morphed->py[v] : m.py[v];
+        f[2] = useM ? morphed->pz[v] : m.pz[v];
+        f[3] = useM ? morphed->nx[v] : m.nx[v];
+        f[4] = useM ? morphed->ny[v] : m.ny[v];
+        f[5] = useM ? morphed->nz[v] : m.nz[v];
+        const std::uint32_t c = m.color[v];
+        f[6] = static_cast<float>(c & 0xFFu) / 255.f;
+        f[7] = static_cast<float>((c >> 8) & 0xFFu) / 255.f;
+        f[8] = static_cast<float>((c >> 16) & 0xFFu) / 255.f;
+        f[9] = m.uv[v].x;
+        f[10] = m.uv[v].y;
+    }
+    md.indices = m.indices;
+    return md;
+}
+
+anim::SkinWeights toSkinWeights(const MeshStreams& m) {
+    anim::SkinWeights sw;
+    sw.joints.resize(static_cast<std::size_t>(m.vertexCount) * 4u);
+    sw.weights.resize(static_cast<std::size_t>(m.vertexCount) * 4u);
+    for (std::uint32_t v = 0; v < m.vertexCount; ++v)
+        for (int k = 0; k < 4; ++k) {
+            const std::size_t i = static_cast<std::size_t>(v) * 4u + static_cast<std::size_t>(k);
+            sw.joints[i] = static_cast<std::uint8_t>(std::min<std::uint16_t>(255u, m.skin[v].joint[static_cast<std::size_t>(k)]));
+            sw.weights[i] = m.skin[v].weightF(k);
+        }
+    return sw;
+}
+
+procedural::CreatureRig toCreatureRig(const SkeletonData& sk) {
+    procedural::CreatureRig rig;
+    rig.names = sk.names;
+    rig.restPos = sk.bindPos;
+    rig.inverseBind = sk.inverseBind;
+    rig.parents.assign(sk.parent.begin(), sk.parent.end());
+    rig.primaryChild.assign(sk.primaryChild.begin(), sk.primaryChild.end());
+    return rig;
+}
+
+// --- humans -----------------------------------------------------------------------------
+
+CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigned seed,
+                                  const CharacterBakeOptions& opt, const procedural::ZombieParams* zombie) {
+    using namespace procedural;
+    const HumanBlueprint bp0 = deriveHumanBlueprint(traits, seed);
+    HumanTraits fixedTraits = traits;
+    fixedTraits.hair = bp0.hair; // targets keep the hair style of the base
+    const ZombieParams zr = zombie ? restZombie(*zombie) : ZombieParams{};
+
+    // one shape from (traits, blueprint modifier, zombie params)
+    const auto makeShape = [&](const HumanTraits& t, const std::function<void(HumanBlueprint&)>& bpMod,
+                               const ZombieParams* zp) {
+        HumanBlueprint bp = deriveHumanBlueprint(t, seed);
+        bp.hair = bp0.hair;
+        bp.hairVolume = bp0.hairVolume;
+        if (bpMod) bpMod(bp);
+        ShapeDef sd;
+        sd.skel = buildHumanSkeleton(bp);
+        sd.anatomy = deriveHumanAnatomy(bp);
+        if (zp) {
+            zombifySkeleton(sd.skel, *zp);
+            sd.anatomy = zombifyAnatomy(sd.anatomy, sd.skel, *zp);
+        }
+        return sd;
+    };
+
+    BakeInput in;
+    in.kind = CharacterKind::Human;
+    in.zombie = zombie != nullptr;
+    in.seed = seed;
+    in.name = std::string(zombie ? "zombie_" : "human_") + (traits.sex == Sex::Male ? "male_" : "female_") +
+              std::to_string(static_cast<int>(std::lround(traits.ageYears))) + "_" + std::to_string(seed);
+    in.base = makeShape(fixedTraits, nullptr, zombie ? &zr : nullptr);
+
+    HumanLook look = deriveHumanLook(traits, seed);
+    if (zombie) look = zombifyLook(look, *zombie);
+    const HumanBlueprint bpPaint = bp0;
+    const Skeleton* baseSkel = &in.base.skel;
+    const Anatomy* baseAn = &in.base.anatomy;
+    in.paint = [=](SurfaceMasks& surf) { paintHuman(surf, *baseSkel, bpPaint, look, *baseAn); };
+
+    const auto variant = [&](const char* name, MorphCategory cat, float minW, float maxW, const HumanTraits& t,
+                             const std::function<void(HumanBlueprint&)>& bpMod, const ZombieParams* zp) {
+        ShapeVariant v;
+        v.info.name = name;
+        v.info.category = cat;
+        v.info.minWeight = minW;
+        v.info.maxWeight = maxW;
+        v.shape = makeShape(t, bpMod, zp);
+        in.variants.push_back(std::move(v));
+    };
+    const ZombieParams* zrp = zombie ? &zr : nullptr;
+    if (opt.bodyTargets) {
+        HumanTraits t = fixedTraits;
+        t.heightScale = traits.heightScale * 1.10f;
+        variant("Height", MorphCategory::Body, -1.f, 1.f, t, nullptr, zrp);
+        t = fixedTraits;
+        t.bodyFat = std::fmin(1.f, traits.bodyFat + 0.4f);
+        variant("Weight", MorphCategory::Body, 0.f, 1.f, t, nullptr, zrp);
+        t = fixedTraits;
+        t.bodyFat = std::fmax(0.f, traits.bodyFat - 0.3f);
+        variant("Thin", MorphCategory::Body, 0.f, 1.f, t, nullptr, zrp);
+        t = fixedTraits;
+        t.muscle = std::fmin(1.f, traits.muscle + 0.45f);
+        variant("Muscle", MorphCategory::Body, 0.f, 1.f, t, nullptr, zrp);
+        t = fixedTraits;
+        t.ageYears = traits.ageYears < 20.f ? traits.ageYears + 15.f : std::fmin(95.f, traits.ageYears + 35.f);
+        variant("Age", MorphCategory::Body, 0.f, 1.f, t, nullptr, zrp);
+        t = fixedTraits;
+        t.sex = traits.sex == Sex::Male ? Sex::Female : Sex::Male;
+        variant(traits.sex == Sex::Male ? "Feminine" : "Masculine", MorphCategory::Body, 0.f, 1.f, t, nullptr, zrp);
+    }
+    if (opt.faceTargets) {
+        variant("Jaw", MorphCategory::Face, -1.f, 1.f, fixedTraits,
+                [](HumanBlueprint& bp) { bp.jaw = std::fmin(1.f, bp.jaw + 0.45f); }, zrp);
+        variant("BrowRidge", MorphCategory::Face, 0.f, 1.f, fixedTraits,
+                [](HumanBlueprint& bp) { bp.browRidge = std::fmin(1.f, bp.browRidge + 0.6f); }, zrp);
+    }
+    if (zombie) {
+        ZombieParams zd = zr;
+        zd.decay = std::fmin(1.f, zr.decay + 0.3f);
+        variant("Decay", MorphCategory::Zombie, 0.f, 1.f, fixedTraits, nullptr, &zd);
+    }
+    if (opt.expressions) in.analytic = humanExpressions(in.base.skel, zombie != nullptr);
+
+    in.gait = deriveHumanGait(bp0);
+    if (zombie) {
+        in.gait = zombifyGait(in.gait, *zombie);
+        in.posture = zombiePosture(in.base.skel, *zombie);
+        in.hasPosture = true;
+    }
+
+    addBaseTextures(in.materials, in.name, opt.textureSize, true);
+    in.materials.eye.irisColor = look.iris;
+    in.materials.eye.scleraColor = look.sclera;
+    if (zombie) {
+        const float d = pd::clamp01(zombie->decay);
+        SkinMaterial& sk = in.materials.skin;
+        sk.lobeRoughness0 = pd::lerpF(sk.lobeRoughness0, 0.66f, d); // dry, dead skin
+        sk.lobeMix = pd::lerpF(sk.lobeMix, 0.04f, d);
+        sk.sssWidth = pd::lerpF(sk.sssWidth, 0.005f, d);            // no blood flow: less scatter
+        sk.scatterFalloff = fuhgl::math::lerp(sk.scatterFalloff, Vec3{0.7f, 0.5f, 0.38f}, d);
+        in.materials.eye.milkiness = 0.5f + 0.5f * d;
+        in.materials.zombie.decay = d;
+        in.materials.zombie.rotColor = look.rotColor;
+        in.materials.zombie.bloodColor = look.bloodColor;
+        in.materials.zombie.woundColor = look.woundColor;
+    }
+    CharacterAsset a = bakeGeneric(in, opt);
+    return a;
+}
+
+// --- creatures --------------------------------------------------------------------------
+
+CharacterAsset bakeCreatureCharacter(const procedural::Ecology& eco, unsigned seed,
+                                     const CharacterBakeOptions& opt, const procedural::ZombieParams* zombie) {
+    using namespace procedural;
+    const ZombieParams zr = zombie ? restZombie(*zombie) : ZombieParams{};
+    const ZombieParams* zrp = zombie ? &zr : nullptr;
+    const auto makeShape = [&](const Ecology& e, const std::function<void(Blueprint&)>& bpMod, const ZombieParams* zp) {
+        Blueprint bp = deriveBlueprint(e, seed);
+        if (bpMod) bpMod(bp);
+        ShapeDef sd;
+        sd.skel = buildBlueprintSkeleton(bp);
+        sd.anatomy = deriveAnatomy(bp);
+        if (zp) {
+            zombifySkeleton(sd.skel, *zp);
+            sd.anatomy = zombifyAnatomy(sd.anatomy, sd.skel, *zp);
+        }
+        return sd;
+    };
+
+    BakeInput in;
+    in.kind = CharacterKind::Creature;
+    in.zombie = zombie != nullptr;
+    in.seed = seed;
+    in.name = std::string(zombie ? "zombie_creature_" : "creature_") +
+              std::to_string(static_cast<int>(std::lround(eco.bodyMassKg))) + "kg_" + std::to_string(seed);
+    in.base = makeShape(eco, nullptr, zrp);
+    Palette pal = derivePalette(eco);
+    if (zombie) pal = zombifyPalette(pal, *zombie);
+    const Pattern pat = derivePattern(eco, seed);
+    const Skeleton* baseSkel = &in.base.skel;
+    const Anatomy* baseAn = &in.base.anatomy;
+    in.paint = [=](SurfaceMasks& surf) { paintSurface(surf, *baseSkel, *baseAn, pal, pat); };
+
+    const auto variant = [&](const char* name, MorphCategory cat, float minW, float maxW, const Ecology& e,
+                             const std::function<void(Blueprint&)>& bpMod, const ZombieParams* zp) {
+        ShapeVariant v;
+        v.info.name = name;
+        v.info.category = cat;
+        v.info.minWeight = minW;
+        v.info.maxWeight = maxW;
+        v.shape = makeShape(e, bpMod, zp);
+        in.variants.push_back(std::move(v));
+    };
+    const Blueprint bp0 = deriveBlueprint(eco, seed);
+    if (opt.bodyTargets) {
+        Ecology heavy = eco;
+        heavy.bodyMassKg = eco.bodyMassKg * 1.6f;
+        variant("Mass", MorphCategory::Body, -1.f, 1.f, heavy, nullptr, zrp);
+        variant("Fat", MorphCategory::Body, 0.f, 1.f, eco,
+                [](Blueprint& b) { b.fatThickness += 0.15f * b.bodyRadius; }, zrp);
+        variant("LegLength", MorphCategory::Body, -1.f, 1.f, eco, [](Blueprint& b) { b.legLength *= 1.2f; }, zrp);
+        if (bp0.neckLength > 1e-3f)
+            variant("NeckLength", MorphCategory::Body, -1.f, 1.f, eco, [](Blueprint& b) { b.neckLength *= 1.3f; }, zrp);
+        variant("HeadSize", MorphCategory::Body, -1.f, 1.f, eco, [](Blueprint& b) { b.headSize *= 1.2f; }, zrp);
+    }
+    if (zombie) {
+        ZombieParams zd = zr;
+        zd.decay = std::fmin(1.f, zr.decay + 0.3f);
+        variant("Decay", MorphCategory::Zombie, 0.f, 1.f, eco, nullptr, &zd);
+    }
+    in.gait = deriveGait(bp0);
+    if (zombie) {
+        in.gait = zombifyGait(in.gait, *zombie);
+        in.posture = zombiePosture(in.base.skel, *zombie);
+        in.hasPosture = true;
+    }
+    addBaseTextures(in.materials, in.name, opt.textureSize, false);
+    SkinMaterial& sk = in.materials.skin;
+    sk.lobeRoughness0 = std::fmax(0.3f, pal.roughness);
+    sk.lobeMix = 0.08f;
+    sk.sssWidth = 0.04f * bp0.bodyRadius;
+    in.materials.eye.irisColor = pal.accent;
+    if (zombie) {
+        const float d = pd::clamp01(zombie->decay);
+        in.materials.eye.milkiness = 0.5f + 0.5f * d;
+        in.materials.zombie.decay = d;
+        in.materials.zombie.rotColor = pal.rotColor;
+        in.materials.zombie.bloodColor = pal.bloodColor;
+        in.materials.zombie.woundColor = pal.woundColor;
+    }
+    return bakeGeneric(in, opt);
+}
+
+} // namespace fuhglgraphics::character

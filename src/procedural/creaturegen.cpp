@@ -374,6 +374,21 @@ float anatomySdf(const Skeleton& skel, const Anatomy& an, const Vec3& p) {
     return anatomySdfImpl(skel, an, p, nz);
 }
 
+AnatomyField::AnatomyField(const Skeleton& skel, const Anatomy& an)
+    : skel_(&skel), an_(an), noise_(an.seed) {}
+
+float AnatomyField::operator()(const Vec3& p) const {
+    return anatomySdfImpl(*skel_, an_, p, noise_);
+}
+
+Vec3 AnatomyField::gradient(const Vec3& p, float h) const {
+    // tetrahedral stencil: 4 evaluations instead of 6 (central differences)
+    const Vec3 k0{1.f, -1.f, -1.f}, k1{-1.f, -1.f, 1.f}, k2{-1.f, 1.f, -1.f}, k3{1.f, 1.f, 1.f};
+    const float f0 = (*this)(p + k0 * h), f1 = (*this)(p + k1 * h);
+    const float f2 = (*this)(p + k2 * h), f3 = (*this)(p + k3 * h);
+    return (k0 * f0 + k1 * f1 + k2 * f2 + k3 * f3) * (0.25f / h);
+}
+
 // --- 3. surface extraction & masks --------------------------------------------------
 
 namespace {

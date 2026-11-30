@@ -7,6 +7,14 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (character pipeline, step 1 — see docs/CHARACTER_PIPELINE.md)
+
+- `character/character_asset.hpp`: realtime character asset (SoA/aligned streams, unorm16 skin, target-major dense/sparse morph deltas, skeleton with inverse bind matrices + dual quaternions, linear joint regressor, PSD driver layout, BC7/BC5 material descriptors, LOD feature bits, clips).
+- `character/character_morph.hpp`: SIMD blendshape morphing (SSE2/AVX2+FMA/NEON), vertex-major half-float GPU packing + GLSL 4.30 compute shader (+ CPU emulation), joint retargeting (`J = J_base + Σ w ΔJ`), retargeted clip sampling, LBS/DQ skinning palette.
+- `character/character_bake.hpp`: `bakeHumanCharacter` / `bakeCreatureCharacter` (5 LODs, body/face/expression/zombie-decay targets on one topology via skeleton transfer + SDF projection; clips idle/walk/run, zombies idle/walk/attack with raised arms as animation instead of bind pose).
+- `procedural::AnatomyField`: reusable anatomy SDF evaluator (noise tables built once, tetrahedral gradient).
+- Tests `tests/test_character.cpp`.
+
 ### Added (engine consolidation, Milestone A1 — see docs/ARCHITECTURE.md)
 
 - **Frame profiler** `render/gpu_profiler.hpp`: `GpuProfiler` with nested CPU + GPU scopes (`GL_TIMESTAMP` query pairs, non-blocking 3-frame ring, KHR_debug group per scope), `FrameCounters` (draw calls, triangles, instances, passes run/skipped), `ProfileAccumulator` (32-frame window mean/max), `formatFrameProfile()` / `frameProfileToJson()`. `DeferredRenderer::profiler()` records `reflection` / `shadows` / `gbuffer` / `post` (+ one child per executed post pass) / `hud`.

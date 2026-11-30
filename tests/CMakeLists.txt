@@ -30,6 +30,7 @@ add_executable(fuhglgraphics_tests
     test_procedural_sdf.cpp
     test_procedural_creature.cpp
     test_procedural_creaturegen.cpp
+    test_character.cpp
     test_procedural_worldgen.cpp
     test_procedural_roadgen.cpp
     test_procedural_clutter.cpp

@@ -79,6 +79,9 @@ add_library(fuhglgraphics STATIC
     src/procedural/creaturegen.cpp
     src/procedural/humangen.cpp
     src/procedural/creature_rig.cpp
+    src/character/character_asset.cpp
+    src/character/character_morph.cpp
+    src/character/character_bake.cpp
     src/procedural/hairgen.cpp
     src/procedural/worldgen.cpp
     src/procedural/roadgen.cpp

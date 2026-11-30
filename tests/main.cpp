@@ -34,6 +34,7 @@ int main() {
     runProceduralSdfTests();
     runProceduralCreatureTests();
     runProceduralCreaturegenTests();
+    runCharacterTests();
     runProceduralWorldgenTests();
     runProceduralRoadgenTests();
     runProceduralClutterTests();

@@ -32,6 +32,7 @@ void runProceduralVoronoiTests();
 void runProceduralSdfTests();
 void runProceduralCreatureTests();
 void runProceduralCreaturegenTests();
+void runCharacterTests();
 void runProceduralWorldgenTests();
 void runProceduralRoadgenTests();
 void runProceduralClutterTests();
