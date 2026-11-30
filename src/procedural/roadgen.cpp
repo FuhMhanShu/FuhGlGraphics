@@ -544,8 +544,8 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
 
     // --- hierarchy 1: highways between the major sites (Prim MST over euclidean distance) ---
     std::vector<RoadSite> sites = in.sites;
-    std::sort(sites.begin(), sites.end(),
-              [](const RoadSite& a, const RoadSite& b) { return a.importance > b.importance; });
+    std::stable_sort(sites.begin(), sites.end(), // phase 17: equal importance keeps the input order
+                     [](const RoadSite& a, const RoadSite& b) { return a.importance > b.importance; });
     std::vector<int> majors; // indexes into `sites`
     for (std::size_t i = 0; i < sites.size(); ++i)
         if (sites[i].importance >= p.highwayMinImportance) majors.push_back(static_cast<int>(i));

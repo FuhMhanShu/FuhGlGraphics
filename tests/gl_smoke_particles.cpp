@@ -148,7 +148,35 @@ int main() {
     std::fprintf(stderr, "gl_smoke_particles: center sum without=%ld with=%ld\n", sumWithout, sumWith);
     CHECK(sumWith > sumWithout + 400);
 
-    std::fprintf(stderr, "gl_smoke_particles: PASS (GL %d.%d, gpu=%d)\n", fuhgl::gl::version().major,
+    // phase 17: the particle field is reproducible — a fresh system with the same emitter and
+    // the same steps renders the identical frame (the GPU emit used to mix the invocation index
+    // into the seed, and invocation -> slot assignment via atomicAdd varies run to run)
+    {
+        // many particles per step (dozens of workgroups -> invocations race for the slots)
+        particles::EmitterConfig heavy = cfg;
+        heavy.rate = 60000.f;
+        heavy.lifetime = 1.5f;
+        auto simulate = [&]() {
+            particles::ParticleSystem sys;
+            CHECK(sys.create(65536, heavy));
+            for (int i = 0; i < 20; ++i) sys.update(1.f / 30.f);
+            std::swap(emitter.system, sys);
+            const std::vector<unsigned char> img = renderFrame(true);
+            std::swap(emitter.system, sys);
+            return img;
+        };
+        const std::vector<unsigned char> first = simulate();
+        int differing = 0;
+        for (int run = 0; run < 3; ++run) {
+            const std::vector<unsigned char> replay = simulate();
+            for (std::size_t i = 0; i < first.size(); ++i) differing += first[i] != replay[i] ? 1 : 0;
+        }
+        std::fprintf(stderr, "gl_smoke_particles: 60k/s emitter, 3 replays differ in %d bytes\n", differing);
+        CHECK(differing == 0);
+    }
+
+    std::fprintf(stderr, "gl_smoke_particles: %s (GL %d.%d, gpu=%d)\n", fuhglgraphicstest::failures() ? "FAIL" : "PASS",
+                 fuhgl::gl::version().major,
                  fuhgl::gl::version().minor, emitter.system.gpu() ? 1 : 0);
     return fuhglgraphicstest::failures() ? 1 : 0;
 }

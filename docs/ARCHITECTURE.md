@@ -446,6 +446,32 @@ the prototype LOD chains. `InstanceBatch::setTransforms(nullptr, 0)` now empties
 Plants appear once their prototype's LOD chain is ready (background thread); trees and
 bushes cast shadows as before.
 
+## 6. Phase 17 groundwork — determinism
+
+The master plan requires: same seed + parameters ⇒ same world. Findings and fixes:
+
+* **No fingerprint existed.** `procedural::worldHash(world, quantum)` → `WorldHash`
+  {`exact` (bit patterns, same platform), `quantized` (floats rounded to `quantum` — tolerant
+  to last-bit libm/compiler differences, catches any real divergence), `parts` per pipeline
+  stage: terrain, climate, hydrology, surface, roads, settlements, buildings, city, vegetation,
+  rocks, clutter}. A mismatch names the stage that diverged. Values within one ulp of a
+  rounding boundary can still flip the quantized hash (inherent to quantization).
+* **Standard-library dependent ordering** — a likely source of "same seed, different world under
+  another GCC": four `std::sort` calls with possible ties (road sites of equal importance, river
+  sources of equal height, house rooms/openings; the room comparator was not even a strict weak
+  ordering). Now deterministic tie-breaks / `stable_sort`. On this platform the generated
+  worlds are bit-identical before/after (all stage hashes equal) — the fix only removes the
+  dependence on the `std::sort` implementation.
+* **GPU particles were not reproducible.** The emit compute shader seeded each particle with the
+  slot index (from `atomicAdd`) *and* the invocation index — which invocation gets which slot
+  varies run to run. Now seeded by the slot only (the slots of one emit call are always the same
+  contiguous range): rain/storm frames are bit-identical across runs (they differed in up to
+  18 000 pixels). The `g38_weather_rain/storm` references were re-rendered (deterministic now;
+  local renders match the CI renders of the other weather shots at ~64 dB).
+* Tests: `testWorldHash` (concurrent generation, seed change, vegetation pooling changes only the
+  vegetation stage, quantization tolerance), `gl_smoke_particles` replay (60k particles/s, 3
+  replays bit-identical — fails with the old shader).
+
 ## 6. Order after Milestone C
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/

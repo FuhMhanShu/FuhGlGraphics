@@ -387,8 +387,9 @@ void carveRivers(std::vector<float>& h, int g, const WorldGenParams& p, Rng& rng
         const float hv = at(x, z);
         if (hv >= p.riverSourceMinH) cand.push_back({hv, x + g * z});
     }
-    std::sort(cand.begin(), cand.end(),
-              [](const std::pair<float, int>& a, const std::pair<float, int>& b) { return a.first > b.first; });
+    std::sort(cand.begin(), cand.end(), [](const std::pair<float, int>& a, const std::pair<float, int>& b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second; // phase 17: cell-index tie-break
+    });
     const int rivers = std::min(p.riverCount, static_cast<int>(cand.size()));
     const float waterN = p.waterLevel;
     const float rw = std::max(0.6f, p.riverWidth);
@@ -2170,6 +2171,118 @@ GeneratedWorld generateWorld(const WorldGenParams& params) {
     else
         generateLandscape(params, w);
     return w;
+}
+
+} // namespace fuhglgraphics::procedural
+
+// ---------------------------------------------------------------------------------------
+// Phase 17: world determinism fingerprint
+// ---------------------------------------------------------------------------------------
+namespace fuhglgraphics::procedural {
+
+namespace {
+struct DualHash {
+    std::uint64_t exact = 1469598103934665603ull, quant = 1469598103934665603ull;
+    float quantum = 1e-3f;
+    static void mix(std::uint64_t& h, const void* p, std::size_t n) {
+        const auto* c = static_cast<const unsigned char*>(p);
+        for (std::size_t i = 0; i < n; ++i) {
+            h ^= c[i];
+            h *= 1099511628211ull;
+        }
+    }
+    void f(float v) {
+        mix(exact, &v, sizeof v);
+        const long long q = std::isfinite(v) ? std::llround(static_cast<double>(v) / quantum) : 0x7fffffffll;
+        mix(quant, &q, sizeof q);
+    }
+    void i(long long v) {
+        mix(exact, &v, sizeof v);
+        mix(quant, &v, sizeof v);
+    }
+    void floats(const std::vector<float>& v) {
+        i(static_cast<long long>(v.size()));
+        for (float x : v) f(x);
+    }
+    void bytes(const std::vector<unsigned char>& v) {
+        i(static_cast<long long>(v.size()));
+        mix(exact, v.data(), v.size());
+        mix(quant, v.data(), v.size());
+    }
+    void mesh(const fuhgl::render::MeshData& m) {
+        floats(m.vertices);
+        i(static_cast<long long>(m.indices.size()));
+        for (unsigned x : m.indices) i(x);
+    }
+    void placed(const std::vector<PlacedMesh>& list, bool meshes) {
+        i(static_cast<long long>(list.size()));
+        for (const PlacedMesh& pm : list) {
+            f(pm.position.x); f(pm.position.y); f(pm.position.z);
+            f(pm.rotY); f(pm.scale);
+            i(pm.prototype);
+            if (meshes) mesh(pm.mesh);
+        }
+    }
+};
+} // namespace
+
+std::string WorldHash::hex() const {
+    char b[17];
+    std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(quantized));
+    return b;
+}
+
+WorldHash worldHash(const GeneratedWorld& w, float quantum) {
+    WorldHash out;
+    DualHash all;
+    all.quantum = quantum;
+    auto stage = [&](const char* name, auto&& fn) {
+        DualHash h;
+        h.quantum = quantum;
+        fn(h);
+        out.parts.emplace_back(name, h.quant);
+        DualHash::mix(all.exact, &h.exact, sizeof h.exact); // exact parts only into the exact total
+        DualHash::mix(all.quant, &h.quant, sizeof h.quant);
+    };
+    stage("terrain", [&](DualHash& h) {
+        h.i(w.gridW); h.i(w.gridH); h.f(w.sizeX); h.f(w.sizeZ); h.f(w.heightScale); h.f(w.waterLevelWorld);
+        h.floats(w.heightmap);
+    });
+    stage("climate", [&](DualHash& h) { h.floats(w.temperature); h.floats(w.humidity); h.bytes(w.biome); });
+    stage("hydrology", [&](DualHash& h) { h.floats(w.flowmap); h.bytes(w.pondMask); });
+    stage("surface", [&](DualHash& h) { h.bytes(w.splatmap); });
+    stage("roads", [&](DualHash& h) { h.floats(w.roadMask); h.floats(w.rutMask); h.placed(w.roadProps, true); });
+    stage("settlements", [&](DualHash& h) {
+        h.i(static_cast<long long>(w.settlements.size()));
+        for (const Settlement& st : w.settlements) {
+            h.f(st.center.x); h.f(st.center.y); h.f(st.radius); h.f(st.importance);
+            h.i(static_cast<long long>(st.houseCount)); h.i(static_cast<int>(st.kind));
+        }
+        h.i(static_cast<long long>(w.cities.size()));
+        for (const PlacedCity& c : w.cities) { h.f(c.origin.x); h.f(c.origin.z); h.i(c.grid); }
+    });
+    stage("buildings", [&](DualHash& h) { h.placed(w.buildings, true); });
+    stage("city", [&](DualHash& h) {
+        h.i(w.cityW); h.i(w.cityH);
+        h.i(static_cast<long long>(w.cells.size()));
+    });
+    stage("vegetation", [&](DualHash& h) {
+        h.placed(w.trees, true);
+        h.placed(w.bushes, true);
+        h.i(static_cast<long long>(w.vegetationPrototypes.size()));
+        for (const auto& m : w.vegetationPrototypes) h.mesh(m);
+    });
+    stage("rocks", [&](DualHash& h) { h.placed(w.rocks, false); });
+    stage("clutter", [&](DualHash& h) {
+        h.i(static_cast<long long>(w.clutter.size()));
+        for (const ClutterItem& c : w.clutter) {
+            h.i(static_cast<int>(c.kind)); h.f(c.position.x); h.f(c.position.y); h.f(c.position.z);
+            h.f(c.rotY); h.f(c.scale);
+        }
+    });
+    out.exact = all.exact;
+    out.quantized = all.quant;
+    return out;
 }
 
 } // namespace fuhglgraphics::procedural

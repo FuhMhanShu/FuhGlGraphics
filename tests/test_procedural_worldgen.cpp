@@ -10,8 +10,10 @@
 #include <fuhglgraphics/procedural/noise.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
 
-#include <algorithm>
 #include <cmath>
+#include <thread>
+
+#include <algorithm>
 #include <set>
 
 namespace {
@@ -672,6 +674,44 @@ void testVegetationPrototypes() {
     CHECK(!u.trees.empty() && &u.meshOf(u.trees[0]) == &u.trees[0].mesh && u.trees[0].prototype == -1);
 }
 
+// phase 17: world hash — same seed + params => same hash (also generated concurrently),
+// another seed => another hash; parts name the stage that changed
+void testWorldHash() {
+    WorldGenParams p = landscapeParams();
+    p.settlementCount = 2;
+    p.housesPerSettlement = 2;
+    p.clutterCount = 60;
+    GeneratedWorld t1, t2;
+    std::thread a([&] { t1 = generateWorld(p); });
+    std::thread b([&] { t2 = generateWorld(p); });
+    a.join();
+    b.join();
+    const WorldHash h1 = worldHash(t1), h2 = worldHash(t2), h3 = worldHash(generateWorld(p));
+    CHECK(h1.exact == h2.exact && h1.quantized == h2.quantized && h1.exact == h3.exact);
+    CHECK(h1.parts.size() >= 10 && h1.hex().size() == 16);
+    WorldGenParams q = p;
+    q.seed = p.seed + 1;
+    CHECK(worldHash(generateWorld(q)).quantized != h1.quantized);
+    // pooling vegetation changes only the vegetation stage
+    WorldGenParams v = p;
+    v.vegetationVariants = 2;
+    const WorldHash hv = worldHash(generateWorld(v));
+    bool onlyVegetation = hv.parts.size() == h1.parts.size();
+    for (std::size_t k = 0; onlyVegetation && k < hv.parts.size(); ++k)
+        onlyVegetation = (hv.parts[k].first == "vegetation") == (hv.parts[k].second != h1.parts[k].second);
+    CHECK(onlyVegetation);
+    // quantization tolerates a last-bit change, the exact hash does not
+    // (a value away from a rounding boundary: values within one ulp of quantum/2 may flip)
+    GeneratedWorld nudged = t1;
+    nudged.heightmap[5] = 0.1234f;
+    const WorldHash base = worldHash(nudged);
+    nudged.heightmap[5] = std::nextafter(0.1234f, 2.f);
+    const WorldHash hn = worldHash(nudged);
+    CHECK(hn.exact != base.exact && hn.quantized == base.quantized);
+    nudged.heightmap[5] = 0.1334f;
+    CHECK(worldHash(nudged).quantized != base.quantized);
+}
+
 } // namespace
 
 // --- improvements: street-facing city houses, footprint-aware hamlets, city gates, Mode::World
@@ -872,6 +912,7 @@ void testWorldMode() {
 
 void runProceduralWorldgenTests() {
     testVegetationPrototypes();
+    testWorldHash();
     testLandscapeHeightmap();
     testHeightAt();
     testErosionAndScatter();

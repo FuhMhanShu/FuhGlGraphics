@@ -672,11 +672,16 @@ PlanBuild buildPlan(float w, float d, float t, float floorH, int floors, bool sh
         std::vector<int> rest;
         for (std::size_t i = 0; i < rooms.size(); ++i)
             if (static_cast<int>(i) != hall && static_cast<int>(i) != plan.stairRoom) rest.push_back(static_cast<int>(i));
+        // phase 17: a strict weak ordering with a final index tie-break — the former epsilon
+        // comparison was not transitive and equal keys left the order to the std::sort
+        // implementation (worlds differed between standard libraries)
         std::sort(rest.begin(), rest.end(), [&](int a, int b) {
-            const float ea = exteriorEdgeLen(rooms[a], ix0, iz0, ix1, iz1);
-            const float eb = exteriorEdgeLen(rooms[b], ix0, iz0, ix1, iz1);
-            if (std::fabs(ea - eb) > 1e-3f) return ea > eb;
-            return roomArea(rooms[a]) > roomArea(rooms[b]);
+            const long long ea = std::llround(exteriorEdgeLen(rooms[a], ix0, iz0, ix1, iz1) * 1000.f);
+            const long long eb = std::llround(exteriorEdgeLen(rooms[b], ix0, iz0, ix1, iz1) * 1000.f);
+            if (ea != eb) return ea > eb;
+            const float aa = roomArea(rooms[a]), ab = roomArea(rooms[b]);
+            if (aa != ab) return aa > ab;
+            return a < b;
         });
         bool livingDone = false;
         for (const int i : rest) {
@@ -862,8 +867,8 @@ PlanBuild buildPlan(float w, float d, float t, float floorH, int floors, bool sh
         }
     }
     for (FpWall& wl : pb.walls)
-        std::sort(wl.openings.begin(), wl.openings.end(),
-                  [](const FpOpening& a, const FpOpening& b) { return a.center < b.center; });
+        std::stable_sort(wl.openings.begin(), wl.openings.end(), // phase 17: ties keep insertion order
+                         [](const FpOpening& a, const FpOpening& b) { return a.center < b.center; });
     return pb;
 }
 

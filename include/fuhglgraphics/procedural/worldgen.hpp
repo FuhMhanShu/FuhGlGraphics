@@ -26,6 +26,9 @@
 #include <fuhgl/math.hpp>
 #include <fuhgl/render/mesh.hpp>
 
+#include <cstdint>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace fuhglgraphics::procedural {
@@ -338,6 +341,19 @@ void roadSurfaceStyle(RoadSurface s, bool wet, fuhgl::math::Vec3& color, float& 
 /// @brief Generates a whole world from `params` (landscape, city or the composed world, see
 /// WorldGenParams::mode). Deterministic per seed; pure CPU, no GL.
 GeneratedWorld generateWorld(const WorldGenParams& params);
+
+/// @brief Determinism fingerprint of a generated world (phase 17: same seed + params => same
+/// hash). `exact` hashes the bit patterns (same binary/platform), `quantized` rounds every float
+/// to `quantum` first (tolerates last-bit libm/compiler differences, still catches any real
+/// divergence such as a moved tree or another road). `parts` gives one hash per pipeline stage,
+/// so a mismatch names the stage that diverged.
+struct WorldHash {
+    std::uint64_t exact = 0;
+    std::uint64_t quantized = 0;
+    std::vector<std::pair<std::string, std::uint64_t>> parts; ///< stage -> quantized hash
+    std::string hex() const; ///< 16 hex chars of `quantized`
+};
+WorldHash worldHash(const GeneratedWorld& world, float quantum = 1e-3f);
 
 /// @brief Ready-made Mode::World parameters for an ad-hoc world "aus einem Guss": a 380 m
 /// terrain with lake + rivers, one city (8x8 WFC cells), three villages, four hamlets, one
