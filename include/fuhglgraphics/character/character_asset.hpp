@@ -204,15 +204,18 @@ struct JointRegressor {
     std::vector<float> weight;
 };
 
-/// @brief Pose-space deformation driver (consumed by step 2, PSD): the corrective target
-/// fades in while the bone direction (joint -> child, in the parent joint's frame) moves
-/// from the bind direction toward `poseDir`; weight = smoothstep over the dot product.
+/// @brief Pose-space deformation driver (step 2, PSD): the corrective target fades in while
+/// the bone direction (joint -> primaryChild, in the parent joint's frame) moves from the
+/// bind direction toward `poseDir`; weight = smoothstep(dotStart, dotFull, dot(bone, poseDir)).
+/// One driver per corrective target (the GPU driver pass writes one weight per driver).
 struct PoseDriver {
+    std::string name;              ///< e.g. "elbowL_flex"
     std::int16_t joint = -1;       ///< driving joint (its bone: joint -> primaryChild)
     std::uint16_t target = 0;      ///< corrective morph target index
     fuhgl::math::Vec3 poseDir{0.f, -1.f, 0.f}; ///< parent-local unit bone direction at full weight
-    float dotStart = 0.9f;         ///< dot(bone, poseDir) where the corrective starts
+    float dotStart = 0.9f;         ///< dot(bone, poseDir) where the corrective starts (bind pose)
     float dotFull = 1.f;           ///< dot(bone, poseDir) where it reaches weight 1
+    fuhgl::math::Quat localRotation{}; ///< local joint rotation of the sculpted corrective pose
 };
 
 // --- materials --------------------------------------------------------------------------

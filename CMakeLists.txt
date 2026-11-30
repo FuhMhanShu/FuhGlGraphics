@@ -82,6 +82,7 @@ add_library(fuhglgraphics STATIC
     src/character/character_asset.cpp
     src/character/character_morph.cpp
     src/character/character_bake.cpp
+    src/character/character_skinning.cpp
     src/procedural/hairgen.cpp
     src/procedural/worldgen.cpp
     src/procedural/roadgen.cpp

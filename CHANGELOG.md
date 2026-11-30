@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (character pipeline, step 2 — see docs/CHARACTER_PIPELINE.md)
+
+- `character/character_skinning.hpp`: dual quaternion skinning vertex shader with pose-space correctives (GLSL 4.30, LBS fallback for far LODs), PSD driver compute shader (bone-vector dot products), exact CPU models, 32-byte skin vertex stream, corrective/body-morph GPU packing.
+- Corrective bake (humans: elbow/knee/shoulder flex + abduction/hip per side, biceps bulge; creatures: every knee/elbow) against the posed anatomy SDF; `PoseDriver` gains name + sculpted local rotation; `CharacterBakeOptions::correctives`.
+- Test `fuhglgraphics_character_shaders` (label "shader"): offline GLSL compile when glslangValidator is installed.
+
 ### Added (character pipeline, step 1 — see docs/CHARACTER_PIPELINE.md)
 
 - `character/character_asset.hpp`: realtime character asset (SoA/aligned streams, unorm16 skin, target-major dense/sparse morph deltas, skeleton with inverse bind matrices + dual quaternions, linear joint regressor, PSD driver layout, BC7/BC5 material descriptors, LOD feature bits, clips).

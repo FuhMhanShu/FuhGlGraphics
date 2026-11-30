@@ -1,11 +1,13 @@
-// Unit tests for the character pipeline step 1 (docs/CHARACTER_PIPELINE.md): asset layout,
+// Unit tests for the character pipeline steps 1 + 2 (docs/CHARACTER_PIPELINE.md): asset layout,
 // shared-topology morph targets (body, face, expressions, zombie decay), SIMD vs. scalar vs.
 // GPU-emulated morphing, joint regressor + retargeting, retargeted clips, zombie posture
-// clips, creature assets, half floats and texture budgets.
+// clips, creature assets, half floats and texture budgets; step 2: DQS vs. LBS (candy wrapper),
+// vertex shader model == CPU DQS, pose drivers, corrective bake quality.
 
 #include "test_framework.hpp"
 
 #include <fuhglgraphics/character/character_bake.hpp>
+#include <fuhglgraphics/character/character_skinning.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -201,6 +203,150 @@ void testRetargeting(const ch::CharacterAsset& a, const pg::HumanTraits& traits,
     CHECK_NEAR(bonePose, boneRest, 0.01f * boneRest + 1e-4f);
 }
 
+float meanDistTo(const ch::MorphedMesh& m, const std::vector<std::uint32_t>& vs, const Vec3& c) {
+    double s = 0.0;
+    for (std::uint32_t v : vs) s += fuhgl::math::length(Vec3{m.px[v], m.py[v], m.pz[v]} - c);
+    return vs.empty() ? 0.f : static_cast<float>(s / vs.size());
+}
+
+void testSkinning(const ch::CharacterAsset& a, const pg::HumanTraits& traits, unsigned seed) {
+    const ch::CharacterLod& lod = a.lods[0];
+    const ch::SkeletonData& sk = a.skeleton;
+    std::vector<float> w(a.morphTargets.size(), 0.f);
+    ch::MorphedMesh rest;
+    ch::applyMorphs(lod, ch::gatherActiveMorphs(a.morphTargets, w), rest);
+
+    // drivers + corrective targets exist; correctives only on PSD LODs, never move joints
+    CHECK(a.poseDrivers.size() == 10);
+    for (const ch::PoseDriver& d : a.poseDrivers) {
+        CHECK(a.morphTargets[d.target].category == ch::MorphCategory::Corrective);
+        CHECK(d.dotStart < d.dotFull);
+        for (std::size_t j = 0; j < sk.jointCount(); ++j) CHECK(fuhgl::math::length(a.jointDelta(d.target, j)) == 0.f);
+        CHECK(lod.morphs.ranges[d.target].count > 0);
+    }
+
+    // rest pose: DQS == identity
+    ch::JointPose pose;
+    std::vector<fuhgl::math::Mat4> mats;
+    std::vector<ch::DualQuat> dqs;
+    ch::driverPose(sk, a.poseDrivers[0], 0.f, pose);
+    ch::skinningPalette(sk, pose, mats, &dqs);
+    ch::MorphedMesh out;
+    ch::skinDqsCpu(lod.mesh, rest, dqs, out);
+    float e = 0.f;
+    for (std::uint32_t v = 0; v < rest.vertexCount; ++v) e = std::fmax(e, std::fabs(out.px[v] - rest.px[v]) + std::fabs(out.py[v] - rest.py[v]));
+    CHECK(e < 1e-5f);
+    std::vector<float> dw;
+    ch::evaluatePoseDrivers(a.poseDrivers, sk, dqs, dw);
+    float maxW = 0.f;
+    for (float x : dw) maxW = std::fmax(maxW, x);
+    CHECK(maxW < 1e-4f);
+
+    // drivers: 0 at rest, ~1 at the sculpted pose, monotone in between; only their own
+    for (std::size_t i = 0; i < a.poseDrivers.size(); ++i) {
+        ch::driverPose(sk, a.poseDrivers[i], 1.f, pose);
+        ch::skinningPalette(sk, pose, mats, &dqs);
+        ch::evaluatePoseDrivers(a.poseDrivers, sk, dqs, dw);
+        CHECK(dw[i] > 0.99f);
+        ch::driverPose(sk, a.poseDrivers[i], 0.5f, pose);
+        ch::skinningPalette(sk, pose, mats, &dqs);
+        std::vector<float> dh;
+        ch::evaluatePoseDrivers(a.poseDrivers, sk, dqs, dh);
+        CHECK(dh[i] > 0.05f && dh[i] < 0.95f);
+    }
+    CHECK(ch::packPoseDriversForGpu(a.poseDrivers, sk).size() == a.poseDrivers.size() * 16u);
+
+    // candy wrapper: twist the forearm 150 deg around its bone; LBS collapses the elbow,
+    // DQS keeps the radius
+    const int elbow = sk.find("elbowL");
+    ch::PoseDriver twist;
+    twist.joint = static_cast<std::int16_t>(elbow);
+    const Vec3 boneDir = fuhgl::math::normalize(sk.bindLocal[static_cast<std::size_t>(sk.primaryChild[static_cast<std::size_t>(elbow)])]);
+    twist.localRotation = fuhgl::math::fromAxisAngle(2.6f, boneDir);
+    ch::driverPose(sk, twist, 1.f, pose);
+    ch::skinningPalette(sk, pose, mats, &dqs);
+    std::vector<std::uint32_t> mixed;
+    const int shoulder = sk.find("shoulderL");
+    for (std::uint32_t v = 0; v < lod.mesh.vertexCount; ++v) {
+        float we = 0.f, ws = 0.f;
+        for (int k = 0; k < 4; ++k) {
+            if (lod.mesh.skin[v].joint[static_cast<std::size_t>(k)] == elbow) we += lod.mesh.skin[v].weightF(k);
+            if (lod.mesh.skin[v].joint[static_cast<std::size_t>(k)] == shoulder) ws += lod.mesh.skin[v].weightF(k);
+        }
+        if (we > 0.3f && ws > 0.3f) mixed.push_back(v);
+    }
+    CHECK(mixed.size() > 5);
+    ch::MorphedMesh dqsOut, lbsOut;
+    ch::emulateSkinVertexShader(lod.mesh, rest, nullptr, {}, dqs, ch::SkinDqs, dqsOut);
+    ch::emulateSkinVertexShader(lod.mesh, rest, nullptr, {}, dqs, 0u, lbsOut);
+    const Vec3 ej = sk.bindPos[static_cast<std::size_t>(elbow)];
+    const float rRest = meanDistTo(rest, mixed, ej), rDqs = meanDistTo(dqsOut, mixed, ej), rLbs = meanDistTo(lbsOut, mixed, ej);
+    CHECK(rDqs > 0.97f * rRest);
+    CHECK(rLbs < 0.9f * rDqs);
+    // the LBS path of the VS model equals the matrix-palette LBS
+    ch::MorphedMesh lbsRef;
+    ch::skinMorphedLbs(lod.mesh, rest, mats, lbsRef);
+    e = 0.f;
+    for (std::uint32_t v = 0; v < rest.vertexCount; ++v) e = std::fmax(e, std::fabs(lbsRef.py[v] - lbsOut.py[v]) + std::fabs(lbsRef.px[v] - lbsOut.px[v]));
+    CHECK(e < 1e-4f);
+
+    // corrective quality: knee flexed to the sculpted pose — with PSD the skin lies closer
+    // to the volume-preserving posed anatomy surface than plain DQS
+    const pg::HumanBlueprint bp = pg::deriveHumanBlueprint(traits, seed);
+    const pg::Skeleton baseSkel = pg::buildHumanSkeleton(bp);
+    const pg::Anatomy an = pg::deriveHumanAnatomy(bp);
+    const ch::GpuCorrectiveBuffers cb = ch::packCorrectivesForGpu(a, 0);
+    CHECK(cb.entryCount() > 0);
+    for (const char* dn : {"kneeL_flex", "elbowR_flex"}) {
+        std::size_t di = 0;
+        while (di < a.poseDrivers.size() && a.poseDrivers[di].name != dn) ++di;
+        CHECK(di < a.poseDrivers.size());
+        if (di >= a.poseDrivers.size()) continue;
+        const ch::PoseDriver& d = a.poseDrivers[di];
+        ch::driverPose(sk, d, 1.f, pose);
+        ch::skinningPalette(sk, pose, mats, &dqs);
+        ch::evaluatePoseDrivers(a.poseDrivers, sk, dqs, dw);
+        ch::MorphedMesh plain, psd;
+        ch::emulateSkinVertexShader(lod.mesh, rest, &cb, dw, dqs, ch::SkinDqs, plain);
+        std::vector<float> zero(dw.size(), 0.f);
+        ch::emulateSkinVertexShader(lod.mesh, rest, &cb, zero, dqs, ch::SkinDqs | ch::SkinPsd, psd);
+        e = 0.f; // PSD with zero weights == plain DQS
+        for (std::uint32_t v = 0; v < rest.vertexCount; ++v) e = std::fmax(e, std::fabs(psd.py[v] - plain.py[v]));
+        CHECK(e < 1e-5f);
+        ch::emulateSkinVertexShader(lod.mesh, rest, &cb, dw, dqs, ch::SkinDqs | ch::SkinPsd, psd);
+        const pg::Skeleton posed = pg::applyPose(baseSkel, pose.pos);
+        const pg::AnatomyField field(posed, an);
+        const ch::MorphRange& r = lod.morphs.ranges[d.target];
+        double ePlain = 0.0, ePsd = 0.0;
+        for (std::uint32_t k = r.offset; k < r.offset + r.count; ++k) {
+            const std::uint32_t v = lod.morphs.vertex[k];
+            ePlain += std::fabs(field(Vec3{plain.px[v], plain.py[v], plain.pz[v]}));
+            ePsd += std::fabs(field(Vec3{psd.px[v], psd.py[v], psd.pz[v]}));
+        }
+        if (std::string(dn) == "kneeL_flex") CHECK(ePsd < 0.7 * ePlain);
+        CHECK(ePlain > 0.0);
+        if (std::string(dn) == "elbowR_flex") { // biceps bulge pushes the upper arm front outward
+            bool bulge = false;
+            for (std::uint32_t k = r.offset; k < r.offset + r.count; ++k) {
+                const std::uint32_t v = lod.morphs.vertex[k];
+                const float dn2 = lod.morphs.dpx[k] * lod.mesh.nx[v] + lod.morphs.dpy[k] * lod.mesh.ny[v] + lod.morphs.dpz[k] * lod.mesh.nz[v];
+                if (dn2 > 0.004f && lod.mesh.nz[v] > 0.5f) bulge = true;
+            }
+            CHECK(bulge);
+        }
+    }
+
+    // body morphs for the compute pass exclude the correctives
+    const ch::GpuMorphBuffers body = ch::packBodyMorphsForGpu(a, 0);
+    bool noCorr = true;
+    for (std::size_t k = 0; k < body.entryCount(); ++k)
+        if (a.morphTargets[body.entries[k * 4 + 3]].category == ch::MorphCategory::Corrective) noCorr = false;
+    CHECK(noCorr);
+    CHECK(ch::packSkinVertices(lod.mesh).size() == lod.mesh.vertexCount);
+    const std::string vs = ch::skinVertexShaderGlsl();
+    CHECK(vs.find("dqTransform") != std::string::npos && vs.find("cWeights") != std::string::npos);
+}
+
 void testZombieHuman() {
     pg::HumanTraits t;
     t.sex = pg::Sex::Male;
@@ -221,6 +367,17 @@ void testZombieHuman() {
     const ch::CharacterClip& walk = z.clips[static_cast<std::size_t>(z.findClip("walk"))];
     ch::sampleRetargetedClip(z.skeleton, z.skeleton, walk, 0.2f, pose);
     CHECK(pose.pos[static_cast<std::size_t>(wr)].y > z.skeleton.bindPos[static_cast<std::size_t>(wr)].y + 0.2f);
+    // the raised zombie arms drive the shoulder flexion corrective
+    std::vector<fuhgl::math::Mat4> mats;
+    std::vector<ch::DualQuat> dqs;
+    ch::skinningPalette(z.skeleton, pose, mats, &dqs);
+    std::vector<float> dw;
+    ch::evaluatePoseDrivers(z.poseDrivers, z.skeleton, dqs, dw);
+    float flex = 0.f;
+    for (std::size_t i = 0; i < z.poseDrivers.size(); ++i)
+        if (z.poseDrivers[i].name.find("_flex") != std::string::npos && z.poseDrivers[i].name.rfind("shoulder", 0) == 0)
+            flex = std::fmax(flex, dw[i]);
+    CHECK(flex > 0.4f);
     // zombie decay morph exists on the zombie topology and moves vertices
     const ch::MorphRange& dr = z.lods[0].morphs.ranges[static_cast<std::size_t>(z.findMorph("Decay"))];
     CHECK(dr.count > 0 && dr.maxDisplacement > 0.f);
@@ -237,6 +394,7 @@ void testCreatures() {
     CHECK(c.findMorph("Mass") >= 0 && c.findMorph("LegLength") >= 0);
     CHECK(c.findClip("idle") >= 0 && c.findClip("walk") >= 0 && c.findClip("run") >= 0);
     CHECK(c.skeleton.jointCount() > 10);
+    CHECK(c.poseDrivers.size() >= 4); // every knee / elbow of the four legs
     CHECK(c.lods[0].mesh.vertexCount > 0);
     pg::ZombieParams zp;
     zp.decay = 0.7f;
@@ -279,6 +437,7 @@ void runCharacterTests() {
     testHumanAsset(a);
     testMorphing(a);
     testRetargeting(a, t, seed);
+    testSkinning(a, t, seed);
     testZombieHuman();
     testCreatures();
     testHalfAndBudget();

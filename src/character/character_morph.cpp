@@ -3,6 +3,8 @@
 
 #include <fuhglgraphics/character/character_morph.hpp>
 
+#include "character_internal.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -244,9 +246,55 @@ std::size_t GpuMorphBuffers::byteSize() const {
     return (baseVertex.size() + vertexRange.size() + entries.size()) * 4u + targetCount * 4u;
 }
 
-GpuMorphBuffers packMorphsForGpu(const CharacterLod& lod, std::uint32_t targetCount) {
+namespace detail {
+
+void packVertexMajor(const CharacterLod& lod, const std::vector<int>& slotOfTarget,
+                     std::vector<std::uint32_t>& vertexRange, std::vector<std::uint32_t>& entries) {
     const MeshStreams& m = lod.mesh;
     const MorphDeltas& d = lod.morphs;
+    const auto nonZero = [&](std::size_t k) {
+        return floatToHalf(d.dpx[k]) != 0 || floatToHalf(d.dpy[k]) != 0 || floatToHalf(d.dpz[k]) != 0 ||
+               floatToHalf(d.dnx[k]) != 0 || floatToHalf(d.dny[k]) != 0 || floatToHalf(d.dnz[k]) != 0;
+    };
+    const std::size_t nt = std::min(slotOfTarget.size(), d.ranges.size());
+    std::vector<std::uint32_t> counts(m.vertexCount, 0u);
+    for (std::size_t t = 0; t < nt; ++t) {
+        if (slotOfTarget[t] < 0) continue;
+        const MorphRange& r = d.ranges[t];
+        for (std::uint32_t k = r.offset; k < r.offset + r.count; ++k)
+            if (nonZero(k)) ++counts[d.vertex[k]];
+    }
+    vertexRange.assign(static_cast<std::size_t>(m.vertexCount) * 2u, 0u);
+    std::uint32_t total = 0;
+    for (std::uint32_t v = 0; v < m.vertexCount; ++v) {
+        vertexRange[v * 2u] = total;
+        vertexRange[v * 2u + 1u] = counts[v];
+        total += counts[v];
+    }
+    entries.assign(static_cast<std::size_t>(total) * 4u, 0u);
+    std::vector<std::uint32_t> fill(m.vertexCount, 0u);
+    const auto pack2 = [](float a, float c) {
+        return static_cast<std::uint32_t>(floatToHalf(a)) | (static_cast<std::uint32_t>(floatToHalf(c)) << 16);
+    };
+    for (std::size_t t = 0; t < nt; ++t) { // target-ascending order inside each vertex
+        if (slotOfTarget[t] < 0) continue;
+        const MorphRange& r = d.ranges[t];
+        for (std::uint32_t k = r.offset; k < r.offset + r.count; ++k) {
+            if (!nonZero(k)) continue;
+            const std::uint32_t v = d.vertex[k];
+            const std::size_t e = (static_cast<std::size_t>(vertexRange[v * 2u]) + fill[v]++) * 4u;
+            entries[e] = pack2(d.dpx[k], d.dpy[k]);
+            entries[e + 1] = pack2(d.dpz[k], d.dnx[k]);
+            entries[e + 2] = pack2(d.dny[k], d.dnz[k]);
+            entries[e + 3] = static_cast<std::uint32_t>(slotOfTarget[t]);
+        }
+    }
+}
+
+} // namespace detail
+
+GpuMorphBuffers packMorphsForGpu(const CharacterLod& lod, std::uint32_t targetCount) {
+    const MeshStreams& m = lod.mesh;
     GpuMorphBuffers b;
     b.vertexCount = m.vertexCount;
     b.targetCount = targetCount;
@@ -257,42 +305,9 @@ GpuMorphBuffers packMorphsForGpu(const CharacterLod& lod, std::uint32_t targetCo
         o[4] = m.nx[v]; o[5] = m.ny[v]; o[6] = m.nz[v]; o[7] = 0.f;
         o[8] = m.tangent[v].x; o[9] = m.tangent[v].y; o[10] = m.tangent[v].z; o[11] = m.tangent[v].w;
     }
-    // count non-zero entries per vertex (zero deltas of dense targets are dropped)
-    const auto nonZero = [&](std::size_t k) {
-        return floatToHalf(d.dpx[k]) != 0 || floatToHalf(d.dpy[k]) != 0 || floatToHalf(d.dpz[k]) != 0 ||
-               floatToHalf(d.dnx[k]) != 0 || floatToHalf(d.dny[k]) != 0 || floatToHalf(d.dnz[k]) != 0;
-    };
-    std::vector<std::uint32_t> counts(m.vertexCount, 0u);
-    const std::uint32_t nt = std::min<std::uint32_t>(targetCount, static_cast<std::uint32_t>(d.ranges.size()));
-    for (std::uint32_t t = 0; t < nt; ++t) {
-        const MorphRange& r = d.ranges[t];
-        for (std::uint32_t k = r.offset; k < r.offset + r.count; ++k)
-            if (nonZero(k)) ++counts[d.vertex[k]];
-    }
-    b.vertexRange.resize(static_cast<std::size_t>(m.vertexCount) * 2u);
-    std::uint32_t total = 0;
-    for (std::uint32_t v = 0; v < m.vertexCount; ++v) {
-        b.vertexRange[v * 2u] = total;
-        b.vertexRange[v * 2u + 1u] = counts[v];
-        total += counts[v];
-    }
-    b.entries.resize(static_cast<std::size_t>(total) * 4u);
-    std::vector<std::uint32_t> fill(m.vertexCount, 0u);
-    const auto pack2 = [](float a, float c) {
-        return static_cast<std::uint32_t>(floatToHalf(a)) | (static_cast<std::uint32_t>(floatToHalf(c)) << 16);
-    };
-    for (std::uint32_t t = 0; t < nt; ++t) { // target-ascending order inside each vertex
-        const MorphRange& r = d.ranges[t];
-        for (std::uint32_t k = r.offset; k < r.offset + r.count; ++k) {
-            if (!nonZero(k)) continue;
-            const std::uint32_t v = d.vertex[k];
-            const std::size_t e = (static_cast<std::size_t>(b.vertexRange[v * 2u]) + fill[v]++) * 4u;
-            b.entries[e] = pack2(d.dpx[k], d.dpy[k]);
-            b.entries[e + 1] = pack2(d.dpz[k], d.dnx[k]);
-            b.entries[e + 2] = pack2(d.dny[k], d.dnz[k]);
-            b.entries[e + 3] = t;
-        }
-    }
+    std::vector<int> slots(targetCount);
+    for (std::uint32_t t = 0; t < targetCount; ++t) slots[t] = static_cast<int>(t);
+    detail::packVertexMajor(lod, slots, b.vertexRange, b.entries);
     return b;
 }
 

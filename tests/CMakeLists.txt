@@ -360,3 +360,14 @@ add_executable(fuhglgraphics_gl_smoke_lighting gl_smoke_lighting.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_lighting PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_lighting COMMAND fuhglgraphics_gl_smoke_lighting)
 set_tests_properties(fuhglgraphics_gl_smoke_lighting PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# Offline compile of the character-pipeline GLSL shaders (label "shader"); only when the
+# reference compiler glslangValidator is installed.
+find_program(FUHGLGRAPHICS_GLSLANG glslangValidator)
+if(FUHGLGRAPHICS_GLSLANG)
+    add_executable(fuhglgraphics_character_shaders character_shader_check.cpp)
+    target_link_libraries(fuhglgraphics_character_shaders PRIVATE fuhglgraphics)
+    add_test(NAME fuhglgraphics_character_shaders
+             COMMAND fuhglgraphics_character_shaders ${FUHGLGRAPHICS_GLSLANG} ${CMAKE_CURRENT_BINARY_DIR})
+    set_tests_properties(fuhglgraphics_character_shaders PROPERTIES LABELS "shader")
+endif()

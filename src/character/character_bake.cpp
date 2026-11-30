@@ -3,6 +3,7 @@
 // material descriptors). Pure CPU, deterministic per seed, multi-threaded projection.
 
 #include <fuhglgraphics/character/character_bake.hpp>
+#include <fuhglgraphics/character/character_skinning.hpp>
 
 #include "../procedural/creature_internal.hpp"
 
@@ -463,6 +464,152 @@ std::uint32_t lodFeatures(float minDistance) {
     return f;
 }
 
+// --- pose-space correctives -------------------------------------------------------------
+
+/// @brief One corrective pose: a local rotation of one joint (+ optional biceps bulge).
+struct DriverDef {
+    std::string name;
+    int joint = -1;
+    Quat rotation;
+    bool biceps = false;
+};
+
+std::vector<DriverDef> defineDrivers(const SkeletonData& sk, CharacterKind kind) {
+    std::vector<DriverDef> out;
+    const auto add = [&](const std::string& name, int j, const Vec3& axisIn, float angle, bool biceps) {
+        if (j < 0 || sk.primaryChild[static_cast<std::size_t>(j)] < 0) return;
+        const float al = fuhgl::math::length(axisIn);
+        if (al < 1e-6f) return;
+        DriverDef d;
+        d.name = name;
+        d.joint = j;
+        d.rotation = fuhgl::math::fromAxisAngle(angle, axisIn / al);
+        d.biceps = biceps;
+        out.push_back(d);
+    };
+    const auto boneDir = [&](int j) {
+        return fuhgl::math::normalize(sk.bindLocal[static_cast<std::size_t>(sk.primaryChild[static_cast<std::size_t>(j)])]);
+    };
+    if (kind == CharacterKind::Human) {
+        const Vec3 fwd{0.f, 0.f, 1.f};
+        for (const char* sd : {"L", "R"}) {
+            const std::string s = sd;
+            const int elbow = sk.find("elbow" + s), knee = sk.find("knee" + s);
+            const int shoulder = sk.find("shoulder" + s), hip = sk.find("hip" + s);
+            if (elbow >= 0 && sk.primaryChild[static_cast<std::size_t>(elbow)] >= 0)
+                add("elbow" + s + "_flex", elbow, fuhgl::math::cross(boneDir(elbow), fwd), 1.75f, true);
+            if (knee >= 0 && sk.primaryChild[static_cast<std::size_t>(knee)] >= 0)
+                add("knee" + s + "_flex", knee, fuhgl::math::cross(boneDir(knee), fwd * -1.f), 1.9f, false);
+            if (shoulder >= 0 && sk.primaryChild[static_cast<std::size_t>(shoulder)] >= 0) {
+                const float sx = sk.bindPos[static_cast<std::size_t>(shoulder)].x < sk.bindPos[0].x ? -1.f : 1.f;
+                add("shoulder" + s + "_flex", shoulder, fuhgl::math::cross(boneDir(shoulder), fwd), 1.5f, false);
+                add("shoulder" + s + "_abduct", shoulder, fuhgl::math::cross(boneDir(shoulder), Vec3{sx, 0.f, 0.f}), 1.4f, false);
+            }
+            if (hip >= 0 && sk.primaryChild[static_cast<std::size_t>(hip)] >= 0)
+                add("hip" + s + "_flex", hip, fuhgl::math::cross(boneDir(hip), fwd), 1.4f, false);
+        }
+        return out;
+    }
+    for (std::size_t j = 0; j < sk.jointCount(); ++j) { // creatures: every knee/elbow bends further
+        if (sk.part[j] != BodyPart::LegLower || sk.primaryChild[j] < 0 || sk.parent[j] < 0) continue;
+        const Vec3 u = sk.bindLocal[j], a = sk.bindLocal[static_cast<std::size_t>(sk.primaryChild[j])];
+        Vec3 axis = fuhgl::math::cross(u, a);
+        if (fuhgl::math::length(axis) < 1e-3f * fuhgl::math::length(u) * fuhgl::math::length(a))
+            axis = fuhgl::math::cross(a, Vec3{0.f, 0.f, -1.f});
+        add(sk.names[j] + "_flex", static_cast<int>(j), axis, 1.1f, false);
+    }
+    return out;
+}
+
+/// @brief PoseDriver of a definition (bind direction -> sculpted direction, parent frame).
+PoseDriver makeDriver(const SkeletonData& sk, const DriverDef& d, std::uint16_t target) {
+    PoseDriver pd;
+    pd.name = d.name;
+    pd.joint = static_cast<std::int16_t>(d.joint);
+    pd.target = target;
+    pd.localRotation = d.rotation;
+    const Vec3 rest = fuhgl::math::normalize(sk.bindLocal[static_cast<std::size_t>(sk.primaryChild[static_cast<std::size_t>(d.joint)])]);
+    pd.poseDir = fuhgl::math::normalize(d.rotation * rest);
+    pd.dotStart = fuhgl::math::dot(rest, pd.poseDir);
+    pd.dotFull = 1.f;
+    return pd;
+}
+
+/// @brief Bakes one corrective on a LOD: DQS-skin the bind mesh into the driver pose,
+/// Newton-project the region around the joint onto the posed anatomy SDF (volume-preserving
+/// ground truth), rotate the difference back into rest space (inverse of the per-vertex
+/// dual quaternion), add the biceps bulge for elbow flexion. Writes rest-space target
+/// positions + normals into `out`.
+void bakeCorrective(const MeshStreams& m, const SkeletonData& sk, const Skeleton& baseSkel, const Anatomy& an,
+                    const PoseDriver& pd, bool biceps, int iterations, unsigned threads, MorphedMesh& out) {
+    const std::uint32_t n = m.vertexCount;
+    out.resize(n);
+    JointPose pose;
+    driverPose(sk, pd, 1.f, pose);
+    std::vector<fuhgl::math::Mat4> mats;
+    std::vector<DualQuat> dqs;
+    skinningPalette(sk, pose, mats, &dqs);
+    const Skeleton posed = procedural::applyPose(baseSkel, pose.pos);
+    const procedural::AnatomyField field(posed, an);
+    const float kb = std::fmax(1e-4f, an.skinBlendK);
+    const float h = std::fmax(1e-4f, 0.05f * kb);
+    const float maxStep = std::fmax(0.5f * kb, 4.f * h);
+    const std::size_t j = static_cast<std::size_t>(pd.joint);
+    const int par = sk.parent[j], child = sk.primaryChild[j];
+    const Vec3 jp = sk.bindPos[j];
+    const float r = std::fmax(1e-3f, baseSkel.nodes[j].radius);
+    const Vec3 shoulderPos = par >= 0 ? sk.bindPos[static_cast<std::size_t>(par)] : jp;
+    const float armR = par >= 0 ? baseSkel.nodes[static_cast<std::size_t>(par)].radius : r;
+    std::vector<Vec3> delta(n, Vec3{0.f, 0.f, 0.f});
+    parallelFor(n, threads, [&](std::uint32_t b, std::uint32_t e) {
+        for (std::uint32_t v = b; v < e; ++v) {
+            const SkinInfluence& s = m.skin[v];
+            float wChain = 0.f, wParent = 0.f;
+            for (int k = 0; k < 4; ++k) {
+                const int jj = s.joint[static_cast<std::size_t>(k)];
+                if (jj == pd.joint || jj == par || jj == child) wChain += s.weightF(k);
+                if (jj == par) wParent += s.weightF(k);
+            }
+            if (wChain < 0.05f) continue;
+            const Vec3 p0 = m.position(v);
+            const float mask = fuhgl::math::smoothstep(3.5f * r, 1.8f * r, fuhgl::math::length(p0 - jp)) *
+                               fuhgl::math::smoothstep(0.05f, 0.3f, wChain);
+            Vec3 d{0.f, 0.f, 0.f};
+            if (mask > 0.f) {
+                const DualQuat bq = blendDualQuat(s, dqs);
+                const Vec3 sp = bq.transformPoint(p0);
+                Vec3 p = sp;
+                for (int it = 0; it < iterations; ++it) {
+                    const float f = field(p);
+                    if (std::fabs(f) < 1e-5f) break;
+                    const Vec3 g = field.gradient(p, h);
+                    const float g2 = fuhgl::math::dot(g, g);
+                    if (g2 < 1e-12f) break;
+                    Vec3 step = g * (f / g2);
+                    const float sl = fuhgl::math::length(step);
+                    if (sl > maxStep) step = step * (maxStep / sl);
+                    p -= step;
+                }
+                d = (fuhgl::math::conjugate(bq.real) * (p - sp)) * mask;
+            }
+            if (biceps && wParent > 0.3f) { // muscle bulge on the front of the upper arm
+                const Vec3 ax = jp - shoulderPos;
+                const float L2 = std::fmax(1e-8f, fuhgl::math::dot(ax, ax));
+                const float t = fuhgl::math::dot(p0 - shoulderPos, ax) / L2;
+                const float bump = fuhgl::math::smoothstep(0.15f, 0.5f, t) * fuhgl::math::smoothstep(0.95f, 0.6f, t);
+                const float front = std::fmax(0.f, m.nz[v]);
+                d += m.normal(v) * (0.22f * armR * bump * std::pow(front, 1.5f) * wParent);
+            }
+            delta[v] = d;
+        }
+    });
+    for (std::uint32_t v = 0; v < n; ++v) {
+        out.px[v] = m.px[v] + delta[v].x;
+        out.py[v] = m.py[v] + delta[v].y;
+        out.pz[v] = m.pz[v] + delta[v].z;
+    }
+}
+
 // --- generic bake -----------------------------------------------------------------------
 
 CharacterAsset bakeGeneric(const BakeInput& in, const CharacterBakeOptions& opt) {
@@ -475,6 +622,15 @@ CharacterAsset bakeGeneric(const BakeInput& in, const CharacterBakeOptions& opt)
     a.materials = in.materials;
     for (const ShapeVariant& v : in.variants) a.morphTargets.push_back(v.info);
     for (const AnalyticVariant& v : in.analytic) a.morphTargets.push_back(v.info);
+    std::vector<DriverDef> drivers;
+    if (opt.correctives) drivers = defineDrivers(a.skeleton, in.kind);
+    for (const DriverDef& d : drivers) {
+        MorphTargetInfo info;
+        info.name = d.name;
+        info.category = MorphCategory::Corrective;
+        a.poseDrivers.push_back(makeDriver(a.skeleton, d, static_cast<std::uint16_t>(a.morphTargets.size())));
+        a.morphTargets.push_back(info);
+    }
 
     const std::size_t nl = opt.lodResolutions.size();
     float prevDist = 0.f;
@@ -517,6 +673,30 @@ CharacterAsset bakeGeneric(const BakeInput& in, const CharacterBakeOptions& opt)
             appendDeltas(lod.morphs, m, tgt.px.data(), tgt.py.data(), tgt.pz.data(), tgt.nx.data(), tgt.ny.data(),
                          tgt.nz.data(), opt.deltaEpsilon, opt.denseCoverage);
         }
+        // pose-space correctives (only LODs that run PSD)
+        for (std::size_t di = 0; di < drivers.size(); ++di) {
+            if (!(lod.features & LodPsd)) {
+                appendEmptyRange(lod.morphs);
+                continue;
+            }
+            bakeCorrective(m, a.skeleton, in.base.skel, in.base.anatomy, a.poseDrivers[di], drivers[di].biceps,
+                           opt.projectionIterations, opt.threads, tgt);
+            FloatStream cbx, cby, cbz, cnx, cny, cnz;
+            computeVertexNormals(m, m.px.data(), m.py.data(), m.pz.data(), cbx, cby, cbz);
+            computeVertexNormals(m, tgt.px.data(), tgt.py.data(), tgt.pz.data(), cnx, cny, cnz);
+            for (std::uint32_t i = 0; i < m.vertexCount; ++i) {
+                const bool moved = tgt.px[i] != m.px[i] || tgt.py[i] != m.py[i] || tgt.pz[i] != m.pz[i];
+                Vec3 nn = m.normal(i);
+                if (moved || cnx[i] != cbx[i] || cny[i] != cby[i] || cnz[i] != cbz[i]) {
+                    nn = nn + Vec3{cnx[i] - cbx[i], cny[i] - cby[i], cnz[i] - cbz[i]};
+                    const float l = fuhgl::math::length(nn);
+                    nn = l > 1e-8f ? nn / l : m.normal(i);
+                }
+                tgt.nx[i] = nn.x; tgt.ny[i] = nn.y; tgt.nz[i] = nn.z;
+            }
+            appendDeltas(lod.morphs, m, tgt.px.data(), tgt.py.data(), tgt.pz.data(), tgt.nx.data(), tgt.ny.data(),
+                         tgt.nz.data(), opt.deltaEpsilon, opt.denseCoverage);
+        }
         a.lods.push_back(std::move(lod));
     }
 
@@ -536,6 +716,9 @@ CharacterAsset bakeGeneric(const BakeInput& in, const CharacterBakeOptions& opt)
                 a.jointDeltas[t * nj + j] = s;
             }
         }
+        // correctives deform the skin only, never the skeleton
+        for (const PoseDriver& d : a.poseDrivers)
+            for (std::size_t j = 0; j < nj; ++j) a.jointDeltas[static_cast<std::size_t>(d.target) * nj + j] = Vec3{0.f, 0.f, 0.f};
     }
     a.clips = bakeClips(in, a.skeleton, opt.clipFrames);
     return a;
