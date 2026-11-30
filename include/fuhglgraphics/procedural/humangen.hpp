@@ -71,6 +71,9 @@ struct HumanBlueprint {
     HairStyle hair = HairStyle::Short;
     float hairVolume = 1.f;       ///< hair thickness (0.3 baby fuzz .. 1)
     float facialHair = 0.f;       ///< 0 clean-shaven, ~0.4 stubble, 1 full beard (adult males, seeded)
+    /// @brief true: the hair volume comes from strand geometry (`generateHair`), the
+    /// skeleton only keeps a thin scalp layer instead of the sculpted hair cap / long-hair blobs
+    bool strandHair = false;
     unsigned seed = 1u;
 };
 

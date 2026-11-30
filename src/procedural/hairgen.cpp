@@ -61,7 +61,7 @@ bool surfaceAlong(const Ctx& c, const Vec3& center, const Vec3& dir, float tMax,
 
 /// @brief Pushes p out of the body to at least `clear` above the surface.
 void collide(const Ctx& c, Vec3& p, float clear) {
-    for (int it = 0; it < 3; ++it) {
+    for (int it = 0; it < 6; ++it) {
         const float d = field(c, p);
         if (d >= clear) return;
         p += gradient(c, p, 0.003f * c.hh) * (clear - d);
@@ -152,7 +152,7 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
     // face instead of hanging over the eyes)
     const auto keepFaceFree = [&](Vec3& p) {
         const Vec3 q = (p - c.hc) / c.hh;
-        if (q.z > 0.12f && q.y < 0.2f && q.y > -0.5f && std::fabs(q.x) < 0.33f) {
+        if (q.z > 0.12f && q.y < 0.24f && q.y > -0.5f && std::fabs(q.x) < 0.33f) { // eyes + brows free
             const float sx = q.x >= 0.f ? 1.f : -1.f;
             const float jit = 0.5f + 0.5f * std::sin(p.y * 917.f + p.z * 613.f); // no flat sheet
             p.x = c.hc.x + sx * (0.33f + 0.05f * jit) * c.hh;
@@ -178,13 +178,14 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
         Vec3 n = gradient(c, root, 0.003f * c.hh);
         Vec3 comb;
         // long hair: center part, front strands swept sideways/back around the face
-        if (longHair) comb = Vec3{(q.x >= 0.f ? 1.f : -1.f) * (0.6f + 0.8f * clamp01(q.z * 3.f)), -0.6f,
-                                  -0.3f - 0.9f * clamp01(q.z * 3.f)};
+        // (small sideways component: the hair falls close to the head instead of flaring)
+        if (longHair) comb = Vec3{(q.x >= 0.f ? 1.f : -1.f) * (0.25f + 0.5f * clamp01(q.z * 3.f)), -0.8f,
+                                  -0.3f - 0.7f * clamp01(q.z * 3.f)};
         else comb = Vec3{(q.x >= partX ? 0.6f : -0.6f) * (0.6f + 0.4f * sideSgn * sideSgn), -0.25f, -1.f}; // away from the part, back
         if (age < 2.f || bald) comb = Vec3{0.f, -0.6f, -0.4f};
         comb = fuhgl::math::normalize(comb);
         std::vector<Vec3> gp{root};
-        Vec3 dir = fuhgl::math::normalize(n * 0.6f + comb);
+        Vec3 dir = fuhgl::math::normalize(n * 0.35f + comb);
         const float seg = L / segs;
         Vec3 p = root;
         for (int k = 1; k <= segs; ++k) {
@@ -194,8 +195,8 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
             if (!longHair) want = want - nn * (0.5f * fuhgl::math::dot(want, nn)); // lie on the scalp
             dir = fuhgl::math::normalize(dir * 0.55f + fuhgl::math::normalize(want) * 0.45f);
             p += dir * seg;
-            collide(c, p, clear * (1.f + 1.5f * t));
-            keepFaceFree(p);
+            keepFaceFree(p); // then collide: the sideways push must not end inside the cheekbones
+            collide(c, p, clear * (1.f + 0.7f * t));
             gp.push_back(p);
         }
         // children around the guide: clumped toward the tip, curls, per-strand tint
@@ -211,7 +212,7 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
             const float phase = kTwoPi * hash01(seed, hk + 13u);
             Strand s;
             s.width = width * (0.8f + 0.4f * hash01(seed, hk + 17u));
-            const float tint = 0.85f + 0.3f * hash01(seed, hk + 19u);
+            const float tint = 0.93f + 0.14f * hash01(seed, hk + 19u); // locks, not a patchwork
             s.color = Vec3{clamp01(look.hair.x * tint), clamp01(look.hair.y * tint), clamp01(look.hair.z * tint)};
             const float lenF = 0.85f + 0.3f * hash01(seed, hk + 23u);
             for (std::size_t k = 0; k < gp.size(); ++k) {
@@ -224,10 +225,8 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
                     const float ang = phase + t * L * 120.f * curl;
                     cp += (b1 * std::cos(ang) + b2 * std::sin(ang)) * cr;
                 }
-                if (k > 0) {
-                    collide(c, cp, clear);
-                    keepFaceFree(cp);
-                }
+                if (k > 0) keepFaceFree(cp);
+                collide(c, cp, k > 0 ? clear : 0.f); // roots onto the scalp, the rest above it
                 s.pts.push_back(cp);
             }
             strands.push_back(std::move(s));
@@ -244,7 +243,7 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
             const Vec3 o = c.hc + Vec3{qx, qy, 0.f} * c.hh;
             if (!surfaceAlong(c, o, {0.f, 0.f, 1.f}, 0.8f * c.hh, root)) continue;
             const Vec3 q = (root - c.hc) / c.hh;
-            const bool lips = std::fabs(q.x) < 0.1f && q.y > -0.25f && q.y < -0.15f;
+            const bool lips = std::fabs(q.x) < 0.1f && q.y > -0.31f && q.y < -0.21f;
             if (lips || q.z < 0.f || hash01(seed, 7000u + g) > density) continue;
             const Vec3 nn = gradient(c, root, 0.003f * c.hh);
             Strand s;

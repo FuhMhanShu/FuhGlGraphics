@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (human heads + hair)
+
+- Face layout by real proportions: nose base ~1/3 and mouth line ~1/2 of the way from the eyes to the chin (mouth was too high), slender nasal dorsum with a small tip and set-back wings (was bulbous), face frame pitched up 0.12 rad, projecting chin.
+- Skull: no neck->head taper capsule (chin and neck formed a cone; the neck column now ends at the skull base), shorter skull ellipsoid + occiput/forehead/cheekbone/jaw-line/maxilla volumes, adult breadth 0.66 / length 0.92 head heights (was a ball/egg), thicker neck, larger eyeballs, cheek fat moved up.
+- Hair: `HumanBlueprint::strandHair` replaces the sculpted hair cap with a scalp layer; character assets append `generateHair` strand locks per LOD (3000/1600/700/0/0, wider clumped ribbons, rigid under body morphs), shaded with a Kajiya-Kay two-highlight hair model; strands fall closer to the head, child roots collide with the scalp, eyes/brows kept free.
+
 ### Added (character pipeline, step 3 — see docs/CHARACTER_PIPELINE.md)
 
 - `character/character_shading.hpp`: skin pixel shader (triplanar detail normals with distance/mip fade, zone-rotated wrinkle maps driven by expression weights, cavity/AO specular occlusion, dual-lobe GGX, thin-part translucency) and eye pixel shader (cornea refraction, iris POM, clear coat, limbus, tearline AO, zombie milkiness), LOD permutations, std140 uniform mirrors, skin/eye submesh split, CPU mirrors of the BRDF and iris refraction.

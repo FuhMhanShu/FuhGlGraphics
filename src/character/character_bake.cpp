@@ -4,6 +4,7 @@
 
 #include <fuhglgraphics/character/character_bake.hpp>
 #include <fuhglgraphics/character/character_skinning.hpp>
+#include <fuhglgraphics/procedural/hairgen.hpp>
 
 #include "../procedural/creature_internal.hpp"
 
@@ -130,6 +131,8 @@ struct BakeInput {
     std::function<void(procedural::SurfaceMasks&)> paint;
     /// @brief Wrinkle masks (8 channels) + roughness offset (-1 = none) of a bind point.
     std::function<void(const Vec3& p, const Vec3& n, std::uint8_t material, float masks[8], float& rough)> face;
+    /// @brief Strand hair ribbons of a LOD (MeshData, 11 floats/vertex), empty = none.
+    std::function<fuhgl::render::MeshData(std::size_t lod)> hair;
     std::vector<ShapeVariant> variants;
     std::vector<AnalyticVariant> analytic;
     Skeleton posture;          ///< zombie: rest skeleton with the clip posture (raised arms)
@@ -237,7 +240,47 @@ void rigidEyeballs(const MeshStreams& m, const Skeleton& baseSkel, const Skeleto
     }
 }
 
-MeshStreams buildStreams(const BakeInput& in, int resolution, unsigned threads) {
+/// @brief Appends strand ribbons: region Hair, material Hair, skin weights from the
+/// skeleton, tangent = strand direction (from the next vertex pair along the strand).
+void appendHair(MeshStreams& m, const fuhgl::render::MeshData& hair, const Skeleton& skel, float blendWidth) {
+    const std::uint32_t hn = static_cast<std::uint32_t>(hair.vertexCount());
+    if (hn == 0) return;
+    const anim::SkinWeights sw = procedural::computeSkinWeights(hair, skel, blendWidth);
+    const std::uint32_t base = m.vertexCount;
+    m.resize(base + hn);
+    for (std::uint32_t i = 0; i < hn; ++i) {
+        const float* f = &hair.vertices[static_cast<std::size_t>(i) * 11u];
+        const std::uint32_t v = base + i;
+        m.px[v] = f[0]; m.py[v] = f[1]; m.pz[v] = f[2];
+        m.nx[v] = f[3]; m.ny[v] = f[4]; m.nz[v] = f[5];
+        m.color[v] = packRgba8(f[6], f[7], f[8]);
+        m.uv[v] = Vec2{f[9], f[10]};
+        m.material[v] = static_cast<std::uint8_t>(procedural::SurfaceMaterial::Hair);
+        m.region[v] = BodyRegion::Hair;
+        m.skin[v] = toInfluence(sw, i);
+        m.boundsMin = Vec3{std::fmin(m.boundsMin.x, f[0]), std::fmin(m.boundsMin.y, f[1]), std::fmin(m.boundsMin.z, f[2])};
+        m.boundsMax = Vec3{std::fmax(m.boundsMax.x, f[0]), std::fmax(m.boundsMax.y, f[1]), std::fmax(m.boundsMax.z, f[2])};
+    }
+    for (unsigned int idx : hair.indices) m.indices.push_back(base + idx);
+}
+
+/// @brief Strand tangents: direction to the same-side vertex of the next pair along the
+/// strand (ribbons are emitted as vertex pairs, v = 0 at the root .. 1 at the tip).
+void hairTangents(MeshStreams& m) {
+    for (std::uint32_t v = 0; v < m.vertexCount; ++v) {
+        if (m.region[v] != BodyRegion::Hair) continue;
+        Vec3 d{0.f, -1.f, 0.f};
+        if (v + 2 < m.vertexCount && m.region[v + 2] == BodyRegion::Hair && m.uv[v + 2].y > m.uv[v].y)
+            d = m.position(v + 2) - m.position(v);
+        else if (v >= 2 && m.region[v - 2] == BodyRegion::Hair && m.uv[v - 2].y < m.uv[v].y)
+            d = m.position(v) - m.position(v - 2);
+        const float l = fuhgl::math::length(d);
+        d = l > 1e-9f ? d / l : Vec3{0.f, -1.f, 0.f};
+        m.tangent[v] = Vec4{d.x, d.y, d.z, 1.f};
+    }
+}
+
+MeshStreams buildStreams(const BakeInput& in, int resolution, std::size_t lodIndex, unsigned threads) {
     procedural::SurfaceMasks surf = procedural::extractSurface(in.base.skel, in.base.anatomy, resolution);
     if (in.paint) in.paint(surf);
     MeshStreams m;
@@ -266,6 +309,7 @@ MeshStreams buildStreams(const BakeInput& in, int resolution, unsigned threads) 
     // dedicated eyeball spheres (the body surface only has a handful of vertices in the lid
     // opening): radius 1.03 x the eye node, rigidly bound to the eye joint, spherical uv
     appendEyeballs(m, in.base.skel, resolution);
+    if (in.hair) appendHair(m, in.hair(lodIndex), in.base.skel, 0.35f * in.base.anatomy.skinBlendK);
     const std::uint32_t nAll = m.vertexCount;
     // surface terms: cavity (curvature), SDF cone AO, translucency (inward thickness),
     // roughness offset per region / face feature, wrinkle zone masks
@@ -276,7 +320,7 @@ MeshStreams buildStreams(const BakeInput& in, int resolution, unsigned threads) 
     parallelFor(nAll, threads, [&](std::uint32_t b, std::uint32_t e) {
         for (std::uint32_t v = b; v < e; ++v) {
             const Vec3 p = m.position(v), nn = m.normal(v);
-            m.region[v] = v >= n ? BodyRegion::Eye : regionOf(in.base.skel, p);
+            if (v < n) m.region[v] = regionOf(in.base.skel, p); // appended eyes/hair keep their region
             const float H = v < surf.curvature.size() ? surf.curvature[v] : 0.f;
             const float cavity = fuhgl::math::clamp(1.f + 3.f * H * voxel, 0.35f, 1.f);
             float occ = 0.f, wsum = 0.f;
@@ -293,7 +337,8 @@ MeshStreams buildStreams(const BakeInput& in, int resolution, unsigned threads) 
                 const float d = 0.005f * scale * static_cast<float>(i);
                 if (field(p - nn * d) > 0.f) { thick = d; break; }
             }
-            const float transl = 1.f - fuhgl::math::smoothstep(0.008f * scale, 0.04f * scale, thick);
+            const float transl = m.region[v] == BodyRegion::Hair || m.region[v] == BodyRegion::Eye
+                                     ? 0.f : 1.f - fuhgl::math::smoothstep(0.008f * scale, 0.04f * scale, thick);
             float rough = 0.5f;
             switch (m.region[v]) {
                 case BodyRegion::Wound: rough = 0.2f; break;
@@ -318,6 +363,7 @@ MeshStreams buildStreams(const BakeInput& in, int resolution, unsigned threads) 
         }
     });
     computeTangents(m);
+    hairTangents(m);
     return m;
 }
 
@@ -676,6 +722,7 @@ void bakeCorrective(const MeshStreams& m, const SkeletonData& sk, const Skeleton
     std::vector<Vec3> delta(n, Vec3{0.f, 0.f, 0.f});
     parallelFor(n, threads, [&](std::uint32_t b, std::uint32_t e) {
         for (std::uint32_t v = b; v < e; ++v) {
+            if (m.region[v] == BodyRegion::Hair) continue;
             const SkinInfluence& s = m.skin[v];
             float wChain = 0.f, wParent = 0.f;
             for (int k = 0; k < 4; ++k) {
@@ -772,7 +819,7 @@ void setupHumanFace(BakeInput& in) {
     };
     const Vec3 lipC = mouth;
     in.face = [=](const Vec3& p, const Vec3& n, std::uint8_t mat, float m[8], float& rough) {
-        if (mat == eyeMat) return;
+        if (mat == eyeMat || mat == static_cast<std::uint8_t>(procedural::SurfaceMaterial::Hair)) return;
         const float front = fuhgl::math::smoothstep(-0.1f, 0.35f, n.z);
         const float side = fuhgl::math::smoothstep(-0.35f, 0.1f, n.z);
         m[0] = front * ell(p, bm + Vec3{0.f, 0.12f * hh, -0.02f * hh}, Vec3{0.22f, 0.075f, 0.25f} * hh);
@@ -819,7 +866,7 @@ CharacterAsset bakeGeneric(const BakeInput& in, const CharacterBakeOptions& opt)
         lod.maxDistance = li < opt.lodDistances.size() ? opt.lodDistances[li] : 1e9f;
         lod.features = lodFeatures(prevDist);
         prevDist = lod.maxDistance;
-        lod.mesh = buildStreams(in, opt.lodResolutions[li], opt.threads);
+        lod.mesh = buildStreams(in, opt.lodResolutions[li], li, opt.threads);
         const MeshStreams& m = lod.mesh;
         MorphedMesh tgt;
         for (const ShapeVariant& v : in.variants) {
@@ -840,7 +887,8 @@ CharacterAsset bakeGeneric(const BakeInput& in, const CharacterBakeOptions& opt)
             }
             tgt.resize(m.vertexCount);
             for (std::uint32_t i = 0; i < m.vertexCount; ++i) {
-                const Vec3 d = v.displacement(m.position(i), m.material[i]);
+                const Vec3 d = m.region[i] == BodyRegion::Hair ? Vec3{0.f, 0.f, 0.f}
+                                                               : v.displacement(m.position(i), m.material[i]);
                 tgt.px[i] = m.px[i] + d.x; tgt.py[i] = m.py[i] + d.y; tgt.pz[i] = m.pz[i] + d.z;
             }
             FloatStream enx, eny, enz;
@@ -1270,6 +1318,12 @@ void transferToShape(const MeshStreams& base, const Skeleton& baseSkel, const Sk
                 wsum += w;
             }
             p = wsum > 0.f ? p / wsum : p0;
+            if (base.region[v] == BodyRegion::Hair) { // strands follow the bone maps, never the skin
+                out.px[v] = p.x; out.py[v] = p.y; out.pz[v] = p.z;
+                out.nx[v] = base.nx[v]; out.ny[v] = base.ny[v]; out.nz[v] = base.nz[v];
+                out.tangent[v] = base.tangent[v];
+                continue;
+            }
             // Newton projection onto the target's zero level set (step limited)
             for (int it = 0; it < iterations; ++it) {
                 const float f = field(p);
@@ -1343,7 +1397,10 @@ procedural::CreatureRig toCreatureRig(const SkeletonData& sk) {
 CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigned seed,
                                   const CharacterBakeOptions& opt, const procedural::ZombieParams* zombie) {
     using namespace procedural;
-    const HumanBlueprint bp0 = deriveHumanBlueprint(traits, seed);
+    HumanBlueprint bp0 = deriveHumanBlueprint(traits, seed);
+    bool strands = false;
+    for (int c : opt.hairStrands) strands = strands || c > 0;
+    bp0.strandHair = strands;
     HumanTraits fixedTraits = traits;
     fixedTraits.hair = bp0.hair; // targets keep the hair style of the base
     const ZombieParams zr = zombie ? restZombie(*zombie) : ZombieParams{};
@@ -1354,6 +1411,7 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
         HumanBlueprint bp = deriveHumanBlueprint(t, seed);
         bp.hair = bp0.hair;
         bp.hairVolume = bp0.hairVolume;
+        bp.strandHair = strands;
         if (bpMod) bpMod(bp);
         ShapeDef sd;
         sd.skel = buildHumanSkeleton(bp);
@@ -1379,6 +1437,21 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
     const Skeleton* baseSkel = &in.base.skel;
     const Anatomy* baseAn = &in.base.anatomy;
     in.paint = [=](SurfaceMasks& surf) { paintHuman(surf, *baseSkel, bpPaint, look, *baseAn); };
+    if (strands && bp0.hair != HairStyle::Bald) {
+        const std::vector<int> budget = opt.hairStrands;
+        in.hair = [=](std::size_t lod) {
+            HairParams hp;
+            hp.strands = lod < budget.size() ? budget[lod] : 0;
+            if (hp.strands <= 0) return fuhgl::render::MeshData{};
+            // locks instead of single fibers: strongly clumped, wide ribbons; coarser LODs
+            // keep the coverage with fewer, wider ribbons
+            hp.strandsPerClump = 10;
+            hp.clump = 0.82f;
+            const float cover = std::sqrt(3000.f / static_cast<float>(hp.strands));
+            hp.width = (bpPaint.hair == HairStyle::Long ? 0.012f : 0.008f) * (bpPaint.stature / 1.7f) * cover;
+            return generateHair(*baseSkel, bpPaint, look, *baseAn, hp, seed);
+        };
+    }
 
     const auto variant = [&](const char* name, MorphCategory cat, float minW, float maxW, const HumanTraits& t,
                              const std::function<void(HumanBlueprint&)>& bpMod, const ZombieParams* zp) {

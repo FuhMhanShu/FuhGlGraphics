@@ -393,8 +393,8 @@ int main(int argc, char** argv) {
         Instance i{&aWoman, "idle", 0.f, {{"SmileL", 0.8f}, {"SmileR", 0.7f}, {"BrowRaise", 0.7f}}, m::Mat4{}};
         std::printf("portrait:\n");
         const std::vector<AssetGpu> g = {uploadAsset(aWoman)};
-        if (!render((prefix + "_portrait.png").c_str(), 1100, 1100, {i}, g, head + m::Vec3{0.16f, 0.02f, 0.62f},
-                    head + m::Vec3{0.f, -0.03f, 0.f}, 26.f))
+        if (!render((prefix + "_portrait.png").c_str(), 1100, 1100, {i}, g, head + m::Vec3{0.35f, 0.04f, 1.25f},
+                    head + m::Vec3{0.f, -0.04f, 0.f}, 15.f))
             return 1;
     }
     // lineup: woman idle, man walking (heavier, muscular), zombie lunging, creature walking

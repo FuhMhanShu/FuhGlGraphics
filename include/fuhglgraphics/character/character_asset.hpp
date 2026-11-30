@@ -86,14 +86,16 @@ static_assert(sizeof(SkinInfluence) == 16, "SkinInfluence must stay 16 bytes");
 /// @brief Coarse anatomical region per vertex: drives wrinkle masks, SSS width, eye shader
 /// and the LOD feature cut (hands/face keep detail normals longest).
 enum class BodyRegion : std::uint8_t { Body = 0, Face = 1, Scalp = 2, Eye = 3, Hand = 4, Foot = 5,
-                                       Bone = 6, Wound = 7 };
+                                       Bone = 6, Wound = 7,
+                                       Hair = 8 ///< strand ribbons (tangent = strand direction)
+};
 
 /// @brief Static + morphable streams of one LOD (one shared topology for all targets).
 struct MeshStreams {
     std::uint32_t vertexCount = 0;
     FloatStream px, py, pz;                       ///< bind positions (SoA, morph hot path)
     FloatStream nx, ny, nz;                       ///< bind normals (SoA, unit length)
-    std::vector<fuhgl::math::Vec4> tangent;       ///< xyz = unit tangent (dP/du), w = handedness +-1
+    std::vector<fuhgl::math::Vec4> tangent;       ///< xyz = unit tangent (dP/du; hair: strand direction), w = handedness +-1
     std::vector<fuhgl::math::Vec2> uv;            ///< cylindrical body unwrap (u wraps)
     std::vector<std::uint32_t> color;             ///< RGBA8 vertex paint (albedo * curvature shade)
     std::vector<SkinInfluence> skin;              ///< 4 influences per vertex

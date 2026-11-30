@@ -56,6 +56,7 @@ void testHumanAsset(const ch::CharacterAsset& a) {
         for (int k = 0; k < 4; ++k) s += m.skin[v].weight[static_cast<std::size_t>(k)];
         if (s != 65535u) weightsOk = false;
         const Vec3 t{m.tangent[v].x, m.tangent[v].y, m.tangent[v].z};
+        if (m.region[v] == ch::BodyRegion::Hair) continue; // strand direction, not surface tangent
         if (std::fabs(fuhgl::math::length(t) - 1.f) > 1e-3f || std::fabs(fuhgl::math::dot(t, m.normal(v))) > 1e-3f)
             tangentsOk = false;
     }
@@ -188,6 +189,7 @@ void testRetargeting(const ch::CharacterAsset& a, const pg::HumanTraits& traits,
     tall.heightScale *= 1.10f;
     pg::HumanBlueprint bp = pg::deriveHumanBlueprint(tall, seed);
     bp.hair = pg::deriveHumanBlueprint(traits, seed).hair;
+    bp.strandHair = true;
     const pg::Skeleton ts = pg::buildHumanSkeleton(bp);
     for (const char* n : {"kneeL", "hipR", "shoulderL", "elbowR", "head"}) {
         int ti = -1;
@@ -316,7 +318,8 @@ void testSkinning(const ch::CharacterAsset& a, const pg::HumanTraits& traits, un
 
     // corrective quality: knee flexed to the sculpted pose — with PSD the skin lies closer
     // to the volume-preserving posed anatomy surface than plain DQS
-    const pg::HumanBlueprint bp = pg::deriveHumanBlueprint(traits, seed);
+    pg::HumanBlueprint bp = pg::deriveHumanBlueprint(traits, seed);
+    bp.strandHair = true; // the asset uses strand hair (scalp layer instead of the hair cap)
     const pg::Skeleton baseSkel = pg::buildHumanSkeleton(bp);
     const pg::Anatomy an = pg::deriveHumanAnatomy(bp);
     const ch::GpuCorrectiveBuffers cb = ch::packCorrectivesForGpu(a, 0);

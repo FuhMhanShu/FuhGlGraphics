@@ -133,9 +133,40 @@ layout(std140, binding = 1) uniform SkinParams {
 layout(binding = 0) uniform sampler2D uDetailNormal;
 layout(binding = 1) uniform sampler2D uWrinkleNormal;
 
+// strand hair: Kajiya-Kay with two shifted highlights (Scheuermann) along the strand
+// tangent — white primary (surface reflection, shifted to the root), hair-colored secondary
+// (light through the fiber, shifted to the tip); roots darker (volume self-shadowing)
+void shadeHair(vec3 N, vec3 albedo) {
+    vec3 T = normalize(vTangent.xyz);
+    vec3 V = normalize(cameraPos.xyz - vWorldPos);
+    if (dot(N, V) < 0.0) N = -N;                         // double-sided ribbons
+    float strandNoise = fract(sin(dot(floor(vBindPos.xz * 900.0), vec2(12.9898, 78.233))) * 43758.5453);
+    float rootShade = mix(0.35, 1.0, smoothstep(0.0, 0.6, vUv.y));
+    float ao = vSurface.g * rootShade;
+    vec3 T1 = normalize(T + N * (-0.12 + 0.08 * strandNoise));
+    vec3 T2 = normalize(T + N * (0.18 + 0.08 * strandNoise));
+    vec3 diffuse = vec3(0.0), spec = vec3(0.0);
+    for (int i = 0; i < lightCount.x; ++i) {
+        vec3 L, Lc;
+        lightAt(i, vWorldPos, L, Lc);
+        float wrap = clamp(dot(N, L) * 0.6 + 0.4, 0.0, 1.0);
+        float sinTL = sqrt(max(1.0 - dot(T, L) * dot(T, L), 0.0));
+        diffuse += Lc * wrap * mix(0.5, 1.0, sinTL) / PI;
+        vec3 H = normalize(L + V);
+        float th1 = dot(T1, H), th2 = dot(T2, H);
+        float s1 = pow(sqrt(max(1.0 - th1 * th1, 0.0)), 90.0);
+        float s2 = pow(sqrt(max(1.0 - th2 * th2, 0.0)), 22.0) * (0.6 + 0.4 * strandNoise);
+        spec += Lc * wrap * (vec3(0.16) * s1 + albedo * 0.45 * s2);
+    }
+    diffuse += hemisphere(N) * 0.8;
+    oDiffuse = vec4(diffuse * albedo * ao, 0.0);
+    oSpecular = vec4(spec * ao, 1.0);
+}
+
 void main() {
     uint region = vMeta.x;
     uint material = vMeta.y;
+    if (region == 8u) { shadeHair(normalize(vNormal), vColor.rgb); return; }
     vec3 N = normalize(vNormal);
     vec3 nb0 = normalize(vBindNormal);
     vec3 nb = nb0;

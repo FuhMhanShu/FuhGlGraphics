@@ -45,6 +45,8 @@ struct CharacterBakeOptions {
     int clipFrames = 24;             ///< keys per gait cycle
     int regressorClusterSize = 48;   ///< vertices per joint in the joint regressor
     bool correctives = true;         ///< bake pose-space correctives + drivers (LODs with LodPsd)
+    /// @brief Strand budget per LOD for human hair (0 = scalp layer only); empty = no strands
+    std::vector<int> hairStrands{3000, 1600, 700, 0, 0};
     std::uint32_t textureSize = 512; ///< detail / wrinkle / iris map resolution (tiling maps)
 };
 
