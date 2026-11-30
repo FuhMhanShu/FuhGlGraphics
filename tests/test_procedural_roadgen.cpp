@@ -552,6 +552,43 @@ void testRibbonQuality() {
     CHECK(net2.roadMesh.vertices == md.vertices);
 }
 
+void testRoadEras() {
+    // river crossing + long highway: antique = stone arches only, no lane paint; medieval = no steel
+    FlatWorld w = flatWorld(65, 160.f, 12.f, 0.3f, 0.55f);
+    const int g = 65;
+    for (int z = 0; z < g; ++z)
+        for (int x = 0; x < g; ++x)
+            if (std::abs(x - 32) <= 3) {
+                w.h[static_cast<std::size_t>(x) + g * z] = 0.05f;
+                w.flow[static_cast<std::size_t>(x) + g * z] = 1.0f;
+            }
+    w.in.sites = {{{-60.f, 0.f}, 0.95f, 0}, {{60.f, 0.f}, 0.95f, 1}};
+    RoadGenerator rg;
+    for (Era era : {Era::Modern, Era::Medieval, Era::Antique}) {
+        RoadGenParams p;
+        p.seed = 3u;
+        p.era = era;
+        p.bridges.techLevel = 1.f; // would pick steel in the modern era
+        RoadNetwork net = rg.generate(w.in, p);
+        int spans = 0;
+        for (const auto& path : net.paths)
+            for (const auto& sp : path.spans) {
+                ++spans;
+                if (era == Era::Antique) CHECK(sp.type == BridgeType::StoneArch);
+                if (era == Era::Medieval) CHECK(sp.type == BridgeType::WoodBeam || sp.type == BridgeType::StoneArch);
+            }
+        CHECK(spans > 0);
+        rg.buildGeometry(net, w.in, p);
+        int paint = 0;
+        for (std::size_t i = 0; i < net.roadMesh.vertexCount(); ++i) {
+            const float* v = &net.roadMesh.vertices[i * 11];
+            if (v[6] > 0.75f && v[7] > 0.75f && v[8] > 0.65f) ++paint;
+        }
+        if (era == Era::Modern) CHECK(paint > 0);
+        else CHECK(paint == 0);
+    }
+}
+
 void runProceduralRoadgenTests() {
     testAstarSlopeDetour();
     testAstarFordVsBridge();
@@ -561,4 +598,5 @@ void runProceduralRoadgenTests() {
     testGenerateEmptyAndSingleSite();
     testBridgeSpansTypesAndGeometry();
     testRibbonQuality();
+    testRoadEras();
 }

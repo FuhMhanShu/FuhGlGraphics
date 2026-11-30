@@ -274,6 +274,9 @@ public:
     }
     /// @brief Uploaded meshes (LodMesh) over all resident chunks.
     std::size_t residentMeshCount() const;
+    /// @brief Resident chunks attached with fewer meshes than their data holds (must stay 0:
+    /// a chunk is only attached once every mesh / LOD level is uploaded).
+    std::size_t incompleteResidentCount() const;
     /// @brief Chunks uploaded / unloaded by the last update().
     int lastUploads() const { return lastUploads_; }
     int lastUnloads() const { return lastUnloads_; }
@@ -305,6 +308,7 @@ private:
         std::deque<fuhgl::render::LodMesh> lods; ///< deque: stable addresses for MeshEntry::lod
         std::array<KindGroup, kChunkMeshKindCount> groups{};
         std::size_t meshCount = 0;
+        std::size_t expectedMeshes = 0; ///< meshes of the chunk data (complete when meshCount == this)
     };
     void upload(ChunkData&& data);
     /// C3: incremental upload — GL meshes of a chunk built piece by piece, attached when complete

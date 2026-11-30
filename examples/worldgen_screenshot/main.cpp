@@ -21,7 +21,7 @@
 // Rendered headless (surfaceless EGL) to PNG for docs/images/.
 //
 // Usage: fuhglgraphics_worldgen_screenshot --prefix g31_worldgen [--width 1280] [--height 720]
-//          [--frames 16] [--seed 777] [--mode both|landscape|city|pipeline|village|world|tropical|wildfire] [--style town]
+//          [--frames 16] [--seed 777] [--mode both|landscape|city|pipeline|village|world|tropical|wildfire] [--era modern|medieval|antique] [--style town]
 //          [--fx all|none|hbao,ssr,bloom,volumetric,wetness] (village extra-effect selection)
 //          [--surface asphalt|cobble|paving|dirt] [--wet]
 //   writes <prefix>_landscape.png, <prefix>_roads.png (street-level at the main hamlet),
@@ -49,6 +49,7 @@
 #include <fuhglgraphics/procedural/grass.hpp>
 #include <fuhglgraphics/procedural/vegetation.hpp>
 #include <fuhglgraphics/procedural/plant.hpp>
+#include <fuhglgraphics/procedural/landmarks.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
 
 #include <fuhgl/fuhgl.hpp>
@@ -89,6 +90,7 @@ struct Args {
     int width = 1280, height = 720, frames = 16;
     unsigned seed = 777u;
     int vegetationVariants = 0; ///< C3b: --vegetation-variants N (shared vegetation prototypes)
+    fuhglgraphics::procedural::Era era = fuhglgraphics::procedural::Era::Modern; ///< --era modern|medieval|antique
     std::string mode = "both"; // both | landscape | city | pipeline | village | world (= panorama) | tropical
     std::string style = "town"; // village | town | highrise (city house style)
     std::string surface = "asphalt"; // asphalt | cobble | paving | dirt (city road surface)
@@ -111,6 +113,10 @@ Args parseArgs(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--surface") == 0 && i + 1 < argc) a.surface = argv[++i];
         else if (std::strcmp(argv[i], "--fx") == 0 && i + 1 < argc) a.fx = argv[++i];
         else if (std::strcmp(argv[i], "--wet") == 0) a.wet = true;
+        else if (std::strcmp(argv[i], "--era") == 0 && i + 1 < argc) {
+            if (!fuhglgraphics::procedural::eraFromName(argv[++i], a.era))
+                std::fprintf(stderr, "worldgen_screenshot: unknown --era '%s' (modern|medieval|antique)\n", argv[i]);
+        }
         else if (std::strcmp(argv[i], "--only") == 0 && i + 1 < argc) a.only = argv[++i];
     }
     return a;
@@ -998,6 +1004,7 @@ int main(int argc, char** argv) {
     // --- landscape: generateWorld(Landscape) -> terrain + water + grass + trees + bushes ---
     if (doLandscape) {
         procedural::WorldGenParams p;
+        p.era = args.era;
         p.mode = procedural::WorldGenParams::Mode::Landscape;
         p.seed = args.seed;
         p.worldSize = 200.f;
@@ -1023,6 +1030,35 @@ int main(int argc, char** argv) {
         {
             // phase 17: quantized hash after every pipeline stage (CI vs local: the first
             // differing entry names the stage where the worlds diverge)
+            // libm probe: hash of the math-library results the generator relies on (CI vs local:
+            // a mismatch means the C library returns different last bits on that machine)
+            {
+                const char* names[] = {"sinf", "cosf", "expf", "powf", "logf", "atan2f", "sin", "exp", "pow"};
+                std::fprintf(stderr, "worldgen_screenshot: libm probe");
+                for (int fn = 0; fn < 9; ++fn) {
+                    std::uint64_t h = 1469598103934665603ull;
+                    for (int i = 0; i < 20000; ++i) {
+                        const float x = -40.f + 0.0041f * static_cast<float>(i);
+                        float r = 0.f;
+                        switch (fn) {
+                            case 0: r = std::sin(x); break;
+                            case 1: r = std::cos(x); break;
+                            case 2: r = std::exp(x * 0.1f); break;
+                            case 3: r = std::pow(std::fabs(x) + 0.01f, 0.83f); break;
+                            case 4: r = std::log(std::fabs(x) + 0.01f); break;
+                            case 5: r = std::atan2(x, 3.1f); break;
+                            case 6: r = static_cast<float>(std::sin(static_cast<double>(x))); break;
+                            case 7: r = static_cast<float>(std::exp(static_cast<double>(x) * 0.1)); break;
+                            default: r = static_cast<float>(std::pow(std::fabs(static_cast<double>(x)) + 0.01, 0.83)); break;
+                        }
+                        std::uint32_t bits = 0;
+                        std::memcpy(&bits, &r, sizeof bits);
+                        for (int b = 0; b < 4; ++b) { h ^= (bits >> (8 * b)) & 0xffu; h *= 1099511628211ull; }
+                    }
+                    std::fprintf(stderr, " %s=%08llx", names[fn], static_cast<unsigned long long>(h & 0xffffffffull));
+                }
+                std::fprintf(stderr, "\n");
+            }
             std::fprintf(stderr, "worldgen_screenshot: landscape stage hashes");
             for (const procedural::WorldStageRecord& r : report.stages)
                 std::fprintf(stderr, " %s=%016llx", procedural::worldStageName(r.stage),
@@ -1465,6 +1501,7 @@ int main(int argc, char** argv) {
     // Many effects on: water, CSM shadows, IBL, HBAO, SSR, bloom, volumetric fog, wetness.
     if (args.mode == "village") {
         procedural::WorldGenParams p;
+        p.era = args.era;
         p.mode = procedural::WorldGenParams::Mode::Landscape;
         p.seed = args.seed;
         p.worldSize = 200.f;
@@ -1728,6 +1765,7 @@ int main(int argc, char** argv) {
     // --- wildfire (phase 12b): generateWorld(Landscape) + world::WorldSimulation ------------
     if (doWildfire) {
         procedural::WorldGenParams p;
+        p.era = args.era;
         p.mode = procedural::WorldGenParams::Mode::Landscape;
         p.seed = args.seed;
         p.worldSize = 200.f;
@@ -1886,6 +1924,7 @@ int main(int argc, char** argv) {
     //     humid shore) drive the jungle vegetation. Writes <prefix>_tropical_sunset.png --
     if (doTropical) {
         procedural::WorldGenParams p;
+        p.era = args.era;
         p.mode = procedural::WorldGenParams::Mode::Landscape;
         p.seed = args.seed;
         p.worldSize = 420.f;        // big enough for a land strip west of the bay
@@ -2258,6 +2297,7 @@ int main(int argc, char** argv) {
     //     them, vegetation + clutter that keep off every footprint. The app only attaches it.
     if (doWorld) {
         procedural::WorldGenParams p = procedural::worldPresetParams(args.seed);
+        p.era = args.era;
         p.roadSurface = surfaceFromName(args.surface == "asphalt" ? "cobble" : args.surface); // old-town cobble
         p.wetRoads = args.wet;
         const procedural::GeneratedWorld world = procedural::generateWorld(p);
@@ -2275,6 +2315,21 @@ int main(int argc, char** argv) {
                          s.kind == procedural::SettlementKind::City ? "city"
                          : s.kind == procedural::SettlementKind::Village ? "village" : "hamlet",
                          s.center.x, s.center.y, s.houseCount);
+        {
+            // facade / roof material histogram (era rules check): brick plaster stone wood adobe concrete
+            int fac[6] = {0, 0, 0, 0, 0, 0}, roof[6] = {0, 0, 0, 0, 0, 0};
+            auto count = [&](const procedural::PlacedMesh& b) {
+                if (b.facade >= 0 && b.facade < 6) ++fac[b.facade];
+                if (b.roofMaterial >= 0 && b.roofMaterial < 6) ++roof[b.roofMaterial];
+            };
+            for (const auto& b : world.buildings) count(b);
+            for (const auto& c : world.cities) for (const auto& b : c.buildings) count(b);
+            std::fprintf(stderr,
+                         "worldgen_screenshot: era %s facades brick %d plaster %d stone %d wood %d adobe %d concrete %d"
+                         " | roofs tiles %d slate %d shingles %d thatch %d metal %d membrane %d\n",
+                         procedural::eraName(p.era), fac[0], fac[1], fac[2], fac[3], fac[4], fac[5], roof[0], roof[1],
+                         roof[2], roof[3], roof[4], roof[5]);
+        }
 
         scene::Scene scene;
         MeshArena arena;
@@ -2378,6 +2433,46 @@ int main(int argc, char** argv) {
             for (std::size_t i = 0; i < c.buildings.size(); ++i)
                 addHouse(cn, "chouse" + std::to_string(i), c.buildings[i]);
             addPlaced(cn, "parkbush", c.bushes, {0.8f, 1.f, 0.8f}, 7);
+            // era landmarks (church / temple) + city wall: plain vertex-colored masonry
+            for (std::size_t i = 0; i < c.landmarks.size(); ++i) {
+                const procedural::PlacedMesh& lm = c.landmarks[i];
+                scene::Node& ln = cn.createChild("landmark" + std::to_string(i));
+                ln.translation = lm.position;
+                ln.rotation = fuhgl::math::fromAxisAngle(lm.rotY, {0.f, 1.f, 0.f});
+                scene::MeshComponent& mc = ln.attach<scene::MeshComponent>();
+                for (const fuhgl::render::MeshData* md : {&lm.mesh, &lm.roofMesh, &lm.detailMesh}) {
+                    if (md->vertexCount() == 0) continue;
+                    scene::MeshEntry& e = mc.addMesh(arena.add(*md));
+                    e.albedo = {1.f, 1.f, 1.f};
+                    e.roughness = md == &lm.detailMesh ? 0.55f : 0.85f;
+                    e.castShadow = true;
+                    e.materialId = 5;
+                }
+            }
+            if (c.walls.vertexCount() > 0) {
+                scene::Node& wn = cn.createChild("citywall");
+                scene::MeshEntry& e = wn.attach<scene::MeshComponent>().addMesh(arena.add(c.walls));
+                e.albedo = {1.f, 1.f, 1.f};
+                e.roughness = 0.9f;
+                e.castShadow = true;
+                e.materialId = 5;
+            }
+        }
+        // world-level civic buildings (castle on its hill)
+        for (std::size_t i = 0; i < world.landmarks.size(); ++i) {
+            const procedural::PlacedMesh& lm = world.landmarks[i];
+            scene::Node& ln = scene.root().createChild("wlandmark" + std::to_string(i));
+            ln.translation = lm.position;
+            ln.rotation = fuhgl::math::fromAxisAngle(lm.rotY, {0.f, 1.f, 0.f});
+            scene::MeshComponent& mc = ln.attach<scene::MeshComponent>();
+            for (const fuhgl::render::MeshData* md : {&lm.mesh, &lm.roofMesh, &lm.detailMesh}) {
+                if (md->vertexCount() == 0) continue;
+                scene::MeshEntry& e = mc.addMesh(arena.add(*md));
+                e.albedo = {1.f, 1.f, 1.f};
+                e.roughness = 0.85f;
+                e.castShadow = true;
+                e.materialId = 5;
+            }
         }
         addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{-0.35f, 0.62f, 0.45f}));
         scene.root().effects.params.shadowRadius = 220.f;
@@ -2703,6 +2798,46 @@ int main(int argc, char** argv) {
             if (!shoot("_world_gate.png")) return 1;
         }
 
+        // 3b. era landmark (church / temple) of the first city, seen from the street in front
+        for (const procedural::PlacedCity& c : world.cities) {
+            if (c.landmarks.empty()) continue;
+            // the era's main civic building (church / temple / school: first in the era list)
+            const procedural::CivicKind mainKind = procedural::eraCivicBuildings(p.era).front();
+            const procedural::PlacedMesh* lmp = &c.landmarks.front();
+            for (const auto& l : c.landmarks)
+                if (l.roofType == static_cast<int>(mainKind)) lmp = &l;
+            const procedural::PlacedMesh& lm = *lmp;
+            const fuhgl::math::Vec3 lp = c.origin + lm.position;
+            const float fx = std::sin(lm.rotY), fz = std::cos(lm.rotY); // facing direction (local +z)
+            // above the roofs of the dense city, in front of the portal / pronaos
+            // of 8 directions around the building, the one whose camera spot is farthest from
+            // any (possibly tall) house — high-rise centres would otherwise block the view
+            float bestClear = -1.f, camX = lp.x + fx * 24.f, camZ = lp.z + fz * 24.f;
+            for (int k = 0; k < 8; ++k) {
+                const float a = std::atan2(fx, fz) + static_cast<float>(k) * 0.785398f;
+                const float cx2 = lp.x + std::sin(a) * 24.f, cz2 = lp.z + std::cos(a) * 24.f;
+                float clear = 1e9f;
+                for (const auto& b : c.buildings)
+                    clear = std::min(clear, std::hypot(c.origin.x + b.position.x - cx2, c.origin.z + b.position.z - cz2));
+                if (clear > bestClear + 0.5f) { bestClear = clear; camX = cx2; camZ = cz2; }
+            }
+            cam.position = {camX, c.origin.y + 26.f, camZ};
+            aimAt(cam, {lp.x, c.origin.y + 6.f, lp.z});
+            if (!shoot("_world_landmark.png")) return 1;
+            break;
+        }
+
+        // 3c. the castle on its hill (Burg / fort / Schloss), seen from below at a distance
+        for (const auto& lm : world.landmarks) {
+            if (lm.roofType != static_cast<int>(procedural::CivicKind::Castle)) continue;
+            const float fx = std::sin(lm.rotY), fz = std::cos(lm.rotY);
+            const float camX = lm.position.x + fx * 46.f + fz * 18.f, camZ = lm.position.z + fz * 46.f - fx * 18.f;
+            cam.position = {camX, std::max(groundY(camX, camZ), world.waterLevelWorld) + 14.f, camZ};
+            aimAt(cam, {lm.position.x, lm.position.y + 7.f, lm.position.z});
+            if (!shoot("_world_castle.png")) return 1;
+            break;
+        }
+
         // 4. village: road-facing houses on their pads along the village road
         if (vil) {
             const fuhgl::math::Vec2 toC{cityC.x - vilC.x, cityC.y - vilC.y};
@@ -2866,6 +3001,7 @@ int main(int argc, char** argv) {
     // --- city: generateWorld(City) -> WFC layout, roads, district plates, houses, parks ---
     if (doCity) {
         procedural::WorldGenParams p;
+        p.era = args.era;
         p.mode = procedural::WorldGenParams::Mode::City;
         p.seed = args.seed;
         p.houseStyle = args.style == "village" ? procedural::HouseStyle::Village

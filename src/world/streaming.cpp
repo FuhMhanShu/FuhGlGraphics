@@ -616,6 +616,12 @@ std::size_t WorldStreamer::residentMeshCount() const {
     return n;
 }
 
+std::size_t WorldStreamer::incompleteResidentCount() const {
+    std::size_t n = 0;
+    for (const auto& kv : resident_) n += kv.second.meshCount != kv.second.expectedMeshes ? 1u : 0u;
+    return n;
+}
+
 void WorldStreamer::setGpuRegistry(gpu::GpuResourceRegistry* registry) { registry_ = registry; }
 
 bool WorldStreamer::uploadPiece(Staging& st) {
@@ -656,6 +662,7 @@ void WorldStreamer::attach(ChunkData&& data, std::vector<std::vector<fuhgl::rend
     Resident& r = resident_[data.coord]; // built in place: MeshEntry::lod points into r.lods
     const std::string name = "chunk_" + std::to_string(data.coord.x) + "_" + std::to_string(data.coord.z);
     r.node = &parent_.createChild(name);
+    for (const ChunkMeshData& md : data.meshes) r.expectedMeshes += md.lods.empty() ? 0u : 1u;
     for (std::size_t i = 0; i < data.meshes.size() && i < meshes.size(); ++i) {
         const ChunkMeshData& md = data.meshes[i];
         if (meshes[i].empty() || meshes[i].size() != md.lods.size()) continue;

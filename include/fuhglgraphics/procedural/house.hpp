@@ -13,6 +13,8 @@
 /// chimney, timber framing (Fachwerk) and highrise window grids with setbacks. Pure CPU,
 /// deterministic per seed, no GL.
 
+#include "era.hpp"
+
 #include <fuhgl/math.hpp>
 #include <fuhgl/render/mesh.hpp>
 
@@ -23,6 +25,8 @@ namespace fuhglgraphics::procedural {
 
 /// @brief Architectural style of a generated house (also used by WorldGenParams::houseStyle).
 enum class HouseStyle { Village, Town, Highrise };
+
+// Era (historical rule layer): see era.hpp
 
 /// @brief Roof shape of a generated house.
 enum class RoofType { Gable = 0, Shed = 1, Hipped = 2, Flat = 3 };
@@ -115,6 +119,7 @@ struct BuildingContext {
     int biome = -1;               ///< worldgen Biome cast (used when localMaterial == Auto); <0 = none
     LocalMaterial localMaterial = LocalMaterial::Auto; ///< local resource -> facade/roof material
     fuhgl::math::Vec3 soilColor{0.36f, 0.29f, 0.21f};  ///< local soil (plinth + shader splash stain)
+    Era era = Era::Modern;        ///< historical era rule layer (see Era)
 };
 
 /// @brief What was built — introspection for tests/apps (which variants fired).

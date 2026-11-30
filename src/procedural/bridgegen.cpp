@@ -317,6 +317,10 @@ std::vector<BridgeSpan> BridgeGenerator::analyzeRuns(const RoadPath& path, const
             span.type = BridgeType::Suspension; // deep ravine: Haengebruecke, no piers in the deep water
         else
             span.type = BridgeType::Truss;      // > 60 m / high tech level: Fachwerkbruecke
+        // era rule layer: no steel before the modern era (Roman builders: stone arches only)
+        if (p.era == Era::Antique) span.type = BridgeType::StoneArch;
+        else if (p.era == Era::Medieval && (span.type == BridgeType::Truss || span.type == BridgeType::Suspension))
+            span.type = span.span < bp.woodSpanMax ? BridgeType::WoodBeam : BridgeType::StoneArch;
         spans.push_back(span);
     }
     return spans;

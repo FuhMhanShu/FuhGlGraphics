@@ -229,7 +229,15 @@ int biomeAt(const RoadInput& in, float x, float z) {
 /// @brief Surface color + uv scale per road class, modulated by the local biome
 /// (mountains -> stone slabs, forest -> dirt, rich flatland highway -> asphalt/cobble).
 /// `rut` darkens the wheel-rut vertices (wet mud / puddles after rain).
-void roadClassStyle(RoadClass cls, int biome, bool rut, fuhgl::math::Vec3& color, float& uvScale) {
+void roadClassStyle(RoadClass cls, int biome, bool rut, fuhgl::math::Vec3& color, float& uvScale,
+                    Era era = Era::Modern) {
+    if (cls == RoadClass::Highway && era != Era::Modern) {
+        // medieval: cobbled stone; antique: Roman via of large pale stone slabs
+        if (era == Era::Medieval) { color = {0.40f, 0.38f, 0.34f}; uvScale = 0.6f; }
+        else                      { color = {0.58f, 0.55f, 0.48f}; uvScale = 0.35f; }
+        if (rut) color = color * 0.5f;
+        return;
+    }
     switch (cls) {
         case RoadClass::Highway:
             if (biome == 8 || biome == 9) { color = {0.42f, 0.41f, 0.38f}; uvScale = 0.5f; } // stone slabs
@@ -852,7 +860,7 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
             for (const Col& cc : cols) {
                 fuhgl::math::Vec3 col;
                 float uvScale = 0.4f;
-                roadClassStyle(path.cls, b, cc.rut, col, uvScale);
+                roadClassStyle(path.cls, b, cc.rut, col, uvScale, p.era);
                 // highway shoulders (beyond the carriageway): gravel
                 if (path.cls == RoadClass::Highway && std::fabs(cc.t) > p.highwayWidth * 0.5f / hw + 1e-3f && !cc.skirt)
                     col = {0.36f, 0.34f, 0.30f};
@@ -885,7 +893,7 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
             prevBase = base;
         }
         // highway lane markings: dashed centre line + continuous edge lines (thin raised strips)
-        if (path.cls == RoadClass::Highway && st.size() > 1) {
+        if (path.cls == RoadClass::Highway && p.era == Era::Modern && st.size() > 1) {
             const float carHalf = p.highwayWidth * 0.5f;
             const fuhgl::math::Vec3 paint{0.82f, 0.80f, 0.72f};
             auto strip = [&](float offC, float halfW, bool dashed) {
@@ -976,12 +984,23 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                     const float oz = c.z + nz * side * (hwFull + 0.4f) * j;
                     prop.position = {ox, heightWorld(in, ox, oz), oz};
                     prop.rotY = std::atan2(tx, tz);
-                    fuhgl::render::MeshData pole =
-                        fuhgl::render::shapes::boxData({0.05f, 1.15f, 0.05f}, {0.12f, 0.12f, 0.13f});
-                    shiftY(pole, 1.15f);
-                    fuhgl::render::MeshData head =
-                        fuhgl::render::shapes::boxData({0.13f, 0.09f, 0.13f}, {0.95f, 0.82f, 0.45f});
-                    shiftY(head, 2.34f);
+                    // modern: steel lamp post; medieval / antique: wooden torch post with an
+                    // iron basket (no street lighting before the modern era)
+                    const bool torch = p.era != Era::Modern;
+                    fuhgl::render::MeshData pole = torch
+                        ? fuhgl::render::shapes::boxData({0.07f, 0.9f, 0.07f}, {0.30f, 0.21f, 0.13f})
+                        : fuhgl::render::shapes::boxData({0.05f, 1.15f, 0.05f}, {0.12f, 0.12f, 0.13f});
+                    shiftY(pole, torch ? 0.9f : 1.15f);
+                    fuhgl::render::MeshData head = torch
+                        ? fuhgl::render::shapes::boxData({0.11f, 0.12f, 0.11f}, {0.18f, 0.17f, 0.16f})
+                        : fuhgl::render::shapes::boxData({0.13f, 0.09f, 0.13f}, {0.95f, 0.82f, 0.45f});
+                    shiftY(head, torch ? 1.86f : 2.34f);
+                    if (torch) {
+                        fuhgl::render::MeshData flame =
+                            fuhgl::render::shapes::boxData({0.07f, 0.12f, 0.07f}, {1.0f, 0.55f, 0.15f});
+                        shiftY(flame, 2.05f);
+                        appendTransformed(prop.mesh, flame, fuhgl::math::Mat4());
+                    }
                     appendTransformed(prop.mesh, pole, fuhgl::math::Mat4());
                     appendTransformed(prop.mesh, head, fuhgl::math::Mat4());
                     net.props.push_back(std::move(prop));

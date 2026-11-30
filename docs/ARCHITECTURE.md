@@ -610,6 +610,18 @@ The master plan requires: same seed + parameters ⇒ same world. Findings and fi
   vegetation stage, quantization tolerance), `gl_smoke_particles` replay (60k particles/s, 3
   replays bit-identical — fails with the old shader).
 
+### Finding (2026-11): CI ≠ local worlds come from the C math library
+
+`worldgen_screenshot` logs a *libm probe* (FNV hash of 20 000 results of `sinf`, `cosf`,
+`expf`, `powf`, `logf`, `atan2f`, `sin`, `exp`, `pow`) and the per-stage world hashes. The
+GitHub runner and the local container (same Ubuntu 24.04, GCC 13.3, glibc 2.39, same
+binary flags) disagree in **every** probe — glibc dispatches CPU-specific implementations at
+run time, which differ in the last bits — and the worlds diverge from the very first stage
+(terrain). Consequence today: world-generator screenshot references must come from the CI
+artifact. Fix (next Phase 17 step): the generator's transcendental functions go through an
+own deterministic math layer (polynomial `sin`/`cos`/`exp`/`log`/`pow`, no libm), so the
+same seed gives the same world on every machine.
+
 ## 10. Order after Milestone C
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/
