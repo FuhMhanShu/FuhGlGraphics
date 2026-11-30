@@ -1236,6 +1236,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     if (w.heightAt(hx, hz) < w.waterLevelWorld + 0.35f) continue;
                     if (slopeMap[gridIdxAt(hx, hz)] > (relaxed ? 1.2f : 0.75f)) continue; // no houses on cliffs
                     BuildingContext ctx;
+                    ctx.era = p.era;
                     ctx.temperature = temp;
                     ctx.humidity = hum;
                     ctx.precipitation = hum;
@@ -1923,6 +1924,7 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                     (static_cast<std::uint32_t>(z) * 19349663u);
                 const float lat = std::fabs(wz) / (size * 0.5f);
                 BuildingContext ctx;
+                ctx.era = p.era;
                 ctx.temperature = std::min(1.f, std::max(0.f, 1.f - lat * 0.85f +
                     noise.fbm2(wx * 0.008f + 51.3f, wz * 0.008f + 17.9f, 3, Noise::Base::Simplex) * 0.3f));
                 ctx.precipitation = std::min(1.f, std::max(0.f,
@@ -2234,7 +2236,12 @@ WorldGenParams worldPresetParams(unsigned seed) {
 
 GeneratedWorld generateWorld(const WorldGenParams& params) { return generateWorld(params, nullptr); }
 
-GeneratedWorld generateWorld(const WorldGenParams& params, WorldGenReport* report) {
+GeneratedWorld generateWorld(const WorldGenParams& paramsIn, WorldGenReport* report) {
+    // era rule layer on the parameters (no-op for Era::Modern -> worlds unchanged)
+    WorldGenParams params = paramsIn;
+    params.roads.era = params.era;
+    if (params.era != Era::Modern && params.roadSurface == RoadSurface::Asphalt)
+        params.roadSurface = params.era == Era::Medieval ? RoadSurface::Cobble : RoadSurface::Paving;
     GeneratedWorld w;
     w.mode = params.mode;
     w.seed = params.seed;

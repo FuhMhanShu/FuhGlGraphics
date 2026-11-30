@@ -19,6 +19,7 @@
 #include "lifegen.hpp"
 #include "lsystem.hpp"
 #include "noise.hpp"
+#include "era.hpp"
 #include "roadgen.hpp"
 #include "voronoi.hpp"
 #include "wfc.hpp"
@@ -89,6 +90,11 @@ struct WorldGenParams {
 
     Mode mode = Mode::Landscape;  ///< what generateWorld() builds
     unsigned seed = 1;            ///< same seed -> identical world on every platform
+    /// Historical scenario (era.hpp): Medieval / Antique apply era rules to every house
+    /// (no high-rises, period materials, no modern installations), the road network
+    /// (cobbled / Roman paved highways, no lane markings; Asphalt city streets become Cobble
+    /// / Paving) and the bridges (no steel). Modern = the default rules, unchanged worlds.
+    Era era = Era::Modern;
 
     // --- shared ---
     float worldSize = 200.f;      ///< X/Z extent of the world in world units (centered at origin)

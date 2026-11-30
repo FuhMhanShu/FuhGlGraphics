@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -1297,6 +1298,59 @@ RoofMaterial HouseGenerator::resolveRoofMaterial(FacadeMaterial facade, RoofType
     }
 }
 
+const char* eraName(Era e) {
+    switch (e) {
+        case Era::Medieval: return "medieval";
+        case Era::Antique: return "antique";
+        case Era::Modern: default: return "modern";
+    }
+}
+
+bool eraFromName(const char* name, Era& out) {
+    if (!name) return false;
+    for (Era e : {Era::Modern, Era::Medieval, Era::Antique})
+        if (std::strcmp(name, eraName(e)) == 0) { out = e; return true; }
+    return false;
+}
+
+namespace {
+/// @brief Era rule layer on the input params: pre-modern eras have no high-rises and cap
+/// the storeys (medieval 3, rich 4; antique 2, rich 3).
+HouseGenerator::Params eraAdjusted(const HouseGenerator::Params& in) {
+    HouseGenerator::Params p = in;
+    if (p.context.era == Era::Modern) return p;
+    if (p.style == HouseStyle::Highrise) p.style = HouseStyle::Town;
+    const bool rich = p.context.wealth > 0.65f;
+    const int cap = p.context.era == Era::Medieval ? (rich ? 4 : 3) : (rich ? 3 : 2);
+    p.floors = std::max(1, std::min(p.floors, cap));
+    return p;
+}
+
+/// @brief Era facade: medieval = timber/stone/plaster (brick only for the rich — brick gothic),
+/// antique = whitewashed plaster, stone for the rich, adobe in hot dry land.
+FacadeMaterial eraFacade(FacadeMaterial f, const BuildingContext& c, unsigned seed) {
+    if (c.era == Era::Modern) return f;
+    const bool rich = c.wealth > 0.65f;
+    if (c.era == Era::Medieval) {
+        if (f == FacadeMaterial::Concrete) return FacadeMaterial::Stone;
+        if (f == FacadeMaterial::Brick && !rich) return (seed & 1u) ? FacadeMaterial::Plaster : FacadeMaterial::Wood;
+        return f;
+    }
+    // adobe only in hot dry land; everywhere else lime-washed plaster (stone for the rich)
+    if (f == FacadeMaterial::Adobe && c.temperature > 0.7f && c.humidity < 0.45f) return f;
+    return rich ? FacadeMaterial::Stone : FacadeMaterial::Plaster;
+}
+
+/// @brief Era roof covering: no metal / membrane before the modern era; antique = clay tiles.
+RoofMaterial eraRoof(RoofMaterial r, const BuildingContext& c) {
+    if (c.era == Era::Modern) return r;
+    if (c.era == Era::Antique) return RoofMaterial::ClayTiles;
+    if (r == RoofMaterial::Metal || r == RoofMaterial::Membrane)
+        return c.wealth > 0.5f ? RoofMaterial::Slate : RoofMaterial::Thatch;
+    return r;
+}
+} // namespace
+
 HouseGenerator::Params HouseGenerator::randomParams(HouseStyle style, float cellSize, unsigned seed) {
     Rng rng(seed);
     Params p;
@@ -1351,12 +1405,24 @@ namespace {
 /// tints — paint color on plaster/adobe (neutral textures), a subtle per-house variation on
 /// brick/stone/wood/concrete (the texture carries the color).
 void finishSurfaces(HouseMesh& hm, FacadeMaterial facade, const Palette& pal, const HouseGenerator::Params& p) {
-    hm.spec.roofMaterial = HouseGenerator::resolveRoofMaterial(facade, hm.spec.roofType, p.context, p.seed);
+    hm.spec.roofMaterial =
+        eraRoof(HouseGenerator::resolveRoofMaterial(facade, hm.spec.roofType, p.context, p.seed), p.context);
     metricUV(hm.walls, facadeTileMeters(facade));
     metricUV(hm.roof, roofTileMeters(hm.spec.roofMaterial));
     Rng rng(p.seed ^ 0x7177u);
     const float var = 0.9f + 0.16f * rng.nextf();
-    if (facade == FacadeMaterial::Plaster || facade == FacadeMaterial::Adobe) {
+    if ((facade == FacadeMaterial::Plaster || facade == FacadeMaterial::Adobe) && p.context.era != Era::Modern) {
+        // period lime wash: antique = whitewash / pale ochre / terracotta pink (Pompeii),
+        // medieval = lime cream / pale yellow ochre; adobe keeps an earthy tone
+        static const fuhgl::math::Vec3 antique[4] = {
+            {0.93f, 0.91f, 0.86f}, {0.90f, 0.84f, 0.70f}, {0.88f, 0.76f, 0.66f}, {0.95f, 0.93f, 0.89f}};
+        static const fuhgl::math::Vec3 medieval[3] = {
+            {0.88f, 0.84f, 0.74f}, {0.86f, 0.80f, 0.62f}, {0.84f, 0.82f, 0.78f}};
+        const std::uint32_t k = p.seed * 2654435761u;
+        fuhgl::math::Vec3 c = p.context.era == Era::Antique ? antique[(k >> 7) % 4u] : medieval[(k >> 7) % 3u];
+        if (facade == FacadeMaterial::Adobe) c = c * fuhgl::math::Vec3{0.92f, 0.82f, 0.68f};
+        setColor(hm.walls, c * (0.96f + 0.06f * rng.nextf()));
+    } else if (facade == FacadeMaterial::Plaster || facade == FacadeMaterial::Adobe) {
         // paint: the palette color, lifted towards white (plaster texture is light neutral)
         setColor(hm.walls, (pal.wall * 0.75f + fuhgl::math::Vec3{0.25f, 0.25f, 0.25f}) * (0.97f + 0.06f * rng.nextf()));
     } else {
@@ -1367,7 +1433,9 @@ void finishSurfaces(HouseMesh& hm, FacadeMaterial facade, const Palette& pal, co
 }
 } // namespace
 
-HouseMesh HouseGenerator::generate(const Params& p) const {
+HouseMesh HouseGenerator::generate(const Params& pIn) const {
+    const Params p = eraAdjusted(pIn); // era rule layer (no-op for Era::Modern)
+    const bool modern = p.context.era == Era::Modern;
     Rng rng(p.seed);
     HouseMesh hm;
     hm.spec.width = p.width;
@@ -1387,6 +1455,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
     if (p.floors >= 4 && (facade == FacadeMaterial::Wood || facade == FacadeMaterial::Adobe))
         facade = p.style == HouseStyle::Highrise || p.context.wealth > 0.6f ? FacadeMaterial::Concrete
                                                                             : FacadeMaterial::Plaster;
+    facade = eraFacade(facade, p.context, p.seed);
     hm.spec.facade = facade;
     hm.spec.windowScale = der.windowScale;
     hm.spec.roofOverhang = der.overhang;
@@ -1462,7 +1531,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
     auto emitInterior = [&](bool shuttersArg, float wsArg, bool balconyArg, float bxArg) {
             // --- interior pipeline (steps 1-5): 2D floorplan -> shell with real openings -> props ---
             PlanBuild pb =
-                buildPlan(w, d, t, p.floorHeight, p.floors, der.shopFront, balconyArg, bxArg, wsArg, rng);
+                buildPlan(w, d, t, p.floorHeight, p.floors, der.shopFront && modern, balconyArg, bxArg, wsArg, rng);
             hm.floorplan = pb.plan;
             hm.spec.roomCount = static_cast<int>(pb.plan.rooms.size());
             hm.spec.doorCount = static_cast<int>(pb.plan.doors.size());
@@ -1613,7 +1682,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
 
     // --- shop front (high density): ground floor = Ladenlokal; with interiors the big display
     //     windows are real openings from the plan, without interiors they are facade boxes ---
-    if (der.shopFront && p.style != HouseStyle::Highrise) {
+    if (der.shopFront && modern && p.style != HouseStyle::Highrise) {
         hm.spec.hasShopFront = true;
         if (!interior) {
             const float y = p.floorHeight * 0.5f;
@@ -1635,6 +1704,9 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
     const bool paradise = p.context.temperature > 0.6f && p.context.humidity > 0.5f;
     float roofH = std::max(1.1f, wallH * (p.style == HouseStyle::Village ? 0.5f : 0.38f)) *
                   der.roofPitchMul * (paradise ? 1.25f : 1.f);
+    // antique: low-pitch clay-tile roofs (~20 deg, Roman tegula/imbrex), mostly hipped
+    const bool antique = p.context.era == Era::Antique;
+    if (antique) roofH = std::max(0.7f, std::min(roofH, d * 0.5f * 0.36f + 0.2f));
     const float oh = std::max(der.overhang, paradise ? 0.55f : (facade == FacadeMaterial::Wood ? 0.35f : 0.22f));
     hm.spec.roofOverhang = oh;
     // eave fascia / verge boards / soffit: dark timber on wood houses, painted boards otherwise
@@ -1654,7 +1726,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
         appendBox(hm.roof, {hw, ph * 0.5f, 0.05f}, {0.f, wallH + ph * 0.5f, -hd + 0.05f}, pc);
         appendBox(hm.roof, {0.05f, ph * 0.5f, hd}, {hw - 0.05f, wallH + ph * 0.5f, 0.f}, pc);
         appendBox(hm.roof, {0.05f, ph * 0.5f, hd}, {-hw + 0.05f, wallH + ph * 0.5f, 0.f}, pc);
-    } else if (roofRoll < 0.45f || (der.roofPitchMul > 1.2f && roofRoll < 0.75f)) {
+    } else if (!antique && (roofRoll < 0.45f || (der.roofPitchMul > 1.2f && roofRoll < 0.75f))) {
         fuhgl::render::MeshData trim, ends;
         hm.roof = gableRoof(w, d, roofH, pal.roof, oh, &trim, &ends, trimCol, pal.wall);
         hm.spec.roofType = RoofType::Gable;
@@ -1663,7 +1735,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
         shiftY(ends, wallH);
         appendTransformed(hm.details, trim, fuhgl::math::translate({0.f, 0.f, 0.f}));
         appendTransformed(hm.walls, ends, fuhgl::math::translate({0.f, 0.f, 0.f}));
-    } else if (roofRoll < 0.7f && der.roofPitchMul <= 1.2f) {
+    } else if (!antique && roofRoll < 0.7f && der.roofPitchMul <= 1.2f) {
         fuhgl::render::MeshData trim, ends;
         hm.roof = shedRoof(w, d, roofH, pal.roof, oh, &trim, &ends, trimCol, pal.wall);
         hm.spec.roofType = RoofType::Shed;
@@ -1691,7 +1763,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
     if ((hm.spec.roofType == RoofType::Gable || hm.spec.roofType == RoofType::Hipped)) {
         const float hd = d * 0.5f + oh;
         const float slope = std::atan2(roofH, hd);
-        if (rng.nextf() < 0.15f + 0.4f * p.clutter) { // solar panels (dark blue, tilted on the slope)
+        if (rng.nextf() < 0.15f + 0.4f * p.clutter && modern) { // solar panels (dark blue, tilted on the slope)
             hm.spec.hasSolar = true;
             for (int k = 0; k < 2; ++k) {
                 const float f = 0.35f + 0.25f * k; // fraction ridge->eave
@@ -1702,7 +1774,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
                     fuhgl::math::rotateX(slope));
             }
         }
-        if (rng.nextf() < 0.35f) { // flush roof window (Dachfenster) in the front slope
+        if (rng.nextf() < 0.35f && modern) { // flush roof window (Dachfenster) in the front slope
             hm.spec.hasRoofWindow = true;
             fuhgl::render::MeshData rw =
                 fuhgl::render::shapes::boxData({0.16f, 0.015f, 0.24f}, pal.window);
@@ -1714,7 +1786,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
 
     // --- Dachrinne: gutter along the eaves + one downpipe at the front-right corner
     //     (forced in wet climates) ---
-    if (der.forceGutter || (!der.forceFlat && rng.nextf() < 0.85f)) {
+    if ((der.forceGutter || (!der.forceFlat && rng.nextf() < 0.85f)) && modern) {
         hm.spec.hasGutter = true;
         const fuhgl::math::Vec3 metal{0.55f, 0.57f, 0.60f};
         const float eaveZ = d * 0.5f + oh;
@@ -1729,7 +1801,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
     }
 
     // --- Garage: side box with its own lean-to roof and a roller door ---
-    if (p.style != HouseStyle::Highrise && rng.nextf() < 0.35f) {
+    if (p.style != HouseStyle::Highrise && rng.nextf() < 0.35f && modern) {
         hm.spec.hasGarage = true;
         const float gw2 = std::min(3.4f, w * 0.6f), gd = d * 0.9f, gh = 2.5f;
         const float gx = w * 0.5f + gw2 * 0.5f - 0.05f;
@@ -1859,8 +1931,8 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
             fuhgl::math::translate({w * 0.28f, wallH + roofH * 0.5f, -d * 0.22f}) *
             fuhgl::math::rotateZ(tilt));
     }
-    if (p.style == HouseStyle::Village && facade == FacadeMaterial::Plaster && !paradise &&
-        rng.nextf() < 0.45f) {
+    if ((p.style == HouseStyle::Village || p.context.era == Era::Medieval) && facade == FacadeMaterial::Plaster &&
+        !paradise && (rng.nextf() < 0.45f || p.context.era == Era::Medieval)) {
         // Fachwerk: dark timber sill/storey beams + corner posts on a plastered facade (no
         // free braces — they would cross the real window openings; board-clad wood houses get
         // corner boards / log ends instead)
@@ -1972,7 +2044,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
             ++hm.spec.props;
         }
         // AC unit on a side wall
-        if (rng.nextf() < 0.3f * cl) {
+        if (rng.nextf() < 0.3f * cl && modern) {
             const float az = rng.range(-d * 0.2f, d * 0.2f), ay = p.floorHeight * 0.8f;
             appendBox(hm.details, {0.05f, 0.22f, 0.35f}, {w * 0.5f + 0.05f, ay, az},
                       {0.80f, 0.82f, 0.85f});
@@ -1981,7 +2053,7 @@ HouseMesh HouseGenerator::generate(const Params& p) const {
             ++hm.spec.props;
         }
         // satellite dish on the front wall (CSG sphere cap), tilted toward the sky
-        if (rng.nextf() < 0.35f * cl) {
+        if (rng.nextf() < 0.35f * cl && modern) {
             fuhgl::render::SolidPtr dish =
                 fuhgl::render::makeSphere(0.17f) &
                 fuhgl::render::translated(fuhgl::render::makeCube({1.f, 0.1f, 1.f}), {0.f, 0.07f, 0.f});

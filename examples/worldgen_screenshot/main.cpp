@@ -21,7 +21,7 @@
 // Rendered headless (surfaceless EGL) to PNG for docs/images/.
 //
 // Usage: fuhglgraphics_worldgen_screenshot --prefix g31_worldgen [--width 1280] [--height 720]
-//          [--frames 16] [--seed 777] [--mode both|landscape|city|pipeline|village|world|tropical|wildfire] [--style town]
+//          [--frames 16] [--seed 777] [--mode both|landscape|city|pipeline|village|world|tropical|wildfire] [--era modern|medieval|antique] [--style town]
 //          [--fx all|none|hbao,ssr,bloom,volumetric,wetness] (village extra-effect selection)
 //          [--surface asphalt|cobble|paving|dirt] [--wet]
 //   writes <prefix>_landscape.png, <prefix>_roads.png (street-level at the main hamlet),
@@ -89,6 +89,7 @@ struct Args {
     int width = 1280, height = 720, frames = 16;
     unsigned seed = 777u;
     int vegetationVariants = 0; ///< C3b: --vegetation-variants N (shared vegetation prototypes)
+    fuhglgraphics::procedural::Era era = fuhglgraphics::procedural::Era::Modern; ///< --era modern|medieval|antique
     std::string mode = "both"; // both | landscape | city | pipeline | village | world (= panorama) | tropical
     std::string style = "town"; // village | town | highrise (city house style)
     std::string surface = "asphalt"; // asphalt | cobble | paving | dirt (city road surface)
@@ -111,6 +112,10 @@ Args parseArgs(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--surface") == 0 && i + 1 < argc) a.surface = argv[++i];
         else if (std::strcmp(argv[i], "--fx") == 0 && i + 1 < argc) a.fx = argv[++i];
         else if (std::strcmp(argv[i], "--wet") == 0) a.wet = true;
+        else if (std::strcmp(argv[i], "--era") == 0 && i + 1 < argc) {
+            if (!fuhglgraphics::procedural::eraFromName(argv[++i], a.era))
+                std::fprintf(stderr, "worldgen_screenshot: unknown --era '%s' (modern|medieval|antique)\n", argv[i]);
+        }
         else if (std::strcmp(argv[i], "--only") == 0 && i + 1 < argc) a.only = argv[++i];
     }
     return a;
@@ -998,6 +1003,7 @@ int main(int argc, char** argv) {
     // --- landscape: generateWorld(Landscape) -> terrain + water + grass + trees + bushes ---
     if (doLandscape) {
         procedural::WorldGenParams p;
+        p.era = args.era;
         p.mode = procedural::WorldGenParams::Mode::Landscape;
         p.seed = args.seed;
         p.worldSize = 200.f;
@@ -1455,6 +1461,7 @@ int main(int argc, char** argv) {
     // Many effects on: water, CSM shadows, IBL, HBAO, SSR, bloom, volumetric fog, wetness.
     if (args.mode == "village") {
         procedural::WorldGenParams p;
+        p.era = args.era;
         p.mode = procedural::WorldGenParams::Mode::Landscape;
         p.seed = args.seed;
         p.worldSize = 200.f;
@@ -1718,6 +1725,7 @@ int main(int argc, char** argv) {
     // --- wildfire (phase 12b): generateWorld(Landscape) + world::WorldSimulation ------------
     if (doWildfire) {
         procedural::WorldGenParams p;
+        p.era = args.era;
         p.mode = procedural::WorldGenParams::Mode::Landscape;
         p.seed = args.seed;
         p.worldSize = 200.f;
@@ -1876,6 +1884,7 @@ int main(int argc, char** argv) {
     //     humid shore) drive the jungle vegetation. Writes <prefix>_tropical_sunset.png --
     if (doTropical) {
         procedural::WorldGenParams p;
+        p.era = args.era;
         p.mode = procedural::WorldGenParams::Mode::Landscape;
         p.seed = args.seed;
         p.worldSize = 420.f;        // big enough for a land strip west of the bay
@@ -2248,6 +2257,7 @@ int main(int argc, char** argv) {
     //     them, vegetation + clutter that keep off every footprint. The app only attaches it.
     if (doWorld) {
         procedural::WorldGenParams p = procedural::worldPresetParams(args.seed);
+        p.era = args.era;
         p.roadSurface = surfaceFromName(args.surface == "asphalt" ? "cobble" : args.surface); // old-town cobble
         p.wetRoads = args.wet;
         const procedural::GeneratedWorld world = procedural::generateWorld(p);
@@ -2265,6 +2275,21 @@ int main(int argc, char** argv) {
                          s.kind == procedural::SettlementKind::City ? "city"
                          : s.kind == procedural::SettlementKind::Village ? "village" : "hamlet",
                          s.center.x, s.center.y, s.houseCount);
+        {
+            // facade / roof material histogram (era rules check): brick plaster stone wood adobe concrete
+            int fac[6] = {0, 0, 0, 0, 0, 0}, roof[6] = {0, 0, 0, 0, 0, 0};
+            auto count = [&](const procedural::PlacedMesh& b) {
+                if (b.facade >= 0 && b.facade < 6) ++fac[b.facade];
+                if (b.roofMaterial >= 0 && b.roofMaterial < 6) ++roof[b.roofMaterial];
+            };
+            for (const auto& b : world.buildings) count(b);
+            for (const auto& c : world.cities) for (const auto& b : c.buildings) count(b);
+            std::fprintf(stderr,
+                         "worldgen_screenshot: era %s facades brick %d plaster %d stone %d wood %d adobe %d concrete %d"
+                         " | roofs tiles %d slate %d shingles %d thatch %d metal %d membrane %d\n",
+                         procedural::eraName(p.era), fac[0], fac[1], fac[2], fac[3], fac[4], fac[5], roof[0], roof[1],
+                         roof[2], roof[3], roof[4], roof[5]);
+        }
 
         scene::Scene scene;
         MeshArena arena;
@@ -2856,6 +2881,7 @@ int main(int argc, char** argv) {
     // --- city: generateWorld(City) -> WFC layout, roads, district plates, houses, parks ---
     if (doCity) {
         procedural::WorldGenParams p;
+        p.era = args.era;
         p.mode = procedural::WorldGenParams::Mode::City;
         p.seed = args.seed;
         p.houseStyle = args.style == "village" ? procedural::HouseStyle::Village
