@@ -329,6 +329,36 @@ public:
     float contactShadowThickness = 0.2f; ///< depth thickness treated as occluder
     int contactShadowSteps = 16;         ///< raymarch steps
 
+    /// @brief Lighting quality (rendering 2.0, step 1). All on by default; switch a term off
+    /// to compare against the previous model.
+    struct LightingParams {
+        /// Multiple-scattering energy compensation (Fdez-Aguera 2019): rough metals no longer
+        /// lose up to ~60 % of their specular energy (direct lights + IBL).
+        bool multiScatter = true;
+        /// Specular occlusion from the material/screen-space AO (Lagarde 2014): cavities stop
+        /// reflecting the sky.
+        bool specularOcclusion = true;
+        /// Geometric specular anti-aliasing in the G-buffer pass (Tokuyoshi/Kaplanyan): the
+        /// screen-space normal variance widens the roughness, so dense normal detail and
+        /// distant geometry stop sparkling. `specularAAVariance` scales it, `specularAAMax`
+        /// caps the added alpha^2.
+        bool specularAA = true;
+        float specularAAVariance = 0.25f;
+        float specularAAMax = 0.18f;
+        /// Without IBL: sky/ground hemisphere ambient (the scene ambient, brighter from above,
+        /// darker from below) plus a cheap hemisphere specular — metals and glossy surfaces
+        /// no longer turn black outside the direct light. Mean diffuse ambient unchanged.
+        bool hemisphereAmbient = true;
+        float hemisphereGround = 0.45f; ///< ground ambient relative to the sky (0..1)
+        /// Lower bound of the shading roughness (avoids the GGX singularity / fireflies of
+        /// perfectly smooth surfaces under point lights).
+        float minRoughness = 0.045f;
+        /// Decode albedo (material color x vertex color x texture) from sRGB to linear in the
+        /// G-buffer pass. Authored colors are sRGB; lighting them as linear values and gamma-
+        /// encoding again washed scenes out (low contrast/saturation).
+        bool srgbAlbedo = true;
+    } lighting;
+
     /// @brief G7: strength of the light-probe diffuse indirect term in the lighting pass
     /// (Effect::LightProbes). Set per frame via scene::EffectParams::lightProbeStrength.
     float lightProbeStrength = 1.f;

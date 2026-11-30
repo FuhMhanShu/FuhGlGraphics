@@ -19,6 +19,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `DeferredRenderer` routes the post graph per frame: every pass has a rule (active? / pass-through?); inactive pass-through passes (gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom, flare, taa, upscale at render scale 1, ca, dof) are no longer executed as full-screen copies — readers are redirected to the upstream resource (`chainSource()`, also for custom `PostPass` inputs). SSAO/HBAO write their neutral 1.0 once after being switched off and are skipped afterwards. Default scene: 6 instead of 14 post passes, frame GPU time −35 % (llvmpipe). Replaces the hand-written bypass ternaries (`transparentsOutput()` removed).
 - Behaviour change: the output texture of a bypassed pass is not written any more; use `DeferredRenderer::chainResource(name)` / `postGraphInfo()` (`Resource::aliasOf`, `Pass::passthrough`, dotted alias edges in the DOT export) instead of reading e.g. `postGraph().texture("hdrB")` directly. Images differ from before by ≤ 1 LSB almost everywhere (the old copies were not lossless).
 
+### Changed (phase 16a — lighting quality, rendering 2.0)
+
+- **sRGB albedo decode** in the G-buffer pass (authored colors were lit as linear and gamma-encoded twice → washed-out scenes). Every rendered image changes (more contrast and saturation); all screenshot references re-rendered.
+- G-buffer normals `GL_RGB10_A2` instead of RGBA8 (no banded highlights).
+- `DeferredRenderer::lighting` (`LightingParams`): multiple-scattering energy compensation, specular occlusion, geometric specular AA, hemisphere ambient + specular without IBL, minimum roughness — all on by default, each switchable. Test `tests/gl_smoke_lighting.cpp`.
+- `docs/EDITOR_ROADMAP.md`: plan for the Qt-free editor 2.0 + MCP overhaul.
+
 ### Added (phase 12b — world simulation in the picture)
 
 - `WorldSimulation::vegetationHealth()`, `survives(x, z, id)` (seeded thinning of burnt/withered vegetation), `surfaceTint()` (burn scars → ash, drought → straw). `worldgen_screenshot --mode wildfire` → `docs/images/g46_wildfire.png` (drought, wind-driven fire front as G44 fires, burn scar, thinned trees). The worldgen screenshot loop forwards `FrameData::fires` to the renderer.

@@ -107,7 +107,9 @@ int main() {
     std::fprintf(stderr, "gl_smoke_procedural: center without blob = (%d,%d,%d,%d)\n", withoutBlob[0],
                  withoutBlob[1], withoutBlob[2], withoutBlob[3]);
 
-    const bool lit = withBlob[3] == 255 && (withBlob[0] + withBlob[1] + withBlob[2]) > 60;
+    // (threshold 40: since rendering 2.0 the saturated orange albedo is sRGB-decoded, the
+    // un-ambient-lit blob centre is darker; visibility itself is checked by `differs`)
+    const bool lit = withBlob[3] == 255 && (withBlob[0] + withBlob[1] + withBlob[2]) > 40;
     const bool differs = std::abs(int(withBlob[0]) - int(withoutBlob[0])) +
                              std::abs(int(withBlob[1]) - int(withoutBlob[1])) +
                              std::abs(int(withBlob[2]) - int(withoutBlob[2])) > 10;
