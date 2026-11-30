@@ -179,6 +179,7 @@ void WorldSimulation::finishInit() {
     std::vector<int> fill(inflowStart_.begin(), inflowStart_.end() - 1);
     for (std::size_t i = 0; i < n; ++i) // ascending i -> deterministic order
         if (downhill_[i] >= 0) inflow_[static_cast<std::size_t>(fill[static_cast<std::size_t>(downhill_[i])]++)] = static_cast<int>(i);
+    veg0_ = veg_;
     moistN_ = moist_;
     surfN_ = surf_;
     vegN_ = veg_;
@@ -387,6 +388,40 @@ std::vector<render::FireSource> WorldSimulation::fireSources(int maxCount, int b
         out.push_back(fs);
     }
     return out;
+}
+
+float WorldSimulation::vegetationHealth(float x, float z) const {
+    if (w_ <= 0) return 1.f;
+    const float v0 = sample(veg0_, x, z);
+    if (v0 < 0.02f) return 1.f;
+    return clamp01(sample(veg_, x, z) / v0);
+}
+
+bool WorldSimulation::survives(float x, float z, std::uint32_t id) const {
+    const float h = vegetationHealth(x, z);
+    const float keep = clamp01((h - 0.15f) / 0.6f);
+    return hash01(p_.seed, 0xC0FFEEull, id, 3u) < keep || keep >= 1.f;
+}
+
+fuhgl::math::Vec3 WorldSimulation::surfaceTint(const fuhgl::math::Vec3& albedo, float x, float z) const {
+    if (w_ <= 0) return albedo;
+    fuhgl::math::Vec3 c = albedo;
+    // drought: green ground fades to straw
+    const float greenness = clamp01((albedo.y - std::max(albedo.x, albedo.z)) * 6.f);
+    const float dryness = clamp01((0.25f - moistureAt(x, z)) / 0.2f) * greenness;
+    if (dryness > 0.f) {
+        const float l = 0.3f * albedo.x + 0.59f * albedo.y + 0.11f * albedo.z;
+        const fuhgl::math::Vec3 straw = fuhgl::math::Vec3{1.25f, 1.0f, 0.5f} * l;
+        c = c * (1.f - 0.75f * dryness) + straw * (0.75f * dryness);
+    }
+    // burn scar: ash / charcoal
+    const float ch = clamp01(charAt(x, z));
+    if (ch > 0.f) {
+        const fuhgl::math::Vec3 ash{0.045f, 0.040f, 0.036f};
+        const float k = 0.9f * ch;
+        c = c * (1.f - k) + ash * k;
+    }
+    return c;
 }
 
 void WorldSimulation::applyTo(scene::EffectParams& params, const fuhgl::math::Vec3& cameraPos) const {

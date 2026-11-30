@@ -328,6 +328,9 @@ jobs:
           # G38 rain / thunderstorm / after the rain in the same world (volumetric clouds, rain
           # streaks, surface-dependent wetness) — manual/, not PSNR-gated
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot --prefix docs/images/ci/manual/g38_world --width 1280 --height 720 --frames 16 --seed 777 --mode rain || true
+          # phase 12b wildfire: world::WorldSimulation (drought, wind-driven fire front, burn scar,
+          # thinned trees) + G44 fires/heat haze — volumetric flames are llvmpipe-sensitive -> manual/
+          FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot --prefix docs/images/ci/manual/g46 --width 1280 --height 720 --frames 16 --seed 777 --mode wildfire || true
 
       # G4: glTF demo needs a WITH_QT build (PNG/JPEG decode via QImage) + the CC0 demo
       # asset (Kenney, pinned commit — not vendored into the repo, see N7).

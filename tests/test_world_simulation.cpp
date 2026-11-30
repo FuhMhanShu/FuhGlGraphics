@@ -333,6 +333,36 @@ void testGeneratedWorld() {
     CHECK(s.hash() == s2.hash());
 }
 
+void testRenderOutputs() {
+    using fuhgl::math::Vec3;
+    WorldSimulation s;
+    s.initUniform(40, 40, 2.f, 0.1f, 0.8f);
+    const Vec3 grass{0.20f, 0.45f, 0.15f}, rock{0.42f, 0.40f, 0.38f};
+    // untouched: full health, everything survives, moist-enough ground keeps its color
+    CHECK_NEAR(s.vegetationHealth(0.f, 0.f), 1.f, 1e-5f);
+    int kept = 0;
+    for (std::uint32_t id = 0; id < 200; ++id) kept += s.survives(0.f, 0.f, id) ? 1 : 0;
+    CHECK(kept == 200);
+    // drought (moisture 0.1): green turns to straw (red up, green down), rock unchanged
+    const Vec3 dry = s.surfaceTint(grass, 0.f, 0.f);
+    CHECK(dry.x > grass.x + 0.05f);
+    CHECK(dry.y / dry.x < grass.y / grass.x);
+    const Vec3 r = s.surfaceTint(rock, 0.f, 0.f);
+    CHECK_NEAR(r.x, rock.x, 1e-5f);
+    // after a fire: scars go dark, trees there mostly die
+    s.ignite(-30.f, 0.f);
+    run(s, calm(), 400.f);
+    const float health = s.vegetationHealth(-30.f, 0.f);
+    CHECK(health < 0.3f);
+    const Vec3 scar = s.surfaceTint(rock, -30.f, 0.f);
+    CHECK(scar.x < 0.5f * rock.x);
+    kept = 0;
+    for (std::uint32_t id = 0; id < 200; ++id) kept += s.survives(-30.f, 0.f, id) ? 1 : 0;
+    CHECK(kept < 60);
+    // survival is deterministic per id
+    for (std::uint32_t id = 0; id < 50; ++id) CHECK(s.survives(-30.f, 0.f, id) == s.survives(-30.f, 0.f, id));
+}
+
 void testPerformance() {
     WorldSimulation s;
     s.initUniform(128, 128, 2.f, 0.15f, 0.8f);
@@ -362,5 +392,6 @@ void runWorldSimulationTests() {
     testFireSources();
     testDeterminism();
     testGeneratedWorld();
+    testRenderOutputs();
     testPerformance();
 }
