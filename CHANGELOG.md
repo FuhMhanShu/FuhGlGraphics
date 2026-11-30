@@ -19,6 +19,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `DeferredRenderer` routes the post graph per frame: every pass has a rule (active? / pass-through?); inactive pass-through passes (gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom, flare, taa, upscale at render scale 1, ca, dof) are no longer executed as full-screen copies — readers are redirected to the upstream resource (`chainSource()`, also for custom `PostPass` inputs). SSAO/HBAO write their neutral 1.0 once after being switched off and are skipped afterwards. Default scene: 6 instead of 14 post passes, frame GPU time −35 % (llvmpipe). Replaces the hand-written bypass ternaries (`transparentsOutput()` removed).
 - Behaviour change: the output texture of a bypassed pass is not written any more; use `DeferredRenderer::chainResource(name)` / `postGraphInfo()` (`Resource::aliasOf`, `Pass::passthrough`, dotted alias edges in the DOT export) instead of reading e.g. `postGraph().texture("hdrB")` directly. Images differ from before by ≤ 1 LSB almost everywhere (the old copies were not lossless).
 
+### Added (world eras: Medieval, Antique + civic buildings)
+
+- `WorldGenParams::era` (`procedural/era.hpp`): era rule layer for houses (half-timbering, period materials, storey caps, no modern installations), roads (cobble / Roman paving, torches, no lane markings), bridges (no steel), city streets. See `docs/WORLD_ERAS.md`.
+- `procedural/landmarks.hpp`: ornamented church and temple, manor / villa, market hall / basilica / shopping hall, school, castle / fort / palace, masonry city walls with gate towers; `WorldGenParams::civicBuildings` places the era's buildings in cities and a castle on a hill. `worldgen_screenshot --era`, new shots `_world_landmark.png`, `_world_castle.png`.
+- Night water: reflections mirror the procedural weather sky; water body + foam are lit (no glow at night).
+
 ### Changed (road + bridge quality)
 
 - Road ribbons: dense stations (≤ ½ terrain cell) and columns (≤ 0.5 m), conservative terrain height (never pierced by the terrain mesh — the saw-toothed edges are gone), vertical edge skirts, class lift against z-fighting, terrain normals, wear noise, gravel shoulders, highway lane markings, along/across UVs. Bench carving at full strength under the whole ribbon; the splat verge is a worn grass/gravel/sand mix instead of a pale sand halo. Ruts never dip below the terrain.
