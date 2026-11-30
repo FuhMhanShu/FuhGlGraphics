@@ -1,6 +1,7 @@
 #include "fuhglgraphics/render/deferred_renderer.hpp"
 #include "fuhglgraphics/gpu/gpu_resources.hpp"
 #include "fuhglgraphics/shader/shader_library.hpp"
+#include "fuhglgraphics/render/material_block.hpp"
 
 #include <fuhglgraphics/anim/gpu_skinner.hpp>
 #include <fuhglgraphics/render/bloom.hpp>
@@ -90,6 +91,7 @@ void registerDeferredShaderSources(fuhglgraphics::shader::ShaderLibrary& lib) {
         {"deferred/glass.frag", kGlassFrag},
     };
     for (const auto& src : sources) lib.addSource(src.name, src.text);
+    lib.addSource("material/block.glsl", kMaterialBlockGlsl); // B2 MaterialBlock + uniform aliases
     // composed programs (formerly C++ string concatenation)
     lib.addSource("deferred/lighting.frag",
                   "#include \"lighting/head.glsl\"\n"
@@ -158,7 +160,8 @@ struct DeferredRenderer::Impl {
     // A4: registrations of every GPU resource owned here (removed with the Impl) + the
     // size-tracked aggregates whose memory lives in FuhGLCore objects / the graph pool
     std::vector<fuhglgraphics::gpu::TrackedResource> tracked;
-    fuhglgraphics::gpu::TrackedResource trackPost, trackShadow, trackCsm, trackPointShadow;
+    fuhglgraphics::gpu::TrackedResource trackPost, trackShadow, trackCsm, trackPointShadow, trackMaterials;
+    MaterialBlockBuffer materials; ///< B2: per-frame material uniform buffer (binding 2)
 };
 
 DeferredRenderer::DeferredRenderer() : impl_(std::make_unique<Impl>()) {}
@@ -397,6 +400,10 @@ bool DeferredRenderer::createInternal() {
     im.programLib = shaderLib_;
     im.programGeneration = shaderLib_->generation();
     im.programsBuilt = true;
+    // B2: G-buffer programs read the material parameters from the MaterialBlock UBO
+    im.gbufferMat.program().bindUniformBlock("MaterialBlock", kMaterialBlockBinding);
+    if (im.skinProgramReady) im.gbufferSkinMat.program().bindUniformBlock("MaterialBlock", kMaterialBlockBinding);
+    if (!im.materials.create()) return false;
     // G44 blackbody LUT (CPU Planck x CIE integration, once per create)
     for (int i = 0; i < 32; ++i) {
         const float T = 500.f + 2100.f * static_cast<float>(i) / 31.f;
@@ -524,6 +531,8 @@ void DeferredRenderer::registerGpuResources() {
     im.trackShadow = gpu::trackBytes(reg, "FGG.shadow.map", C::Shadow, 0);
     im.trackCsm = gpu::trackBytes(reg, "FGG.shadow.cascades", C::Shadow, 0);
     im.trackPointShadow = gpu::trackBytes(reg, "FGG.shadow.point_cube", C::Shadow, 0);
+    im.trackMaterials = gpu::trackBytes(reg, "FGG.materials.ubo", C::Internal, 0, gpu::ResourceKind::Buffer,
+                                        gpu::Lifetime::Transient);
 }
 
 // A4: sizes of the aggregates — called after createInternal() and once per frame (cheap:
@@ -544,6 +553,7 @@ void DeferredRenderer::refreshGpuTracking() {
 #endif
     im.trackShadow.setBytes(im.shadowMap.size() > 0 ? shadowBytes(im.shadowMap.size(), 1, im.shadowMap.moments()) : 0u);
     im.trackCsm.setBytes(im.csm.cascadeCount() > 0 ? shadowBytes(im.csm.size(), im.csm.cascadeCount(), im.csm.moments()) : 0u);
+    im.trackMaterials.setBytes(im.materials.capacityBytes());
     im.trackPointShadow.setBytes(pointShadowMap_.size() > 0 ? shadowBytes(pointShadowMap_.size(), 6, pointShadowMap_.moments()) : 0u);
 }
 
@@ -838,59 +848,57 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     prog.setUniform("uCamPos", scene.camera->eye()); // POM view ray
     prog.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
                                                       static_cast<float>(internalHeight_)));
-    // per-item uniforms, shared by the plain and the G14 skinning program
-    auto setItemUniforms = [&](fuhgl::Program& p, const fuhgl::render::DrawItem& item, std::size_t i,
-                               int instanced) {
-        p.setUniform("uModel", item.model);
-        p.setUniform("uInstanced", instanced);
-        p.setUniform("uMaterialId", materialIds && i < materialIds->size() ? (*materialIds)[i] : 0u);
-        const fuhgl::render::Material* preset =
-            (item.material && item.material->builtinShader) ? item.material : nullptr;
+    // B2: material parameters come from one uniform buffer (MaterialBlock, one slot per
+    // material of this frame, uploaded once) — per item only the slot is bound and the
+    // per-item uniforms are set through locations looked up once per frame. Textures are
+    // re-bound only when they change between consecutive items.
+    MaterialBlockBuffer& mats = im.materials;
+    mats.begin();
+    std::vector<int> itemSlot(scene.items.size(), 0);
+    for (std::size_t i = 0; i < scene.items.size(); ++i) {
+        const MaterialInstance* inst =
+            materialInstances_ && i < materialInstances_->size() ? (*materialInstances_)[i] : nullptr;
+        itemSlot[i] = inst ? mats.slotFor(inst, scene.items[i].material) : mats.slotFor(scene.items[i].material);
+    }
+    std::vector<int> batchSlot;
+    if (instanceBatches_)
+        for (const InstanceBatch* b : *instanceBatches_) batchSlot.push_back(b ? mats.slotFor(b->material) : 0);
+    mats.upload();
+    profiler_.counters().materialSlots = static_cast<std::uint32_t>(mats.slotCount());
+    struct ItemLocs {
+        fuhgl::gl::GLint model, instanced, materialId, sss;
+    };
+    auto locsOf = [](fuhgl::Program& p) {
+        p.use();
+        p.setUniform(p.uniformLocation("uMatTex"), fuhgl::render::kTextureUnitAlbedo);
+        p.setUniform(p.uniformLocation("uNormalTex"), fuhgl::render::kTextureUnitNormalMap);
+        p.setUniform(p.uniformLocation("uHeightTex"), fuhgl::render::kTextureUnitHeightMap);
+        return ItemLocs{p.uniformLocation("uModel"), p.uniformLocation("uInstanced"), p.uniformLocation("uMaterialId"),
+                        p.uniformLocation("uSss")};
+    };
+    const bool skinAvailable = im.skinProgramReady && effectEnabled(Effect::GpuSkinning);
+    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1};
+    const ItemLocs plainLocs = locsOf(prog); // leaves the plain program current
+    fuhgl::gl::GLuint boundTex[3] = {~0u, ~0u, ~0u}; // albedo, normal, height units
+    auto bindTex = [&](int k, int unit, const fuhgl::Texture* t) {
+        if (!t || boundTex[k] == t->id()) return;
+        fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + unit);
+        f.glBindTexture(static_cast<fuhgl::gl::GLenum>(t->target()), t->id());
+        boundTex[k] = t->id();
+    };
+    auto setItemUniforms = [&](fuhgl::Program& p, const ItemLocs& l, const fuhgl::render::DrawItem& item,
+                               std::size_t i, int instanced) {
+        p.setUniform(l.model, item.model);
+        p.setUniform(l.instanced, instanced);
+        p.setUniform(l.materialId, materialIds && i < materialIds->size() ? (*materialIds)[i] : 0u);
+        // G33: per-item subsurface factor -> oPbr.a (parallel array, 0 when absent / no preset)
+        const bool preset = item.material && item.material->builtinShader;
+        p.setUniform(l.sss, preset && subsurface && i < subsurface->size() ? (*subsurface)[i] : 0.f);
+        mats.bind(itemSlot[i]);
         if (preset) {
-            p.setUniform("uAlbedo", preset->albedo);
-            p.setUniform("uEmissive", preset->emissive);
-            p.setUniform("uUseTex", preset->albedoTexture ? 1 : 0);
-            if (preset->albedoTexture) {
-                fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + fuhgl::render::kTextureUnitAlbedo);
-                f.glBindTexture(static_cast<fuhgl::gl::GLenum>(preset->albedoTexture->target()),
-                                preset->albedoTexture->id());
-                p.setUniform("uMatTex", fuhgl::render::kTextureUnitAlbedo);
-            }
-            p.setUniform("uUseNormalMap", preset->normalMap ? 1 : 0);
-            if (preset->normalMap) {
-                fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + fuhgl::render::kTextureUnitNormalMap);
-                f.glBindTexture(static_cast<fuhgl::gl::GLenum>(preset->normalMap->target()),
-                                preset->normalMap->id());
-                p.setUniform("uNormalTex", fuhgl::render::kTextureUnitNormalMap);
-            }
-            // POM: parallax height map on unit kTextureUnitHeightMap (5)
-            p.setUniform("uUseHeightMap", preset->heightMap ? 1 : 0);
-            if (preset->heightMap) {
-                fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + fuhgl::render::kTextureUnitHeightMap);
-                f.glBindTexture(static_cast<fuhgl::gl::GLenum>(preset->heightMap->target()),
-                                preset->heightMap->id());
-                p.setUniform("uHeightTex", fuhgl::render::kTextureUnitHeightMap);
-                p.setUniform("uParallaxScale", preset->parallaxScale);
-                p.setUniform("uParallaxLayers", preset->parallaxLayers);
-            } else {
-                p.setUniform("uParallaxScale", 0.f);
-                p.setUniform("uParallaxLayers", 1);
-            }
-            p.setUniform("uMetallic", preset->metallic);
-            p.setUniform("uRoughness", preset->roughness);
-            p.setUniform("uAo", preset->ao);
-            // G33: per-item subsurface factor -> oPbr.a (parallel array, 0 when absent)
-            p.setUniform("uSss", subsurface && i < subsurface->size() ? (*subsurface)[i] : 0.f);
-        } else {
-            p.setUniform("uAlbedo", fuhgl::math::Vec3{1.f, 1.f, 1.f});
-            p.setUniform("uEmissive", fuhgl::math::Vec3{0.f, 0.f, 0.f});
-            p.setUniform("uUseTex", 0);
-            p.setUniform("uUseNormalMap", 0);
-            p.setUniform("uUseHeightMap", 0);
-            p.setUniform("uSss", 0.f);
-            p.setUniform("uMetallic", 0.f);
-            p.setUniform("uRoughness", 0.5f);
-            p.setUniform("uAo", 1.f);
+            bindTex(0, fuhgl::render::kTextureUnitAlbedo, item.material->albedoTexture);
+            bindTex(1, fuhgl::render::kTextureUnitNormalMap, item.material->normalMap);
+            bindTex(2, fuhgl::render::kTextureUnitHeightMap, item.material->heightMap);
         }
     };
     for (std::size_t i = 0; i < scene.items.size(); ++i) {
@@ -904,7 +912,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         // G14: skinned item -> skinning program (GLSL 430 palette SSBO) when enabled+supported
         const anim::GpuSkinner* skin =
             (skins && i < skins->size()) ? (*skins)[i] : nullptr;
-        if (skin && skin->isReady() && im.skinProgramReady && effectEnabled(Effect::GpuSkinning)) {
+        if (skin && skin->isReady() && skinAvailable) {
             fuhgl::Program& sp = im.gbufferSkinMat.program();
             sp.use();
             sp.setUniform("uViewProj", viewProj);
@@ -912,19 +920,15 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             sp.setUniform("uCamPos", scene.camera->eye()); // POM view ray
             sp.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
                                                            static_cast<float>(internalHeight_)));
-            setItemUniforms(sp, item, i, 0);
+            setItemUniforms(sp, skinLocs, item, i, 0);
             skin->bindPalette();
             skin->draw();
             ++profiler_.counters().drawCalls;
             ++profiler_.counters().instances;
             prog.use(); // restore the plain program for the following items
-            prog.setUniform("uViewProj", viewProj);
-            prog.setUniform("uPrevViewProj", prevViewProj);
-            prog.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
-                                                              static_cast<float>(internalHeight_)));
             continue;
         }
-        setItemUniforms(prog, item, i, mesh->instanceCount() > 0 ? 1 : 0);
+        setItemUniforms(prog, plainLocs, item, i, mesh->instanceCount() > 0 ? 1 : 0);
         mesh->draw();
         {   // Milestone A counters (triangle estimate: indexed or plain triangle lists)
             FrameCounters& c = profiler_.counters();
@@ -933,6 +937,35 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             ++c.drawCalls;
             c.instances += static_cast<std::uint32_t>(inst);
             c.triangles += prims * inst;
+        }
+    }
+
+    // --- C1: instance batches — culled per frame, one (indirect) instanced draw each ---
+    if (instanceBatches_ && !instanceBatches_->empty()) {
+        // cull first: the GPU path dispatches a compute program (changes the current program)
+        for (InstanceBatch* batch : *instanceBatches_)
+            if (batch && batch->instanceCount() > 0) batch->cull(viewProj);
+        prog.use();
+        const fuhgl::math::Mat4 identity{};
+        for (std::size_t b = 0; b < instanceBatches_->size(); ++b) {
+            InstanceBatch* batch = (*instanceBatches_)[b];
+            if (!batch || batch->instanceCount() <= 0) continue;
+            prog.setUniform(plainLocs.model, identity);
+            prog.setUniform(plainLocs.instanced, 1);
+            prog.setUniform(plainLocs.materialId, batch->materialId);
+            const bool preset = batch->material && batch->material->builtinShader;
+            prog.setUniform(plainLocs.sss, preset ? batch->subsurface : 0.f);
+            mats.bind(batchSlot[b]);
+            if (preset) {
+                bindTex(0, fuhgl::render::kTextureUnitAlbedo, batch->material->albedoTexture);
+                bindTex(1, fuhgl::render::kTextureUnitNormalMap, batch->material->normalMap);
+                bindTex(2, fuhgl::render::kTextureUnitHeightMap, batch->material->heightMap);
+            }
+            batch->draw();
+            FrameCounters& c = profiler_.counters();
+            ++c.drawCalls;
+            ++c.instanceBatches;
+            c.instances += static_cast<std::uint32_t>(batch->instanceCount()); // submitted (pre-cull)
         }
     }
 
@@ -1202,7 +1235,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     // per-item shadow casting (G9): the depth pass only draws items flagged castShadow
     fuhgl::render::SceneView shadowScene;
     const fuhgl::render::SceneView* shadowView = &s;
-    if ((castShadow && !castShadow->empty()) || curWater_) {
+    const bool haveBatches = instanceBatches_ && !instanceBatches_->empty();
+    if ((castShadow && !castShadow->empty()) || curWater_ || haveBatches) {
         shadowScene = s;
         std::vector<fuhgl::render::DrawItem> items;
         items.reserve(s.items.size());
@@ -1211,6 +1245,11 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
             if (castShadow && !castShadow->empty() && (i >= castShadow->size() || !(*castShadow)[i])) continue;
             items.push_back(s.items[i]);
         }
+        // C1: instance batches cast with all their instances (the mesh's own instance data)
+        if (haveBatches)
+            for (const InstanceBatch* b : *instanceBatches_)
+                if (b && b->castShadow && b->instanceCount() > 0 && b->mesh())
+                    items.push_back(fuhgl::render::DrawItem{b->mesh(), b->material, fuhgl::math::Mat4{}, nullptr});
         shadowScene.items = std::move(items);
         shadowView = &shadowScene;
     }

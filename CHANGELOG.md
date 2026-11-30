@@ -19,6 +19,24 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `DeferredRenderer` routes the post graph per frame: every pass has a rule (active? / pass-through?); inactive pass-through passes (gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom, flare, taa, upscale at render scale 1, ca, dof) are no longer executed as full-screen copies — readers are redirected to the upstream resource (`chainSource()`, also for custom `PostPass` inputs). SSAO/HBAO write their neutral 1.0 once after being switched off and are skipped afterwards. Default scene: 6 instead of 14 post passes, frame GPU time −35 % (llvmpipe). Replaces the hand-written bypass ternaries (`transparentsOutput()` removed).
 - Behaviour change: the output texture of a bypassed pass is not written any more; use `DeferredRenderer::chainResource(name)` / `postGraphInfo()` (`Resource::aliasOf`, `Pass::passthrough`, dotted alias edges in the DOT export) instead of reading e.g. `postGraph().texture("hdrB")` directly. Images differ from before by ≤ 1 LSB almost everywhere (the old copies were not lossless).
 
+### Added (Milestone C1 — culled instance batches)
+
+- `render/instance_batch.hpp`: `InstanceBatch` (one mesh × many transforms) frustum-culled per frame — GPU path on FuhGLCore's `GpuCuller` (compute + indirect draw, GL ≥ 4.3), CPU fallback with a compacted instance buffer; `cullSpheres()` (pure). `DeferredRenderer::setInstanceBatches()` (G-buffer culled, shadows full); profiler counter `instanceBatches`. 40k instances: 40 001 → 2 draws, G-buffer 62.8 → 40.6 ms on llvmpipe, pixel-identical. Tests `tests/test_instance_batch.cpp`, `tests/gl_smoke_instancing.cpp`.
+
+### Added (Milestone B4a — asset database)
+
+- New module `assets/` (`assets/asset_database.hpp`): `AssetDatabase` with stable 128-bit ids in `.fggmeta` sidecars, scan (added/modified/removed, size+mtime fast path, content hash), importers with dependency tracking (shader `#include` graph, glTF external URIs, pass-through, custom via `registerImporter()`), content-addressed incremental import (`<cache>/derived/<key>.bin`), persistent index (`assetdb.json`), import settings, `load()` / `loadAsync()`, `dependents()`. Test `tests/test_asset_database.cpp`.
+
+### Changed (Milestone B3a — scene runtime hot paths)
+
+- `Scene::fillFrame()` −56 % instructions (20k nodes): inline preset materials persist and are synced in place (no per-frame allocation), `FrameData` vectors keep their capacity, exact centre/extent world AABBs instead of 8 transformed corners, `Component::asMesh()/asWater()/asTerrain()` instead of `dynamic_cast`, direct TRS composition in `Node::localMatrix()`. Images unchanged. Test `tests/test_scene_runtime.cpp`.
+
+### Added (Milestone B2a — material blocks)
+
+- `render/material_block.hpp`: std140 `MaterialBlock` (base color, emission, metallic/roughness/AO, parallax, texture flags, transmission/IOR, custom), `materialBlockFrom()`, `MaterialInstance` (parameter overrides on a base material), `MaterialBlockBuffer` (per-frame dedup + one UBO upload, `glBindBufferRange` per draw), GLSL `material/block.glsl` with aliases for the old uniform names.
+- G-buffer pass reads material parameters from the block (4 instead of 14 uniforms per draw, no per-draw name lookups, texture re-binds only on change); `DeferredRenderer::setMaterialInstances()`; profiler counter `materialSlots`.
+- Tests `tests/test_material_block.cpp`, `tests/gl_smoke_materials.cpp`.
+
 ### Added (Milestone B1 — shader library)
 
 - New module `shader/` (`shader/shader_library.hpp`): `ShaderLibrary` with named embedded sources + directory overrides (`addSource`, `source`, `setSourceDirectory`, `exportSources`), preprocessor (`#include` relative/root, `#pragma once`, cycle/missing errors with file:line, `#version` hoisting, defines), `mapCompilerLog()` (Mesa/NVIDIA/generic logs → `file:line:col`), program-binary cache in memory and on disk (`setBinaryCacheDirectory`, content-addressed, falls back to compiling on rejected binaries), hot reload (`pollChanges`, `generation`), `ShaderStats`, `dependenciesOf()`.

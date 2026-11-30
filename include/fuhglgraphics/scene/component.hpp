@@ -47,6 +47,10 @@ public:
     /// @brief Contributes to the frame (draw items / lights) — called by Scene::fillFrame()
     /// for each visible node. Default: nothing.
     virtual void fill(const Node& /*node*/, FrameData& /*frame*/) const {}
+    /// @brief B3: cheap type queries for the per-frame hot paths (instead of dynamic_cast).
+    virtual const class MeshComponent* asMesh() const { return nullptr; }
+    virtual const class WaterComponent* asWater() const { return nullptr; }
+    virtual const class TerrainComponent* asTerrain() const { return nullptr; }
 
 private:
     friend class Node;
@@ -123,6 +127,7 @@ public:
     }
 
     void fill(const Node& node, FrameData& frame) const override;
+    const MeshComponent* asMesh() const override { return this; }
 
 private:
     /// Owned preset materials, one per entry without an explicit `material` (synced at fill).
@@ -199,6 +204,7 @@ public:
     water::WaterSurface surface;
 
     void fill(const Node& node, FrameData& frame) const override; // defined in component.cpp
+    const WaterComponent* asWater() const override { return this; }
 };
 
 /// @brief G44 fire component: one render::FireSource whose `position` is local to the node.
@@ -253,6 +259,7 @@ public:
 /// node-local xz, terrain centered at the node origin).
 class TerrainComponent : public Component {
 public:
+    const TerrainComponent* asTerrain() const override { return this; }
     fuhgl::render::LodMesh lodMesh;   ///< terrain LOD levels (level 0 = full grid)
     std::vector<float> heights;       ///< CPU heightmap copy (heightAt, 0..1 row-major)
     int gridW = 0, gridH = 0;

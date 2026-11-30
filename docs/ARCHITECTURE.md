@@ -254,7 +254,111 @@ Images: 109/112 CI reference shots bit-identical (the other 3 are non-determinis
 Next in B: move the GLSL from C++ literals into `shaders/*.glsl` files embedded at build
 time (CMake), permutation sets per material feature, then the material system (B2).
 
-## 5. Order after Milestone B
+### B2a — Material blocks (done)
+
+`render/material_block.hpp`:
+
+* `MaterialBlock` — one std140 block per material (96 B): base color + opacity, emission,
+  metallic / roughness / AO / parallax scale, texture flags + parallax layers, transmission
+  + IOR, four custom parameters — the common parameter set the special materials (glass,
+  water, terrain, vegetation, …) will map onto;
+* `materialBlockFrom(const fuhgl::render::Material*)` maps the FuhGLCore preset materials;
+* `MaterialInstance` — overrides selected parameters of a base material (or of the item's
+  material) without copying textures/programs; `DeferredRenderer::setMaterialInstances()`
+  (parallel to `SceneView::items`, like `materialIds`);
+* `MaterialBlockBuffer` — per frame all used materials are deduplicated into slots and
+  uploaded in **one** orphaned UBO update; per draw one `glBindBufferRange` (binding 2);
+* GLSL: `material/block.glsl` (`kMaterialBlockGlsl`) declares the block and aliases the old
+  uniform names (`uAlbedo`, `uMetallic`, …), so the G-buffer shader body is unchanged.
+
+G-buffer pass per draw: before 14 `glUniform*` calls with 14 name lookups; now 4
+`glUniform*` through locations looked up once per frame + 1 `glBindBufferRange`, textures only
+re-bound when they change. On llvmpipe this is not measurable (2000 draws ≈ 13 ms both ways —
+the driver's ≈ 6.5 µs per draw dominates); the point is the data layout: material parameters
+now live in a GPU buffer indexed per draw, which GPU-driven rendering (C, indirect draws with a
+material index) needs. Profiler counter `FrameCounters::materialSlots`. Images: 109/112
+bit-identical (the 3 others non-deterministic already).
+
+Found on the way: `fuhgl::Buffer::setData/setSubData` act on whatever buffer is bound to the
+target — callers must `bind()` first (the material upload initially overwrote the lights UBO).
+
+### B3a — Scene runtime hot paths (done)
+
+Measured first (callgrind, 20k nodes with one mesh each, 40 fills): `computeAabb` 27 %,
+`localMatrix` 10 %, `MeshComponent::fill` 10 %, `dynamic_cast` ≈ 15 %, malloc/free ≈ 10 %
+(the inline preset materials were destroyed and re-created every frame). Fixes, no API change:
+
+* inline presets persist per mesh entry and are synced in place (stable pointers);
+* `FrameData` keeps the capacity of its per-item vectors across frames;
+* world AABB of a mesh box via the exact centre/|M|·extent transform instead of 8 corners;
+* `Component::asMesh()/asWater()/asTerrain()` virtual queries instead of `dynamic_cast` in
+  the per-frame paths;
+* `Node::localMatrix()` composes TRS directly instead of three 4×4 products.
+
+Result: **2.20 G → 0.96 G instructions (−56 %)**; wall time (min of 3, noisy shared machine)
+10k nodes 2.5 → 1.9 ms, 100k nodes 42.5 → 30.6 ms. Images: 109/112 bit-identical.
+Tried and dropped: an identity fast path for `world * localOffset` (−1.5 %, not worth the code).
+
+Still pointer-chasing (100k nodes scale super-linearly): the next step is the flat runtime
+view of the plan — transforms/AABBs/draw records in contiguous arrays, rebuilt on structural
+change, updated linearly — which GPU-driven culling (C) will consume directly.
+
+### B4a — Asset database (done)
+
+New Qt-free module `assets/` (`include/fuhglgraphics/assets/asset_database.hpp`), the
+pipeline *source → import settings → dependency graph → derived asset*:
+
+* **stable ids** — 128-bit random id per source in a sidecar `<file>.fggmeta` (JSON: id +
+  import settings); moving a file with its sidecar keeps the id, a copied file+sidecar gets a
+  fresh id (the previous owner keeps it — deterministic), a deleted sidecar is restored;
+* **change detection** — size + mtime fast path, FNV-1a content hash otherwise; the index
+  (`<cache>/assetdb.json`) lets a new session skip hashing unchanged files (0 hashes);
+* **importers** per extension report dependencies through `ImportContext::readDependency()`:
+  shaders inline their `#include` graph (transitive, `#pragma once`, cycle errors), `.gltf`
+  tracks external buffer/image URIs, everything else passes through; custom importers via
+  `registerImporter()` (with a version that invalidates their derived data);
+* **incremental import** — derived key = hash(importer + version, content, settings, content
+  of every dependency) → `<cache>/derived/<key>.bin`; only assets whose key changed are
+  re-imported (an edited include re-imports exactly its includers), identical inputs share an
+  entry;
+* `load()` / `loadAsync()` (std::future), `dependents()`, `records()`, `setImportSettings()`.
+
+Not yet: GPU-side asset objects (textures/meshes created from derived data), the editor asset
+browser, wiring the shader library to read through the database — next steps once the world
+streaming (C) needs asynchronous asset loads.
+
+## 5. Milestone C — GPU culling, indirect rendering, LOD, streaming
+
+### C1 — Culled instance batches (done)
+
+FuhGLCore already had a GPU culler (F34: compute frustum test, compaction, indirect draw) —
+unused by FuhGlGraphics. `render/instance_batch.hpp` puts it to work:
+
+* `InstanceBatch` — one mesh × many world transforms (vegetation, rocks, props, buildings);
+  GL ≥ 4.3: `fuhgl::render::GpuCuller` (one compute dispatch + one `glDraw*Indirect`);
+  GL 3.3: the same sphere test on the CPU (`cullSpheres()`, pure) + a compacted divisor-1
+  instance buffer on its own VAO over the mesh buffers;
+* `DeferredRenderer::setInstanceBatches()` — batches are culled once per frame and drawn
+  into the G-buffer through the material block path (B2); shadow passes draw all instances
+  (the mesh's own instance data), so off-screen casters still cast;
+* profiler counter `instanceBatches`.
+
+Measured (llvmpipe, 192×108, boxes on a ground plane, shadows on):
+
+| instances | per-item draw items | batch GPU path | batch CPU path |
+|---|---|---|---|
+| 10 000 (8 064 visible) | 10 001 draws, 14.8 ms | 2 draws, 10.9 ms | 2 draws, 9.3 ms |
+| 40 000 (31 164 visible) | 40 001 draws, 62.8 ms | 2 draws, 40.6 ms | 2 draws, 39.3 ms |
+
+Frames are pixel-identical to the per-item reference on both paths; the visible count equals
+the CPU reference exactly. On llvmpipe the vertex work of the culled instances is the saving;
+on hardware the 20 000× fewer draw calls dominate.
+
+Next (C2): LOD selection inside the batch (per-instance distance → LOD buckets, one indirect
+command per level on the GPU path) and wiring `scene::Node::instancing` + the vegetation
+generator to batches; then world streaming (C3).
+
+## 6. Order after Milestone C
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/
   permutations, program cache + binary cache, hot reload, readable errors) → material

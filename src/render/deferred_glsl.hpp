@@ -44,20 +44,11 @@ in vec3 vWorldPos;
 in vec3 vNormal;
 in vec3 vColor;
 in vec2 vUV;
-uniform vec3 uAlbedo;
-uniform vec3 uEmissive;
-uniform int uUseTex;
+#include "../material/block.glsl" // B2: uAlbedo, uEmissive, uUse*, uParallax*, uMetallic, uRoughness, uAo
 uniform sampler2D uMatTex;      // unit kTextureUnitAlbedo (3)
-uniform int uUseNormalMap;
 uniform sampler2D uNormalTex;   // unit kTextureUnitNormalMap (4)
 uniform vec3 uCamPos;           // POM: camera position for the view ray
-uniform int uUseHeightMap;     // POM: parallax occlusion mapping on the material's height map
 uniform sampler2D uHeightTex;  // unit kTextureUnitHeightMap (5)
-uniform float uParallaxScale;  // POM depth scale
-uniform int uParallaxLayers;   // POM linear search steps
-uniform float uMetallic;
-uniform float uRoughness;
-uniform float uAo;
 uniform float uSss;            // G33: subsurface scattering factor 0..1 -> oPbr.a
 uniform uint uMaterialId;      // -> GBufferAttachment::MaterialId
 uniform mat4 uPrevViewProj;     // previous frame's (jittered) view-projection, for motion vectors

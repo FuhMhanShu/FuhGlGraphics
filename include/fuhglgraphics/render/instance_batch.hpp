@@ -1,0 +1,86 @@
+#pragma once
+
+/// @file instance_batch.hpp
+/// @brief Culled instanced drawing (Milestone C1, phase 8): one mesh drawn at many world
+/// transforms (vegetation, rocks, props, buildings) with per-frame frustum culling and no
+/// per-instance CPU work on GL >= 4.3.
+///
+/// - GL >= 4.3: FuhGLCore's GpuCuller (F34) — a compute shader tests every instance's world
+///   bounding sphere, compacts the visible model matrices and writes the instance count into
+///   an indirect draw command; draw() is one glDraw*Indirect.
+/// - GL 3.3 fallback: the same sphere test on the CPU, the visible matrices are uploaded to a
+///   divisor-1 instance buffer (same attribute layout 4..7) and drawn instanced.
+/// - Shadows: the batch keeps ALL transforms as the mesh's own instance data
+///   (Mesh::setInstanceData), so the renderer's shadow passes draw the full set (shadow
+///   casters outside the camera frustum still cast). The mesh therefore belongs to the batch:
+///   do not draw it elsewhere without instancing.
+///
+/// Used through DeferredRenderer::setInstanceBatches().
+
+#include <fuhgl/math.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace fuhgl::render {
+class Mesh;
+class Material;
+} // namespace fuhgl::render
+
+namespace fuhglgraphics::render {
+
+class InstanceBatch {
+public:
+    enum class Path { None, Gpu, Cpu };
+
+    InstanceBatch();
+    ~InstanceBatch();
+    InstanceBatch(const InstanceBatch&) = delete;
+    InstanceBatch& operator=(const InstanceBatch&) = delete;
+    InstanceBatch(InstanceBatch&&) noexcept;
+    InstanceBatch& operator=(InstanceBatch&&) noexcept;
+
+    /// @brief Sets up culling for `mesh` (standard vertex layout) with up to `maxInstances`.
+    /// GPU path when the context has compute shaders (GL >= 4.3) and `allowGpu`, else CPU.
+    bool create(fuhgl::render::Mesh& mesh, int maxInstances, bool allowGpu = true);
+    /// @brief World transforms of all instances (count <= maxInstances; static data — call
+    /// again when they change).
+    void setTransforms(const fuhgl::math::Mat4* world, int count);
+
+    // draw parameters (G-buffer pass)
+    const fuhgl::render::Material* material = nullptr; ///< preset material (textures + MaterialBlock)
+    std::uint32_t materialId = 0;
+    float subsurface = 0.f;
+    bool castShadow = true;
+
+    Path path() const { return path_; }
+    int instanceCount() const { return count_; }
+    int maxInstances() const { return max_; }
+    fuhgl::render::Mesh* mesh() const { return mesh_; }
+    /// @brief World bounding sphere of the whole batch (xyz centre, w radius).
+    fuhgl::math::Vec4 bounds() const { return bounds_; }
+
+    // --- per frame (called by the renderer) -------------------------------------------------
+    void cull(const fuhgl::math::Mat4& viewProj);
+    /// @brief Instanced draw of the visible instances (bound program reads attribs 4..7).
+    void draw() const;
+    /// @brief Visible instances of the last cull(): exact on the CPU path; on the GPU path it
+    /// reads the atomic counter back (synchronizes — tests/debugging only).
+    int visibleCount();
+
+    /// @brief Pure CPU frustum test of world-space spheres (the fallback + the tests' reference):
+    /// writes the indices of instances whose sphere intersects the frustum.
+    static void cullSpheres(const fuhgl::math::Mat4& viewProj, const fuhgl::math::Mat4* world, int count,
+                            const fuhgl::math::Vec4& localSphere, std::vector<int>& visible);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    fuhgl::render::Mesh* mesh_ = nullptr;
+    Path path_ = Path::None;
+    int max_ = 0, count_ = 0, visible_ = 0;
+    fuhgl::math::Vec4 bounds_{0.f, 0.f, 0.f, 0.f};
+};
+
+} // namespace fuhglgraphics::render
