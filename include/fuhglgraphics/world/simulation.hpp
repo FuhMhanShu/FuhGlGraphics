@@ -123,6 +123,17 @@ public:
     /// @brief Fires as render::FireSource (burning cells merged in blocks of `block` x
     /// `block` cells, strongest first, at most `maxCount`); y from the terrain height.
     std::vector<render::FireSource> fireSources(int maxCount = 16, int block = 4) const;
+    /// @brief 12b: vegetation relative to its state at init at (x, z), 0..1 (1 where there
+    /// was none) — 1 = untouched (or regrown), 0 = burnt / withered.
+    float vegetationHealth(float x, float z) const;
+    /// @brief 12b: does placed vegetation `id` at (x, z) survive the current state? Seeded
+    /// per id: a cell at health h keeps about h of its trees/bushes (none below 0.15, all
+    /// above 0.75), so a burnt area thins out instead of vanishing on a hard edge.
+    bool survives(float x, float z, std::uint32_t id) const;
+    /// @brief 12b: terrain albedo under the simulation: burn scars darken to ash, drought
+    /// turns green ground (green-dominant albedo) to straw. Bake into the terrain texture or
+    /// mirror in a terrain shader.
+    fuhgl::math::Vec3 surfaceTint(const fuhgl::math::Vec3& albedo, float x, float z) const;
     /// @brief G22 wetness at the camera: the local surface wetness replaces the weather's
     /// global wetness (dry under a fire, wet in a river valley after rain has stopped).
     void applyTo(scene::EffectParams& params, const fuhgl::math::Vec3& cameraPos) const;
@@ -156,7 +167,7 @@ private:
     std::uint64_t steps_ = 0;
     int strikes_ = 0, ignitions_ = 0;
     // static per cell
-    std::vector<float> height_, temp_, capacity_, channel_;
+    std::vector<float> height_, temp_, capacity_, channel_, veg0_;
     std::vector<unsigned char> water_;
     std::vector<int> downhill_;        ///< D8 steepest-descent target (-1 = sink)
     std::vector<int> inflowStart_, inflow_; ///< CSR list of cells draining into each cell

@@ -21,7 +21,7 @@
 // Rendered headless (surfaceless EGL) to PNG for docs/images/.
 //
 // Usage: fuhglgraphics_worldgen_screenshot --prefix g31_worldgen [--width 1280] [--height 720]
-//          [--frames 16] [--seed 777] [--mode both|landscape|city|pipeline|village|world|tropical] [--style town]
+//          [--frames 16] [--seed 777] [--mode both|landscape|city|pipeline|village|world|tropical|wildfire] [--style town]
 //          [--fx all|none|hbao,ssr,bloom,volumetric,wetness] (village extra-effect selection)
 //          [--surface asphalt|cobble|paving|dirt] [--wet]
 //   writes <prefix>_landscape.png, <prefix>_roads.png (street-level at the main hamlet),
@@ -165,9 +165,11 @@ bool renderToPng(fuhglgraphics::scene::Scene& scn, fuhgl::FirstPersonCamera& cam
         if (perFrame) perFrame(1.f / 60.f);
         if (g_ambientLifeTick) g_ambientLifeTick(1.f / 60.f, cam.position);
         renderer.setInstanceBatches(&frame.instanceBatches); // C2 culled instancing
+        renderer.setFires(frame.fires.empty() ? nullptr : &frame.fires); // G44 (FireComponent)
         renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems,
                         frame.lightProbes, &frame.decals, frame.water, &frame.skins, &frame.subsurface,
                         frame.weather);
+        renderer.setFires(nullptr);
     }
     fuhgl::gl::flush();
     renderer.output().bind();
@@ -429,7 +431,8 @@ fuhgl::Texture makeTexFromRGBA(int w, int h, const std::vector<unsigned char>& r
 // transitions, no hard biome borders), rock gets sediment strata bands by world height, and
 // river-sink ponds (pondMask) render as dark wet mud. A production terrain shader would
 // instead mix 4 material textures with these weights (triplanar on steep slopes).
-fuhgl::Texture makeSplatAlbedoTex(const fuhglgraphics::procedural::GeneratedWorld& world) {
+fuhgl::Texture makeSplatAlbedoTex(const fuhglgraphics::procedural::GeneratedWorld& world,
+                                  const std::function<fuhgl::math::Vec3(const fuhgl::math::Vec3&, float, float)>& tint = nullptr) {
     using fuhglgraphics::procedural::GeneratedWorld;
     const int g = world.gridW;
     const fuhgl::math::Vec3 rock{0.42f, 0.40f, 0.38f}, sand{0.62f, 0.55f, 0.40f},
@@ -478,6 +481,10 @@ fuhgl::Texture makeSplatAlbedoTex(const fuhglgraphics::procedural::GeneratedWorl
             const float sum = std::max(0.0001f, r + gr + b + a);
             fuhgl::math::Vec3 c = (veg * r + rockC * gr + sand * b + snow * a) * (1.f / sum);
             if (!world.pondMask.empty() && world.pondMask[s / 4]) c = c * 0.3f + mud * 0.7f; // pond
+            // phase 12b: world-simulation state (burn scars, drought) on top of the biome colors
+            if (tint)
+                c = tint(c, (static_cast<float>(i) / (g - 1) - 0.5f) * world.sizeX,
+                         (static_cast<float>(j) / (g - 1) - 0.5f) * world.sizeZ);
             // slight per-texel variation so large flat areas do not look flat
             const std::uint32_t n = hashPx(i, j, 99u);
             c = c * (0.92f + 0.16f * ((n & 0xffu) / 255.f));
@@ -948,6 +955,10 @@ int main(int argc, char** argv) {
     const bool rainMode = args.mode == "rain";
     const bool doWorld = args.mode == "both" || args.mode == "world" || args.mode == "panorama" || dayCycle || rainMode;
     const bool doTropical = args.mode == "tropical";
+    // --mode wildfire (phase 12): a landscape after a dry summer; the coupled world simulation
+    // (world::WorldSimulation) runs a wildfire driven by wind -> burn scars + drought colors
+    // baked into the terrain albedo, burnt trees thinned, the live fire front as G44 fires
+    const bool doWildfire = args.mode == "wildfire";
 
     // --- landscape: generateWorld(Landscape) -> terrain + water + grass + trees + bushes ---
     if (doLandscape) {
@@ -1640,6 +1651,161 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", vPath.c_str());
+    }
+
+    // --- wildfire (phase 12b): generateWorld(Landscape) + world::WorldSimulation ------------
+    if (doWildfire) {
+        procedural::WorldGenParams p;
+        p.mode = procedural::WorldGenParams::Mode::Landscape;
+        p.seed = args.seed;
+        p.worldSize = 200.f;
+        p.terrainGrid = 129;
+        p.terrainHeight = 14.f;   // rolling hills (no snow caps)
+        p.waterLevel = 0.30f;
+        p.lakeRadius = 40.f;
+        p.treeCount = 260;
+        p.bushCount = 200;
+        p.rockCount = 40;
+        p.treeMinDist = 5.f;
+        p.riverCount = 8;
+        p.settlementCount = 0;
+        p.vegetationVariants = 12;
+        procedural::GeneratedWorld world = procedural::generateWorld(p);
+
+        // the simulation: a hot, dry summer (soil dries out), then a dry thunderstorm front
+        // ignites the forest and a steady wind drives the fire across the hills
+        world::SimParams sp;
+        sp.resolution = 128;
+        sp.seed = args.seed;
+        world::WorldSimulation sim;
+        if (!sim.init(world, sp)) {
+            std::fprintf(stderr, "worldgen_screenshot: world simulation init failed\n");
+            return 1;
+        }
+        world::SimInputs summer;
+        summer.sun = 1.f;
+        summer.airTemperature = 0.8f;
+        summer.windSpeed = 4.f;
+        summer.windDirection = 0.9f; // toward +X/+Z
+        for (int i = 0; i < 300; ++i) sim.step(summer, 1.f); // 5 min of drying (accelerated)
+        // ignite the vegetated land cells nearest to three points upwind of the lake
+        // (deterministic search order), so the fire front crosses the hills toward the camera view
+        int lit = 0;
+        const fuhgl::math::Vec2 seeds[] = {{-70.f, -45.f}, {-55.f, -65.f}, {-80.f, -20.f}};
+        for (const fuhgl::math::Vec2& sp0 : seeds) {
+            bool done = false;
+            for (float r = 0.f; r < 30.f && !done; r += sim.cellSize())
+                for (float a = 0.f; a < 6.2831f && !done; a += 0.5f)
+                    done = sim.vegetationAt(sp0.x + r * std::cos(a), sp0.y + r * std::sin(a)) > 0.3f &&
+                           sim.ignite(sp0.x + r * std::cos(a), sp0.y + r * std::sin(a));
+            lit += done ? 1 : 0;
+        }
+        world::SimInputs fireWeather = summer;
+        fireWeather.windSpeed = 7.f;
+        for (int i = 0; i < 80; ++i) sim.step(fireWeather, 1.f);
+        const world::SimStats st = sim.stats();
+        std::fprintf(stderr,
+                     "worldgen_screenshot: wildfire: %d ignited, %d burning, %d burnt cells of %d, "
+                     "mean moisture %.2f, vegetation %.2f, hash %016llx\n",
+                     lit, st.burningCells, st.burntCells, st.cells, st.meanMoisture, st.meanVegetation,
+                     static_cast<unsigned long long>(sim.hash()));
+
+        // burnt trees/bushes thin out (seeded per placement), the rest stays
+        std::uint32_t id = 0;
+        const auto burnt = [&](const procedural::PlacedMesh& pm) {
+            return !sim.survives(pm.position.x, pm.position.z, id++);
+        };
+        world.trees.erase(std::remove_if(world.trees.begin(), world.trees.end(), burnt), world.trees.end());
+        id = 100000u;
+        world.bushes.erase(std::remove_if(world.bushes.begin(), world.bushes.end(), burnt), world.bushes.end());
+
+        // camera: behind the fire front, looking downwind over the burn scar
+        std::vector<render::FireSource> fires = sim.fireSources(24, 4);
+        // look at the strongest fire block from upwind, over the fresh burn scar
+        const fuhgl::math::Vec3 front = fires.empty() ? fuhgl::math::Vec3{0.f, 0.f, 0.f} : fires.front().position;
+        const float wdx = std::sin(fireWeather.windDirection), wdz = std::cos(fireWeather.windDirection);
+
+        const float camX = front.x - wdx * 42.f + wdz * 14.f, camZ = front.z - wdz * 42.f - wdx * 14.f;
+        const auto nearCam = [&](const procedural::PlacedMesh& pm) {
+            return std::hypot(pm.position.x - camX, pm.position.z - camZ) < 12.f;
+        };
+        world.trees.erase(std::remove_if(world.trees.begin(), world.trees.end(), nearCam), world.trees.end());
+        world.bushes.erase(std::remove_if(world.bushes.begin(), world.bushes.end(), nearCam), world.bushes.end());
+
+        scene::Scene scene;
+        MeshArena arena;
+        const fuhgl::Texture splatTex = makeSplatAlbedoTex(
+            world, [&](const fuhgl::math::Vec3& c, float x, float z) { return sim.surfaceTint(c, x, z); });
+        scene::Node& tn = scene.root().createChild("terrain");
+        fuhgl::render::Mesh terrainMesh;
+        terrainMesh.setMeshData(terrainMeshData(world));
+        {
+            scene::MeshEntry& te = tn.attach<scene::MeshComponent>().addMesh(&terrainMesh);
+            te.albedo = {1.f, 1.f, 1.f};
+            te.albedoTexture = &splatTex;
+            te.roughness = 1.f;
+            te.castShadow = true;
+            te.materialId = 1;
+        }
+        scene.root().effects.enable(render::Effect::Water);
+        scene::WaterComponent* water = nullptr;
+        if (world.waterLevelWorld > 0.f) {
+            scene::Node& wn = scene.root().createChild("lake");
+            wn.translation = {0.f, world.waterLevelWorld, 0.f};
+            water = &wn.attach<scene::WaterComponent>();
+            if (!water->surface.create(160, p.worldSize * 1.1f)) return 1;
+            water->surface.reflectionStrength = 0.8f;
+            water->surface.deepColor = {0.004f, 0.05f, 0.11f};
+            water->surface.shallowColor = {0.06f, 0.30f, 0.38f};
+        }
+        auto addPlant = [&](const std::string& prefix, const std::vector<procedural::PlacedMesh>& plants,
+                            std::uint32_t materialId) {
+            for (std::size_t i = 0; i < plants.size(); ++i) {
+                const auto& t = plants[i];
+                scene::Node& n = scene.root().createChild(prefix + std::to_string(i));
+                n.translation = t.position;
+                n.rotation = fuhgl::math::fromAxisAngle(t.rotY, {0.f, 1.f, 0.f});
+                n.scale = {t.scale, t.scale, t.scale};
+                scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(world.meshOf(t)));
+                // drought browns the surviving crowns a little (same tint as the ground)
+                e.albedo = sim.surfaceTint(t.tint * 0.5f, t.position.x, t.position.z) * 2.f;
+                e.roughness = 0.9f;
+                e.castShadow = true;
+                e.materialId = materialId;
+            }
+        };
+        addPlant("tree", world.trees, 30);
+        addPlant("bush", world.bushes, 31);
+        addPlant("rock", world.rocks, 32);
+        // the live fire front: one G44 fire (flame volume + heat haze + flickering light) per block
+        for (std::size_t i = 0; i < fires.size(); ++i) {
+            scene::Node& fn = scene.root().createChild("fire" + std::to_string(i));
+            scene::FireComponent& fc = fn.attach<scene::FireComponent>();
+            fc.fire = fires[i];
+            fc.fire.radius = std::min(fc.fire.radius, 2.5f);
+            fc.fire.height = 3.f + 5.f * fires[i].intensity;
+            fc.fire.intensity = 1.5f + fires[i].intensity;
+            fc.fire.plumeHeight = 3.f * fc.fire.height;
+            fc.fire.hazeStrength = 0.4f; // keep the burn scar behind the plume readable
+            fc.emitLight = i < 6; // a few lights carry the glow
+            fc.lightIntensity = 40.f;
+            fc.lightRange = 18.f;
+        }
+        addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{-0.35f, 0.35f, 0.85f}));
+        for (render::Effect e : {render::Effect::Fire, render::Effect::HeatHaze, render::Effect::Bloom})
+            scene.root().effects.enable(e);
+        scene.root().effects.params.bloomThreshold = 1.4f;
+
+        cam.position = {camX, std::max(world.heightAt(camX, camZ), world.waterLevelWorld) + 20.f, camZ};
+        aimAt(cam, {front.x + wdx * 8.f, front.y + 1.f, front.z + wdz * 8.f});
+        const std::string path = args.prefix + "_wildfire.png";
+        if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, path,
+                         water ? &water->surface : nullptr, &env)) {
+            std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", path.c_str());
+            return 1;
+        }
+        std::fprintf(stderr, "worldgen_screenshot: wrote %s (%zu fires, %zu trees left)\n", path.c_str(),
+                     fires.size(), world.trees.size());
     }
 
     // --- tropical: a big sea bay with a fishing village on the west beach, rendered at

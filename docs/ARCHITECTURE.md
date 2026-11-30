@@ -523,8 +523,27 @@ rain extinguishing, water firebreak, lightning on dry vs wet ground, weather map
 wetness, fire sources, determinism, a generated world (lake cells, drainage channels stay
 wetter after drought).
 
-Open (12b+): render integration (char/burn scars in the terrain material, fire sources into
-the scene, vegetation instances thinned by biomass), sim state in serialization and MCP.
+### 12b — Simulation in the picture (done)
+
+* `vegetationHealth(x, z)` — biomass relative to the state at init (1 untouched/regrown,
+  0 burnt/withered).
+* `survives(x, z, id)` — seeded per placement: a cell at health h keeps about h of its
+  trees/bushes (none below 0.15, all above 0.75), so burnt areas thin out without hard edges.
+* `surfaceTint(albedo, x, z)` — burn scars darken to ash, drought turns green-dominant ground
+  to straw (rock/sand unchanged); bake into the terrain albedo or mirror in a terrain shader.
+* `fireSources()` → `scene::FireComponent` (G44 flame volume, heat haze, flickering light).
+  The worldgen screenshot loop now passes `FrameData::fires` to the renderer.
+* `worldgen_screenshot --mode wildfire` (`docs/images/g46_wildfire.png`): landscape → 5 min
+  hot dry summer → three ignitions upwind → 80 s of wind-driven fire. ~1 600 burnt cells,
+  435 burning, 24 fire blocks, 203 of the trees survive; the run is deterministic
+  (sim hash printed). CI renders it into `manual/` (volumetric flames are llvmpipe-sensitive,
+  not PSNR-gated).
+
+Limits: the terrain albedo is baked at heightmap resolution (129² over 200 m), so scars are
+soft; the scar/drought state is baked once per shot (a live terrain would re-upload the
+tint or sample the sim fields in its shader).
+
+Open (12c+): sim state in serialization and MCP, live terrain-shader sampling.
 
 ## 8. Phase 17 groundwork — determinism
 
