@@ -147,10 +147,11 @@ int main() {
         const fuhgl::math::Vec3 camA{-60.f, 10.f, -60.f}, camB{60.f, 10.f, 60.f};
         auto settle = [&](const fuhgl::math::Vec3& cam, bool& sawPartial) {
             for (int f = 0; f < 2000; ++f) {
-                const std::size_t before = streamer.residentCount();
                 streamer.update(cam);
-                // a chunk only appears once complete: resident count grows by at most 1 per update
-                if (streamer.residentCount() > before + 1) sawPartial = true;
+                // a chunk only appears once complete: every resident chunk carries all of its
+                // meshes (the old proxy "at most one new chunk per update" broke as soon as two
+                // small chunks finished inside the same upload budget — legitimate)
+                if (streamer.incompleteResidentCount() != 0) sawPartial = true;
                 if (streamer.pendingCount() == 0 && f > 2) break;
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
