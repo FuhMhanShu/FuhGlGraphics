@@ -45,7 +45,7 @@ struct CharacterBakeOptions {
     int clipFrames = 24;             ///< keys per gait cycle
     int regressorClusterSize = 48;   ///< vertices per joint in the joint regressor
     bool correctives = true;         ///< bake pose-space correctives + drivers (LODs with LodPsd)
-    std::uint32_t textureSize = 4096;///< base material map resolution (streaming descriptors)
+    std::uint32_t textureSize = 512; ///< detail / wrinkle / iris map resolution (tiling maps)
 };
 
 /// @brief Bakes a human (or, with `zombie`, a human zombie) character asset.

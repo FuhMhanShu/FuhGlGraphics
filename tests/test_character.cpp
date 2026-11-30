@@ -2,12 +2,16 @@
 // shared-topology morph targets (body, face, expressions, zombie decay), SIMD vs. scalar vs.
 // GPU-emulated morphing, joint regressor + retargeting, retargeted clips, zombie posture
 // clips, creature assets, half floats and texture budgets; step 2: DQS vs. LBS (candy wrapper),
-// vertex shader model == CPU DQS, pose drivers, corrective bake quality.
+// vertex shader model == CPU DQS, pose drivers, corrective bake quality; step 3: procedural
+// tiling maps + BC4/BC5/BC7 round trips, wrinkle masks / cavity / AO / translucency,
+// material submeshes, uniform blocks, BRDF + iris refraction mirrors.
 
 #include "test_framework.hpp"
 
 #include <fuhglgraphics/character/character_bake.hpp>
+#include <fuhglgraphics/character/character_shading.hpp>
 #include <fuhglgraphics/character/character_skinning.hpp>
+#include <fuhglgraphics/character/character_textures.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -40,9 +44,10 @@ void testHumanAsset(const ch::CharacterAsset& a) {
                           "JawOpen", "SmileL", "SmileR", "Frown", "BrowRaise", "BlinkL", "BlinkR"})
         CHECK(a.findMorph(n) >= 0);
     CHECK(a.findClip("idle") >= 0 && a.findClip("walk") >= 0 && a.findClip("run") >= 0);
-    CHECK(a.materials.find(ch::MaterialSlot::WrinkleMask0) != nullptr);
-    CHECK(a.materials.find(ch::MaterialSlot::Normal)->format == ch::TextureFormat::BC5);
-    CHECK(a.materials.find(ch::MaterialSlot::Albedo)->format == ch::TextureFormat::BC7_sRGB);
+    CHECK(a.materials.find(ch::MaterialSlot::WrinkleNormal) != nullptr);
+    CHECK(a.materials.find(ch::MaterialSlot::DetailNormal)->format == ch::TextureFormat::BC5);
+    CHECK(a.materials.find(ch::MaterialSlot::IrisAlbedo)->format == ch::TextureFormat::BC7_sRGB);
+    CHECK(a.materials.find(ch::MaterialSlot::IrisHeight)->format == ch::TextureFormat::BC4);
 
     const ch::MeshStreams& m = a.lods[0].mesh;
     bool weightsOk = true, tangentsOk = true;
@@ -70,6 +75,25 @@ void testHumanAsset(const ch::CharacterAsset& a) {
     CHECK(a.morphTargets[static_cast<std::size_t>(jaw)].wrinkleChannel == static_cast<std::int8_t>(ch::WrinkleChannel::ChinNeck));
     // body targets are dense
     CHECK(a.lods[0].morphs.ranges[static_cast<std::size_t>(a.findMorph("Height"))].storage == ch::MorphStorage::Dense);
+}
+
+void testEyeballs(const ch::CharacterAsset& a) {
+    // eyeball spheres: rigid under body morphs (same delta for all their vertices)
+    const ch::CharacterLod& lod = a.lods[0];
+    const int h = a.findMorph("Height");
+    std::vector<Vec3> d;
+    const ch::MorphRange& r = lod.morphs.ranges[static_cast<std::size_t>(h)];
+    const int eyeL = a.skeleton.find("eyeL");
+    for (std::uint32_t k = r.offset; k < r.offset + r.count; ++k) {
+        const std::uint32_t v = lod.morphs.vertex[k];
+        if (lod.mesh.region[v] == ch::BodyRegion::Eye && lod.mesh.skin[v].joint[0] == eyeL && lod.mesh.skin[v].weight[0] == 65535)
+            d.push_back(Vec3{lod.morphs.dpx[k], lod.morphs.dpy[k], lod.morphs.dpz[k]});
+    }
+    CHECK(d.size() > 30);
+    float spread = 0.f;
+    for (const Vec3& x : d) spread = std::fmax(spread, fuhgl::math::length(x - d.front()));
+    CHECK(spread < 1e-5f);
+    CHECK(!d.empty() && d.front().y > 0.05f); // taller -> eyes move up
 }
 
 void testMorphing(const ch::CharacterAsset& a) {
@@ -347,6 +371,152 @@ void testSkinning(const ch::CharacterAsset& a, const pg::HumanTraits& traits, un
     CHECK(vs.find("dqTransform") != std::string::npos && vs.find("cWeights") != std::string::npos);
 }
 
+float unpack8(std::uint32_t v, int c) { return static_cast<float>((v >> (8 * c)) & 0xFFu) / 255.f; }
+
+void testShadingData(const ch::CharacterAsset& a) {
+    const ch::MeshStreams& m = a.lods[0].mesh;
+    const ch::SkeletonData& sk = a.skeleton;
+    const float neckY = sk.bindPos[static_cast<std::size_t>(sk.find("neck"))].y;
+    const Vec3 browMid = (sk.bindPos[static_cast<std::size_t>(sk.find("browL"))] + sk.bindPos[static_cast<std::size_t>(sk.find("browR"))]) * 0.5f;
+    float foreheadMax = 0.f, belowNeck = 0.f, cavMax = 0.f, crowL = 0.f;
+    double aoHead = 0.0, aoCrotch = 0.0;
+    int nHead = 0, nCrotch = 0;
+    const Vec3 hipL = sk.bindPos[static_cast<std::size_t>(sk.find("hipL"))], hipR = sk.bindPos[static_cast<std::size_t>(sk.find("hipR"))];
+    const Vec3 crotch = (hipL + hipR) * 0.5f - Vec3{0.f, 0.06f, 0.f};
+    const Vec3 headTop = sk.bindPos[static_cast<std::size_t>(sk.find("head"))] + Vec3{0.f, 0.1f, 0.f};
+    for (std::uint32_t v = 0; v < m.vertexCount; ++v) {
+        const Vec3 p = m.position(v);
+        const float f = unpack8(m.wrinkleMask0[v], 0);
+        if (p.y > browMid.y) foreheadMax = std::fmax(foreheadMax, f);
+        float any = 0.f;
+        for (int c = 0; c < 4; ++c) any = std::fmax(any, std::fmax(unpack8(m.wrinkleMask0[v], c), unpack8(m.wrinkleMask1[v], c)));
+        if (p.y < neckY - 0.1f) belowNeck = std::fmax(belowNeck, any);
+        crowL = std::fmax(crowL, unpack8(m.wrinkleMask1[v], 0));
+        cavMax = std::fmax(cavMax, unpack8(m.surface[v], 0));
+        const float ao = unpack8(m.surface[v], 1);
+        if (fuhgl::math::length(p - headTop) < 0.08f) { aoHead += ao; ++nHead; }
+        if (fuhgl::math::length(p - crotch) < 0.08f) { aoCrotch += ao; ++nCrotch; }
+    }
+    CHECK(foreheadMax > 0.8f);
+    CHECK(crowL > 0.3f);
+    CHECK(belowNeck == 0.f);
+    CHECK(cavMax <= 1.f);
+    CHECK(nHead > 0 && nCrotch > 0);
+    if (nHead > 0 && nCrotch > 0) CHECK(aoCrotch / nCrotch < aoHead / nHead - 0.1); // occluded between the legs
+    // translucency: ears glow, the chest does not
+    const Vec3 ear = sk.bindPos[static_cast<std::size_t>(sk.find("earL"))], chest = sk.bindPos[0];
+    float tEar = 0.f;
+    double tChest = 0.0;
+    int nChest = 0;
+    for (std::uint32_t v = 0; v < m.vertexCount; ++v) {
+        const float t = unpack8(m.surface[v], 2);
+        if (fuhgl::math::length(m.position(v) - ear) < 0.03f) tEar = std::fmax(tEar, t);
+        if (fuhgl::math::length(m.position(v) - chest) < 0.25f) { tChest += t; ++nChest; }
+    }
+    CHECK(tEar > 0.5f);
+    CHECK(nChest > 0 && tChest / nChest < 0.2);
+    // eye geometry + submeshes
+    CHECK(fuhgl::math::length(a.materials.eye.centerL - sk.bindPos[static_cast<std::size_t>(sk.find("eyeL"))]) < 1e-5f);
+    const ch::MaterialSubmeshes sm = ch::splitByMaterial(m);
+    CHECK(sm.eyeCount >= 2u * 3u * 96u && sm.skinCount > sm.eyeCount); // two eyeball spheres
+    CHECK(sm.indices.size() == m.indices.size());
+    CHECK(ch::packSurfaceVertices(m).size() == m.vertexCount);
+    // uniforms
+    std::vector<float> w(a.morphTargets.size(), 0.f);
+    w[static_cast<std::size_t>(a.findMorph("SmileL"))] = 0.7f;
+    w[static_cast<std::size_t>(a.findMorph("BrowRaise"))] = 1.f;
+    const auto ww = ch::wrinkleWeights(a, w);
+    CHECK_NEAR(ww[static_cast<std::size_t>(ch::WrinkleChannel::NasolabialL)], 0.7f, 1e-6);
+    CHECK_NEAR(ww[static_cast<std::size_t>(ch::WrinkleChannel::Forehead)], 1.f, 1e-6);
+    CHECK(ww[static_cast<std::size_t>(ch::WrinkleChannel::Glabella)] == 0.f);
+    const ch::SkinUbo su = ch::makeSkinUbo(a, ww);
+    CHECK_NEAR(su.wrinkleWeights[2], 0.7f, 1e-6);
+    CHECK_NEAR(su.lobes[3], 0.028f, 1e-6);
+    const ch::EyeUbo eu = ch::makeEyeUbo(a);
+    CHECK_NEAR(eu.centerL[3], a.materials.eye.eyeRadius, 1e-7);
+    const ch::LightsUbo lu = ch::makeLightsUbo({0.f, 1.6f, 2.f}, {0.4f, 0.5f, 0.6f}, {0.2f, 0.18f, 0.15f},
+                                               {ch::CharacterLight{}, ch::CharacterLight{false, {1.f, 2.f, 1.f}, {5.f, 5.f, 5.f}, 8.f}});
+    CHECK(lu.lightCount[0] == 2 && lu.lightPosType[1][3] == 1.f);
+    // permutations
+    CHECK(ch::skinFragmentShaderGlsl(0xFFu).find("#define FEATURE_SSS") != std::string::npos);
+    CHECK(ch::skinFragmentShaderGlsl(ch::LodDqs).find("#define FEATURE") == std::string::npos);
+    CHECK(ch::eyeFragmentShaderGlsl(ch::LodEyePom).find("#define FEATURE_EYE_POM") != std::string::npos);
+}
+
+void testBrdfMirrors() {
+    // dual lobe: mix 0 == single broad lobe; the oily lobe sharpens the highlight peak
+    CHECK_NEAR(ch::dualLobeSpecular(0.7f, 0.6f, 0.9f, 0.48f, 0.22f, 0.f),
+               ch::ggxDistribution(0.9f, 0.48f) * ch::smithVisibility(0.7f, 0.6f, 0.48f), 1e-6);
+    CHECK(ch::dualLobeSpecular(0.8f, 0.8f, 1.f, 0.48f, 0.22f, 0.15f) > ch::dualLobeSpecular(0.8f, 0.8f, 1.f, 0.48f, 0.22f, 0.f));
+    // energy: directional albedo of the specular lobe (F = 1) stays <= 1
+    const Vec3 V{std::sqrt(1.f - 0.49f), 0.f, 0.7f};
+    double e = 0.0;
+    const int N = 200;
+    for (int i = 0; i < N; ++i)
+        for (int j = 0; j < 2 * N; ++j) {
+            const float th = (static_cast<float>(i) + 0.5f) / N * 1.5707963f;
+            const float ph = (static_cast<float>(j) + 0.5f) / (2 * N) * 6.2831853f;
+            const Vec3 L{std::sin(th) * std::cos(ph), std::sin(th) * std::sin(ph), std::cos(th)};
+            const Vec3 H = fuhgl::math::normalize(L + V);
+            const float s = ch::dualLobeSpecular(V.z, L.z, H.z, 0.48f, 0.22f, 0.15f);
+            e += s * L.z * std::sin(th) * (1.5707963 / N) * (6.2831853 / (2 * N));
+        }
+    CHECK(e > 0.3 && e < 1.01);
+    // detail fade by distance and mip level
+    CHECK_NEAR(ch::detailFade(1.f, 0.f, 2.f, 10.f), 1.f, 1e-6);
+    CHECK(ch::detailFade(12.f, 0.f, 2.f, 10.f) == 0.f);
+    CHECK(ch::detailFade(1.f, 7.f, 2.f, 10.f) == 0.f);
+    // iris: straight view -> centre; oblique view -> parallax shift, smaller with refraction
+    fuhgl::math::Vec2 uv;
+    CHECK(ch::irisUv({0.f, 0.f, 1.f}, {0.f, 0.f, 1.f}, 0.5f, 1.376f, 0.05f, uv));
+    CHECK_NEAR(uv.x, 0.5f, 1e-5);
+    CHECK_NEAR(uv.y, 0.5f, 1e-5);
+    fuhgl::math::Vec2 uvRefr, uvAir;
+    const Vec3 view = fuhgl::math::normalize(Vec3{0.8f, 0.f, 1.f});
+    ch::irisUv({0.1f, 0.f, std::sqrt(0.99f)}, view, 0.5f, 1.376f, 0.05f, uvRefr);
+    ch::irisUv({0.1f, 0.f, std::sqrt(0.99f)}, view, 0.5f, 1.f, 0.05f, uvAir);
+    const float straight = 0.1f / 1.f + 0.5f;
+    CHECK(uvRefr.x < straight && uvAir.x < uvRefr.x);
+    CHECK(!ch::irisUv({0.9f, 0.f, 0.43f}, view, 0.5f, 1.376f, 0.05f, uv)); // sclera
+}
+
+void testTextures(const ch::CharacterAsset& a) {
+    const ch::TextureImage dn = ch::generateDetailNormalMap(128, 3u);
+    // tiles seamlessly: the wrap-around step is like any interior step
+    double seam = 0.0, inner = 0.0;
+    for (std::uint32_t y = 0; y < 128; ++y)
+        for (std::uint32_t c = 0; c < 2; ++c) {
+            seam += std::fabs(dn.at(127, y, c) - dn.at(0, y, c));
+            inner += std::fabs(dn.at(63, y, c) - dn.at(64, y, c));
+        }
+    CHECK(seam < 2.0 * inner + 1.0);
+    float tilt = 0.f;
+    for (std::size_t i = 0; i < dn.texels.size(); i += 2) {
+        const float x = dn.texels[i] * 2.f - 1.f, y = dn.texels[i + 1] * 2.f - 1.f;
+        CHECK(x * x + y * y <= 1.0001f);
+        tilt = std::fmax(tilt, std::sqrt(x * x + y * y));
+    }
+    CHECK(tilt > 0.2f); // visible relief
+    const ch::TextureImage wn = ch::generateWrinkleNormalMap(128, 3u);
+    const ch::TextureImage iris = ch::generateIrisAlbedo(128, a.materials.eye, 3u);
+    const ch::TextureImage ih = ch::generateIrisHeight(64, a.materials.eye, 3u);
+    CHECK(iris.at(64, 64, 0) < 0.12f && iris.at(64, 64, 3) > 0.99f); // black pupil (sRGB)
+    CHECK(iris.at(2, 2, 3) < 0.01f);                                 // outside the limbus
+    CHECK(ih.at(32, 32, 0) < 0.1f && ih.at(32, 50, 0) > 0.4f);        // pupil hole vs iris
+    // block compression round trips
+    CHECK(ch::psnr(dn, ch::decodeBC5(ch::encodeBC5(dn), 128, 128), 2) > 34.f);
+    CHECK(ch::psnr(wn, ch::decodeBC5(ch::encodeBC5(wn), 128, 128), 2) > 34.f);
+    CHECK(ch::psnr(ih, ch::decodeBC4(ch::encodeBC4(ih, 0), 64, 64), 1) > 34.f);
+    CHECK(ch::psnr(iris, ch::decodeBC7(ch::encodeBC7(iris), 128, 128), 4) > 30.f);
+    // payloads: sizes match the streaming budget, full mip chain
+    const std::vector<ch::TexturePayload> pays = ch::bakeCharacterTextures(a);
+    CHECK(pays.size() == 4);
+    for (const ch::TexturePayload& p : pays) {
+        CHECK(p.mips.size() == p.desc.mipCount);
+        CHECK(p.bytes() == ch::textureBytes(p.desc));
+    }
+}
+
 void testZombieHuman() {
     pg::HumanTraits t;
     t.sex = pg::Sex::Male;
@@ -395,6 +565,11 @@ void testCreatures() {
     CHECK(c.findClip("idle") >= 0 && c.findClip("walk") >= 0 && c.findClip("run") >= 0);
     CHECK(c.skeleton.jointCount() > 10);
     CHECK(c.poseDrivers.size() >= 4); // every knee / elbow of the four legs
+    float anyMask = 0.f;
+    for (std::uint32_t v = 0; v < c.lods[0].mesh.vertexCount; ++v)
+        anyMask = std::fmax(anyMask, static_cast<float>(c.lods[0].mesh.wrinkleMask0[v] | c.lods[0].mesh.wrinkleMask1[v]));
+    CHECK(anyMask == 0.f); // no human face zones on animals
+    CHECK(ch::bakeCharacterTextures(c).size() == 1);
     CHECK(c.lods[0].mesh.vertexCount > 0);
     pg::ZombieParams zp;
     zp.decay = 0.7f;
@@ -435,9 +610,21 @@ void runCharacterTests() {
     const unsigned seed = 4u;
     const ch::CharacterAsset a = ch::bakeHumanCharacter(t, seed, smallOptions());
     testHumanAsset(a);
+    testEyeballs(a);
     testMorphing(a);
     testRetargeting(a, t, seed);
     testSkinning(a, t, seed);
+    {
+        // shading data needs a face-resolving mesh (forehead / ears / eyes)
+        ch::CharacterBakeOptions o = smallOptions();
+        o.lodResolutions = {160};
+        o.lodDistances = {1e9f};
+        o.bodyTargets = false;
+        o.correctives = false;
+        testShadingData(ch::bakeHumanCharacter(t, seed, o));
+    }
+    testBrdfMirrors();
+    testTextures(a);
     testZombieHuman();
     testCreatures();
     testHalfAndBudget();

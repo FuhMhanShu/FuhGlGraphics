@@ -311,6 +311,9 @@ layout(location = 1) in vec4 aColor;    // unorm8 x4
 layout(location = 2) in uvec4 aJoints;  // uint16 x4 (glVertexAttribIPointer)
 layout(location = 3) in vec4 aWeights;  // unorm16 x4
 layout(location = 4) in uvec4 aMeta;    // region, material
+layout(location = 5) in vec4 aWrinkle0; // unorm8 x4: wrinkle zone masks 0-3
+layout(location = 6) in vec4 aWrinkle1; // unorm8 x4: wrinkle zone masks 4-7
+layout(location = 7) in vec4 aSurface;  // unorm8 x4: cavity, AO, translucency, roughness offset
 
 layout(location = 0) uniform mat4 uModel;
 layout(location = 1) uniform mat4 uViewProj;
@@ -322,6 +325,12 @@ out vec4 vTangent;
 out vec2 vUv;
 out vec4 vColor;
 flat out uvec2 vMeta;
+out vec3 vBindPos;     // morphed + corrected bind-space position (triplanar detail, wrinkles, eyes)
+out vec3 vBindNormal;
+out vec4 vSkinRot;     // blended skin rotation (bind -> model), quaternion
+out vec4 vWrinkle0;
+out vec4 vWrinkle1;
+out vec4 vSurface;
 
 vec3 qRotate(vec4 r, vec3 v) { return v + 2.0 * cross(r.xyz, cross(r.xyz, v) + r.w * v); }
 vec3 dqTransform(vec4 r, vec4 d, vec3 p) {
@@ -364,21 +373,25 @@ void main() {
         t = orthoTangent(t, n);
     }
 
-    // 2. skinning
+    vBindPos = p;
+    vBindNormal = n;
+
+    // 2. skinning (the blended rotation is needed by both paths for vSkinRot)
+    vec4 r0 = dq[aJoints.x].real;
+    vec4 br = vec4(0.0), bd = vec4(0.0);
+    for (int k = 0; k < 4; ++k) {
+        float w = aWeights[k];
+        if (w == 0.0) continue;
+        DQ q = dq[aJoints[k]];
+        if (dot(q.real, r0) < 0.0) w = -w;
+        br += w * q.real;
+        bd += w * q.dual;
+    }
+    float len = length(br);
+    br /= len;
+    bd /= len;
+    vSkinRot = br;
     if ((uFlags & 1u) != 0u) {
-        vec4 r0 = dq[aJoints.x].real;
-        vec4 br = vec4(0.0), bd = vec4(0.0);
-        for (int k = 0; k < 4; ++k) {
-            float w = aWeights[k];
-            if (w == 0.0) continue;
-            DQ q = dq[aJoints[k]];
-            if (dot(q.real, r0) < 0.0) w = -w;
-            br += w * q.real;
-            bd += w * q.dual;
-        }
-        float len = length(br);
-        br /= len;
-        bd /= len;
         p = dqTransform(br, bd, p);
         n = qRotate(br, n);
         t = qRotate(br, t);
@@ -407,6 +420,9 @@ void main() {
     vUv = aUv;
     vColor = aColor;
     vMeta = aMeta.xy;
+    vWrinkle0 = aWrinkle0;
+    vWrinkle1 = aWrinkle1;
+    vSurface = aSurface;
     gl_Position = uViewProj * world;
 }
 )GLSL";

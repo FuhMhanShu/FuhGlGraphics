@@ -8,7 +8,7 @@ algebra and PBR only. Target: 60+ FPS, LOD0 ~30–50k vertices.
 |------|---------|--------|
 | 1 | Asset data layout, blendshape morphing (CPU SIMD + GLSL compute), joint retargeting | done |
 | 2 | Vertex shader: dual quaternion skinning + pose-space correctives | done |
-| 3 | Skin pixel shader (wrinkles, detail normals, dual-lobe GGX) + eye shader | open |
+| 3 | Skin pixel shader (wrinkles, detail normals, dual-lobe GGX) + eye shader | done |
 | 4 | Separable SSSS post pass + LOD control | open |
 
 ## Step 1
@@ -104,3 +104,51 @@ Mean distance of the skinned skin to the posed anatomy surface (adult human, LOD
 
 Cost: 33k corrective entries (16 B each) on LOD0; 52 % of the vertices carry ≥ 1 entry,
 the VS loop skips zero weights. Bake time incl. correctives 6.2 s.
+
+## Step 3
+
+Headers: `character/character_shading.hpp` (pixel shaders, uniform blocks, CPU mirrors),
+`character/character_textures.hpp` (procedural maps, BC4/BC5/BC7 encoders).
+
+**Outputs for step 4.** Both pixel shaders write `oDiffuse` (diffuse radiance, alpha = SSS
+strength; 0 for eyes, hair, bone) and `oSpecular` (never blurred by SSSS).
+
+**Why per-vertex masks.** The generated mesh has no unique UV atlas (the cylindrical unwrap
+overlaps limbs), so the low-frequency maps live on the dense LOD0 vertices: wrinkle zone
+masks (2 × RGBA8: forehead, glabella, nasolabial L/R, crow's feet L/R, chin), cavity
+(curvature), ambient occlusion (SDF cone AO), translucency (inward thickness: ears, nose
+wings, fingers) and a roughness offset (glossy lips, wet wounds, matte scalp) — a second
+12-byte vertex stream (`SurfaceVertex`). High-frequency maps are tiling textures:
+
+| Map | Format | Mapping |
+|-----|--------|---------|
+| Detail normal (pores + micro grooves) | BC5 | triplanar in bind space (sticks to the skin in any pose) |
+| Wrinkle normal (creases) | BC5 | head-space plane, rotated per zone (forehead horizontal, glabella vertical, nasolabial along the fold, crow's feet fanning) |
+| Iris albedo (fibers, collarette, crypts, limbal ring, pupil) | BC7 sRGB | iris plane |
+| Iris height | BC4 | parallax occlusion mapping |
+
+All four are generated procedurally (periodic Worley/value noise, integer wave vectors →
+seamless tiling) and compressed by our own encoders (BC4/BC5 8-value mode, BC7 mode 6 with
+principal-axis endpoints and p-bit search; round-trip PSNR > 34 dB normals, > 30 dB iris).
+
+**Skin shader.** Wrinkles: mask × expression weight (`wrinkleWeights()` maps the morph
+weights through `MorphTargetInfo::wrinkleChannel`) blends the crease normal; creases raise
+roughness and deepen the cavity. Detail normals: whiteout-blended triplanar, faded by camera
+distance (2 → 10 m) and by the sampled mip (`textureQueryLod`, 3 → 6). The bind-space normal
+perturbation is moved to world space with the per-vertex skin rotation (`vSkinRot` from the
+VS). Dual-lobe GGX (broad 0.48 + sharp oily 0.22, mix 0.15, correlated Smith, Schlick
+F0 0.028); cavity × AO specular occlusion (Lagarde), analytic environment BRDF (Karis),
+hemisphere ambient, red-heavy back-light transmission on thin parts; wet zombie wounds.
+
+**Eye shader.** Dedicated eyeball spheres per LOD (rigidly bound to the eye joints, they
+follow every body morph rigidly) replace the few lid-opening vertices of the body mesh;
+`splitByMaterial()` builds a skin range and an eye range of the index buffer. In eye space
+(unit sphere, +Z = gaze): the view ray is refracted at the cornea (IOR 1.376) and hits the
+iris below the limbus plane; POM marches the iris height (12 steps + linear refinement);
+the cornea is a clear GGX coat over the whole eye; the iris is lit with the iris-plane
+normal, the sclera with the sphere normal; limbal blend; tearline/lid AO from the baked AO;
+zombie milkiness clouds iris and yellows the sclera.
+
+**Permutations.** `skinFragmentShaderGlsl(lod.features)` / `eyeFragmentShaderGlsl()` compile
+only what the LOD uses (FEATURE_SSS, FEATURE_DETAIL, FEATURE_WRINKLES, FEATURE_DUAL_LOBE,
+FEATURE_EYE_POM). The shader test compiles all permutations and links each with the VS.

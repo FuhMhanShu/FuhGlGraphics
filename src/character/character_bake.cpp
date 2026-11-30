@@ -128,6 +128,8 @@ struct BakeInput {
     unsigned seed = 1u;
     ShapeDef base;
     std::function<void(procedural::SurfaceMasks&)> paint;
+    /// @brief Wrinkle masks (8 channels) + roughness offset (-1 = none) of a bind point.
+    std::function<void(const Vec3& p, const Vec3& n, std::uint8_t material, float masks[8], float& rough)> face;
     std::vector<ShapeVariant> variants;
     std::vector<AnalyticVariant> analytic;
     Skeleton posture;          ///< zombie: rest skeleton with the clip posture (raised arms)
@@ -175,6 +177,66 @@ SkinInfluence toInfluence(const anim::SkinWeights& sw, std::size_t v) {
     return s;
 }
 
+/// @brief Number of latitude rings of the eyeball sphere for a LOD resolution.
+int eyeRings(int resolution) { return std::clamp(resolution / 20, 4, 16); }
+
+void appendEyeballs(MeshStreams& m, const Skeleton& skel, int resolution) {
+    const int rings = eyeRings(resolution), segs = 2 * rings;
+    for (const char* name : {"eyeL", "eyeR"}) {
+        const int j = findNode(skel, name);
+        if (j < 0) continue;
+        const Vec3 c = skel.worldPos(j);
+        const float r = 1.03f * skel.nodes[static_cast<std::size_t>(j)].radius;
+        const std::uint32_t base = m.vertexCount;
+        const std::uint32_t add = static_cast<std::uint32_t>((rings + 1) * (segs + 1));
+        const std::uint32_t total = base + add;
+        // grow every stream (MeshStreams::resize keeps the existing data)
+        m.resize(total);
+        for (int i = 0; i <= rings; ++i)
+            for (int k = 0; k <= segs; ++k) {
+                // pole on +Z (gaze), so the cornea gets the densest, regular rings
+                const float th = fuhgl::math::kPi * static_cast<float>(i) / static_cast<float>(rings);
+                const float ph = 2.f * fuhgl::math::kPi * static_cast<float>(k) / static_cast<float>(segs);
+                const Vec3 n{std::sin(th) * std::cos(ph), std::sin(th) * std::sin(ph), std::cos(th)};
+                const std::uint32_t v = base + static_cast<std::uint32_t>(i * (segs + 1) + k);
+                const Vec3 p = c + n * r;
+                m.px[v] = p.x; m.py[v] = p.y; m.pz[v] = p.z;
+                m.nx[v] = n.x; m.ny[v] = n.y; m.nz[v] = n.z;
+                m.uv[v] = Vec2{static_cast<float>(k) / static_cast<float>(segs), static_cast<float>(i) / static_cast<float>(rings)};
+                m.color[v] = 0xFFFFFFFFu;
+                m.material[v] = static_cast<std::uint8_t>(procedural::SurfaceMaterial::Eye);
+                m.region[v] = BodyRegion::Eye;
+                SkinInfluence si;
+                si.joint = {static_cast<std::uint16_t>(j), 0, 0, 0};
+                si.weight = {65535, 0, 0, 0};
+                m.skin[v] = si;
+            }
+        for (int i = 0; i < rings; ++i)
+            for (int k = 0; k < segs; ++k) {
+                const std::uint32_t a = base + static_cast<std::uint32_t>(i * (segs + 1) + k);
+                const std::uint32_t b = a + static_cast<std::uint32_t>(segs + 1);
+                // outward-facing CCW
+                m.indices.insert(m.indices.end(), {a, a + 1, b, a + 1, b + 1, b});
+            }
+        m.boundsMin = Vec3{std::fmin(m.boundsMin.x, c.x - r), std::fmin(m.boundsMin.y, c.y - r), std::fmin(m.boundsMin.z, c.z - r)};
+        m.boundsMax = Vec3{std::fmax(m.boundsMax.x, c.x + r), std::fmax(m.boundsMax.y, c.y + r), std::fmax(m.boundsMax.z, c.z + r)};
+    }
+}
+
+/// @brief Eyeball vertices follow their eye joint rigidly in every shape target.
+void rigidEyeballs(const MeshStreams& m, const Skeleton& baseSkel, const Skeleton& targetSkel, MorphedMesh& tgt) {
+    for (const char* name : {"eyeL", "eyeR"}) {
+        const int jb = findNode(baseSkel, name), jt = findNode(targetSkel, name);
+        if (jb < 0) continue;
+        const Vec3 d = jt >= 0 ? targetSkel.worldPos(jt) - baseSkel.worldPos(jb) : Vec3{0.f, 0.f, 0.f};
+        for (std::uint32_t v = 0; v < m.vertexCount; ++v) {
+            if (m.region[v] != BodyRegion::Eye || m.skin[v].joint[0] != jb || m.skin[v].weight[0] != 65535) continue;
+            tgt.px[v] = m.px[v] + d.x; tgt.py[v] = m.py[v] + d.y; tgt.pz[v] = m.pz[v] + d.z;
+            tgt.nx[v] = m.nx[v]; tgt.ny[v] = m.ny[v]; tgt.nz[v] = m.nz[v];
+        }
+    }
+}
+
 MeshStreams buildStreams(const BakeInput& in, int resolution, unsigned threads) {
     procedural::SurfaceMasks surf = procedural::extractSurface(in.base.skel, in.base.anatomy, resolution);
     if (in.paint) in.paint(surf);
@@ -197,8 +259,59 @@ MeshStreams buildStreams(const BakeInput& in, int resolution, unsigned threads) 
         m.boundsMin = Vec3{std::fmin(m.boundsMin.x, f[0]), std::fmin(m.boundsMin.y, f[1]), std::fmin(m.boundsMin.z, f[2])};
         m.boundsMax = Vec3{std::fmax(m.boundsMax.x, f[0]), std::fmax(m.boundsMax.y, f[1]), std::fmax(m.boundsMax.z, f[2])};
     }
-    parallelFor(n, threads, [&](std::uint32_t b, std::uint32_t e) {
-        for (std::uint32_t v = b; v < e; ++v) m.region[v] = regionOf(in.base.skel, m.position(v));
+    // dedicated eyeball spheres (the body surface only has a handful of vertices in the lid
+    // opening): radius 1.03 x the eye node, rigidly bound to the eye joint, spherical uv
+    appendEyeballs(m, in.base.skel, resolution);
+    const std::uint32_t nAll = m.vertexCount;
+    // surface terms: cavity (curvature), SDF cone AO, translucency (inward thickness),
+    // roughness offset per region / face feature, wrinkle zone masks
+    const Vec3 ext = surf.bmax - surf.bmin;
+    const float voxel = std::fmax(ext.x, std::fmax(ext.y, ext.z)) / static_cast<float>(std::max(2, resolution - 1));
+    const float scale = std::fmax(0.05f, std::fmax(ext.x, std::fmax(ext.y, ext.z)) / 1.8f);
+    const procedural::AnatomyField field(in.base.skel, in.base.anatomy);
+    parallelFor(nAll, threads, [&](std::uint32_t b, std::uint32_t e) {
+        for (std::uint32_t v = b; v < e; ++v) {
+            const Vec3 p = m.position(v), nn = m.normal(v);
+            m.region[v] = v >= n ? BodyRegion::Eye : regionOf(in.base.skel, p);
+            const float H = v < surf.curvature.size() ? surf.curvature[v] : 0.f;
+            const float cavity = fuhgl::math::clamp(1.f + 3.f * H * voxel, 0.35f, 1.f);
+            float occ = 0.f, wsum = 0.f;
+            for (int i = 1; i <= 5; ++i) {
+                const float d = 0.012f * scale * static_cast<float>(1 << (i - 1));
+                const float f = field(p + nn * d);
+                const float w = 1.f / static_cast<float>(i);
+                occ += w * fuhgl::math::clamp((d - f) / d, 0.f, 1.f);
+                wsum += w;
+            }
+            const float ao = fuhgl::math::clamp(1.f - 1.3f * occ / wsum, 0.f, 1.f);
+            float thick = 0.045f * scale;
+            for (int i = 1; i <= 9; ++i) {
+                const float d = 0.005f * scale * static_cast<float>(i);
+                if (field(p - nn * d) > 0.f) { thick = d; break; }
+            }
+            const float transl = 1.f - fuhgl::math::smoothstep(0.008f * scale, 0.04f * scale, thick);
+            float rough = 0.5f;
+            switch (m.region[v]) {
+                case BodyRegion::Wound: rough = 0.2f; break;
+                case BodyRegion::Eye: rough = 0.1f; break;
+                case BodyRegion::Scalp: rough = 0.8f; break;
+                case BodyRegion::Bone: rough = 0.45f; break;
+                default: break;
+            }
+            float masks[8] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+            if (in.face) {
+                float fr = -1.f;
+                in.face(p, nn, m.material[v], masks, fr);
+                if (fr >= 0.f) rough = fr;
+            }
+            const auto pack4 = [](float a, float b2, float c, float d) {
+                const auto q = [](float x) { return static_cast<std::uint32_t>(std::lround(fuhgl::math::clamp(x, 0.f, 1.f) * 255.f)); };
+                return q(a) | (q(b2) << 8) | (q(c) << 16) | (q(d) << 24);
+            };
+            m.surface[v] = pack4(cavity, ao, transl, rough);
+            m.wrinkleMask0[v] = pack4(masks[0], masks[1], masks[2], masks[3]);
+            m.wrinkleMask1[v] = pack4(masks[4], masks[5], masks[6], masks[7]);
+        }
     });
     computeTangents(m);
     return m;
@@ -443,17 +556,12 @@ void addTexture(CharacterMaterials& mat, const std::string& key, MaterialSlot sl
     mat.textures.push_back(t);
 }
 
-void addBaseTextures(CharacterMaterials& mat, const std::string& key, std::uint32_t size, bool face) {
-    addTexture(mat, key, MaterialSlot::Albedo, TextureFormat::BC7_sRGB, size, 1.f);
-    addTexture(mat, key, MaterialSlot::Normal, TextureFormat::BC5, size, 1.f);
-    addTexture(mat, key, MaterialSlot::RoughCavityAo, TextureFormat::BC7, size / 2u, 1.f);
-    addTexture(mat, key, MaterialSlot::DetailNormal, TextureFormat::BC5, 512u, 24.f);
+void addBaseTextures(CharacterMaterials& mat, const std::string& key, std::uint32_t size, bool face, float detailTiling) {
+    addTexture(mat, key, MaterialSlot::DetailNormal, TextureFormat::BC5, size, detailTiling);
     if (!face) return;
-    addTexture(mat, key, MaterialSlot::WrinkleNormal, TextureFormat::BC5, size / 2u, 1.f);
-    addTexture(mat, key, MaterialSlot::WrinkleMask0, TextureFormat::BC7, size / 4u, 1.f);
-    addTexture(mat, key, MaterialSlot::WrinkleMask1, TextureFormat::BC7, size / 4u, 1.f);
-    addTexture(mat, key, MaterialSlot::IrisAlbedo, TextureFormat::BC7_sRGB, 512u, 1.f);
-    addTexture(mat, key, MaterialSlot::IrisHeight, TextureFormat::BC4, 512u, 1.f);
+    addTexture(mat, key, MaterialSlot::WrinkleNormal, TextureFormat::BC5, size, 1.f);
+    addTexture(mat, key, MaterialSlot::IrisAlbedo, TextureFormat::BC7_sRGB, size, 1.f);
+    addTexture(mat, key, MaterialSlot::IrisHeight, TextureFormat::BC4, std::max(64u, size / 2u), 1.f);
 }
 
 std::uint32_t lodFeatures(float minDistance) {
@@ -610,6 +718,73 @@ void bakeCorrective(const MeshStreams& m, const SkeletonData& sk, const Skeleton
     }
 }
 
+// --- human face: wrinkle zones, lips, eye geometry ---------------------------------------
+
+/// @brief Wrinkle zone masks (ellipsoids/capsules around skeleton landmarks), glossy lips,
+/// eyeball geometry for the eye shader and crease directions per zone.
+void setupHumanFace(BakeInput& in) {
+    const Skeleton& s = in.base.skel;
+    const int head = findNode(s, "head"), browL = findNode(s, "browL"), browR = findNode(s, "browR");
+    const int eyeL = findNode(s, "eyeL"), eyeR = findNode(s, "eyeR");
+    const int lipU = findNode(s, "lipUpper"), lipL = findNode(s, "lipLower");
+    const int alaL = findNode(s, "alaL"), alaR = findNode(s, "alaR"), chin = findNode(s, "chin");
+    if (head < 0 || browL < 0 || browR < 0 || eyeL < 0 || eyeR < 0 || lipU < 0 || lipL < 0 || alaL < 0 || alaR < 0 || chin < 0)
+        return;
+    const Vec3 hc = s.worldPos(head);
+    const float hh = 2.f * s.nodes[static_cast<std::size_t>(head)].radius;
+    const Vec3 bm = (s.worldPos(browL) + s.worldPos(browR)) * 0.5f;
+    const Vec3 mouth = (s.worldPos(lipU) + s.worldPos(lipL)) * 0.5f;
+    const Vec3 eL = s.worldPos(eyeL), eR = s.worldPos(eyeR);
+    const float er = s.nodes[static_cast<std::size_t>(eyeL)].radius;
+
+    EyeMaterial& eye = in.materials.eye;
+    eye.centerL = eL;
+    eye.centerR = eR;
+    eye.eyeRadius = er;
+    SkinMaterial& sk = in.materials.skin;
+    sk.headCenter = hc;
+    sk.wrinkleTiling = 9.f / hh; // ~4-5 creases across the forehead
+    // nasolabial folds run from the nose wing down/out to the mouth corner
+    Vec3 nlL[2], nlR[2];
+    nlL[0] = s.worldPos(alaL) + Vec3{-0.02f * hh, -0.01f * hh, 0.f};
+    nlL[1] = Vec3{mouth.x - 0.12f * hh, mouth.y - 0.01f * hh, mouth.z - 0.03f * hh};
+    nlR[0] = s.worldPos(alaR) + Vec3{0.02f * hh, -0.01f * hh, 0.f};
+    nlR[1] = Vec3{mouth.x + 0.12f * hh, mouth.y - 0.01f * hh, mouth.z - 0.03f * hh};
+    sk.wrinkleAngle = {0.f, 1.5708f,
+                       std::atan2(nlL[1].y - nlL[0].y, nlL[1].x - nlL[0].x),
+                       std::atan2(nlR[1].y - nlR[0].y, nlR[1].x - nlR[0].x),
+                       0.45f, -0.45f, 0.f, 0.f};
+    const Vec3 chinC = s.worldPos(chin) + Vec3{0.f, -0.02f * hh, 0.f};
+    const std::uint8_t eyeMat = static_cast<std::uint8_t>(procedural::SurfaceMaterial::Eye);
+    const auto ell = [](const Vec3& p, const Vec3& c, const Vec3& r) {
+        const Vec3 d{(p.x - c.x) / r.x, (p.y - c.y) / r.y, (p.z - c.z) / r.z};
+        return fuhgl::math::smoothstep(1.f, 0.35f, fuhgl::math::length(d));
+    };
+    const auto capsule = [](const Vec3& p, const Vec3& a, const Vec3& b, float r) {
+        const Vec3 ab = b - a;
+        const float t = fuhgl::math::clamp(fuhgl::math::dot(p - a, ab) / fuhgl::math::dot(ab, ab), 0.f, 1.f);
+        return fuhgl::math::smoothstep(r, 0.3f * r, fuhgl::math::length(p - (a + ab * t)));
+    };
+    const Vec3 lipC = mouth;
+    in.face = [=](const Vec3& p, const Vec3& n, std::uint8_t mat, float m[8], float& rough) {
+        if (mat == eyeMat) return;
+        const float front = fuhgl::math::smoothstep(-0.1f, 0.35f, n.z);
+        const float side = fuhgl::math::smoothstep(-0.35f, 0.1f, n.z);
+        m[0] = front * ell(p, bm + Vec3{0.f, 0.12f * hh, -0.02f * hh}, Vec3{0.22f, 0.075f, 0.25f} * hh);
+        m[1] = front * ell(p, bm + Vec3{0.f, -0.005f * hh, 0.f}, Vec3{0.045f, 0.055f, 0.2f} * hh);
+        m[2] = front * capsule(p, nlL[0], nlL[1], 0.035f * hh);
+        m[3] = front * capsule(p, nlR[0], nlR[1], 0.035f * hh);
+        // crow's feet: lateral to the outer eye corner, deep in z so the zone reaches the
+        // skin whatever the socket depth
+        m[4] = side * ell(p, eL + Vec3{-2.0f * er, -0.2f * er, -1.0f * er}, Vec3{1.1f * er, 1.5f * er, 3.f * er});
+        m[5] = side * ell(p, eR + Vec3{2.0f * er, -0.2f * er, -1.0f * er}, Vec3{1.1f * er, 1.5f * er, 3.f * er});
+        m[6] = front * ell(p, chinC, Vec3{0.12f, 0.06f, 0.2f} * hh);
+        // lips: glossier (thin, moist)
+        const float lip = ell(p, lipC, Vec3{0.11f, 0.045f, 0.12f} * hh) * front;
+        if (lip > 0.f) rough = 0.5f - 0.25f * lip;
+    };
+}
+
 // --- generic bake -----------------------------------------------------------------------
 
 CharacterAsset bakeGeneric(const BakeInput& in, const CharacterBakeOptions& opt) {
@@ -644,6 +819,7 @@ CharacterAsset bakeGeneric(const BakeInput& in, const CharacterBakeOptions& opt)
         MorphedMesh tgt;
         for (const ShapeVariant& v : in.variants) {
             transferToShape(m, in.base.skel, v.shape.skel, v.shape.anatomy, opt.projectionIterations, opt.threads, tgt);
+            rigidEyeballs(m, in.base.skel, v.shape.skel, tgt);
             appendDeltas(lod.morphs, m, tgt.px.data(), tgt.py.data(), tgt.pz.data(), tgt.nx.data(), tgt.ny.data(),
                          tgt.nz.data(), opt.deltaEpsilon, opt.denseCoverage);
         }
@@ -1242,6 +1418,7 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
         variant("Decay", MorphCategory::Zombie, 0.f, 1.f, fixedTraits, nullptr, &zd);
     }
     if (opt.expressions) in.analytic = humanExpressions(in.base.skel, zombie != nullptr);
+    setupHumanFace(in);
 
     in.gait = deriveHumanGait(bp0);
     if (zombie) {
@@ -1250,7 +1427,7 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
         in.hasPosture = true;
     }
 
-    addBaseTextures(in.materials, in.name, opt.textureSize, true);
+    addBaseTextures(in.materials, in.name, opt.textureSize, true, in.materials.skin.detailTiling);
     in.materials.eye.irisColor = look.iris;
     in.materials.eye.scleraColor = look.sclera;
     if (zombie) {
@@ -1337,12 +1514,23 @@ CharacterAsset bakeCreatureCharacter(const procedural::Ecology& eco, unsigned se
         in.posture = zombiePosture(in.base.skel, *zombie);
         in.hasPosture = true;
     }
-    addBaseTextures(in.materials, in.name, opt.textureSize, false);
+    in.materials.skin.detailTiling = 20.f / std::fmax(0.2f, bp0.bodyRadius * 3.f); // scales/hide grain
+    addBaseTextures(in.materials, in.name, opt.textureSize, false, in.materials.skin.detailTiling);
     SkinMaterial& sk = in.materials.skin;
     sk.lobeRoughness0 = std::fmax(0.3f, pal.roughness);
     sk.lobeMix = 0.08f;
     sk.sssWidth = 0.04f * bp0.bodyRadius;
     in.materials.eye.irisColor = pal.accent;
+    {
+        const int eL = findNode(in.base.skel, "eyeL"), eR = findNode(in.base.skel, "eyeR");
+        if (eL >= 0 && eR >= 0) {
+            in.materials.eye.centerL = in.base.skel.worldPos(eL);
+            in.materials.eye.centerR = in.base.skel.worldPos(eR);
+            in.materials.eye.eyeRadius = in.base.skel.nodes[static_cast<std::size_t>(eL)].radius;
+            in.materials.eye.irisRadius = 0.75f; // animal eyes: large iris, little sclera
+            in.materials.eye.scleraColor = pal.accent * 0.35f;
+        }
+    }
     if (zombie) {
         const float d = pd::clamp01(zombie->decay);
         in.materials.eye.milkiness = 0.5f + 0.5f * d;

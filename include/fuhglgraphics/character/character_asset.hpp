@@ -99,6 +99,14 @@ struct MeshStreams {
     std::vector<SkinInfluence> skin;              ///< 4 influences per vertex
     std::vector<std::uint8_t> material;           ///< procedural::SurfaceMaterial per vertex
     std::vector<BodyRegion> region;               ///< anatomical region per vertex
+    /// @brief Wrinkle zone masks, RGBA8 x 2 (channel order = `WrinkleChannel`): the mesh is
+    /// UV-free (cylindrical unwrap overlaps limbs), so the masks live on the dense LOD0
+    /// vertices and are interpolated per pixel; zero away from the face.
+    std::vector<std::uint32_t> wrinkleMask0, wrinkleMask1;
+    /// @brief Baked surface terms, RGBA8: r = cavity (1 = open, <1 = crease, specular
+    /// occlusion), g = ambient occlusion (SDF cone AO), b = translucency (thin parts: ears,
+    /// nose wings, fingers), a = roughness offset (0.5 = none; lips/wet wounds glossier).
+    std::vector<std::uint32_t> surface;
     std::vector<std::uint32_t> indices;           ///< triangle list (CCW)
     fuhgl::math::Vec3 boundsMin{0.f, 0.f, 0.f}, boundsMax{0.f, 0.f, 0.f};
 
@@ -223,16 +231,20 @@ struct PoseDriver {
 /// @brief GPU texture formats of the material maps (BC7 albedo/masks, BC5 normals).
 enum class TextureFormat : std::uint8_t { RGBA8_sRGB = 0, RGBA8 = 1, BC7_sRGB = 2, BC7 = 3, BC5 = 4, BC4 = 5 };
 
-/// @brief Material map slots of the skin/eye shaders (step 3).
+/// @brief Material map slots of the skin/eye shaders (step 3). The generated characters
+/// carry albedo, base normals, cavity/AO and wrinkle masks on their dense vertices (no
+/// unique UV atlas); `Albedo`, `Normal`, `RoughCavityAo` and the mask slots are for authored
+/// assets with a UV atlas. Generated assets use DetailNormal, WrinkleNormal, IrisAlbedo and
+/// IrisHeight (`character_textures.hpp` creates them procedurally).
 enum class MaterialSlot : std::uint8_t {
-    Albedo = 0,          ///< BC7 sRGB: base color (alpha = SSS thickness)
-    Normal = 1,          ///< BC5: tangent-space base normal (xy, z reconstructed)
-    RoughCavityAo = 2,   ///< BC7: r = roughness, g = cavity, b = AO, a = specular mask
-    DetailNormal = 3,    ///< BC5: tiling micro-normal (pores), faded by distance/mip
-    WrinkleNormal = 4,   ///< BC5: compressed-expression normal map
-    WrinkleMask0 = 5,    ///< BC7: forehead / glabella / nasolabial L / nasolabial R
-    WrinkleMask1 = 6,    ///< BC7: crow's feet L / R, chin-neck, reserved
-    IrisAlbedo = 7,      ///< BC7 sRGB: iris + limbus (eye shader)
+    Albedo = 0,          ///< BC7 sRGB: base color (authored assets)
+    Normal = 1,          ///< BC5: tangent-space base normal (authored assets)
+    RoughCavityAo = 2,   ///< BC7: r = roughness, g = cavity, b = AO (authored assets)
+    DetailNormal = 3,    ///< BC5: tiling micro-normal (pores), triplanar in bind space
+    WrinkleNormal = 4,   ///< BC5: tiling crease normal, oriented per wrinkle zone
+    WrinkleMask0 = 5,    ///< BC7: forehead / glabella / nasolabial L / R (authored assets)
+    WrinkleMask1 = 6,    ///< BC7: crow's feet L / R, chin-neck (authored assets)
+    IrisAlbedo = 7,      ///< BC7 sRGB: iris + limbus + pupil (eye shader)
     IrisHeight = 8,      ///< BC4: iris depth for parallax occlusion mapping
     Count = 9
 };
@@ -259,19 +271,30 @@ struct SkinMaterial {
     float sssWidth = 0.012f;        ///< scatter radius in world units (meters)
     fuhgl::math::Vec3 scatterFalloff{1.0f, 0.37f, 0.3f}; ///< per channel (red scatters furthest)
     float detailNormalStrength = 0.6f;
+    float detailTiling = 55.f;      ///< detail repeats per meter (bind space triplanar)
+    float wrinkleTiling = 70.f;     ///< wrinkle crease repeats per meter (head space)
     float detailFadeStart = 2.f;    ///< meters: detail normals start fading
     float detailFadeEnd = 10.f;     ///< meters: detail normals gone (LOD cut)
     float cavityStrength = 1.f;
     float wrinkleStrength = 1.f;
+    float translucency = 1.f;       ///< back-lit transmission of thin parts (ears, nose, fingers)
+    fuhgl::math::Vec3 headCenter{0.f, 1.6f, 0.f}; ///< bind-space origin of the wrinkle projection
+    /// @brief Crease direction per wrinkle channel (radians in the bind-space xy plane, face
+    /// toward +Z): forehead/chin horizontal, glabella vertical, nasolabial along the fold,
+    /// crow's feet fanning out from the eye corner.
+    std::array<float, 8> wrinkleAngle{0.f, 1.5708f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
 };
 
 /// @brief Eye shading parameters (separate cornea / iris, POM, tearline AO).
 struct EyeMaterial {
-    fuhgl::math::Vec3 irisColor{0.30f, 0.20f, 0.10f};
+    fuhgl::math::Vec3 irisColor{0.30f, 0.20f, 0.10f};  ///< linear
     fuhgl::math::Vec3 scleraColor{0.80f, 0.78f, 0.74f};
-    float irisRadius = 0.48f;        ///< in eye uv radius (0..0.5)
-    float pupilRadius = 0.16f;
-    float irisDepth = 0.6f;          ///< POM height scale (mm-scale depth behind the cornea)
+    fuhgl::math::Vec3 centerL{-0.03f, 1.6f, 0.08f};    ///< bind-space eyeball centers
+    fuhgl::math::Vec3 centerR{0.03f, 1.6f, 0.08f};
+    float eyeRadius = 0.012f;        ///< eyeball radius (world units)
+    float irisRadius = 0.5f;         ///< iris disc radius / eye radius (limbus circle)
+    float pupilRadius = 0.35f;       ///< pupil radius / iris radius
+    float irisDepth = 0.07f;         ///< POM depth of the iris below the limbus plane / eye radius
     float corneaIor = 1.376f;
     float corneaRoughness = 0.02f;
     float limbusWidth = 0.035f;

@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (character pipeline, step 3 — see docs/CHARACTER_PIPELINE.md)
+
+- `character/character_shading.hpp`: skin pixel shader (triplanar detail normals with distance/mip fade, zone-rotated wrinkle maps driven by expression weights, cavity/AO specular occlusion, dual-lobe GGX, thin-part translucency) and eye pixel shader (cornea refraction, iris POM, clear coat, limbus, tearline AO, zombie milkiness), LOD permutations, std140 uniform mirrors, skin/eye submesh split, CPU mirrors of the BRDF and iris refraction.
+- `character/character_textures.hpp`: procedural tileable pore / wrinkle normal maps, iris albedo + height, mip chains, BC4/BC5/BC7 (mode 6) encoders + decoders.
+- Bake: per-vertex wrinkle zone masks, cavity, SDF AO, translucency, roughness offset; dedicated eyeball meshes per LOD; eye geometry and crease directions in the materials. VS outputs bind-space position/normal and skin rotation.
+- Changed: generated assets no longer list 4K albedo/normal/cavity atlas descriptors (no unique UVs); `CharacterBakeOptions::textureSize` now sizes the tiling maps (default 512).
+
 ### Added (character pipeline, step 2 — see docs/CHARACTER_PIPELINE.md)
 
 - `character/character_skinning.hpp`: dual quaternion skinning vertex shader with pose-space correctives (GLSL 4.30, LBS fallback for far LODs), PSD driver compute shader (bone-vector dot products), exact CPU models, 32-byte skin vertex stream, corrective/body-morph GPU packing.

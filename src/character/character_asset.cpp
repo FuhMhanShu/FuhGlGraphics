@@ -57,6 +57,9 @@ void MeshStreams::resize(std::uint32_t n) {
     skin.resize(n);
     material.resize(n);
     region.resize(n);
+    wrinkleMask0.resize(n);
+    wrinkleMask1.resize(n);
+    surface.resize(n);
 }
 
 // --- SkeletonData -----------------------------------------------------------------------
