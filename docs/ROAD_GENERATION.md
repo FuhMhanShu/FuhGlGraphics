@@ -150,7 +150,7 @@ if existingMask(b) > 0:  step *= 1 − existingRoadDiscount · existingMask(b)  
 - **Road mask**: `1` on the corridor, fading over `blendMargin`, and at the rim
   (`m ≤ 0.85`) multiplied by `0.45 + 0.95·noise(x,z)` — **noise-frayed edges** so grass,
   earth and stones blend organically in the terrain shader (G31 merges it into the splatmap
-  as a worn verge: grass thins by 65 %, gravel (rock) and sand rise to 35 % / 30 % — the first
+  as a worn verge: grass × (1 − mask) — none on the carriageway, thinned on the frayed rim — gravel (rock) and sand rise to 35 % / 30 % — the first
   version pushed the full mask into the bright sand channel, a pale frayed halo around every
   road).
 - **Rut mask**: two narrow strips at `±rutOffset` along country roads/trails (puddles).

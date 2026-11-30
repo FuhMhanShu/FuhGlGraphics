@@ -1018,7 +1018,17 @@ int main(int argc, char** argv) {
         p.settlementCount = 4;     // G38: hamlets placed by terrain+climate ...
         p.housesPerSettlement = 8; // ... connected by the organic A* road network
         p.vegetationVariants = args.vegetationVariants;
-        procedural::GeneratedWorld world = procedural::generateWorld(p);
+        procedural::WorldGenReport report;
+        procedural::GeneratedWorld world = procedural::generateWorld(p, &report);
+        {
+            // phase 17: quantized hash after every pipeline stage (CI vs local: the first
+            // differing entry names the stage where the worlds diverge)
+            std::fprintf(stderr, "worldgen_screenshot: landscape stage hashes");
+            for (const procedural::WorldStageRecord& r : report.stages)
+                std::fprintf(stderr, " %s=%016llx", procedural::worldStageName(r.stage),
+                             static_cast<unsigned long long>(r.hash));
+            std::fprintf(stderr, "\n");
+        }
         std::fprintf(stderr,
                      "worldgen_screenshot: landscape seed %u: grid %d, %zu trees, %zu bushes, %zu rocks, "
                      "%zu settlements, %zu hamlet houses, %zu road props, %zu clutter items, %zu life zones\n",

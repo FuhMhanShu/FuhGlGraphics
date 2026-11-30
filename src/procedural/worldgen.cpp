@@ -1172,8 +1172,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 }
         w.bridgeMask = net.bridgeMask;
         w.roadDistance = net.dist;
-        // merge the road into the splatmap: a worn verge — the grass thins and mixes with
-        // gravel (rock) and some sand; the bright full-sand band of the first version read as a
+        // merge the road into the splatmap: a worn verge — the grass thins out (gone on the
+        // carriageway) and mixes with gravel (rock) and some sand; the bright full-sand band of the first version read as a
         // pale frayed halo around every road
         for (int j = 0; j < g; ++j)
             for (int i = 0; i < g; ++i) {
@@ -1181,7 +1181,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 const float m = std::min(1.f, w.roadMask[ci]);
                 if (m <= 0.003f) continue;
                 const std::size_t idx = ci * 4;
-                const float grass = w.splatmap[idx + 0] / 255.f * (1.f - 0.65f * m);
+                // no grass on the carriageway (m ~ 1: the GPU grass follows R), thinned on the verge
+                const float grass = w.splatmap[idx + 0] / 255.f * (1.f - m);
                 const float rock = std::max(w.splatmap[idx + 1] / 255.f, 0.35f * m);
                 const float sand = std::max(w.splatmap[idx + 2] / 255.f, 0.3f * m);
                 w.splatmap[idx + 0] = static_cast<unsigned char>(grass * 255.f);
