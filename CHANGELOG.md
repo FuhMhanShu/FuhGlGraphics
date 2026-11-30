@@ -19,6 +19,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `DeferredRenderer` routes the post graph per frame: every pass has a rule (active? / pass-through?); inactive pass-through passes (gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom, flare, taa, upscale at render scale 1, ca, dof) are no longer executed as full-screen copies — readers are redirected to the upstream resource (`chainSource()`, also for custom `PostPass` inputs). SSAO/HBAO write their neutral 1.0 once after being switched off and are skipped afterwards. Default scene: 6 instead of 14 post passes, frame GPU time −35 % (llvmpipe). Replaces the hand-written bypass ternaries (`transparentsOutput()` removed).
 - Behaviour change: the output texture of a bypassed pass is not written any more; use `DeferredRenderer::chainResource(name)` / `postGraphInfo()` (`Resource::aliasOf`, `Pass::passthrough`, dotted alias edges in the DOT export) instead of reading e.g. `postGraph().texture("hdrB")` directly. Images differ from before by ≤ 1 LSB almost everywhere (the old copies were not lossless).
 
+### Added (phase 12a — coupled world simulation)
+
+- `world::WorldSimulation` (`world/simulation.hpp`): a shared grid state over the generated world (soil moisture, surface wetness, biomass, fire, char) where weather, water, vegetation and fire act on each other — rain soaks and wets, sun/wind dry, runoff keeps valleys wet, drought wilts, dry fuel burns, wind drives the spread, lightning ignites, rain extinguishes, lakes are firebreaks. `SimInputs::fromWeather()`, `fireSources()` → `render::FireSource`, `applyTo(EffectParams, camera)` (local G22 wetness), `stats()`, `hash()` (deterministic). 128×128 cells: 0.31 ms per step. Tests `tests/test_world_simulation.cpp`.
+
 ### Changed (phase 11b — parallel vegetation stage)
 
 - World generation builds the tree/bush meshes on a thread pool after the (unchanged, sequential) placement — `WorldGenParams::workerThreads` (0 = auto). Worlds bit-identical for any thread count; 400 m world 984 → 398 ms on 4 cores.

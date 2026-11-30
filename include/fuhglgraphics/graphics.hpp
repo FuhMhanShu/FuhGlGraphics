@@ -112,6 +112,7 @@
 #include <fuhglgraphics/ui/ui_root.hpp>
 #include <fuhglgraphics/ui/overlay.hpp>
 #include <fuhglgraphics/world/streaming.hpp>
+#include <fuhglgraphics/world/simulation.hpp>
 
 // NOTE: editor/gl_viewport_widget.hpp (WITH_QT only) is deliberately NOT included here:
 // its Qt/GL headers would leak GL macros (e.g. GL_UNSIGNED_INT) into every core TU and

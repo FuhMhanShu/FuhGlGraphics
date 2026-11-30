@@ -50,3 +50,4 @@ void runMaterialBlockTests();
 void runSceneRuntimeTests();
 void runAssetDatabaseTests();
 void runInstanceBatchTests();
+void runWorldSimulationTests();

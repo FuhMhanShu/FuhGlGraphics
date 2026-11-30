@@ -481,7 +481,52 @@ Worlds are bit-identical for any thread count (test: 1 / 3 / 8 threads, unique a
 400 m world, 4 cores: vegetation 836 → 202 ms, **total 984 → 398 ms**; with 8 vegetation
 variants: vegetation 143 → 76 ms, total 281 → 224 ms.
 
-## 7. Phase 17 groundwork — determinism
+## 7. Phase 12 — coupled world simulation
+
+### 12a — Shared world state (done)
+
+**Finding:** climate, weather, wetness, water, vegetation and fire existed side by side.
+Rain changed only the renderer's global G22 wetness; fire (G44) was a hand-placed visual;
+the generated climate/flow/biome maps were not read after generation. Nothing fed back.
+
+`world::WorldSimulation` (`world/simulation.hpp`) is one coarse grid over the generated
+terrain (default 128 cells on the long axis, initialized from heights, flowmap, temperature,
+humidity, biomes, lake level and pond mask). Per cell: soil moisture, surface wetness,
+biomass, fire intensity, char. Fixed internal step (`fixedDt` 0.5 s), driven by
+`SimInputs::fromWeather(WeatherSystem)`:
+
+| Cause → effect | Rule |
+|---|---|
+| rain → surface / soil | surface wets in ~3 s, soil soaks slowly |
+| sun, heat, wind → surface / soil | evaporation; surface dries ~45 s, soil much slower |
+| terrain → soil | water above field capacity runs off downhill (D8), river beds keep a moisture floor |
+| vegetation → soil | canopy shades the soil (less evaporation) |
+| soil + temperature → vegetation | logistic growth towards the biome capacity; drought wilts |
+| vegetation + soil → fire | fuel = biomass, only dry fuel ignites (`ignitionMoisture`) |
+| wind → fire | spread probability × exp(`windSpread` · wind · alignment) |
+| lightning → fire | one strike per flash (rising edge), seeded cell |
+| rain → fire | wet ground/surface extinguishes |
+| fire → vegetation / soil | burns biomass, leaves char, dries the neighbourhood |
+| water → fire | lake/pond cells never burn (firebreaks) |
+| world → renderer | `fireSources()` → `render::FireSource`; `applyTo(EffectParams, camera)` = local surface wetness |
+
+All updates are "pull" (each cell reads its neighbours' previous state, writes only itself,
+double buffered); randomness is a hash of (seed, step, cell). `hash()` fingerprints the state:
+same world + inputs ⇒ same hash, independent of the frame-time split.
+
+Measured: 128×128 cells, 0.31 ms per step (Release, this container) — 0.6 ms per second of
+simulated time at the default step.
+
+Tests (`tests/test_world_simulation.cpp`) change one driver at a time: rain/drying, canopy
+shade, vegetation vs moisture, dry vs wet fuel, wind asymmetry (downwind burns ≥ 3× upwind),
+rain extinguishing, water firebreak, lightning on dry vs wet ground, weather mapping + G22
+wetness, fire sources, determinism, a generated world (lake cells, drainage channels stay
+wetter after drought).
+
+Open (12b+): render integration (char/burn scars in the terrain material, fire sources into
+the scene, vegetation instances thinned by biomass), sim state in serialization and MCP.
+
+## 8. Phase 17 groundwork — determinism
 
 The master plan requires: same seed + parameters ⇒ same world. Findings and fixes:
 
@@ -507,7 +552,7 @@ The master plan requires: same seed + parameters ⇒ same world. Findings and fi
   vegetation stage, quantization tolerance), `gl_smoke_particles` replay (60k particles/s, 3
   replays bit-identical — fails with the old shader).
 
-## 8. Order after Milestone C
+## 9. Order after Milestone C
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/
   permutations, program cache + binary cache, hot reload, readable errors) → material
