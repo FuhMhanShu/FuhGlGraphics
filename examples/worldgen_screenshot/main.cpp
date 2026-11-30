@@ -898,6 +898,41 @@ fuhgl::render::MeshData ecoPlantMesh(const fuhglgraphics::procedural::GeneratedW
 
 } // namespace
 
+// bridge close-up framing: centre + long axis of the densest cluster of bridge geometry
+// (20 m voting grid over the vertices). False when there is no bridge.
+bool bridgeCluster(const fuhgl::render::MeshData& md, fuhgl::math::Vec3& centre, bool& alongX) {
+    const std::size_t nv = md.vertexCount();
+    if (nv == 0) return false;
+    auto key = [](float x, float z) {
+        return (static_cast<long long>(std::floor(x / 20.f)) * 1000003LL) + static_cast<long long>(std::floor(z / 20.f));
+    };
+    std::vector<long long> keys(nv);
+    for (std::size_t i = 0; i < nv; ++i) keys[i] = key(md.vertices[i * 11], md.vertices[i * 11 + 2]);
+    std::vector<long long> sorted = keys;
+    std::sort(sorted.begin(), sorted.end());
+    long long best = sorted[0];
+    std::size_t bestN = 0;
+    for (std::size_t i = 0; i < sorted.size();) {
+        std::size_t j = i;
+        while (j < sorted.size() && sorted[j] == sorted[i]) ++j;
+        if (j - i > bestN) { bestN = j - i; best = sorted[i]; }
+        i = j;
+    }
+    fuhgl::math::Vec3 c{0.f, 0.f, 0.f}, mn{1e9f, 1e9f, 1e9f}, mx{-1e9f, -1e9f, -1e9f};
+    int n = 0;
+    for (std::size_t i = 0; i < nv; ++i) {
+        if (keys[i] != best) continue;
+        const fuhgl::math::Vec3 v{md.vertices[i * 11], md.vertices[i * 11 + 1], md.vertices[i * 11 + 2]};
+        c = c + v;
+        mn = {std::min(mn.x, v.x), std::min(mn.y, v.y), std::min(mn.z, v.z)};
+        mx = {std::max(mx.x, v.x), std::max(mx.y, v.y), std::max(mx.z, v.z)};
+        ++n;
+    }
+    centre = c * (1.f / static_cast<float>(std::max(n, 1)));
+    alongX = (mx.x - mn.x) >= (mx.z - mn.z);
+    return true;
+}
+
 int main(int argc, char** argv) {
     using namespace fuhglgraphics;
 #ifndef _WIN32
@@ -1324,6 +1359,25 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", rpath.c_str());
+
+        // bridge close-up -> <prefix>_bridge.png: deck, parapets and substructure of the
+        // biggest bridge, seen obliquely from the bank
+        {
+            fuhgl::math::Vec3 bc;
+            bool alongX = true;
+            if (bridgeCluster(world.bridges, bc, alongX)) {
+                const float bx = bc.x + (alongX ? 9.f : 22.f), bz = bc.z + (alongX ? 22.f : 9.f);
+                cam.position = {bx, std::max(world.heightAt(bx, bz), world.waterLevelWorld) + 5.f, bz};
+                aimAt(cam, bc);
+                const std::string bpath = args.prefix + "_bridge.png";
+                if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, bpath,
+                                 water ? &water->surface : nullptr, &env)) {
+                    std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", bpath.c_str());
+                    return 1;
+                }
+                std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", bpath.c_str());
+            }
+        }
 
         // G39 ground-level close-ups -> <prefix>_clutter.png / <prefix>_shore.png.
         // Clutter items are 0.1..0.8 world units, so from a ~2 wu-high camera they fill pixels:
@@ -2710,48 +2764,6 @@ int main(int argc, char** argv) {
             if (!shoot("_world_meadow.png")) return 1;
         }
 
-        // 6. bridge close-up: the densest cluster of bridge geometry (20 m voting grid),
-        //    seen obliquely from the bank so deck, parapets and substructure are visible
-        if (world.bridges.vertexCount() > 0) {
-            const std::size_t nv = world.bridges.vertexCount();
-            std::vector<std::pair<long long, int>> votes;
-            auto key = [](float x, float z) {
-                return (static_cast<long long>(std::floor(x / 20.f)) << 32) ^
-                       static_cast<long long>(static_cast<unsigned>(static_cast<int>(std::floor(z / 20.f))));
-            };
-            std::vector<long long> keys(nv);
-            for (std::size_t i = 0; i < nv; ++i)
-                keys[i] = key(world.bridges.vertices[i * 11], world.bridges.vertices[i * 11 + 2]);
-            std::vector<long long> sorted = keys;
-            std::sort(sorted.begin(), sorted.end());
-            long long best = sorted[0];
-            std::size_t bestN = 0;
-            for (std::size_t i = 0; i < sorted.size();) {
-                std::size_t j = i;
-                while (j < sorted.size() && sorted[j] == sorted[i]) ++j;
-                if (j - i > bestN) { bestN = j - i; best = sorted[i]; }
-                i = j;
-            }
-            fuhgl::math::Vec3 c{0.f, 0.f, 0.f}, mn{1e9f, 1e9f, 1e9f}, mx{-1e9f, -1e9f, -1e9f};
-            int n = 0;
-            for (std::size_t i = 0; i < nv; ++i) {
-                if (keys[i] != best) continue;
-                const fuhgl::math::Vec3 v{world.bridges.vertices[i * 11], world.bridges.vertices[i * 11 + 1],
-                                          world.bridges.vertices[i * 11 + 2]};
-                c = c + v;
-                mn = {std::min(mn.x, v.x), std::min(mn.y, v.y), std::min(mn.z, v.z)};
-                mx = {std::max(mx.x, v.x), std::max(mx.y, v.y), std::max(mx.z, v.z)};
-                ++n;
-            }
-            c = c * (1.f / static_cast<float>(std::max(n, 1)));
-            // look across the bridge's long axis (its larger XZ extent)
-            const bool alongX = (mx.x - mn.x) >= (mx.z - mn.z);
-            const fuhgl::math::Vec2 side = alongX ? fuhgl::math::Vec2{0.f, 1.f} : fuhgl::math::Vec2{1.f, 0.f};
-            const float camX = c.x + side.x * 24.f + (alongX ? 8.f : 0.f), camZ = c.z + side.y * 24.f + (alongX ? 0.f : 8.f);
-            cam.position = {camX, std::max(groundY(camX, camZ), world.waterLevelWorld) + 6.f, camZ};
-            aimAt(cam, c);
-            if (!shoot("_world_bridge.png")) return 1;
-        }
         } // !dayCycle
     }
 
