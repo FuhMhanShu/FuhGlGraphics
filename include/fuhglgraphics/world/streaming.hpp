@@ -25,6 +25,7 @@
 #include "../scene/component.hpp"
 #include "../scene/node.hpp"
 #include "../gpu/gpu_resources.hpp"
+#include "../render/instance_batch.hpp"
 
 #include <fuhgl/math.hpp>
 #include <fuhgl/render/lod.hpp>
@@ -109,6 +110,17 @@ struct StreamParams {
     /// C3: CPU region cache in bytes (0 = off). The CPU data of resident chunks is kept and
     /// moved into an LRU cache on unload; re-entering a cached chunk skips the rebuild.
     std::size_t cacheBytes = 0;
+    /// C3c: trees/bushes that use shared prototypes (WorldGenParams::vegetationVariants) are not
+    /// baked into the chunk meshes but drawn as instances: one culled LOD render::InstanceBatch
+    /// per prototype over all resident chunks (WorldStreamer::instanceBatches()).
+    bool instancedVegetation = false;
+};
+
+/// @brief C3c: instances of one vegetation prototype inside a chunk (world transforms).
+struct ChunkInstances {
+    int prototype = -1; ///< index into GeneratedWorld::vegetationPrototypes
+    ChunkMeshKind kind = ChunkMeshKind::Trees;
+    std::vector<fuhgl::math::Mat4> world;
 };
 
 /// @brief One streamed mesh of a chunk (CPU side): the LOD chain + switch distances.
@@ -125,6 +137,7 @@ struct ChunkData {
     fuhgl::math::Vec3 boundsMin{0.f, 0.f, 0.f}; ///< world AABB of the terrain patch (+ objects)
     fuhgl::math::Vec3 boundsMax{0.f, 0.f, 0.f};
     std::vector<ChunkMeshData> meshes;
+    std::vector<ChunkInstances> instances;      ///< C3c: instanced vegetation (instancedVegetation)
     float buildMs = 0.f;                        ///< C3: worker time spent in buildChunk()
     std::size_t triangleCount(int lod) const;   ///< sum over meshes at LOD level lod (clamped)
     std::size_t byteSize() const;               ///< C3: vertex + index bytes over all LOD levels
@@ -266,6 +279,12 @@ public:
     int lastUnloads() const { return lastUnloads_; }
     /// @brief C3: build/upload/cache statistics.
     const StreamStats& stats() const { return stats_; }
+    /// @brief C3c: one culled LOD instance batch per vegetation prototype with resident instances
+    /// (pass to DeferredRenderer::setInstanceBatches, merged with FrameData::instanceBatches).
+    const std::vector<render::InstanceBatch*>& instanceBatches() const { return batchList_; }
+    /// @brief C3c: called once per prototype batch when it is created (material, materialId, ...).
+    using BatchSetup = std::function<void(render::InstanceBatch& batch, ChunkMeshKind kind, int prototype)>;
+    void setBatchSetup(BatchSetup fn) { batchSetup_ = std::move(fn); }
     /// @brief C3: GPU registry the resident chunk meshes are reported to (default: shared).
     void setGpuRegistry(gpu::GpuResourceRegistry* registry);
     const StreamParams& params() const { return scheduler_.params(); }
@@ -280,6 +299,7 @@ private:
     struct Resident {
         scene::Node* node = nullptr;
         ChunkData cpu;                 ///< C3: CPU data kept for the region cache (cacheBytes > 0)
+        std::vector<ChunkInstances> instances; ///< C3c: vegetation instances of this chunk
         gpu::TrackedResource tracked;  ///< C3: geometry bytes in the GPU registry
         std::size_t gpuBytes = 0;
         std::deque<fuhgl::render::LodMesh> lods; ///< deque: stable addresses for MeshEntry::lod
@@ -313,6 +333,29 @@ private:
     std::deque<ChunkCoord> cacheOrder_;           ///< LRU order (front = oldest)
     StreamStats stats_;
     gpu::GpuResourceRegistry* registry_ = nullptr;
+    // C3c instanced vegetation: per prototype a shared LOD chain + one batch
+    struct Proto {
+        ChunkMeshKind kind = ChunkMeshKind::Trees;
+        fuhgl::render::LodMesh lod;
+        std::unique_ptr<render::InstanceBatch> batch;
+        int maxInstances = 0;
+        bool dirty = false;
+        bool requested = false; ///< LOD chain queued on the prototype worker
+    };
+    void syncInstanceBatches();
+    void protoWorkerLoop();
+    // prototype LOD chains are simplified off the GL thread (first use would stall it ~200 ms)
+    std::thread protoWorker_;
+    std::mutex protoMutex_;
+    std::condition_variable protoCv_;
+    std::deque<int> protoQueue_;
+    std::map<int, ChunkMeshData> protoReady_;
+    bool protoStop_ = false;
+    std::map<int, Proto> protos_;
+    std::vector<render::InstanceBatch*> batchList_;
+    std::vector<int> protoPlacements_;      ///< placements per prototype in the whole world
+    fuhgl::render::Material vegMaterial_;   ///< default preset for vegetation batches
+    BatchSetup batchSetup_;
 };
 
 } // namespace fuhglgraphics::world

@@ -420,9 +420,31 @@ placement is identical; results stay deterministic.
 | 4 | 120 | 56 MiB | 245 ms |
 | 8 | 205 | 91 MiB | 304 ms |
 
-`worldgen_screenshot --vegetation-variants N`. Static chunk batching still merges every plant
-(`buildChunk` unchanged) — next (C3c): stream instanced vegetation through the culled LOD
-instance batches instead.
+`worldgen_screenshot --vegetation-variants N`. Static chunk batching still merged every plant
+(`buildChunk` unchanged) — solved by C3c.
+
+### C3c — Instanced vegetation streaming (done)
+
+`StreamParams::instancedVegetation` (opt-in): prototype plants are no longer baked into the
+chunk meshes; `buildChunk` only records their world transforms (`ChunkData::instances`). The
+streamer keeps one shared LOD chain per prototype (same policy as the batched objects,
+simplified on a background thread — doing it on the GL thread stalled the first frame by up to
+215 ms) and one culled LOD `InstanceBatch` per prototype over all resident chunks
+(`WorldStreamer::instanceBatches()` → `DeferredRenderer::setInstanceBatches()`,
+`setBatchSetup()` for materials). Batches follow loads/unloads; `preload()` also waits for
+the prototype LOD chains. `InstanceBatch::setTransforms(nullptr, 0)` now empties a batch.
+
+400 m world, 8 vegetation variants (llvmpipe):
+
+| | baked chunks (C3a) | instanced vegetation (C3c) |
+|---|---|---|
+| `buildChunk` | 395 ms, 25.8 MiB | **2 ms, 0.3 MiB** |
+| resident chunk geometry | 82–147 MiB | 2–3 MiB (+ shared prototypes) |
+| settle after a camera jump | 869–892 ms | **21–35 ms** |
+| worst `update()` | 6.8 ms | 5.3 ms |
+
+Plants appear once their prototype's LOD chain is ready (background thread); trees and
+bushes cast shadows as before.
 
 ## 6. Order after Milestone C
 

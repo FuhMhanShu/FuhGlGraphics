@@ -117,6 +117,7 @@ std::size_t ChunkData::byteSize() const {
     std::size_t b = 0;
     for (const ChunkMeshData& m : meshes)
         for (const MeshData& l : m.lods) b += l.vertices.size() * sizeof(float) + l.indices.size() * sizeof(unsigned int);
+    for (const ChunkInstances& ci : instances) b += ci.world.size() * sizeof(fuhgl::math::Mat4);
     return b;
 }
 
@@ -327,8 +328,24 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
     float unit = chunkSize;
     auto batch = [&](const std::vector<PlacedMesh>& list, ChunkMeshKind kind) {
         MeshData merged;
-        for (const PlacedMesh& pm : list)
-            if (inChunk(pm.position)) appendTransformed(merged, w.meshOf(pm), pm.position, pm.rotY, pm.scale, pm.tint);
+        const bool vegetation = kind == ChunkMeshKind::Trees || kind == ChunkMeshKind::Bushes;
+        for (const PlacedMesh& pm : list) {
+            if (!inChunk(pm.position)) continue;
+            if (p.instancedVegetation && vegetation && pm.prototype >= 0) {
+                // C3c: an instance of the shared prototype (same transform as appendTransformed)
+                ChunkInstances* ci = nullptr;
+                for (ChunkInstances& e : out.instances)
+                    if (e.prototype == pm.prototype) ci = &e;
+                if (!ci) {
+                    out.instances.push_back({pm.prototype, kind, {}});
+                    ci = &out.instances.back();
+                }
+                ci->world.push_back(fuhgl::math::translate(pm.position) * fuhgl::math::rotateY(pm.rotY) *
+                                    fuhgl::math::scale(Vec3{pm.scale, pm.scale, pm.scale}));
+                continue;
+            }
+            appendTransformed(merged, w.meshOf(pm), pm.position, pm.rotY, pm.scale, pm.tint);
+        }
         if (merged.indices.empty()) return;
         growBounds(merged, out.boundsMin, out.boundsMax);
         out.meshes.push_back(objectLods(std::move(merged), kind, -1, p, unit));
@@ -546,9 +563,48 @@ void ChunkScheduler::waitIdle() {
 // ------------------------------------------------------------------------------------
 
 WorldStreamer::WorldStreamer(const GeneratedWorld& world, scene::Node& parent, StreamParams params)
-    : world_(world), parent_(parent), scheduler_(world, std::move(params)) {}
+    : world_(world), parent_(parent), scheduler_(world, std::move(params)) {
+    // C3c: placements per prototype (sizes the batches once) + the default vegetation preset
+    protoPlacements_.assign(world.vegetationPrototypes.size(), 0);
+    for (const auto* list : {&world.trees, &world.bushes})
+        for (const procedural::PlacedMesh& pm : *list)
+            if (pm.prototype >= 0 && pm.prototype < static_cast<int>(protoPlacements_.size()))
+                ++protoPlacements_[static_cast<std::size_t>(pm.prototype)];
+    vegMaterial_.builtinShader = true;
+    vegMaterial_.roughness = 0.9f;
+    if (scheduler_.params().instancedVegetation && !world.vegetationPrototypes.empty())
+        protoWorker_ = std::thread([this] { protoWorkerLoop(); });
+}
+
+void WorldStreamer::protoWorkerLoop() {
+    const StreamParams& p = scheduler_.params();
+    Vec2 mn, mx;
+    chunkRect(world_, p.chunksPerSide, ChunkCoord{0, 0}, mn, mx);
+    const float unit = std::max(mx.x - mn.x, mx.y - mn.y);
+    for (;;) {
+        int id = -1;
+        ChunkMeshKind kind = ChunkMeshKind::Trees;
+        {
+            std::unique_lock<std::mutex> lk(protoMutex_);
+            protoCv_.wait(lk, [this] { return protoStop_ || !protoQueue_.empty(); });
+            if (protoStop_) return;
+            id = protoQueue_.front();
+            protoQueue_.pop_front();
+        }
+        // same LOD policy as the batched objects
+        ChunkMeshData md = objectLods(MeshData(world_.vegetationPrototypes[static_cast<std::size_t>(id)]), kind, -1, p, unit);
+        std::lock_guard<std::mutex> lk(protoMutex_);
+        protoReady_[id] = std::move(md);
+    }
+}
 
 WorldStreamer::~WorldStreamer() {
+    {
+        std::lock_guard<std::mutex> lk(protoMutex_);
+        protoStop_ = true;
+    }
+    protoCv_.notify_all();
+    if (protoWorker_.joinable()) protoWorker_.join();
     std::vector<ChunkCoord> all;
     for (const auto& kv : resident_) all.push_back(kv.first);
     for (ChunkCoord c : all) unload(c);
@@ -616,6 +672,9 @@ void WorldStreamer::attach(ChunkData&& data, std::vector<std::vector<fuhgl::rend
         if (setup_) setup_(e, md.kind, md.building);
         ++r.meshCount;
     }
+    // C3c: vegetation instances join their prototype batches (re-synced at the end of update)
+    r.instances = data.instances;
+    for (const ChunkInstances& ci : r.instances) protos_[ci.prototype].dirty = true;
     // C3: report the geometry, keep the CPU data for the region cache
     r.gpuBytes = data.byteSize();
     r.tracked = gpu::trackBytes(registry_ ? *registry_ : gpu::GpuResourceRegistry::shared(), "FGG.world." + name,
@@ -629,6 +688,7 @@ void WorldStreamer::unload(ChunkCoord c) {
     auto it = resident_.find(c);
     if (it == resident_.end()) return;
     stats_.residentGpuBytes -= std::min(stats_.residentGpuBytes, it->second.gpuBytes);
+    for (const ChunkInstances& ci : it->second.instances) protos_[ci.prototype].dirty = true;
     parent_.removeChild(it->second.node); // drops the MeshEntries first, then the GL meshes
     if (!it->second.cpu.meshes.empty()) cachePut(std::move(it->second.cpu));
     resident_.erase(it);
@@ -775,6 +835,74 @@ void WorldStreamer::update(const Vec3& camPos) {
 
     // 4) per-kind draw distances
     updateVisibility(camPos);
+    // 5) C3c: instanced vegetation batches follow the resident set
+    syncInstanceBatches();
+}
+
+void WorldStreamer::syncInstanceBatches() {
+    bool changed = false;
+    for (auto& kv : protos_) {
+        Proto& pr = kv.second;
+        if (!pr.dirty) continue;
+        pr.dirty = false;
+        changed = true;
+        const int id = kv.first;
+        std::vector<fuhgl::math::Mat4> all;
+        for (const auto& rkv : resident_)
+            for (const ChunkInstances& ci : rkv.second.instances)
+                if (ci.prototype == id) {
+                    all.insert(all.end(), ci.world.begin(), ci.world.end());
+                    pr.kind = ci.kind;
+                }
+        if (!pr.batch && !all.empty()) {
+            // first use: the LOD chain comes from the prototype worker; until it is ready the
+            // prototype stays dirty and is retried next update (no GL-thread stall)
+            ChunkMeshData md;
+            bool ready = false;
+            {
+                std::lock_guard<std::mutex> lk(protoMutex_);
+                auto it = protoReady_.find(id);
+                if (it != protoReady_.end()) {
+                    md = std::move(it->second);
+                    protoReady_.erase(it);
+                    ready = true;
+                } else if (!pr.requested) {
+                    protoQueue_.push_back(id);
+                    pr.requested = true;
+                }
+            }
+            if (!ready) {
+                protoCv_.notify_one();
+                pr.dirty = true;
+                continue;
+            }
+            std::vector<fuhgl::render::Mesh> levels;
+            for (const MeshData& l : md.lods) {
+                fuhgl::render::Mesh m;
+                if (!m.create()) break;
+                m.setMeshData(l);
+                levels.push_back(std::move(m));
+            }
+            if (levels.size() != md.lods.size() || !pr.lod.create(std::move(levels), md.distances)) continue;
+            pr.maxInstances = std::max(1, protoPlacements_[static_cast<std::size_t>(id)]);
+            pr.batch = std::make_unique<render::InstanceBatch>();
+            const bool ok = pr.lod.levelCount() > 1 ? pr.batch->create(pr.lod, pr.maxInstances)
+                                                    : pr.batch->create(const_cast<fuhgl::render::Mesh&>(pr.lod.level(0)),
+                                                                       pr.maxInstances);
+            if (!ok) {
+                pr.batch.reset();
+                continue;
+            }
+            pr.batch->material = &vegMaterial_;
+            pr.batch->castShadow = true; // like the batched trees/bushes
+            if (batchSetup_) batchSetup_(*pr.batch, pr.kind, id);
+        }
+        if (pr.batch) pr.batch->setTransforms(all.data(), static_cast<int>(all.size()));
+    }
+    if (!changed) return;
+    batchList_.clear();
+    for (auto& kv : protos_)
+        if (kv.second.batch && kv.second.batch->instanceCount() > 0) batchList_.push_back(kv.second.batch.get());
 }
 
 void WorldStreamer::preload(const Vec3& camPos) {
@@ -787,6 +915,14 @@ void WorldStreamer::preload(const Vec3& camPos) {
             if (resident_.count(c)) ++loaded;
         if (loaded >= want) break;
         if (lastUploads_ == 0 && staging_.empty()) scheduler_.waitIdle();
+    }
+    // C3c: and for the prototype LOD chains of the resident vegetation
+    for (int guard = 0; guard < 100000; ++guard) {
+        bool waiting = false;
+        for (const auto& kv : protos_) waiting = waiting || (kv.second.dirty && !kv.second.batch);
+        if (!waiting) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        syncInstanceBatches();
     }
 }
 

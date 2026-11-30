@@ -179,6 +179,66 @@ int main() {
                "registry follows unloads");
     }
     expect(worldNode.childCount() == 0, "C3 streamer removed its chunk nodes");
+    // C3c: vegetation prototypes streamed as instances (one culled LOD batch per prototype)
+    {
+        procedural::WorldGenParams vp = wp;
+        vp.vegetationVariants = 2;
+        const procedural::GeneratedWorld vw = procedural::generateWorld(vp);
+        world::StreamParams ip = sp;
+        ip.instancedVegetation = true;
+        ip.workerThreads = 0;
+        world::StreamParams bp = ip;
+        bp.instancedVegetation = false;
+        const fuhgl::math::Vec3 camA{-60.f, 10.f, -60.f};
+        std::size_t bakedMeshes = 0;
+        {
+            world::WorldStreamer baked(vw, worldNode, bp);
+            baked.preload(camA);
+            bakedMeshes = baked.residentMeshCount();
+            expect(baked.instanceBatches().empty(), "baked mode: no vegetation batches");
+        }
+        world::WorldStreamer streamer(vw, worldNode, ip);
+        streamer.preload(camA);
+        std::size_t expected = 0;
+        for (const auto* list : {&vw.trees, &vw.bushes})
+            for (const auto& pm : *list) {
+                const world::ChunkCoord c = world::chunkAt(vw, ip.chunksPerSide, pm.position.x, pm.position.z);
+                if (pm.prototype >= 0 && streamer.isResident(c)) ++expected;
+            }
+        std::size_t instances = 0;
+        for (const fuhglgraphics::render::InstanceBatch* b : streamer.instanceBatches()) instances += static_cast<std::size_t>(b->instanceCount());
+        std::fprintf(stderr,
+                     "gl_smoke_streaming: C3c %zu vegetation batches, %zu instances (expected %zu), chunk meshes %zu "
+                     "(baked %zu)\n",
+                     streamer.instanceBatches().size(), instances, expected, streamer.residentMeshCount(), bakedMeshes);
+        expect(expected > 0 && instances == expected, "every resident plant is one batch instance");
+        expect(!streamer.instanceBatches().empty() && streamer.residentMeshCount() < bakedMeshes,
+               "trees/bushes left the chunk meshes");
+        // render: batches go to the renderer next to the scene's items
+        fuhglgraphics::render::DeferredRenderer r;
+        expect(r.create(128, 72, 0), "renderer");
+        fuhgl::FirstPersonCamera c;
+        c.position = {-60.f, vw.heightAt(-60.f, -60.f) + 6.f, -60.f};
+        c.pitch = -0.3f;
+        scene::FrameData f;
+        scene.fillFrame(f, &c, 128, 72, false);
+        f.view.lights.push_back(fuhgl::render::Light::directional({-0.4f, -0.9f, -0.3f}, {1.f, 0.95f, 0.9f}, 2.5f));
+        r.setInstanceBatches(&streamer.instanceBatches());
+        r.render(f.view, &f.materialIds, &f.castShadow);
+        expect(r.profiler().counters().instanceBatches == streamer.instanceBatches().size(), "all batches drawn");
+        // moving away unloads the area: the batches empty out
+        const fuhgl::math::Vec3 camB{60.f, 10.f, 60.f};
+        streamer.preload(camB); // also waits for the prototype LOD chains (built off the GL thread)
+        std::size_t afterA = 0;
+        for (const auto* list : {&vw.trees, &vw.bushes})
+            for (const auto& pm : *list)
+                if (pm.prototype >= 0 &&
+                    streamer.isResident(world::chunkAt(vw, ip.chunksPerSide, pm.position.x, pm.position.z)))
+                    ++afterA;
+        std::size_t inst2 = 0;
+        for (const fuhglgraphics::render::InstanceBatch* b : streamer.instanceBatches()) inst2 += static_cast<std::size_t>(b->instanceCount());
+        expect(inst2 == afterA, "batches follow unloads/loads");
+    }
     expect(fuhgl::gl::lastError() == fuhgl::gl::Error::NoError, "no GL errors");
 
     if (g_failures) {
