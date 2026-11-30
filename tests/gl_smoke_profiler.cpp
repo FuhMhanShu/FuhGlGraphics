@@ -194,6 +194,42 @@ int main() {
     renderer.setRenderScale(1.f);
     renderer.render(scene);
 
+    // --- A3 transient aliasing (FuhGLCore F48): fewer textures, identical frames ---
+    {
+        auto frame = [&]() {
+            std::vector<unsigned char> px(static_cast<std::size_t>(W) * H * 4);
+            renderer.output().bind();
+            fuhgl::gl::readPixels(0, 0, W, H, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, px.data());
+            fuhgl::Framebuffer::unbind();
+            return px;
+        };
+        renderer.setEffectEnabled(Effect::Taa, false); // no history: frames comparable
+        const bool aliasingAvailable = renderer.transientAliasing();
+        renderer.setTransientAliasing(true);
+        renderer.render(scene);
+        renderer.render(scene);
+        const auto aliased = frame();
+        const RenderGraphInfo ga = renderer.postGraphInfo();
+        renderer.setTransientAliasing(false);
+        renderer.render(scene);
+        renderer.render(scene);
+        const auto plain = frame();
+        const RenderGraphInfo gp = renderer.postGraphInfo();
+        renderer.setTransientAliasing(true);
+        std::fprintf(stderr,
+                     "gl_smoke_profiler: aliasing %s: %d textures %.2f MiB (plain %d textures %.2f MiB), "
+                     "undeclared reads %d\n",
+                     aliasingAvailable ? "on" : "unavailable", ga.allocatedTextures, ga.allocatedBytes / 1048576.0,
+                     gp.allocatedTextures, gp.allocatedBytes / 1048576.0, ga.undeclaredReads);
+        expect(aliased == plain, "aliasing leaves the frame bit-identical");
+        if (aliasingAvailable) {
+            expect(ga.aliasing && !gp.aliasing, "aliasing flag");
+            expect(ga.undeclaredReads == 0 && gp.undeclaredReads == 0, "no undeclared reads");
+            expect(ga.allocatedBytes * 2 < gp.allocatedBytes, "aliasing at least halves the graph VRAM");
+        }
+        renderer.setEffectEnabled(Effect::Taa, true);
+    }
+
     // --- the profiler must not change the image ---
     auto center = [&]() {
         renderer.output().bind();

@@ -140,26 +140,121 @@ a determinism finding for the weather particles to fix later.
 Behaviour change: a bypassed pass's output texture is no longer written —
 external code that read e.g. `postGraph().texture("hdrB")` must use `chainResource()`.
 
-### A3 — Declared reads + transient aliasing (FuhGLCore `RenderGraph`)
+### A3 — Declared reads + transient aliasing (done; FuhGLCore F48)
 
-* validate that a pass binds only declared inputs (today e.g. `ssr` reads `hdr` while it
-  declares only `hdrG`) — prerequisite for any lifetime analysis;
-* lifetime-based aliasing of owned textures with equal size/format (greedy interval
-  coloring over the compiled order; feedback/history resources excluded) → the HDR chain
-  needs ~3 physical targets instead of 17;
-* pass `outputs` beyond FBO creation: clear/load intent, debug labels (`glObjectLabel`).
+In FuhGLCore (`render/graph.hpp`, all opt-in, F31 default behavior unchanged):
 
-This touches FuhGLCore (separate repo, consumed via FetchContent `main`), so it lands there
-first behind backwards-compatible API, then FuhGlGraphics switches over.
+* `setPassThrough()` — the graph itself knows bypassable passes: a disabled pass-through
+  pass aliases its first output to its resolved first input; `resolve()`, `texture()` and
+  `PassContext` follow the alias;
+* read validation — a `PassContext` read of an owned resource the pass did not declare
+  (directly or via an alias) is reported once and counted (`undeclaredReadCount()`);
+* transient aliasing — pure, unit-tested planner `planTransientAliasing()`: live interval =
+  first write .. last read in the *effective* frame graph (enabled passes, aliases resolved),
+  greedy slot reuse per size/format, a pass never reads and writes one texture; persistent,
+  feedback and read-before-write resources stay dedicated. Pool textures are re-planned when
+  the set of enabled passes changes (rare: effect toggles), FBOs re-attached;
+* fix: `compile()` duplicated the feedback scratch textures on every resize.
 
-### A4 — GPU resource registry
+In FuhGlGraphics: the renderer declares its pass-through passes to the graph, marks `hdr`,
+`ssao`, `hbao` persistent (read via `hdrTexture()`/`texSsao()` or kept across frames) and
+enables aliasing by default (`DeferredRenderer::setTransientAliasing()`). Guarded by
+`FUHGL_RENDER_GRAPH_F48`: against a FuhGLCore without F48 it builds and behaves like A2.
+`RenderGraphInfo` reports `aliasing`, `allocatedTextures`, `allocatedBytes`, `undeclaredReads`.
 
-`GpuDevice`-style registry layered on the FuhGLCore RAII types (no rewrite): handles with
-debug names, persistent vs. transient (frame-scoped) resources, VRAM tracking per category
-(G-buffer, post graph, shadows, probes, meshes, textures) reported through the profiler.
-The render graph's transient pool (A3) is its first client.
+Results:
 
-## 4. Order after Milestone A
+* undeclared reads: 0 in all 33 FuhGlGraphics and 31 FuhGLCore GL smoke tests;
+* post-graph VRAM at 1920×1080 (default effects): 20 textures / 300.6 MiB → 7 textures /
+  94.9 MiB (−68 %); with SSR, fog, DoF, flare and HBAO on: 8 textures / 110.7 MiB;
+* images: 109/112 CI reference shots bit-identical to A2; the other 3 (`g10_hud`,
+  `g38_weather_rain`, `g38_weather_storm`) are non-deterministic run-to-run already;
+* contract: with aliasing on, only `hdrTexture()`, `texSsao()` and the `hbao` target stay
+  valid after `render()`; other chain textures are reused within the frame.
+
+Not done yet (follow-ups): G-buffer, shadow maps and the water reflection still live outside
+the graph (own FBOs); moving them in lets the planner see the whole frame (A4/B).
+
+### A4 — GPU resource registry (done)
+
+New Qt-free module `gpu/` (`include/fuhglgraphics/gpu/gpu_resources.hpp`):
+
+* `GpuResourceRegistry` — thread-safe record of every GPU allocation: debug name,
+  category (gbuffer, postgraph, shadow, reflection, output, probe, particle, skinning,
+  geometry, texture, ui, internal, other), kind (texture / renderbuffer / buffer /
+  aggregate), lifetime (persistent / transient), GL name, extent, format, samples, bytes;
+  live and peak bytes per category and in total; `shared()` = process-wide default;
+* `TrackedResource` — move-only RAII registration: lives next to the FuhGLCore object it
+  describes and unregisters with it, so ownership/lifetime of the record follow the
+  resource (no rewrite of the RAII wrappers); `trackTexture()` / `trackRenderbuffer()` also
+  set the KHR_debug object label (RenderDoc/Nsight show `FGG.gbuffer.albedo` etc.),
+  `trackBytes()` covers memory owned elsewhere (FuhGLCore shadow maps, graph pool);
+* `textureBytes()` (mips, layers/cube faces, MSAA samples), `formatGpuMemory()` (text table
+  + largest resources), `gpuMemoryToJson()` (editor/MCP).
+
+`DeferredRenderer` registers all 30 textures/renderbuffers it creates (re-registered on
+resize/scale/MSAA change, removed on destruction) plus four size-tracked aggregates
+(post-graph allocation from F48, single/cascade/cube shadow maps incl. VSM moments),
+refreshed once per frame. `setGpuRegistry()` / `gpuRegistry()`.
+
+Baseline at 320×180, 512² shadow map: 5.99 MiB in 23 records (post graph 2.64, G-buffer
+1.76, shadow 1.00, reflection 0.37, output 0.22). Rule from here on: new GPU allocations come
+with a `TrackedResource`; the systems the scene hands to the renderer (particles, probes,
+skinning, water, UI, meshes/material textures) are migrated as they are touched.
+
+**Bug found by the registry tests**: with MSAA the multisampled G-buffer textures were
+attached via `glFramebufferTexture2D(GL_TEXTURE_2D, …)` → `GL_INVALID_OPERATION`; the MSAA
+G-buffer had no colour attachments and every MSAA frame was dark/unlit (PSNR 8 dB to the
+non-MSAA frame; `gl_smoke_render` excused it as a software-rasterizer quirk). Now attached
+with `glFramebufferTexture` (GL 3.2 core): 41 dB, anti-aliased; the smoke test asserts no GL
+error and a matching centre pixel on every driver.
+
+Milestone A (A1–A4) complete: profiling, generic pass bypass, transient aliasing with read
+validation, resource registry. Images unchanged except the MSAA fix.
+
+## 4. Milestone B — shaders, materials, scene runtime, assets
+
+### B1 — Shader library (done)
+
+New Qt-free module `shader/` (`include/fuhglgraphics/shader/shader_library.hpp`):
+
+* **named sources** — the renderer's 40 GLSL blocks are registered under virtual names
+  (`deferred/gbuffer.frag`, `deferred/lighting/pbr.glsl`, `fx/fire.frag`,
+  `fuhgl/shadow_kit_funcs.glsl`, …). The former C++ string concatenation of the lighting
+  shader is now a composer source with 11 `#include`s (`deferred/lighting.frag`), SSR
+  includes the wetness block the same way. `exportSources(dir)` writes them as files,
+  `setSourceDirectory(dir)` lets edited files override the embedded text;
+* **preprocessor** (pure, unit-tested) — `#include` relative to the including file, then from
+  the root; `#pragma once`; cycle/depth/missing-file errors with `file:line`; `#version`
+  hoisted, defines (permutations) right after it; a per-line origin table maps driver logs
+  (Mesa `0:12(5)`, NVIDIA `0(12)`, generic `ERROR: 0:12:`) back to `file:line:col` — no
+  reliance on driver `#line` semantics;
+* **program-binary cache** — key = hash of the preprocessed stage texts + driver id
+  (content-addressed, edits never hit stale entries); in memory by default, on disk with
+  `setBinaryCacheDirectory()`; a binary the driver rejects falls back to compiling;
+* **hot reload** — `pollChanges()` watches the override files a program used;
+  `DeferredRenderer::reloadShadersIfChanged()` rebuilds; a broken edit keeps the previous
+  programs and reports the mapped error (`lastError()`);
+* **stats** — builds, compiles, memory/disk hits, rejects, failures, compile/load ms;
+  `dependenciesOf(program)`; reflection stays on `fuhgl::Program::activeUniforms()`.
+
+The renderer builds all 24 programs through `DeferredRenderer::shaderLibrary()` (default
+`ShaderLibrary::shared()`) and takes them over from the previous Impl when only sizes changed.
+
+Measured (llvmpipe, Mesa's own shader cache disabled — the situation on drivers without one):
+
+| | before | B1 |
+|---|---|---|
+| `resize()` / render-scale change | 240 ms (all 24 programs recompiled) | **2.8 ms** (programs reused) |
+| `create()`, cold | 289 ms | 253–262 ms |
+| `create()`, second process with disk cache | 289 ms | 74–104 ms (0 compiles, 24 disk hits) |
+
+Images: 109/112 CI reference shots bit-identical (the other 3 are non-deterministic already).
+
+Next in B: move the GLSL from C++ literals into `shaders/*.glsl` files embedded at build
+time (CMake), permutation sets per material feature, then the material system (B2).
+
+## 5. Order after Milestone B
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/
   permutations, program cache + binary cache, hot reload, readable errors) → material

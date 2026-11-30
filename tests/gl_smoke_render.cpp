@@ -196,29 +196,44 @@ int main() {
         return 1;
     }
 
-    // MSAA path: creation + one full frame. On hardware GPUs the per-attachment blit
-    // resolve must run without GL errors; software rasterizers (llvmpipe/softpipe/
-    // SwiftShader) resolve multisample MRT inconsistently, so only creation is
-    // asserted there.
+    // MSAA path: creation + one full frame, no GL error, and the frame must match the
+    // single-sampled one at the (flat) box center. (Until A4 the multisampled G-buffer
+    // textures were attached with glFramebufferTexture2D(GL_TEXTURE_2D) -> INVALID_OPERATION,
+    // the MSAA G-buffer had no colour attachments and the frame came out dark; this test
+    // used to excuse that as a software-rasterizer quirk.)
     {
+        unsigned char ref[4] = {0, 0, 0, 0};
+        renderer.render(scene, &materialIds);
+        renderer.output().bind();
+        fuhgl::gl::readPixels(W / 2, H / 2, 1, 1, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, ref);
+        fuhgl::Framebuffer::unbind();
+        fuhgl::gl::functions().glGetError(); // clear
         fuhglgraphics::render::DeferredRenderer msaaRenderer;
         if (!msaaRenderer.create(W, H, 4) || !msaaRenderer.effectEnabled(fuhglgraphics::render::Effect::Msaa)) {
             std::fprintf(stderr, "gl_smoke_render: FAIL (MSAA create)\n");
             return 1;
         }
-        msaaRenderer.render(scene, &materialIds);
+        msaaRenderer.enableShadows(512);
+        msaaRenderer.setShadowSceneBounds({0.f, 0.f, 0.f}, 12.f);
+        msaaRenderer.setShadowFilter(renderer.shadowFilter);
+        for (int i = 0; i < 4; ++i) msaaRenderer.render(scene, &materialIds);
         fuhgl::gl::flush();
-        const fuhgl::gl::DeviceInfo info = fuhgl::gl::queryDeviceInfo();
-        const std::string& r = info.renderer;
-        const bool software = r.find("llvmpipe") != std::string::npos ||
-                              r.find("softpipe") != std::string::npos ||
-                              r.find("SwiftShader") != std::string::npos;
         const fuhgl::gl::GLenum glErr = fuhgl::gl::functions().glGetError();
-        std::fprintf(stderr, "gl_smoke_render: MSAA 4 render on '%s', glError=0x%x\n", r.c_str(), glErr);
-        if (!software && glErr != fuhgl::gl::GL_NO_ERROR) {
+        unsigned char px[4] = {0, 0, 0, 0};
+        msaaRenderer.output().bind();
+        fuhgl::gl::readPixels(W / 2, H / 2, 1, 1, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, px);
+        fuhgl::Framebuffer::unbind();
+        std::fprintf(stderr, "gl_smoke_render: MSAA 4 glError=0x%x center=(%d,%d,%d) single-sampled=(%d,%d,%d)\n",
+                     glErr, px[0], px[1], px[2], ref[0], ref[1], ref[2]);
+        if (glErr != fuhgl::gl::GL_NO_ERROR) {
             std::fprintf(stderr, "gl_smoke_render: FAIL (GL error in MSAA path)\n");
             return 1;
         }
+        for (int c = 0; c < 3; ++c)
+            if (std::abs(static_cast<int>(px[c]) - static_cast<int>(ref[c])) > 12) {
+                std::fprintf(stderr, "gl_smoke_render: FAIL (MSAA frame differs from single-sampled)\n");
+                return 1;
+            }
         std::fprintf(stderr, "gl_smoke_render: MSAA 4 path OK\n");
     }
 

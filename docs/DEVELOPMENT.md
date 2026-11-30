@@ -3,6 +3,9 @@
 FuhGLCore must be `main` at commit `9fc991c` or newer (F45 shadow kit — the G3
 renderer's shadows use `ShadowTarget`/`CubeShadowMap` and the `shadow_glsl.hpp`
 snippets; `FUHGLGRAPHICS_FUHGLCORE_GIT_TAG` defaults to `main`).
+Optional: FuhGLCore with **F48** (render graph pass-through / aliasing, feature macro
+`FUHGL_RENDER_GRAPH_F48`) enables the post-graph transient aliasing (Milestone A3); without
+it the renderer builds and runs unchanged.
 
 This is the *development-technical* part: layout, conventions, build, tests, CI.
 The descriptive part is the [README](../README.md) and [USER_GUIDE.md](USER_GUIDE.md);
@@ -14,6 +17,8 @@ the agreed requirements are in [REQUIREMENTS.md](REQUIREMENTS.md).
 include/fuhglgraphics/   public API (headers)
   version.hpp             version constants + versionString()
   graphics.hpp            umbrella header (module map)
+  gpu/                    A4 GPU resource registry (gpu_resources.hpp: registry, TrackedResource,
+                          trackTexture/trackBytes, memory reports)
   render/                 G3 deferred renderer + G8 decals + G10 (DoF bokeh, debug HUD)
                           (implemented: deferred_renderer.hpp, effects.hpp, gbuffer.hpp,
                           decals.hpp, debug_hud.hpp)
@@ -186,6 +191,16 @@ nothing on some Qt6 qmake versions).
   snapshot + DOT/JSON) and `gl_smoke_profiler.cpp` (GL: profiler scopes incl. GPU
   timestamps, draw/triangle/pass counters, post-graph order/ran flags/VRAM estimate, image
   unchanged by the profiler; prints the per-pass baseline timings).
+  A4: `test_gpu_resources.cpp` (unit: registry, RAII handles, peaks, thread safety) and
+  `gl_smoke_gpu_resources.cpp` (GL: renderer registrations per category, labels,
+  resize/MSAA, empty registry after destruction).
+  B1: `test_shader_library.cpp` (unit: includes, line origins, defines, log mapping,
+  overrides/export) and `gl_smoke_shader_library.cpp` (GL: renderer programs, resize reuse,
+  mapped errors, disk binary cache incl. corrupted entry, hot reload incl. broken edit).
+
+Shader workflow: `ShaderLibrary::shared().exportSources("shaders_dev")`, then
+`setSourceDirectory("shaders_dev")` and call `DeferredRenderer::reloadShadersIfChanged()` per
+frame — edits to the exported files are picked up live; errors print as `file:line:col`.
 
 Run: `ctest --test-dir build --output-on-failure` (add `-L gl_context` where a GL
 implementation is installed, e.g. `libegl1 libgl1 libgl1-mesa-dri` + Mesa llvmpipe,

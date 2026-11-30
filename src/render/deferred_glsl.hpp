@@ -1702,26 +1702,6 @@ void main() {
 }
 )GLSL";
 
-/// @brief Compiles a fullscreen material (kFsVert + fragSrc) for a post pass.
-inline bool compilePostFs(fuhgl::render::Material& mat, const std::string& fragSrc, const char* what) {
-    if (!mat.create()) return false;
-    fuhgl::Shader vs(fuhgl::Shader::Type::Vertex), fs(fuhgl::Shader::Type::Fragment);
-    if (!vs.compile(kFsVert)) {
-        std::fprintf(stderr, "%s VS: %s\n", what, vs.infoLog().c_str());
-        return false;
-    }
-    if (!fs.compile(fragSrc.c_str())) {
-        std::fprintf(stderr, "%s FS: %s\n", what, fs.infoLog().c_str());
-        return false;
-    }
-    mat.program().attach(vs);
-    mat.program().attach(fs);
-    if (!mat.program().link()) {
-        std::fprintf(stderr, "%s link: %s\n", what, mat.program().infoLog().c_str());
-        return false;
-    }
-    return true;
-}
 
 // --- G40 comic/cel look, final pass of the post chain ("ldr"/chain -> "comic" -> "present").
 // Posterized (cel) colors with a saturation boost + ink outlines from a Sobel-style edge
@@ -2077,27 +2057,6 @@ void main() {
 }
 )GLSL";
 
-/// @brief Compiles the G13 water-surface material (kWaterVert + kWaterFrag) — a mesh pass,
-/// not a fullscreen one.
-inline bool compileWaterMat(fuhgl::render::Material& mat) {
-    if (!mat.create()) return false;
-    fuhgl::Shader vs(fuhgl::Shader::Type::Vertex), fs(fuhgl::Shader::Type::Fragment);
-    if (!vs.compile(kWaterVert)) {
-        std::fprintf(stderr, "water VS: %s\n", vs.infoLog().c_str());
-        return false;
-    }
-    if (!fs.compile(kWaterFrag)) {
-        std::fprintf(stderr, "water FS: %s\n", fs.infoLog().c_str());
-        return false;
-    }
-    mat.program().attach(vs);
-    mat.program().attach(fs);
-    if (!mat.program().link()) {
-        std::fprintf(stderr, "water link: %s\n", mat.program().infoLog().c_str());
-        return false;
-    }
-    return true;
-}
 
 
 } // namespace fuhglgraphics::render

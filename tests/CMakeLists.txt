@@ -42,6 +42,8 @@ add_executable(fuhglgraphics_tests
     test_weather.cpp
     test_ui.cpp
     test_profiler.cpp
+    test_gpu_resources.cpp
+    test_shader_library.cpp
 )
 target_link_libraries(fuhglgraphics_tests PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_tests COMMAND fuhglgraphics_tests)
@@ -316,3 +318,18 @@ add_executable(fuhglgraphics_gl_smoke_profiler gl_smoke_profiler.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_profiler PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_profiler COMMAND fuhglgraphics_gl_smoke_profiler)
 set_tests_properties(fuhglgraphics_gl_smoke_profiler PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# Milestone A4 GPU resource registry smoke test (label "gl_context"): DeferredRenderer
+# registrations per category (G-buffer, output, reflection, shadows, post graph), GL object
+# labels, resize/MSAA re-registration, nothing left behind after destruction.
+add_executable(fuhglgraphics_gl_smoke_gpu_resources gl_smoke_gpu_resources.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_gpu_resources PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_gpu_resources COMMAND fuhglgraphics_gl_smoke_gpu_resources)
+set_tests_properties(fuhglgraphics_gl_smoke_gpu_resources PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# Milestone B1 shader library smoke test (label "gl_context"): renderer programs via the
+# library, resize reuse, mapped compiler errors, on-disk binary cache, hot reload.
+add_executable(fuhglgraphics_gl_smoke_shader_library gl_smoke_shader_library.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_shader_library PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_shader_library COMMAND fuhglgraphics_gl_smoke_shader_library)
+set_tests_properties(fuhglgraphics_gl_smoke_shader_library PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)

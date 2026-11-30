@@ -1,4 +1,6 @@
 #include "fuhglgraphics/render/deferred_renderer.hpp"
+#include "fuhglgraphics/gpu/gpu_resources.hpp"
+#include "fuhglgraphics/shader/shader_library.hpp"
 
 #include <fuhglgraphics/anim/gpu_skinner.hpp>
 #include <fuhglgraphics/render/bloom.hpp>
@@ -40,6 +42,73 @@ void makeTarget(fuhgl::Texture& tex, fuhgl::gl::GLenum internal, int w, int h, i
     }
 }
 
+// B1: the renderer's GLSL, registered under virtual names in the shader library. The
+// sources are still the C++ literals of deferred_glsl.hpp / fx_glsl.hpp / FuhGLCore's
+// shadow kit; ShaderLibrary::exportSources() writes them as files, setSourceDirectory()
+// makes edited files override them (hot reload via DeferredRenderer::reloadShadersIfChanged).
+void registerDeferredShaderSources(fuhglgraphics::shader::ShaderLibrary& lib) {
+    const struct { const char* name; const char* text; } sources[] = {
+        {"deferred/fullscreen.vert", kFsVert},
+        {"deferred/gbuffer.vert", kGBufferVert},
+        {"deferred/gbuffer_skin.vert", kGBufferVertSkin},
+        {"deferred/gbuffer.frag", kGBufferFrag},
+        {"deferred/decal.vert", kDecalVert},
+        {"deferred/decal.frag", kDecalFrag},
+        {"deferred/lighting/head.glsl", kLightFragHead},
+        {"deferred/lighting/shadow_kit.glsl", kLightFragKit},
+        {"fuhgl/shadow_kit_funcs.glsl", fuhgl::render::kSkFuncs},
+        {"deferred/lighting/probes.glsl", kLightFragProbes},
+        {"deferred/lighting/ssao.glsl", kLightFragSsao},
+        {"deferred/lighting/wetness.glsl", kLightFragWetness},
+        {"deferred/lighting/weathering.glsl", kLightFragWeathering},
+        {"deferred/lighting/bridge_waterline.glsl", kLightFragBridgeWaterline},
+        {"deferred/lighting/pbr.glsl", kLightFragPbr},
+        {"deferred/lighting/sky.glsl", kLightFragSky},
+        {"deferred/lighting/main.glsl", kLightFragTail},
+        {"deferred/ssao.frag", kSsaoFrag},
+        {"deferred/hbao.frag", kHbaoFrag},
+        {"deferred/ssr_body.frag", kSsrFrag},
+        {"deferred/bloom.frag", kBloomFrag},
+        {"deferred/flare.frag", kFlareFrag},
+        {"deferred/gi.frag", kGiFrag},
+        {"deferred/ca.frag", kCaFrag},
+        {"deferred/volumetric.frag", kVolumetricFrag},
+        {"deferred/taa.frag", kTaaFrag},
+        {"deferred/upscale.frag", kUpscaleFrag},
+        {"deferred/dof.frag", kDofFrag},
+        {"deferred/tonemap.frag", kTonemapFrag},
+        {"deferred/comic.frag", kComicFrag},
+        {"deferred/copy.frag", kCopyFrag},
+        {"fx/fire.frag", kFireFrag},
+        {"fx/haze.frag", kHazeFrag},
+        {"deferred/reflection.vert", kReflVert},
+        {"deferred/reflection.frag", kReflFrag},
+        {"deferred/reflection_sky.frag", kReflSkyFrag},
+        {"deferred/water.vert", kWaterVert},
+        {"deferred/water.frag", kWaterFrag},
+        {"deferred/glass.vert", kGlassVert},
+        {"deferred/glass.frag", kGlassFrag},
+    };
+    for (const auto& src : sources) lib.addSource(src.name, src.text);
+    // composed programs (formerly C++ string concatenation)
+    lib.addSource("deferred/lighting.frag",
+                  "#include \"lighting/head.glsl\"\n"
+                  "#include \"lighting/shadow_kit.glsl\"\n"
+                  "#include \"fuhgl/shadow_kit_funcs.glsl\"\n"
+                  "#include \"lighting/probes.glsl\"\n"
+                  "#include \"lighting/ssao.glsl\"\n"
+                  "#include \"lighting/wetness.glsl\"\n"
+                  "#include \"lighting/weathering.glsl\"\n"
+                  "#include \"lighting/bridge_waterline.glsl\"\n"
+                  "#include \"lighting/pbr.glsl\"\n"
+                  "#include \"lighting/sky.glsl\"\n"
+                  "#include \"lighting/main.glsl\"\n");
+    // SSR: the wetness block goes right after #version (it was inserted after line 1)
+    lib.addSource("deferred/ssr.frag", "#version 330 core\n"
+                                       "#include \"lighting/wetness.glsl\"\n"
+                                       "#include \"ssr_body.frag\"\n");
+}
+
 } // namespace
 
 struct DeferredRenderer::Impl {
@@ -60,6 +129,10 @@ struct DeferredRenderer::Impl {
     float bbLum[32] = {};          // relative luminance, 1 at 1500 K
     std::vector<fuhgl::math::Vec3> ssaoKernel; ///< G15: generated once per createInternal
     bool skinProgramReady = false; ///< G14: the GLSL 430 skinning G-buffer program (GL >= 4.3)
+    // B1: which library/generation the programs were built from (reused across createInternal)
+    const fuhglgraphics::shader::ShaderLibrary* programLib = nullptr;
+    std::uint64_t programGeneration = 0;
+    bool programsBuilt = false;
     fuhgl::render::Mesh decalBox; ///< G8: unit box for the decal projection pass
     // G13 water: planar-reflection target + cheap forward materials + the water surface pass
     fuhgl::Framebuffer reflFbo;
@@ -82,6 +155,10 @@ struct DeferredRenderer::Impl {
     fuhgl::Texture dummyShadowCubeTex{fuhgl::Texture::Target::Cube};       // depth cube (unit 13)
     fuhgl::Texture dummyCubeMomentsTex{fuhgl::Texture::Target::Cube};      // RGBA32F cube (unit 14)
     fuhgl::Texture dummy3D{fuhgl::Texture::Target::Tex3D};                 // G7 probe dummy (units 17..23)
+    // A4: registrations of every GPU resource owned here (removed with the Impl) + the
+    // size-tracked aggregates whose memory lives in FuhGLCore objects / the graph pool
+    std::vector<fuhglgraphics::gpu::TrackedResource> tracked;
+    fuhglgraphics::gpu::TrackedResource trackPost, trackShadow, trackCsm, trackPointShadow;
 };
 
 DeferredRenderer::DeferredRenderer() : impl_(std::make_unique<Impl>()) {}
@@ -99,6 +176,7 @@ bool DeferredRenderer::create(int width, int height, int msaaSamples) {
     frameIndex_ = 0;
     prevViewProj_ = fuhgl::math::Mat4{};
     profiler_.create(/*useGl=*/true); // Milestone A: GPU timestamps when available
+    shaderGeneration_ = shaderLib_->generation();
     return createInternal();
 }
 
@@ -124,6 +202,26 @@ void DeferredRenderer::setRenderScale(float scale) {
 }
 
 bool DeferredRenderer::createInternal() {
+    // B1: programs do not depend on sizes — when nothing shader-related changed, take them
+    // over from the previous Impl instead of rebuilding (a resize then costs no compile/load).
+    // The old Impl is released before the new one is allocated (no doubled VRAM peak).
+    using ImplMaterial = fuhgl::render::Material Impl::*; // every program-carrying material
+    static const ImplMaterial kPrograms[] = {
+        &Impl::gbufferMat, &Impl::gbufferSkinMat, &Impl::lightingMat, &Impl::ssaoMat, &Impl::hbaoMat,
+        &Impl::ssrMat, &Impl::bloomMat, &Impl::flareMat, &Impl::volumetricMat, &Impl::taaMat,
+        &Impl::upscaleMat, &Impl::dofMat, &Impl::tonemapMat, &Impl::copyMat, &Impl::decalMat,
+        &Impl::giMat, &Impl::caMat, &Impl::comicMat, &Impl::glassMat, &Impl::fireMat, &Impl::hazeMat,
+        &Impl::reflSkyMat, &Impl::reflMat, &Impl::waterMat};
+    constexpr std::size_t kProgramCount = sizeof(kPrograms) / sizeof(kPrograms[0]);
+    std::vector<fuhgl::render::Material> keptPrograms;
+    bool keptSkin = false;
+    if (impl_ && impl_->programsBuilt && impl_->programLib == shaderLib_ &&
+        impl_->programGeneration == shaderLib_->generation()) {
+        keptPrograms.reserve(kProgramCount);
+        for (ImplMaterial m : kPrograms) keptPrograms.push_back(std::move((*impl_).*m));
+        keptSkin = impl_->skinProgramReady;
+    }
+    impl_.reset();
     impl_ = std::make_unique<Impl>();
     Impl& im = *impl_;
     internalSize(width_, height_, renderScale_, internalWidth_, internalHeight_);
@@ -148,12 +246,20 @@ bool DeferredRenderer::createInternal() {
     im.gbuffer.create();
     im.gbuffer.setSize(iw, ih);
     im.gbuffer.bind();
-    im.gbuffer.attachTexture2D(0, im.texAlbedo);
-    im.gbuffer.attachTexture2D(1, im.texNormal);
-    im.gbuffer.attachTexture2D(2, im.texPbr);
-    im.gbuffer.attachTexture2D(3, im.texEmissive);
-    im.gbuffer.attachTexture2D(4, im.texMotion);
-    im.gbuffer.attachTexture2D(5, im.texMatId);
+    {
+        // multisampled targets need a target-agnostic attach (glFramebufferTexture, GL 3.2):
+        // glFramebufferTexture2D(GL_TEXTURE_2D, <2D-multisample>) is GL_INVALID_OPERATION and
+        // left the MSAA G-buffer without colour attachments (found by the A4 GPU registry test)
+        const fuhgl::Texture* colour[6] = {&im.texAlbedo, &im.texNormal, &im.texPbr,
+                                           &im.texEmissive, &im.texMotion, &im.texMatId};
+        for (unsigned i = 0; i < 6; ++i) {
+            if (msaa_ > 0)
+                im.gbuffer.attachTexture(static_cast<fuhgl::Framebuffer::Attachment>(fuhgl::gl::GL_COLOR_ATTACHMENT0 + i),
+                                         *colour[i]);
+            else
+                im.gbuffer.attachTexture2D(i, *colour[i]);
+        }
+    }
     if (msaa_ > 0) {
         im.depthMsaa.create();
         im.depthMsaa.bind();
@@ -225,126 +331,72 @@ bool DeferredRenderer::createInternal() {
     }
     fuhgl::Framebuffer::unbind();
 
-    // --- shaders ---
-    if (!im.gbufferMat.create()) return false;
-    {
-        fuhgl::Shader vs(fuhgl::Shader::Type::Vertex), fs(fuhgl::Shader::Type::Fragment);
-        if (!vs.compile(kGBufferVert)) {
-            std::fprintf(stderr, "DeferredRenderer: gbuffer VS: %s\n", vs.infoLog().c_str());
-            return false;
-        }
-        if (!fs.compile(kGBufferFrag)) {
-            std::fprintf(stderr, "DeferredRenderer: gbuffer FS: %s\n", fs.infoLog().c_str());
-            return false;
-        }
-        im.gbufferMat.program().attach(vs);
-        im.gbufferMat.program().attach(fs);
-        if (!im.gbufferMat.program().link()) {
-            std::fprintf(stderr, "DeferredRenderer: gbuffer link: %s\n", im.gbufferMat.program().infoLog().c_str());
-            return false;
-        }
+    // --- shaders (B1): every program is built through the ShaderLibrary from named sources
+    // (registerDeferredShaderSources) — program binaries are cached, so recreating the
+    // renderer (resize, render scale, reloadShaders) only compiles what changed ---
+    registerDeferredShaderSources(*shaderLib_);
+    const bool reuse = keptPrograms.size() == kProgramCount;
+    if (reuse) {
+        for (std::size_t k = 0; k < kProgramCount; ++k) im.*kPrograms[k] = std::move(keptPrograms[k]);
+        im.skinProgramReady = keptSkin;
     }
+    auto build = [&](fuhgl::render::Material& mat, const char* name, const char* vs, const char* fs,
+                     bool required = true) {
+        if (!mat.create()) return false;
+        fuhglgraphics::shader::ProgramDesc d;
+        d.name = name;
+        d.stages.push_back({fuhglgraphics::shader::Stage::Vertex, shaderLib_->source(vs), vs});
+        d.stages.push_back({fuhglgraphics::shader::Stage::Fragment, shaderLib_->source(fs), fs});
+        const bool ok = shaderLib_->build(mat.program(), d);
+        if (!ok && required) std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: shader '%s' failed\n", name);
+        return ok;
+    };
+    if (!reuse) {
+    if (!build(im.gbufferMat, "gbuffer", "deferred/gbuffer.vert", "deferred/gbuffer.frag")) return false;
     // G14: skinning variant of the G-buffer pass (GLSL 430 SSBO palette) on GL >= 4.3;
     // when it fails to compile the renderer silently falls back to CPU skinning (G6)
     im.skinProgramReady = false;
-    if (glMajor_ > 4 || (glMajor_ == 4 && glMinor_ >= 3)) {
-        if (!im.gbufferSkinMat.create()) return false;
-        fuhgl::Shader vs(fuhgl::Shader::Type::Vertex), fs(fuhgl::Shader::Type::Fragment);
-        if (vs.compile(kGBufferVertSkin) && fs.compile(kGBufferFrag)) {
-            im.gbufferSkinMat.program().attach(vs);
-            im.gbufferSkinMat.program().attach(fs);
-            im.skinProgramReady = im.gbufferSkinMat.program().link();
-            if (!im.skinProgramReady)
-                std::fprintf(stderr, "DeferredRenderer: gbuffer skin link: %s\n",
-                             im.gbufferSkinMat.program().infoLog().c_str());
-        } else {
-            std::fprintf(stderr, "DeferredRenderer: gbuffer skin VS: %s\n", vs.infoLog().c_str());
-        }
-    }
+    if (glMajor_ > 4 || (glMajor_ == 4 && glMinor_ >= 3))
+        im.skinProgramReady = build(im.gbufferSkinMat, "gbuffer skin", "deferred/gbuffer_skin.vert",
+                                    "deferred/gbuffer.frag", false);
     // G8 decal pass (projects into gAlbedo/gNormal between geometry and lighting)
-    if (!im.decalMat.create()) return false;
-    {
-        fuhgl::Shader vs(fuhgl::Shader::Type::Vertex), fs(fuhgl::Shader::Type::Fragment);
-        if (!vs.compile(kDecalVert) || !fs.compile(kDecalFrag)) {
-            std::fprintf(stderr, "DeferredRenderer: decal shader: %s%s\n", vs.infoLog().c_str(), fs.infoLog().c_str());
-            return false;
-        }
-        im.decalMat.program().attach(vs);
-        im.decalMat.program().attach(fs);
-        if (!im.decalMat.program().link()) {
-            std::fprintf(stderr, "DeferredRenderer: decal link: %s\n", im.decalMat.program().infoLog().c_str());
-            return false;
-        }
-    }
+    if (!build(im.decalMat, "decal", "deferred/decal.vert", "deferred/decal.frag")) return false;
+    } // !reuse
     if (!im.decalBox.create()) return false;
     im.decalBox.setMeshData(fuhgl::render::shapes::boxData({1.f, 1.f, 1.f}, {1.f, 1.f, 1.f}));
-    const std::string lightFrag = std::string(kLightFragHead) + kLightFragKit +
-                                  fuhgl::render::kSkFuncs + kLightFragProbes + kLightFragSsao + kLightFragWetness + kLightFragWeathering + kLightFragBridgeWaterline + kLightFragPbr + kLightFragSky + kLightFragTail;
-    // G38: the SSR pass shades the same wet roughness as the lighting pass
-    std::string ssrFrag = kSsrFrag;
-    ssrFrag.insert(ssrFrag.find('\n') + 1, kLightFragWetness);
     im.ssaoKernel = ssaoKernel(std::min(ssaoSamples > 0 ? ssaoSamples : 24, 64), 1337u);
-    if (!compilePostFs(im.lightingMat, lightFrag, "lighting") ||
-        !compilePostFs(im.ssaoMat, kSsaoFrag, "ssao") ||
-        !compilePostFs(im.hbaoMat, kHbaoFrag, "hbao") ||
-        !compilePostFs(im.ssrMat, ssrFrag, "ssr") ||
-        !compilePostFs(im.bloomMat, kBloomFrag, "bloom") ||
-        !compilePostFs(im.flareMat, kFlareFrag, "flare") ||
-        !compilePostFs(im.giMat, kGiFrag, "gi") ||
-        !compilePostFs(im.caMat, kCaFrag, "ca") ||
-        !compilePostFs(im.volumetricMat, kVolumetricFrag, "volumetric") ||
-        !compilePostFs(im.taaMat, kTaaFrag, "taa") ||
-        !compilePostFs(im.upscaleMat, kUpscaleFrag, "upscale") ||
-        !compilePostFs(im.dofMat, kDofFrag, "dof") ||
-        !compilePostFs(im.tonemapMat, kTonemapFrag, "tonemap") ||
-        !compilePostFs(im.comicMat, kComicFrag, "comic") ||
-        !compilePostFs(im.copyMat, kCopyFrag, "copy") ||
-        !compilePostFs(im.fireMat, kFireFrag, "fire") ||
-        !compilePostFs(im.hazeMat, kHazeFrag, "heat haze")) {
-        return false;
+    const struct { fuhgl::render::Material* mat; const char* name; const char* fs; } posts[] = {
+        {&im.lightingMat, "lighting", "deferred/lighting.frag"}, // composed via #include (G38 wetness, F45 kit, ...)
+        {&im.ssaoMat, "ssao", "deferred/ssao.frag"},
+        {&im.hbaoMat, "hbao", "deferred/hbao.frag"},
+        {&im.ssrMat, "ssr", "deferred/ssr.frag"}, // G38: shades the same wet roughness as lighting
+        {&im.bloomMat, "bloom", "deferred/bloom.frag"},
+        {&im.flareMat, "flare", "deferred/flare.frag"},
+        {&im.giMat, "gi", "deferred/gi.frag"},
+        {&im.caMat, "ca", "deferred/ca.frag"},
+        {&im.volumetricMat, "volumetric", "deferred/volumetric.frag"},
+        {&im.taaMat, "taa", "deferred/taa.frag"},
+        {&im.upscaleMat, "upscale", "deferred/upscale.frag"},
+        {&im.dofMat, "dof", "deferred/dof.frag"},
+        {&im.tonemapMat, "tonemap", "deferred/tonemap.frag"},
+        {&im.comicMat, "comic", "deferred/comic.frag"},
+        {&im.copyMat, "copy", "deferred/copy.frag"},
+        {&im.fireMat, "fire", "fx/fire.frag"},
+        {&im.hazeMat, "heat haze", "fx/haze.frag"},
+        {&im.reflSkyMat, "reflection sky", "deferred/reflection_sky.frag"},
+    };
+    if (!reuse) {
+        for (const auto& pp : posts)
+            if (!build(*pp.mat, pp.name, "deferred/fullscreen.vert", pp.fs)) return false;
+        // G13 water shaders (reflection geometry + water surface), G45 glass mesh shader
+        if (!build(im.reflMat, "reflection", "deferred/reflection.vert", "deferred/reflection.frag") ||
+            !build(im.waterMat, "water", "deferred/water.vert", "deferred/water.frag") ||
+            !build(im.glassMat, "glass", "deferred/glass.vert", "deferred/glass.frag"))
+            return false;
     }
-    // G13 water shaders: reflection background/geometry (fullscreen + mesh) + water surface
-    {
-        fuhgl::Shader vs(fuhgl::Shader::Type::Vertex), fs(fuhgl::Shader::Type::Fragment);
-        if (!im.reflMat.create()) return false;
-        if (!vs.compile(kReflVert)) {
-            std::fprintf(stderr, "DeferredRenderer: reflection VS: %s\n", vs.infoLog().c_str());
-            return false;
-        }
-        if (!fs.compile(kReflFrag)) {
-            std::fprintf(stderr, "DeferredRenderer: reflection FS: %s\n", fs.infoLog().c_str());
-            return false;
-        }
-        im.reflMat.program().attach(vs);
-        im.reflMat.program().attach(fs);
-        if (!im.reflMat.program().link()) {
-            std::fprintf(stderr, "DeferredRenderer: reflection link: %s\n", im.reflMat.program().infoLog().c_str());
-            return false;
-        }
-    }
-    if (!compilePostFs(im.reflSkyMat, kReflSkyFrag, "reflection sky") ||
-        !compileWaterMat(im.waterMat)) {
-        return false;
-    }
-    // G45 glass mesh shader
-    {
-        fuhgl::Shader vs(fuhgl::Shader::Type::Vertex), fs(fuhgl::Shader::Type::Fragment);
-        if (!im.glassMat.create()) return false;
-        if (!vs.compile(kGlassVert)) {
-            std::fprintf(stderr, "DeferredRenderer: glass VS: %s\n", vs.infoLog().c_str());
-            return false;
-        }
-        if (!fs.compile(kGlassFrag)) {
-            std::fprintf(stderr, "DeferredRenderer: glass FS: %s\n", fs.infoLog().c_str());
-            return false;
-        }
-        im.glassMat.program().attach(vs);
-        im.glassMat.program().attach(fs);
-        if (!im.glassMat.program().link()) {
-            std::fprintf(stderr, "DeferredRenderer: glass link: %s\n", im.glassMat.program().infoLog().c_str());
-            return false;
-        }
-    }
+    im.programLib = shaderLib_;
+    im.programGeneration = shaderLib_->generation();
+    im.programsBuilt = true;
     // G44 blackbody LUT (CPU Planck x CIE integration, once per create)
     for (int i = 0; i < 32; ++i) {
         const float T = 500.f + 2100.f * static_cast<float>(i) / 31.f;
@@ -418,7 +470,117 @@ bool DeferredRenderer::createInternal() {
     im.dummy3D.setParameteri(fuhgl::gl::GL_TEXTURE_MIN_FILTER, fuhgl::gl::GL_LINEAR);
     im.dummy3D.setParameteri(fuhgl::gl::GL_TEXTURE_MAG_FILTER, fuhgl::gl::GL_LINEAR);
 
-    return buildPostGraph();
+    registerGpuResources();
+    if (!buildPostGraph()) return false;
+    refreshGpuTracking();
+    return true;
+}
+
+// A4: every texture/renderbuffer created in createInternal() is registered (debug label +
+// category + size) in the GPU resource registry; the registrations die with the Impl, i.e.
+// exactly when the GL objects do.
+void DeferredRenderer::registerGpuResources() {
+    namespace gpu = fuhglgraphics::gpu;
+    Impl& im = *impl_;
+    gpu::GpuResourceRegistry& reg = *gpuRegistry_;
+    using C = gpu::ResourceCategory;
+    namespace g = fuhgl::gl;
+    const int iw = internalWidth_, ih = internalHeight_;
+    auto tex = [&](const fuhgl::Texture& t, const char* name, C c, g::GLenum fmt, int w, int h, int d = 1, int samples = 0) {
+        im.tracked.push_back(gpu::trackTexture(reg, t, std::string("FGG.") + name, c, fmt, w, h, d, 1, samples));
+    };
+    tex(im.texAlbedo, "gbuffer.albedo", C::GBuffer, g::GL_RGBA8, iw, ih, 1, msaa_);
+    tex(im.texNormal, "gbuffer.normal", C::GBuffer, g::GL_RGBA8, iw, ih, 1, msaa_);
+    tex(im.texPbr, "gbuffer.pbr", C::GBuffer, g::GL_RGBA8, iw, ih, 1, msaa_);
+    tex(im.texEmissive, "gbuffer.emissive", C::GBuffer, g::GL_RGBA16F, iw, ih, 1, msaa_);
+    tex(im.texMotion, "gbuffer.motion", C::GBuffer, g::GL_RG16F, iw, ih, 1, msaa_);
+    tex(im.texMatId, "gbuffer.matid", C::GBuffer, g::GL_RGBA8, iw, ih, 1, msaa_);
+    tex(im.texDepth, "gbuffer.depth", C::GBuffer, g::GL_DEPTH_COMPONENT24, iw, ih);
+    if (msaa_ > 0) {
+        im.tracked.push_back(gpu::trackRenderbuffer(reg, im.depthMsaa, "FGG.gbuffer.depth_msaa", C::GBuffer,
+                                                    g::GL_DEPTH24_STENCIL8, iw, ih, msaa_));
+        tex(im.rAlbedo, "gbuffer.resolve.albedo", C::GBuffer, g::GL_RGBA8, iw, ih);
+        tex(im.rNormal, "gbuffer.resolve.normal", C::GBuffer, g::GL_RGBA8, iw, ih);
+        tex(im.rPbr, "gbuffer.resolve.pbr", C::GBuffer, g::GL_RGBA8, iw, ih);
+        tex(im.rEmissive, "gbuffer.resolve.emissive", C::GBuffer, g::GL_RGBA16F, iw, ih);
+        tex(im.rMotion, "gbuffer.resolve.motion", C::GBuffer, g::GL_RG16F, iw, ih);
+        tex(im.rMatId, "gbuffer.resolve.matid", C::GBuffer, g::GL_RGBA8, iw, ih);
+    }
+    tex(im.reflColor, "reflection.color", C::Reflection, g::GL_RGBA16F, im.reflW, im.reflH);
+    tex(im.reflDepth, "reflection.depth", C::Reflection, g::GL_DEPTH_COMPONENT24, im.reflW, im.reflH);
+    tex(im.texOutput, "output.ldr", C::Output, g::GL_RGBA8, width_, height_);
+    tex(im.dummyShadowTex, "dummy.shadow", C::Internal, g::GL_DEPTH_COMPONENT24, 1, 1);
+    tex(im.dummyShadowArrayTex, "dummy.shadow_array", C::Internal, g::GL_DEPTH_COMPONENT24, 1, 1);
+    tex(im.dummyCube, "dummy.cube", C::Internal, g::GL_RGBA8, 1, 1, 6);
+    tex(im.dummy2D, "dummy.2d", C::Internal, g::GL_RG16F, 1, 1);
+    tex(im.dummyMomentsTex, "dummy.moments", C::Internal, g::GL_RGBA32F, 1, 1);
+    tex(im.dummyMomentsArrayTex, "dummy.moments_array", C::Internal, g::GL_RGBA32F, 1, 1);
+    tex(im.dummyShadowCubeTex, "dummy.shadow_cube", C::Internal, g::GL_DEPTH_COMPONENT24, 1, 1, 6);
+    tex(im.dummyCubeMomentsTex, "dummy.moments_cube", C::Internal, g::GL_RGBA32F, 1, 1, 6);
+    tex(im.dummy3D, "dummy.3d", C::Internal, g::GL_RGBA16F, 1, 1);
+    // memory owned by FuhGLCore objects / the render-graph pool: size-tracked aggregates
+    im.trackPost = gpu::trackBytes(reg, "FGG.postgraph", C::PostGraph, 0, gpu::ResourceKind::Aggregate,
+                                   gpu::Lifetime::Transient);
+    im.trackShadow = gpu::trackBytes(reg, "FGG.shadow.map", C::Shadow, 0);
+    im.trackCsm = gpu::trackBytes(reg, "FGG.shadow.cascades", C::Shadow, 0);
+    im.trackPointShadow = gpu::trackBytes(reg, "FGG.shadow.point_cube", C::Shadow, 0);
+}
+
+// A4: sizes of the aggregates — called after createInternal() and once per frame (cheap:
+// unchanged sizes are a no-op in the registry).
+void DeferredRenderer::refreshGpuTracking() {
+    if (!impl_) return;
+    Impl& im = *impl_;
+    namespace gpu = fuhglgraphics::gpu;
+    // depth = DEPTH_COMPONENT24 (4 B/texel), VSM moments = RGBA32F (16 B/texel)
+    auto shadowBytes = [](int size, int layers, bool moments) {
+        return static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * static_cast<std::size_t>(layers) *
+               (4u + (moments ? 16u : 0u));
+    };
+#ifdef FUHGL_RENDER_GRAPH_F48
+    im.trackPost.setBytes(im.post.allocatedTextureBytes());
+#else
+    im.trackPost.setBytes(graphDecl_.ownedBytes());
+#endif
+    im.trackShadow.setBytes(im.shadowMap.size() > 0 ? shadowBytes(im.shadowMap.size(), 1, im.shadowMap.moments()) : 0u);
+    im.trackCsm.setBytes(im.csm.cascadeCount() > 0 ? shadowBytes(im.csm.size(), im.csm.cascadeCount(), im.csm.moments()) : 0u);
+    im.trackPointShadow.setBytes(pointShadowMap_.size() > 0 ? shadowBytes(pointShadowMap_.size(), 6, pointShadowMap_.moments()) : 0u);
+}
+
+void DeferredRenderer::setShaderLibrary(fuhglgraphics::shader::ShaderLibrary* library) {
+    shaderLib_ = library ? library : &fuhglgraphics::shader::ShaderLibrary::shared();
+}
+
+bool DeferredRenderer::reloadShaders() {
+    if (width_ <= 0) return false;
+    std::unique_ptr<Impl> previous = std::move(impl_);
+    const RenderGraphInfo previousDecl = graphDecl_;
+    if (createInternal()) {
+        frameIndex_ = 0; // new targets: no TAA history
+        prevViewProj_ = fuhgl::math::Mat4{};
+        shaderGeneration_ = shaderLib_->generation();
+        return true;
+    }
+    impl_ = std::move(previous); // keep rendering with the old programs
+    graphDecl_ = previousDecl;
+    return false;
+}
+
+bool DeferredRenderer::reloadShadersIfChanged() {
+    shaderLib_->pollChanges();
+    if (shaderLib_->generation() == shaderGeneration_) return false;
+    const bool ok = reloadShaders();
+    shaderGeneration_ = shaderLib_->generation(); // a failing edit is not retried every frame
+    return ok;
+}
+
+void DeferredRenderer::setGpuRegistry(fuhglgraphics::gpu::GpuResourceRegistry* registry) {
+    gpuRegistry_ = registry ? registry : &fuhglgraphics::gpu::GpuResourceRegistry::shared();
+    if (impl_ && width_ > 0) { // re-register the live resources in the new registry
+        impl_->tracked.clear();
+        registerGpuResources();
+        refreshGpuTracking();
+    }
 }
 
 // G40: declares the whole post graph and compiles it: the built-in chain
@@ -617,6 +779,16 @@ bool DeferredRenderer::buildPostGraph() {
         const std::string n = cp.name;
         rule(n.c_str(), [this, n] { const PostPass* p = postPass(n); return p && p->enabled; }, false);
     }
+#ifdef FUHGL_RENDER_GRAPH_F48
+    // A3 (FuhGLCore F48): the graph knows the pass-through passes (bypass aliases, declared-read
+    // validation) and shares textures between resources with disjoint lifetimes. Resources read
+    // outside the graph (hdrTexture(), texSsao(), the "hbao" target) or kept across frames by
+    // the AO-neutral logic stay dedicated.
+    for (std::size_t k = 0; k < graphDecl_.passes.size(); ++k)
+        if (passRules_[k].passthrough) im.post.setPassThrough(graphDecl_.passes[k].name);
+    for (const char* n : {"hdr", "ssao", "hbao"}) im.post.setResourcePersistent(n);
+    im.post.setAliasingEnabled(transientAliasing_);
+#endif
     if (!im.post.compile()) {
         std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: post graph compile failed\n");
         return false;
@@ -1134,6 +1306,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     profiler_.push("post");
     impl_->post.execute();
     profiler_.pop(); // post
+    refreshGpuTracking(); // A4: graph pool re-plans / shadow map (re)creation
     {
         FrameCounters& c = profiler_.counters();
         const std::uint32_t total = static_cast<std::uint32_t>(graphDecl_.passes.size());
@@ -2071,9 +2244,32 @@ const fuhgl::Texture& DeferredRenderer::reflectionTexture() const { return impl_
 fuhgl::render::RenderGraph& DeferredRenderer::postGraph() { return impl_->post; }
 
 // --- G40: custom post passes -----------------------------------------------------------
+void DeferredRenderer::setTransientAliasing(bool on) {
+    transientAliasing_ = on;
+#ifdef FUHGL_RENDER_GRAPH_F48
+    if (impl_ && width_ > 0) impl_->post.setAliasingEnabled(on); // re-planned at the next frame
+#endif
+}
+
+bool DeferredRenderer::transientAliasing() const {
+#ifdef FUHGL_RENDER_GRAPH_F48
+    return transientAliasing_;
+#else
+    return false; // FuhGLCore without F48: one texture per resource
+#endif
+}
+
 RenderGraphInfo DeferredRenderer::postGraphInfo() const {
     RenderGraphInfo info = graphDecl_;
     info.order = impl_ ? impl_->post.order() : std::vector<int>{};
+#ifdef FUHGL_RENDER_GRAPH_F48
+    if (impl_ && !info.passes.empty()) {
+        info.allocatedTextures = impl_->post.allocatedTextureCount();
+        info.allocatedBytes = impl_->post.allocatedTextureBytes();
+        info.undeclaredReads = impl_->post.undeclaredReadCount();
+        info.aliasing = impl_->post.aliasingEnabled();
+    }
+#endif
     const ProfileAccumulator& avg = profiler_.averages();
     for (RenderGraphInfo::Pass& p : info.passes) {
         if (const ScopeAverage* a = avg.find(p.name)) {
