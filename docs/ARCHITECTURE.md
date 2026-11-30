@@ -303,6 +303,30 @@ Still pointer-chasing (100k nodes scale super-linearly): the next step is the fl
 view of the plan — transforms/AABBs/draw records in contiguous arrays, rebuilt on structural
 change, updated linearly — which GPU-driven culling (C) will consume directly.
 
+### B4a — Asset database (done)
+
+New Qt-free module `assets/` (`include/fuhglgraphics/assets/asset_database.hpp`), the
+pipeline *source → import settings → dependency graph → derived asset*:
+
+* **stable ids** — 128-bit random id per source in a sidecar `<file>.fggmeta` (JSON: id +
+  import settings); moving a file with its sidecar keeps the id, a copied file+sidecar gets a
+  fresh id (the previous owner keeps it — deterministic), a deleted sidecar is restored;
+* **change detection** — size + mtime fast path, FNV-1a content hash otherwise; the index
+  (`<cache>/assetdb.json`) lets a new session skip hashing unchanged files (0 hashes);
+* **importers** per extension report dependencies through `ImportContext::readDependency()`:
+  shaders inline their `#include` graph (transitive, `#pragma once`, cycle errors), `.gltf`
+  tracks external buffer/image URIs, everything else passes through; custom importers via
+  `registerImporter()` (with a version that invalidates their derived data);
+* **incremental import** — derived key = hash(importer + version, content, settings, content
+  of every dependency) → `<cache>/derived/<key>.bin`; only assets whose key changed are
+  re-imported (an edited include re-imports exactly its includers), identical inputs share an
+  entry;
+* `load()` / `loadAsync()` (std::future), `dependents()`, `records()`, `setImportSettings()`.
+
+Not yet: GPU-side asset objects (textures/meshes created from derived data), the editor asset
+browser, wiring the shader library to read through the database — next steps once the world
+streaming (C) needs asynchronous asset loads.
+
 ## 5. Order after Milestone B
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/

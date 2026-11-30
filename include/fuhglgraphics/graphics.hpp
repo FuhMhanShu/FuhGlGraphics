@@ -44,6 +44,7 @@
 #include <fuhglgraphics/render/render_graph_info.hpp>
 #include <fuhglgraphics/gpu/gpu_resources.hpp>
 #include <fuhglgraphics/shader/shader_library.hpp>
+#include <fuhglgraphics/assets/asset_database.hpp>
 #include <fuhglgraphics/render/ssao.hpp>
 #include <fuhglgraphics/render/ssr.hpp>
 #include <fuhglgraphics/render/bloom.hpp>

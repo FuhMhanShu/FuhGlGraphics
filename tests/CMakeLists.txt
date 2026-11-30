@@ -46,6 +46,7 @@ add_executable(fuhglgraphics_tests
     test_shader_library.cpp
     test_material_block.cpp
     test_scene_runtime.cpp
+    test_asset_database.cpp
 )
 target_link_libraries(fuhglgraphics_tests PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_tests COMMAND fuhglgraphics_tests)

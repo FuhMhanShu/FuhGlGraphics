@@ -48,3 +48,4 @@ void runGpuResourceTests();
 void runShaderLibraryTests();
 void runMaterialBlockTests();
 void runSceneRuntimeTests();
+void runAssetDatabaseTests();
