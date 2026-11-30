@@ -9,7 +9,7 @@ algebra and PBR only. Target: 60+ FPS, LOD0 ~30–50k vertices.
 | 1 | Asset data layout, blendshape morphing (CPU SIMD + GLSL compute), joint retargeting | done |
 | 2 | Vertex shader: dual quaternion skinning + pose-space correctives | done |
 | 3 | Skin pixel shader (wrinkles, detail normals, dual-lobe GGX) + eye shader | done |
-| 4 | Separable SSSS post pass + LOD control | open |
+| 4 | Separable SSSS post pass + LOD control | done |
 
 ## Step 1
 
@@ -151,7 +151,7 @@ zombie milkiness clouds iris and yellows the sclera.
 
 **Screenshot** (`examples/character_screenshot`, headless llvmpipe, real GPU path: morph
 compute → PSD driver compute → DQS/PSD vertex shader → skin/eye pixel shaders → ACES
-composite; no SSSS yet):
+composite; SSSS since step 4):
 
 ![Portrait: LOD0, smile + brow raise](images/character_portrait.png)
 ![Lineup: woman (idle), man (walk, Weight + Muscle), zombie (attack, JawOpen, Decay), creature (walk) at LOD1](images/character_lineup.png)
@@ -159,3 +159,35 @@ composite; no SSSS yet):
 **Permutations.** `skinFragmentShaderGlsl(lod.features)` / `eyeFragmentShaderGlsl()` compile
 only what the LOD uses (FEATURE_SSS, FEATURE_DETAIL, FEATURE_WRINKLES, FEATURE_DUAL_LOBE,
 FEATURE_EYE_POM). The shader test compiles all permutations and links each with the VS.
+
+## Step 4
+
+Header: `character/character_ssss.hpp`.
+
+**Separable SSSS** (after Jimenez et al. 2015). The skin pixel shader writes the diffuse
+radiance with the scatter width in alpha (`width / 0.025 m`, 0 for eyes, hair, bone and LODs
+without `LodSsss`) and the world normal into a third target. Two 1D passes (horizontal,
+vertical, `ssssFragmentShaderGlsl(N)`, 17 or 25 samples):
+
+- kernel (`computeSsssKernel`): skin diffusion profile as a sum of 5 Gaussians (variances
+  0.0484 … 7.41 mm²) with per-channel falloff (1.0, 0.37, 0.3: red scatters furthest),
+  quadratically spaced offsets (dense near the center), weights = profile × sample area,
+  normalized per channel, blended with the identity by the per-channel strength
+  (0.48, 0.41, 0.28);
+- footprint: world scatter width projected at the pixel's linear depth
+  (`0.5 · projScale · width / depth`, x divided by the aspect);
+- weighting: samples across depth steps (|Δz| > width / 2), on differently oriented surfaces
+  (normal similarity smoothstep 0.5 → 0.9) or on non-scattering pixels contribute the
+  center color — no bleeding into hair, eyes, clothes or the background;
+- specular is added after the blur (composite).
+
+![Without / with separable SSSS](images/character_ssss_compare.png)
+
+**LOD control** (`updateCharacterLods`): per character the distance band with hysteresis
+(8 % past a band edge before switching, both directions — no popping), the projected screen
+size (`radius / (distance · tan(fov/2))`: below 6 % of the screen height SSSS is off, below
+12 % also detail normals, wrinkles and iris POM), a per-frame vertex budget (the farthest
+characters are coarsened first) and the resulting feature mask that selects the shader
+permutations. `LodFrame::ssssPassNeeded` skips both SSSS passes when no visible character
+scatters. Default bands: LOD0 < 4 m, LOD1 < 10 m (all features), LOD2 < 25 m (no SSSS /
+detail / wrinkles / POM), LOD3 < 60 m (DQS only), LOD4 beyond (LBS, base shading).

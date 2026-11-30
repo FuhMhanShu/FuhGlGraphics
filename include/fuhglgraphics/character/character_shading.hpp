@@ -8,6 +8,8 @@
 /// the step-4 separable SSSS pass:
 ///   location 0  oDiffuse  = diffuse radiance (albedo applied), a = SSS strength (0 = none)
 ///   location 1  oSpecular = specular radiance (never blurred)
+///   location 2  oNormal   = world normal * 0.5 + 0.5 (SSSS normal weighting)
+/// (oDiffuse.a = scatter width / `kSsssMaxWidth`, see character_ssss.hpp)
 ///
 /// Skin: detail normals (pores) triplanar in bind space — they stick to the skin under any
 /// pose — faded by camera distance and by the sampled mip level (textureQueryLod);

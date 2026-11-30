@@ -52,6 +52,7 @@ in vec4 vSurface;
 
 layout(location = 0) out vec4 oDiffuse;   // rgb diffuse radiance, a = SSS strength
 layout(location = 1) out vec4 oSpecular;  // rgb specular radiance
+layout(location = 2) out vec4 oNormal;    // world normal * 0.5 + 0.5 (SSSS normal weighting)
 
 layout(location = 0) uniform mat4 uModel;
 
@@ -161,6 +162,7 @@ void shadeHair(vec3 N, vec3 albedo) {
     diffuse += hemisphere(N) * 0.8;
     oDiffuse = vec4(diffuse * albedo * ao, 0.0);
     oSpecular = vec4(spec * ao, 1.0);
+    oNormal = vec4(N * 0.5 + 0.5, 1.0);
 }
 
 void main() {
@@ -267,12 +269,14 @@ void main() {
     vec2 ab = envBrdf(NdotV, r0);
     spec += hemisphere(R) * (f0 * ab.x + ab.y) * specularOcclusion(NdotV, ao, r0) * specOcc;
 
+    // alpha = scatter width / 0.025 m for the separable SSSS pass (0 = no scattering)
     float sss = 0.0;
 #ifdef FEATURE_SSS
-    sss = skin ? scatter.w * (1.0 - 0.6 * zombie.x) : 0.0;
+    sss = skin ? clamp(scatter.w * (1.0 - 0.6 * zombie.x) * headCenter.w / 0.025, 0.0, 1.0) : 0.0;
 #endif
     oDiffuse = vec4(diffuse * albedo, sss);
     oSpecular = vec4(spec, 1.0);
+    oNormal = vec4(N * 0.5 + 0.5, 1.0);
 }
 )GLSL";
 
@@ -369,6 +373,7 @@ void main() {
     spec = (spec + hemisphere(reflect(-Vw, N)) * (f0c * ab.x + ab.y)) * ao;
     oDiffuse = vec4(diffuse, 0.0);
     oSpecular = vec4(spec, 1.0);
+    oNormal = vec4(N * 0.5 + 0.5, 1.0);
 }
 )GLSL";
 

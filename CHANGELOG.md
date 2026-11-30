@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (character pipeline, step 4 — see docs/CHARACTER_PIPELINE.md)
+
+- `character/character_ssss.hpp`: separable screen-space subsurface scattering (sum-of-Gaussians skin profile kernel, depth/normal/non-skin aware 1D passes, GLSL + CPU reference) and the character LOD controller (distance bands with hysteresis, screen-size feature gating, vertex budget, SSSS pass skipping).
+- Skin/eye/hair pixel shaders write the scatter width in the diffuse alpha and the world normal to a third target.
+- `examples/character_screenshot`: SSSS passes and the LOD controller; with/without SSSS portraits.
+
 ### Changed (human heads + hair)
 
 - Face layout by real proportions: nose base ~1/3 and mouth line ~1/2 of the way from the eyes to the chin (mouth was too high), slender nasal dorsum with a small tip and set-back wings (was bulbous), face frame pitched up 0.12 rad, projecting chin.

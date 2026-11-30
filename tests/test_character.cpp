@@ -4,13 +4,16 @@
 // clips, creature assets, half floats and texture budgets; step 2: DQS vs. LBS (candy wrapper),
 // vertex shader model == CPU DQS, pose drivers, corrective bake quality; step 3: procedural
 // tiling maps + BC4/BC5/BC7 round trips, wrinkle masks / cavity / AO / translucency,
-// material submeshes, uniform blocks, BRDF + iris refraction mirrors.
+// material submeshes, uniform blocks, BRDF + iris refraction mirrors; step 4: SSSS kernel,
+// separable pass (red scatters furthest, no bleeding across depth/normal/non-skin), LOD
+// controller (hysteresis, vertex budget, screen-size feature gating).
 
 #include "test_framework.hpp"
 
 #include <fuhglgraphics/character/character_bake.hpp>
 #include <fuhglgraphics/character/character_shading.hpp>
 #include <fuhglgraphics/character/character_skinning.hpp>
+#include <fuhglgraphics/character/character_ssss.hpp>
 #include <fuhglgraphics/character/character_textures.hpp>
 
 #include <algorithm>
@@ -520,6 +523,98 @@ void testTextures(const ch::CharacterAsset& a) {
     }
 }
 
+void testSsss() {
+    const Vec3 strength{0.48f, 0.41f, 0.28f}, falloff{1.f, 0.37f, 0.3f};
+    for (int n : {17, 25}) {
+        const ch::SsssKernel k = ch::computeSsssKernel(n, strength, falloff);
+        CHECK(static_cast<int>(k.samples.size()) == n);
+        CHECK(k.samples[0].w == 0.f); // center first
+        Vec3 sum{0.f, 0.f, 0.f}, var{0.f, 0.f, 0.f};
+        for (const fuhgl::math::Vec4& s : k.samples) {
+            sum += Vec3{s.x, s.y, s.z};
+            var += Vec3{s.x, s.y, s.z} * (s.w * s.w);
+        }
+        CHECK_NEAR(sum.x, 1.f, 1e-4);
+        CHECK_NEAR(sum.y, 1.f, 1e-4);
+        CHECK_NEAR(sum.z, 1.f, 1e-4);
+        CHECK(var.x > var.y && var.y > var.z); // red scatters furthest
+        float maxOff = 0.f;
+        for (std::size_t i = 1; i < k.samples.size(); ++i) maxOff = std::fmax(maxOff, std::fabs(k.samples[i].w));
+        CHECK_NEAR(maxOff, n > 20 ? 3.f : 2.f, 1e-5);
+    }
+    CHECK(ch::ssssFragmentShaderGlsl(25).find("#define SSSS_N 25") != std::string::npos);
+
+    // separable pass on a synthetic image: a lit stripe on a flat skin plane next to a
+    // non-skin region and a depth step
+    const int W = 64, H = 8;
+    std::vector<fuhgl::math::Vec4> img(W * H, fuhgl::math::Vec4{0.1f, 0.1f, 0.1f, 0.5f});
+    std::vector<float> depth(W * H, 1.f);
+    std::vector<Vec3> nrm(W * H, Vec3{0.f, 0.f, 1.f});
+    for (int y = 0; y < H; ++y) {
+        img[static_cast<std::size_t>(y * W + 20)] = fuhgl::math::Vec4{1.f, 1.f, 1.f, 0.5f}; // lit line
+        for (int x = 40; x < 48; ++x) img[static_cast<std::size_t>(y * W + x)] = fuhgl::math::Vec4{5.f, 5.f, 5.f, 0.f}; // non-skin (bright)
+        for (int x = 48; x < W; ++x) depth[static_cast<std::size_t>(y * W + x)] = 1.5f; // depth step
+    }
+    const ch::SsssKernel k = ch::computeSsssKernel(25, strength, falloff);
+    std::vector<fuhgl::math::Vec4> out;
+    ch::ssssPassCpu(img, depth, nrm, W, H, true, 150.f, k, out); // footprint ~ +-10 px
+    const fuhgl::math::Vec4 c = out[static_cast<std::size_t>(4 * W + 23)];
+    CHECK(c.x > c.y && c.y >= c.z && c.x > 0.1f); // light bleeds red-first to the neighbors
+    CHECK(out[static_cast<std::size_t>(4 * W + 20)].x < 1.f);   // and leaves the lit line
+    // pixels next to the bright non-skin block do not pick it up
+    CHECK_NEAR(out[static_cast<std::size_t>(4 * W + 38)].x, 0.1f, 0.02);
+    CHECK_NEAR(out[static_cast<std::size_t>(4 * W + 44)].x, 5.f, 1e-6); // non-skin untouched
+    // a skin pixel behind the depth step ignores the nearer surface
+    CHECK_NEAR(out[static_cast<std::size_t>(4 * W + 50)].x, 0.1f, 0.02);
+}
+
+void testLodController(const ch::CharacterAsset& a) {
+    // a 5-LOD stand-in with the default distance bands
+    ch::CharacterAsset five;
+    const float bands[5] = {4.f, 10.f, 25.f, 60.f, 1e9f};
+    const std::uint32_t vcount[5] = {40000, 20000, 9000, 4000, 1500};
+    for (int i = 0; i < 5; ++i) {
+        ch::CharacterLod l;
+        l.maxDistance = bands[i];
+        l.mesh.vertexCount = vcount[i];
+        l.features = (i < 2 ? (ch::LodSsss | ch::LodDetailNormals | ch::LodWrinkles | ch::LodEyePom) : 0u) |
+                     (i < 3 ? (ch::LodDualLobe | ch::LodPsd | ch::LodExpressions) : 0u) | (i < 4 ? ch::LodDqs : 0u);
+        five.lods.push_back(l);
+    }
+    ch::LodPolicy pol;
+    std::vector<ch::LodState> st;
+    const auto run = [&](float d) { return ch::updateCharacterLods({{&five, d, 1.f}}, st, pol).decisions[0]; };
+    CHECK(run(3.f).lod == 0);
+    CHECK(run(4.1f).lod == 0);   // hysteresis: just past the band edge stays
+    CHECK(run(4.5f).lod == 1);   // clearly past it switches
+    CHECK(run(3.9f).lod == 1);   // and does not pop back right away
+    CHECK(run(3.5f).lod == 0);
+    st.clear();
+    const ch::LodDecision far = run(12.f);
+    CHECK(far.lod == 2 && (far.features & ch::LodSsss) == 0); // SSSS + detail off beyond 10 m
+    st.clear();
+    // screen-size gating inside the near band: tiny on screen -> no SSSS / detail
+    pol.verticalFovRadians = 0.9f;
+    const ch::LodFrame small = ch::updateCharacterLods({{&five, 3.f, 0.05f}}, st, pol);
+    CHECK(small.decisions[0].lod == 0);
+    CHECK((small.decisions[0].features & (ch::LodSsss | ch::LodDetailNormals)) == 0);
+    CHECK(!small.ssssPassNeeded);
+    // vertex budget: the farthest characters are coarsened first
+    st.clear();
+    pol.vertexBudget = 70000;
+    const ch::LodFrame b = ch::updateCharacterLods({{&five, 2.f, 1.f}, {&five, 3.5f, 1.f}, {&five, 9.f, 1.f}}, st, pol);
+    CHECK(b.totalVertices <= 70000);
+    CHECK(b.decisions[0].lod == 0);        // nearest keeps full detail
+    CHECK(b.decisions[2].lod > 1);         // farthest paid for it
+    CHECK(b.ssssPassNeeded);
+    // the real asset: two LODs, every decision valid
+    st.clear();
+    pol.vertexBudget = 0;
+    const ch::LodFrame r = ch::updateCharacterLods({{&a, 1.f, 1.f}, {&a, 30.f, 1.f}}, st, pol);
+    CHECK(r.decisions[0].lod == 0 && r.decisions[1].lod == 1);
+    CHECK(r.decisions[1].vertices == a.lods[1].mesh.vertexCount);
+}
+
 void testZombieHuman() {
     pg::HumanTraits t;
     t.sex = pg::Sex::Male;
@@ -628,6 +723,8 @@ void runCharacterTests() {
     }
     testBrdfMirrors();
     testTextures(a);
+    testSsss();
+    testLodController(a);
     testZombieHuman();
     testCreatures();
     testHalfAndBudget();

@@ -1,12 +1,14 @@
-// Character pipeline screenshot (steps 1-3): bakes humans, a zombie and a creature, then runs
+// Character pipeline screenshot (steps 1-4): bakes humans, a zombie and a creature, then runs
 // the real GPU path headless (surfaceless EGL): morph compute pass -> PSD driver compute
-// pass -> DQS/PSD skinning vertex shader -> skin + eye pixel shaders (diffuse / specular
-// targets) -> composite (ACES tonemap). Step 4 (separable SSSS) is not applied yet.
-// Writes <prefix>_portrait.png and <prefix>_lineup.png. Exit code 2 without GL 4.3.
+// pass -> DQS/PSD skinning vertex shader -> skin + eye pixel shaders (diffuse / specular /
+// normal targets) -> separable SSSS (the LOD controller decides LODs + features) ->
+// composite (ACES tonemap). Writes <prefix>_portrait.png, <prefix>_portrait_nosss.png and
+// <prefix>_lineup.png. Exit code 2 without GL 4.3.
 
 #include <fuhglgraphics/character/character_bake.hpp>
 #include <fuhglgraphics/character/character_shading.hpp>
 #include <fuhglgraphics/character/character_skinning.hpp>
+#include <fuhglgraphics/character/character_ssss.hpp>
 #include <fuhglgraphics/character/character_textures.hpp>
 
 #include <fuhgl/fuhgl.hpp>
@@ -149,12 +151,15 @@ void bindTex(GLuint unit, GLuint tex) {
 
 /// @brief Runs morph + driver compute passes and draws skin + eye submeshes.
 void drawInstance(const Instance& in, const AssetGpu& gpu, const m::Mat4& viewProj, const m::Vec3& camPos,
-                  const std::vector<ch::CharacterLight>& lights, GLuint progMorph, GLuint progDrivers) {
+                  const std::vector<ch::CharacterLight>& lights, GLuint progMorph, GLuint progDrivers,
+                  const ch::LodDecision& dec, bool ssss) {
     const ch::CharacterAsset& a = *in.asset;
-    const m::Vec3 pos{in.model.m[12], in.model.m[13], in.model.m[14]};
-    const int lodIdx = a.selectLod(m::length(camPos - pos));
+    const int lodIdx = dec.lod;
     const ch::CharacterLod& lod = a.lods[static_cast<std::size_t>(lodIdx)];
-    std::printf("  %-28s LOD%d (%u vertices)\n", a.name.c_str(), lodIdx, lod.mesh.vertexCount);
+    std::uint32_t features = dec.features;
+    if (!ssss) features &= ~static_cast<std::uint32_t>(ch::LodSsss);
+    std::printf("  %-28s LOD%d (%u vertices) screen %.2f features 0x%02x\n", a.name.c_str(), lodIdx,
+                lod.mesh.vertexCount, dec.screenFraction, features);
 
     // weights + retargeted skeleton + pose
     std::vector<float> w(a.morphTargets.size(), 0.f);
@@ -247,11 +252,11 @@ void drawInstance(const Instance& in, const AssetGpu& gpu, const m::Mat4& viewPr
     bindTex(3, gpu.texIrisH);
 
     const std::string vs = ch::skinVertexShaderGlsl();
-    const GLuint progSkin = program({{GL_VERTEX_SHADER, vs}, {GL_FRAGMENT_SHADER, ch::skinFragmentShaderGlsl(lod.features)}}, "skin");
-    const GLuint progEye = program({{GL_VERTEX_SHADER, vs}, {GL_FRAGMENT_SHADER, ch::eyeFragmentShaderGlsl(lod.features)}}, "eye");
+    const GLuint progSkin = program({{GL_VERTEX_SHADER, vs}, {GL_FRAGMENT_SHADER, ch::skinFragmentShaderGlsl(features)}}, "skin");
+    const GLuint progEye = program({{GL_VERTEX_SHADER, vs}, {GL_FRAGMENT_SHADER, ch::eyeFragmentShaderGlsl(features)}}, "eye");
     std::uint32_t flags = 0;
-    if (lod.features & ch::LodDqs) flags |= ch::SkinDqs;
-    if (lod.features & ch::LodPsd) flags |= ch::SkinPsd;
+    if (features & ch::LodDqs) flags |= ch::SkinDqs;
+    if (features & ch::LodPsd) flags |= ch::SkinPsd;
     for (const GLuint p : {progSkin, progEye}) {
         G().glUseProgram(p);
         G().glUniformMatrix4fv(0, 1, GL_FALSE, in.model.m);
@@ -268,25 +273,38 @@ void drawInstance(const Instance& in, const AssetGpu& gpu, const m::Mat4& viewPr
 }
 
 /// @brief Renders instances into diffuse/specular targets, composites, writes a PNG.
+GLuint colorTarget(int W, int H, GLenum fmt) {
+    GLuint t = 0;
+    G().glGenTextures(1, &t);
+    G().glBindTexture(GL_TEXTURE_2D, t);
+    G().glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(fmt), W, H, 0, GL_RGBA, GL_FLOAT, nullptr);
+    G().glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    G().glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    G().glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    G().glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return t;
+}
+
 bool render(const char* path, int W, int H, const std::vector<Instance>& insts, const std::vector<AssetGpu>& gpus,
-            const m::Vec3& eye, const m::Vec3& target, float fovDeg) {
-    // targets
-    GLuint fbo = 0, tex[3] = {0, 0, 0};
+            const m::Vec3& eye, const m::Vec3& target, float fovDeg, bool ssss) {
+    // targets: diffuse (a = scatter width), specular, normal, depth
+    GLuint fbo = 0, tex[4] = {0, 0, 0, 0};
     G().glGenFramebuffers(1, &fbo);
     G().glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    G().glGenTextures(3, tex);
-    for (int i = 0; i < 2; ++i) {
-        G().glBindTexture(GL_TEXTURE_2D, tex[i]);
-        G().glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, W, H, 0, GL_RGBA, GL_FLOAT, nullptr);
-        G().glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        G().glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + static_cast<GLenum>(i), GL_TEXTURE_2D, tex[i], 0);
-    }
+    tex[0] = colorTarget(W, H, GL_RGBA16F);
+    tex[1] = colorTarget(W, H, GL_RGBA16F);
+    tex[3] = colorTarget(W, H, GL_RGBA16F);
+    G().glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex[0], 0);
+    G().glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, tex[1], 0);
+    G().glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, tex[3], 0);
+    G().glGenTextures(1, &tex[2]);
     G().glBindTexture(GL_TEXTURE_2D, tex[2]);
     G().glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, W, H, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
     G().glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    G().glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     G().glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, tex[2], 0);
-    const GLenum bufs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-    G().glDrawBuffers(2, bufs);
+    const GLenum bufs[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
+    G().glDrawBuffers(3, bufs);
     if (G().glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
     G().glViewport(0, 0, W, H);
     G().glClearColor(0.f, 0.f, 0.f, 0.f);
@@ -294,7 +312,8 @@ bool render(const char* path, int W, int H, const std::vector<Instance>& insts, 
     G().glEnable(GL_DEPTH_TEST);
     G().glEnable(GL_CULL_FACE);
 
-    const m::Mat4 vp = m::perspective(fovDeg * 3.14159265f / 180.f, static_cast<float>(W) / H, 0.05f, 50.f) *
+    const float fovY = fovDeg * 3.14159265f / 180.f, zNear = 0.05f, zFar = 50.f;
+    const m::Mat4 vp = m::perspective(fovY, static_cast<float>(W) / H, zNear, zFar) *
                        m::lookAt(eye, target, {0.f, 1.f, 0.f});
     std::vector<ch::CharacterLight> lights = {
         {true, m::normalize(m::Vec3{0.45f, -0.55f, -0.70f}), {3.4f, 3.1f, 2.8f}, 0.f},   // warm key, front left
@@ -303,7 +322,62 @@ bool render(const char* path, int W, int H, const std::vector<Instance>& insts, 
     };
     const GLuint progMorph = program({{GL_COMPUTE_SHADER, ch::morphComputeShaderGlsl()}}, "morph");
     const GLuint progDrivers = program({{GL_COMPUTE_SHADER, ch::poseDriverComputeShaderGlsl()}}, "drivers");
-    for (std::size_t i = 0; i < insts.size(); ++i) drawInstance(insts[i], gpus[i], vp, eye, lights, progMorph, progDrivers);
+    // LOD controller: distance bands + hysteresis, screen size, vertex budget, features
+    std::vector<ch::LodRequest> reqs;
+    for (const Instance& in : insts) {
+        const m::Vec3 pos{in.model.m[12], in.model.m[13], in.model.m[14]};
+        const ch::MeshStreams& l0 = in.asset->lods[0].mesh;
+        const float radius = 0.5f * m::length(l0.boundsMax - l0.boundsMin);
+        reqs.push_back({in.asset, m::length(eye - (pos + (l0.boundsMin + l0.boundsMax) * 0.5f)), radius});
+    }
+    std::vector<ch::LodState> lodState;
+    ch::LodPolicy policy;
+    policy.verticalFovRadians = fovY;
+    policy.vertexBudget = 400000;
+    const ch::LodFrame lf = ch::updateCharacterLods(reqs, lodState, policy);
+    std::printf("  LOD frame: %llu vertices, SSSS pass %s\n", static_cast<unsigned long long>(lf.totalVertices),
+                lf.ssssPassNeeded && ssss ? "on" : "off");
+    for (std::size_t i = 0; i < insts.size(); ++i)
+        drawInstance(insts[i], gpus[i], vp, eye, lights, progMorph, progDrivers, lf.decisions[i], ssss);
+
+    // separable SSSS: horizontal diffuse -> tmp, vertical tmp -> diffuse (skipped if unused)
+    G().glDisable(GL_DEPTH_TEST);
+    G().glDisable(GL_CULL_FACE);
+    GLuint emptyVao = 0;
+    G().glGenVertexArrays(1, &emptyVao);
+    G().glBindVertexArray(emptyVao);
+    if (ssss && lf.ssssPassNeeded) {
+        const int N = 25;
+        const ch::SkinMaterial& sm = insts.front().asset->materials.skin;
+        const ch::SsssKernel kernel = ch::computeSsssKernel(N, sm.scatterStrength, sm.scatterFalloff);
+        const GLuint progSsss = program({{GL_VERTEX_SHADER, ch::fullscreenVertexShaderGlsl()},
+                                         {GL_FRAGMENT_SHADER, ch::ssssFragmentShaderGlsl(N)}}, "ssss");
+        const GLuint tmp = colorTarget(W, H, GL_RGBA16F);
+        GLuint pfbo[2] = {0, 0};
+        G().glGenFramebuffers(2, pfbo);
+        G().glBindFramebuffer(GL_FRAMEBUFFER, pfbo[0]);
+        G().glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tmp, 0);
+        G().glBindFramebuffer(GL_FRAMEBUFFER, pfbo[1]);
+        G().glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex[0], 0);
+        G().glUseProgram(progSsss);
+        std::vector<float> kd;
+        for (const m::Vec4& k : kernel.samples) kd.insert(kd.end(), {k.x, k.y, k.z, k.w});
+        using Uniform4fv = void (*)(GLint, GLsizei, const GLfloat*);
+        reinterpret_cast<Uniform4fv>(procAddress("glUniform4fv"))(4, N, kd.data());
+        G().glUniform2f(1, zNear, zFar);
+        G().glUniform1f(2, 1.f / std::tan(0.5f * fovY));
+        G().glUniform1f(3, static_cast<float>(W) / H);
+        bindTex(1, tex[2]);
+        bindTex(2, tex[3]);
+        for (int pass = 0; pass < 2; ++pass) {
+            G().glBindFramebuffer(GL_FRAMEBUFFER, pfbo[pass]);
+            const GLenum b0 = GL_COLOR_ATTACHMENT0;
+            G().glDrawBuffers(1, &b0);
+            G().glUniform2f(0, pass == 0 ? 1.f : 0.f, pass == 0 ? 0.f : 1.f);
+            bindTex(0, pass == 0 ? tex[0] : tmp);
+            G().glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+    }
 
     // composite: diffuse + specular, ACES, sRGB; vignette background
     GLuint out = 0, outFbo = 0;
@@ -334,15 +408,10 @@ void main() {
     vec3 hdr = texture(uDiffuse, vUv).rgb + texture(uSpecular, vUv).rgb;
     o = vec4(pow(aces(hdr * 0.9), vec3(1.0 / 2.2)), 1.0);
 })GLSL"}}, "composite");
-    G().glDisable(GL_DEPTH_TEST);
-    G().glDisable(GL_CULL_FACE);
     G().glUseProgram(comp);
     bindTex(0, tex[0]);
     bindTex(1, tex[1]);
     bindTex(2, tex[2]);
-    GLuint vao = 0;
-    G().glGenVertexArrays(1, &vao);
-    G().glBindVertexArray(vao);
     G().glDrawArrays(GL_TRIANGLES, 0, 3);
     std::vector<unsigned char> px(static_cast<std::size_t>(W) * H * 4);
     G().glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
@@ -393,9 +462,10 @@ int main(int argc, char** argv) {
         Instance i{&aWoman, "idle", 0.f, {{"SmileL", 0.8f}, {"SmileR", 0.7f}, {"BrowRaise", 0.7f}}, m::Mat4{}};
         std::printf("portrait:\n");
         const std::vector<AssetGpu> g = {uploadAsset(aWoman)};
-        if (!render((prefix + "_portrait.png").c_str(), 1100, 1100, {i}, g, head + m::Vec3{0.35f, 0.04f, 1.25f},
-                    head + m::Vec3{0.f, -0.04f, 0.f}, 15.f))
-            return 1;
+        for (const bool sss : {true, false})
+            if (!render((prefix + (sss ? "_portrait.png" : "_portrait_nosss.png")).c_str(), 1100, 1100, {i}, g,
+                        head + m::Vec3{0.35f, 0.04f, 1.25f}, head + m::Vec3{0.f, -0.04f, 0.f}, 15.f, sss))
+                return 1;
     }
     // lineup: woman idle, man walking (heavier, muscular), zombie lunging, creature walking
     {
@@ -407,7 +477,7 @@ int main(int argc, char** argv) {
         };
         std::printf("lineup:\n");
         const std::vector<AssetGpu> g = {uploadAsset(aWoman), uploadAsset(aMan), uploadAsset(aZombie), uploadAsset(aBeast)};
-        if (!render((prefix + "_lineup.png").c_str(), 1600, 860, insts, g, {0.2f, 1.05f, 5.4f}, {0.2f, 0.85f, 0.f}, 33.f))
+        if (!render((prefix + "_lineup.png").c_str(), 1600, 860, insts, g, {0.2f, 1.05f, 5.4f}, {0.2f, 0.85f, 0.f}, 33.f, true))
             return 1;
     }
     std::printf("wrote %s_portrait.png, %s_lineup.png\n", prefix.c_str(), prefix.c_str());

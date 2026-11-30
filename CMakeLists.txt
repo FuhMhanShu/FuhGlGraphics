@@ -85,6 +85,7 @@ add_library(fuhglgraphics STATIC
     src/character/character_skinning.cpp
     src/character/character_shading.cpp
     src/character/character_textures.cpp
+    src/character/character_ssss.cpp
     src/procedural/hairgen.cpp
     src/procedural/worldgen.cpp
     src/procedural/roadgen.cpp

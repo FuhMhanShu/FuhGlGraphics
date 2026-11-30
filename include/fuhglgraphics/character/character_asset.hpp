@@ -272,6 +272,7 @@ struct SkinMaterial {
     float specularF0 = 0.028f;      ///< IOR ~1.4
     float sssWidth = 0.012f;        ///< scatter radius in world units (meters)
     fuhgl::math::Vec3 scatterFalloff{1.0f, 0.37f, 0.3f}; ///< per channel (red scatters furthest)
+    fuhgl::math::Vec3 scatterStrength{0.48f, 0.41f, 0.28f}; ///< SSSS kernel strength per channel
     float detailNormalStrength = 0.6f;
     float detailTiling = 55.f;      ///< detail repeats per meter (bind space triplanar)
     float wrinkleTiling = 70.f;     ///< wrinkle crease repeats per meter (head space)

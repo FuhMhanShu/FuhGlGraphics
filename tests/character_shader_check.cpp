@@ -5,6 +5,7 @@
 #include <fuhglgraphics/character/character_morph.hpp>
 #include <fuhglgraphics/character/character_shading.hpp>
 #include <fuhglgraphics/character/character_skinning.hpp>
+#include <fuhglgraphics/character/character_ssss.hpp>
 
 #include <cstdio>
 #include <cstdlib>
@@ -27,7 +28,12 @@ int main(int argc, char** argv) {
         {"character_pose_drivers.comp", ch::poseDriverComputeShaderGlsl()},
         {"character_skin.vert", ch::skinVertexShaderGlsl()},
     };
-    keep.reserve(8);
+    keep.reserve(12);
+    shaders.push_back({"character_fullscreen.vert", ch::fullscreenVertexShaderGlsl()});
+    keep.push_back(ch::ssssFragmentShaderGlsl(17));
+    shaders.push_back({"character_ssss_17.frag", keep.back().c_str()});
+    keep.push_back(ch::ssssFragmentShaderGlsl(25));
+    shaders.push_back({"character_ssss_25.frag", keep.back().c_str()});
     for (std::uint32_t f : perms) {
         keep.push_back(ch::skinFragmentShaderGlsl(f));
         shaders.push_back({"character_skin_" + std::to_string(f) + ".frag", keep.back().c_str()});
@@ -50,9 +56,12 @@ int main(int argc, char** argv) {
     const std::string vert = std::string(argv[2]) + "/character_skin.vert";
     for (const Item& s : shaders) {
         if (s.file.size() < 5 || s.file.compare(s.file.size() - 5, 5, ".frag") != 0) continue;
-        const std::string cmd = std::string("\"") + argv[1] + "\" -l \"" + vert + "\" \"" + argv[2] + "/" + s.file + "\"";
+        const bool post = s.file.rfind("character_ssss", 0) == 0;
+        const std::string vs = post ? std::string(argv[2]) + "/character_fullscreen.vert" : vert;
+        const std::string cmd = std::string("\"") + argv[1] + "\" -l \"" + vs + "\" \"" + argv[2] + "/" + s.file + "\"";
         const int rc = std::system(cmd.c_str());
-        std::printf("link character_skin.vert + %s: %s\n", s.file.c_str(), rc == 0 ? "ok" : "FAILED");
+        std::printf("link %s + %s: %s\n", post ? "character_fullscreen.vert" : "character_skin.vert", s.file.c_str(),
+                    rc == 0 ? "ok" : "FAILED");
         if (rc != 0) ++failed;
     }
     return failed == 0 ? 0 : 1;
