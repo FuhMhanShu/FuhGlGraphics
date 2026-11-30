@@ -1,4 +1,5 @@
 #include "fuhglgraphics/render/deferred_renderer.hpp"
+#include "fuhglgraphics/render/sky.hpp"
 #include "fuhglgraphics/gpu/gpu_resources.hpp"
 #include "fuhglgraphics/shader/shader_library.hpp"
 #include "fuhglgraphics/render/material_block.hpp"
@@ -1130,14 +1131,16 @@ void DeferredRenderer::renderReflection(const fuhgl::render::SceneView& s,
     f.glBindTexture(fuhgl::gl::GL_TEXTURE_CUBE_MAP, skyCube_ ? skyCube_->id() : im.dummyCube.id());
     drawFs(im.reflSkyMat, [&](fuhgl::Program& p) {
         p.setUniform(p.uniformLocation("uSkyCube"), kTextureUnitSkyCube);
-        p.setUniform(p.uniformLocation("uUseSkyCube"), skyCube_ ? 1 : 0);
+        const ReflSky rs = reflectionSky();
+        p.setUniform(p.uniformLocation("uUseSkyCube"), rs.useCube ? 1 : 0);
         p.setUniform("uInvViewProj", reflViewProj.inverse());
         p.setUniform("uCamPos", reflEye);
-        p.setUniform("uSkyTop", skyTop);
-        p.setUniform("uSkyBottom", skyBottom);
+        p.setUniform("uSkyTop", rs.top);
+        p.setUniform("uSkyBottom", rs.bottom);
         p.setUniform("uSunDir", sunDir);
         p.setUniform("uSunColor", sunIrr * 4.f);
         p.setUniform("uSunCos", s.sunCos);
+        p.setUniform("uSkyScale", rs.scale);
     });
 
     // scene geometry, mirrored
@@ -1386,6 +1389,27 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
 // water surface the mesh is shaded on top (Gerstner waves + planar reflection + refraction +
 // foam). The post FBO has no depth attachment, so the fragment shader does the occlusion
 // test manually against the G-buffer depth (uGDepth).
+DeferredRenderer::ReflSky DeferredRenderer::reflectionSky() const {
+    ReflSky r;
+    r.useCube = skyCube_ != nullptr;
+    r.top = skyTop;
+    r.bottom = skyBottom;
+    if (curWeather_ && effectEnabled(Effect::Sky)) {
+        // the visible sky is the procedural weather sky: mirror its gradient (night: dark
+        // blue, dusk: warm horizon) instead of the static daytime cubemap
+        const weather::WeatherParams& w = curWeather_->params();
+        const float shade = (1.f - 0.75f * w.cloudCoverage * w.cloudDensity) * (1.f - 0.4f * w.stormIntensity);
+        const SkyGradient g = skyGradient(curWeather_->sunDirection().y, shade);
+        r.useCube = false;
+        r.top = g.zenith;
+        r.bottom = g.horizon;
+        r.scale = 1.f;
+    } else if (curWeather_) {
+        r.scale = curWeather_->environmentLightScale(); // static sky probe dims like the IBL
+    }
+    return r;
+}
+
 void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(0, chainSource("hdrS")); // G16: lighting + screen-space reflections
     ctx.bindInput(1, "gDepth");
@@ -1411,9 +1435,10 @@ void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
     p.setUniform(p.uniformLocation("uGDepth"), 1);
     p.setUniform(p.uniformLocation("uReflTex"), 2);
     p.setUniform(p.uniformLocation("uSkyCube"), kTextureUnitSkyCube);
-    p.setUniform(p.uniformLocation("uUseSkyCube"), skyCube_ ? 1 : 0);
-    p.setUniform("uSkyTop", skyTop);
-    p.setUniform("uSkyBottom", skyBottom);
+    const ReflSky rs = reflectionSky();
+    p.setUniform(p.uniformLocation("uUseSkyCube"), rs.useCube ? 1 : 0);
+    p.setUniform("uSkyTop", rs.top);
+    p.setUniform("uSkyBottom", rs.bottom);
     p.setUniform("uSunCos", s.sunCos);
     p.setUniform("uModel", waterModel_);
     // one uViewProj for VS (position) and FS (depth test): the G-buffer was rendered with
@@ -1428,6 +1453,13 @@ void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
     p.setUniform("uDeepColor", w.deepColor);
     p.setUniform("uShallowColor", w.shallowColor);
     p.setUniform("uFoamColor", w.foamColor);
+    {
+        // night / overcast: the static sky in the reflection and the light on the foam follow
+        // the weather (environmentLightScale ~0.03 + moonlight at night, 1 on a clear day)
+        const float sky = curWeather_ ? curWeather_->environmentLightScale() : 1.f;
+        p.setUniform("uSkyScale", rs.scale);
+        p.setUniform("uFoamLight", std::min(1.f, std::max(sky, curWeather_ ? curWeather_->sunIntensity() / 3.f : 1.f)));
+    }
     p.setUniform("uFresnelF0", w.fresnelF0);
     p.setUniform("uReflectionStrength", w.reflectionStrength);
     p.setUniform("uDistortion", w.distortion);

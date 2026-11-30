@@ -1184,7 +1184,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 const float m = std::min(1.f, w.roadMask[ci]);
                 if (m <= 0.003f) continue;
                 const std::size_t idx = ci * 4;
-                const float grass = w.splatmap[idx + 0] / 255.f * (1.f - 0.65f * m);
+                // no grass on the carriageway (m ~ 1: the GPU grass follows R), thinned on the verge
+                const float grass = w.splatmap[idx + 0] / 255.f * (1.f - m);
                 const float rock = std::max(w.splatmap[idx + 1] / 255.f, 0.35f * m);
                 const float sand = std::max(w.splatmap[idx + 2] / 255.f, 0.3f * m);
                 w.splatmap[idx + 0] = static_cast<unsigned char>(grass * 255.f);
