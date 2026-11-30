@@ -10,8 +10,10 @@
 #include <fuhglgraphics/procedural/noise.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
 
-#include <algorithm>
 #include <cmath>
+#include <thread>
+
+#include <algorithm>
 #include <set>
 
 namespace {
@@ -632,6 +634,84 @@ void testLandscapeAmbientLife() {
     CHECK(w0.clutter.empty() && w0.lifeZones.empty());
 }
 
+// C3b: vegetation prototype pools keep the placement, share the meshes, stay deterministic
+void testVegetationPrototypes() {
+    const WorldGenParams base = landscapeParams();
+    WorldGenParams pooled = base;
+    pooled.vegetationVariants = 2;
+    const GeneratedWorld u = generateWorld(base);
+    const GeneratedWorld a = generateWorld(pooled);
+    const GeneratedWorld b = generateWorld(pooled);
+    CHECK(u.vegetationPrototypes.empty());
+    CHECK(!a.vegetationPrototypes.empty());
+    CHECK(a.trees.size() == u.trees.size() && a.bushes.size() == u.bushes.size());
+    // same placement as without pooling (the RNG stream is untouched)
+    bool samePlacement = true;
+    for (std::size_t i = 0; i < a.trees.size(); ++i)
+        samePlacement = samePlacement && a.trees[i].position.x == u.trees[i].position.x &&
+                        a.trees[i].position.z == u.trees[i].position.z && a.trees[i].rotY == u.trees[i].rotY;
+    for (std::size_t i = 0; i < a.bushes.size(); ++i)
+        samePlacement = samePlacement && a.bushes[i].position.x == u.bushes[i].position.x;
+    CHECK(samePlacement);
+    // every plant references a prototype, has no own mesh, meshOf() resolves it
+    bool refs = true;
+    for (const auto* list : {&a.trees, &a.bushes})
+        for (const PlacedMesh& pm : *list)
+            refs = refs && pm.prototype >= 0 && pm.prototype < static_cast<int>(a.vegetationPrototypes.size()) &&
+                   pm.mesh.vertices.empty() && !a.meshOf(pm).vertices.empty() && pm.scale > 0.f;
+    CHECK(refs);
+    CHECK(a.vegetationPrototypes.size() < a.trees.size() + a.bushes.size()); // actually shared
+    // bounded by habit x 3 x 3 x 2 buckets x variants
+    CHECK(a.vegetationPrototypes.size() <= 2u * 3u * 3u * 2u * 2u);
+    // deterministic
+    bool same = a.vegetationPrototypes.size() == b.vegetationPrototypes.size();
+    for (std::size_t i = 0; same && i < a.vegetationPrototypes.size(); ++i)
+        same = a.vegetationPrototypes[i].vertices == b.vegetationPrototypes[i].vertices;
+    for (std::size_t i = 0; same && i < a.trees.size(); ++i)
+        same = a.trees[i].prototype == b.trees[i].prototype && a.trees[i].scale == b.trees[i].scale;
+    CHECK(same);
+    // unique mode: meshOf() is the plant's own mesh
+    CHECK(!u.trees.empty() && &u.meshOf(u.trees[0]) == &u.trees[0].mesh && u.trees[0].prototype == -1);
+}
+
+// phase 17: world hash — same seed + params => same hash (also generated concurrently),
+// another seed => another hash; parts name the stage that changed
+void testWorldHash() {
+    WorldGenParams p = landscapeParams();
+    p.settlementCount = 2;
+    p.housesPerSettlement = 2;
+    p.clutterCount = 60;
+    GeneratedWorld t1, t2;
+    std::thread a([&] { t1 = generateWorld(p); });
+    std::thread b([&] { t2 = generateWorld(p); });
+    a.join();
+    b.join();
+    const WorldHash h1 = worldHash(t1), h2 = worldHash(t2), h3 = worldHash(generateWorld(p));
+    CHECK(h1.exact == h2.exact && h1.quantized == h2.quantized && h1.exact == h3.exact);
+    CHECK(h1.parts.size() >= 10 && h1.hex().size() == 16);
+    WorldGenParams q = p;
+    q.seed = p.seed + 1;
+    CHECK(worldHash(generateWorld(q)).quantized != h1.quantized);
+    // pooling vegetation changes only the vegetation stage
+    WorldGenParams v = p;
+    v.vegetationVariants = 2;
+    const WorldHash hv = worldHash(generateWorld(v));
+    bool onlyVegetation = hv.parts.size() == h1.parts.size();
+    for (std::size_t k = 0; onlyVegetation && k < hv.parts.size(); ++k)
+        onlyVegetation = (hv.parts[k].first == "vegetation") == (hv.parts[k].second != h1.parts[k].second);
+    CHECK(onlyVegetation);
+    // quantization tolerates a last-bit change, the exact hash does not
+    // (a value away from a rounding boundary: values within one ulp of quantum/2 may flip)
+    GeneratedWorld nudged = t1;
+    nudged.heightmap[5] = 0.1234f;
+    const WorldHash base = worldHash(nudged);
+    nudged.heightmap[5] = std::nextafter(0.1234f, 2.f);
+    const WorldHash hn = worldHash(nudged);
+    CHECK(hn.exact != base.exact && hn.quantized == base.quantized);
+    nudged.heightmap[5] = 0.1334f;
+    CHECK(worldHash(nudged).quantized != base.quantized);
+}
+
 } // namespace
 
 // --- improvements: street-facing city houses, footprint-aware hamlets, city gates, Mode::World
@@ -831,6 +911,8 @@ void testWorldMode() {
 }
 
 void runProceduralWorldgenTests() {
+    testVegetationPrototypes();
+    testWorldHash();
     testLandscapeHeightmap();
     testHeightAt();
     testErosionAndScatter();

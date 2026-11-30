@@ -194,7 +194,10 @@ void main() {
     uint idx = atomicAdd(emitted, 1u);
     if (idx >= uMax) return;
     atomicAdd(alive, 1u);
-    uint s = uSeed + idx * 7919u + i;
+    // seed from the slot only: the slots of one emit call are always the same contiguous range,
+    // but which invocation gets which slot (atomicAdd) varies run to run — mixing in the
+    // invocation index made the particle field non-deterministic
+    uint s = uSeed + idx * 7919u;
     float r1 = hash(s), r2 = hash(s + 1u), r3 = hash(s + 2u), r4 = hash(s + 3u);
     vec3 jitter = vec3(r1 - 0.5, r2 - 0.5, r3 - 0.5) * 2.0 * uSpread;
     vec3 vel = uDir * uSpeed + jitter * uSpeed;

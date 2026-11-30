@@ -88,6 +88,7 @@ struct Args {
     std::string prefix = "g31_worldgen";
     int width = 1280, height = 720, frames = 16;
     unsigned seed = 777u;
+    int vegetationVariants = 0; ///< C3b: --vegetation-variants N (shared vegetation prototypes)
     std::string mode = "both"; // both | landscape | city | pipeline | village | world (= panorama) | tropical
     std::string style = "town"; // village | town | highrise (city house style)
     std::string surface = "asphalt"; // asphalt | cobble | paving | dirt (city road surface)
@@ -104,6 +105,7 @@ Args parseArgs(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--height") == 0 && i + 1 < argc) a.height = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) a.frames = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc) a.seed = static_cast<unsigned>(std::atoi(argv[++i]));
+        else if (std::strcmp(argv[i], "--vegetation-variants") == 0 && i + 1 < argc) a.vegetationVariants = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--mode") == 0 && i + 1 < argc) a.mode = argv[++i];
         else if (std::strcmp(argv[i], "--style") == 0 && i + 1 < argc) a.style = argv[++i];
         else if (std::strcmp(argv[i], "--surface") == 0 && i + 1 < argc) a.surface = argv[++i];
@@ -969,6 +971,7 @@ int main(int argc, char** argv) {
         p.terraceStrength = 0.5f;
         p.settlementCount = 4;     // G38: hamlets placed by terrain+climate ...
         p.housesPerSettlement = 8; // ... connected by the organic A* road network
+        p.vegetationVariants = args.vegetationVariants;
         procedural::GeneratedWorld world = procedural::generateWorld(p);
         std::fprintf(stderr,
                      "worldgen_screenshot: landscape seed %u: grid %d, %zu trees, %zu bushes, %zu rocks, "
@@ -1238,7 +1241,7 @@ int main(int argc, char** argv) {
                 n.translation = t.position;
                 n.rotation = fuhgl::math::fromAxisAngle(t.rotY, {0.f, 1.f, 0.f});
                 n.scale = {t.scale, t.scale, t.scale};
-                scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(t.mesh));
+                scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(world.meshOf(t)));
                 e.albedo = t.tint;
                 e.roughness = 0.9f;
                 e.castShadow = true;
@@ -1499,7 +1502,7 @@ int main(int argc, char** argv) {
                 n.translation = t.position;
                 n.rotation = fuhgl::math::fromAxisAngle(t.rotY, {0.f, 1.f, 0.f});
                 n.scale = {t.scale, t.scale, t.scale};
-                scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(t.mesh));
+                scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(world.meshOf(t)));
                 e.albedo = t.tint;
                 e.roughness = 0.9f;
                 e.castShadow = true;
@@ -1799,7 +1802,7 @@ int main(int argc, char** argv) {
                 n.translation = t.position;
                 n.rotation = fuhgl::math::fromAxisAngle(t.rotY, {0.f, 1.f, 0.f});
                 n.scale = {t.scale, t.scale, t.scale};
-                scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(t.mesh));
+                scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(world.meshOf(t)));
                 e.albedo = t.tint;
                 e.roughness = 0.9f;
                 e.castShadow = true;
@@ -2072,7 +2075,7 @@ int main(int argc, char** argv) {
                 n.translation = t.position;
                 n.rotation = fuhgl::math::fromAxisAngle(t.rotY, {0.f, 1.f, 0.f});
                 n.scale = {t.scale, t.scale, t.scale};
-                scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(t.mesh));
+                scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(world.meshOf(t)));
                 e.albedo = {t.tint.x * albedo.x, t.tint.y * albedo.y, t.tint.z * albedo.z};
                 e.roughness = 0.9f;
                 e.castShadow = true;

@@ -383,8 +383,94 @@ camera seeing ~80 % of the field the batch path is only on par (nothing to cull)
 Test: 10 000 boxes, level 1 (flat box) beyond 18 m — GPU and CPU paths both draw 95 / 7 969
 instances per level = the CPU reference, identical frames.
 
-Next: world streaming (C3) — regions → async generation → CPU cache → GPU upload queue,
-feeding batches and the asset database.
+### C3a — World streaming: upload budget, region cache, registry (done)
+
+G42 already streamed chunks of a generated world (worker builds, nearest first, count-limited
+uploads, unload hysteresis, LOD chains). Measured on a 400 m world (8×8 chunks): build 170 ms
+per chunk on a worker, 11.6 MiB CPU data, upload 5–9 ms per chunk *at once* on the GL thread
+(worst frame 19 ms), and returning to an area rebuilt every chunk. New, opt-in in `StreamParams`:
+
+* `uploadBudgetMs` — chunks are uploaded one LOD level per step until the GL-thread budget is
+  spent and attached to the scene only when complete (no partial pop-in);
+* `cacheBytes` — the CPU data of resident chunks is kept and moved (no copy) into an LRU
+  region cache on unload; re-entering a cached chunk skips the worker rebuild;
+* resident chunk geometry is reported to the GPU registry (A4, category geometry;
+  `WorldStreamer::setGpuRegistry()`), `WorldStreamer::stats()` (builds, uploads, cache hits /
+  evictions / bytes, build ms, last / max upload ms, resident bytes); `ChunkData::buildMs`,
+  `byteSize()`.
+
+Result (2 ms budget, 512 MiB cache, A → B → A): mean update with uploads 5.4–7.9 → 0.8–1.7 ms,
+worst frame 19 → 9 ms (one large terrain level-0 buffer), returning to A 883 → 195 ms
+(8 of 10 chunks from the cache). Defaults unchanged (budget 0, cache off).
+
+### C3b — Vegetation prototype pools (done)
+
+Measured on the same 400 m world: every tree and bush was a unique generated mesh — 600 bushes
+= 339 MiB, 600 trees = 123 MiB of CPU data inside `GeneratedWorld`, ~0.9 s of generation;
+nothing could be instanced. `WorldGenParams::vegetationVariants` (opt-in, default 0 = unchanged)
+generates one mesh per (habit, temperature × humidity × stand density / shade bucket, seed
+variant) and reuses it: `PlacedMesh::prototype` → `GeneratedWorld::vegetationPrototypes`,
+the size difference moves into `PlacedMesh::scale`, `GeneratedWorld::meshOf()` resolves either
+form (streaming, MCP and the worldgen example use it). The RNG stream is untouched, so the
+placement is identical; results stay deterministic.
+
+| variants | prototypes | vegetation data | generateWorld |
+|---|---|---|---|
+| 0 (unique, default) | — | 462 MiB | 907 ms |
+| 4 | 120 | 56 MiB | 245 ms |
+| 8 | 205 | 91 MiB | 304 ms |
+
+`worldgen_screenshot --vegetation-variants N`. Static chunk batching still merged every plant
+(`buildChunk` unchanged) — solved by C3c.
+
+### C3c — Instanced vegetation streaming (done)
+
+`StreamParams::instancedVegetation` (opt-in): prototype plants are no longer baked into the
+chunk meshes; `buildChunk` only records their world transforms (`ChunkData::instances`). The
+streamer keeps one shared LOD chain per prototype (same policy as the batched objects,
+simplified on a background thread — doing it on the GL thread stalled the first frame by up to
+215 ms) and one culled LOD `InstanceBatch` per prototype over all resident chunks
+(`WorldStreamer::instanceBatches()` → `DeferredRenderer::setInstanceBatches()`,
+`setBatchSetup()` for materials). Batches follow loads/unloads; `preload()` also waits for
+the prototype LOD chains. `InstanceBatch::setTransforms(nullptr, 0)` now empties a batch.
+
+400 m world, 8 vegetation variants (llvmpipe):
+
+| | baked chunks (C3a) | instanced vegetation (C3c) |
+|---|---|---|
+| `buildChunk` | 395 ms, 25.8 MiB | **2 ms, 0.3 MiB** |
+| resident chunk geometry | 82–147 MiB | 2–3 MiB (+ shared prototypes) |
+| settle after a camera jump | 869–892 ms | **21–35 ms** |
+| worst `update()` | 6.8 ms | 5.3 ms |
+
+Plants appear once their prototype's LOD chain is ready (background thread); trees and
+bushes cast shadows as before.
+
+## 6. Phase 17 groundwork — determinism
+
+The master plan requires: same seed + parameters ⇒ same world. Findings and fixes:
+
+* **No fingerprint existed.** `procedural::worldHash(world, quantum)` → `WorldHash`
+  {`exact` (bit patterns, same platform), `quantized` (floats rounded to `quantum` — tolerant
+  to last-bit libm/compiler differences, catches any real divergence), `parts` per pipeline
+  stage: terrain, climate, hydrology, surface, roads, settlements, buildings, city, vegetation,
+  rocks, clutter}. A mismatch names the stage that diverged. Values within one ulp of a
+  rounding boundary can still flip the quantized hash (inherent to quantization).
+* **Standard-library dependent ordering** — a likely source of "same seed, different world under
+  another GCC": four `std::sort` calls with possible ties (road sites of equal importance, river
+  sources of equal height, house rooms/openings; the room comparator was not even a strict weak
+  ordering). Now deterministic tie-breaks / `stable_sort`. On this platform the generated
+  worlds are bit-identical before/after (all stage hashes equal) — the fix only removes the
+  dependence on the `std::sort` implementation.
+* **GPU particles were not reproducible.** The emit compute shader seeded each particle with the
+  slot index (from `atomicAdd`) *and* the invocation index — which invocation gets which slot
+  varies run to run. Now seeded by the slot only (the slots of one emit call are always the same
+  contiguous range): rain/storm frames are bit-identical across runs (they differed in up to
+  18 000 pixels). The `g38_weather_rain/storm` references were re-rendered (deterministic now;
+  local renders match the CI renders of the other weather shots at ~64 dB).
+* Tests: `testWorldHash` (concurrent generation, seed change, vegetation pooling changes only the
+  vegetation stage, quantization tolerance), `gl_smoke_particles` replay (60k particles/s, 3
+  replays bit-identical — fails with the old shader).
 
 ## 6. Order after Milestone C
 

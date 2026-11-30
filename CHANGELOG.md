@@ -19,6 +19,25 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `DeferredRenderer` routes the post graph per frame: every pass has a rule (active? / pass-through?); inactive pass-through passes (gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom, flare, taa, upscale at render scale 1, ca, dof) are no longer executed as full-screen copies — readers are redirected to the upstream resource (`chainSource()`, also for custom `PostPass` inputs). SSAO/HBAO write their neutral 1.0 once after being switched off and are skipped afterwards. Default scene: 6 instead of 14 post passes, frame GPU time −35 % (llvmpipe). Replaces the hand-written bypass ternaries (`transparentsOutput()` removed).
 - Behaviour change: the output texture of a bypassed pass is not written any more; use `DeferredRenderer::chainResource(name)` / `postGraphInfo()` (`Resource::aliasOf`, `Pass::passthrough`, dotted alias edges in the DOT export) instead of reading e.g. `postGraph().texture("hdrB")` directly. Images differ from before by ≤ 1 LSB almost everywhere (the old copies were not lossless).
 
+### Added / Fixed (phase 17 — determinism)
+
+- `procedural::worldHash()` / `WorldHash` (exact + quantized hash, per-stage parts) — same seed + params ⇒ same hash, also when generated concurrently.
+- Fix: GPU particle emission mixed the invocation index into the seed; the `atomicAdd` slot assignment varies, so particle fields (rain, storm, fire, ...) differed between runs. Seeded by slot now — bit-identical replays; `g38_weather_rain/storm` references re-rendered.
+- Fix: four `std::sort` calls with ties (road sites, river sources, house rooms/openings; one non-transitive comparator) left the order to the standard library — deterministic tie-breaks / `stable_sort` (worlds unchanged on this platform).
+
+### Added (Milestone C3c — instanced vegetation streaming)
+
+- `world::StreamParams::instancedVegetation`: prototype trees/bushes become per-chunk instance lists (`ChunkData::instances`, `ChunkInstances`) instead of baked chunk geometry; the streamer keeps one shared LOD chain (simplified on a background thread) + one culled LOD `InstanceBatch` per prototype (`WorldStreamer::instanceBatches()`, `setBatchSetup()`), `preload()` waits for them. 400 m world: `buildChunk` 395 ms / 25.8 MiB → 2 ms / 0.3 MiB, settle after a camera jump ~880 → ~30 ms.
+- Fix: `InstanceBatch::setTransforms(nullptr, 0)` returned early instead of emptying the batch.
+
+### Added (Milestone C3b — vegetation prototype pools)
+
+- `procedural::WorldGenParams::vegetationVariants` (default 0 = unchanged): trees/bushes share meshes per ecology bucket × seed variant (`PlacedMesh::prototype`, `GeneratedWorld::vegetationPrototypes`, `GeneratedWorld::meshOf()`); identical placement, deterministic. 400 m world: vegetation data 462 → 56–91 MiB, `generateWorld` 907 → 245–304 ms. Streaming, MCP and `worldgen_screenshot` (`--vegetation-variants`) resolve meshes via `meshOf()`. Test `testVegetationPrototypes`.
+
+### Added (Milestone C3a — streaming budget + region cache)
+
+- `world::StreamParams::uploadBudgetMs` (time-sliced uploads, one LOD level per step, chunks attached when complete) and `cacheBytes` (LRU region cache of CPU chunk data, zero-copy on unload); `WorldStreamer::stats()` / `StreamStats`, `setGpuRegistry()` (resident geometry in the GPU registry), `ChunkData::buildMs` / `byteSize()`. 400 m world: worst upload frame 19 → 9 ms, returning to an area 883 → 195 ms. Defaults unchanged.
+
 ### Added (Milestone C2b — LOD instance batches)
 
 - `InstanceBatch::create(LodMesh&)`: per-instance LOD by camera distance (`lodLevel()`), GPU path with one culler per level on FuhGLCore F49 distance bands (CPU path without F49); `cull(viewProj, cameraPos)`, `visibleCount(level)`, `levelCount()`. Culled scene mesh entries with `MeshEntry::lod` become LOD batches.
