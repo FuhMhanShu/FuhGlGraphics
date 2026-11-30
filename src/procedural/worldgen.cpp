@@ -1302,6 +1302,57 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             }
             w.settlements.push_back(set);
         }
+        // castle (Burg / Roman fort / Schloss) on a hill near the most important settlement:
+        // highest, gentle ground 40..110 m from its centre, clear of roads, water and houses;
+        // a leveled pad like the houses below
+        if (p.civicBuildings && !w.settlements.empty()) {
+            const Settlement* main = &w.settlements.front();
+            for (const auto& st : w.settlements)
+                if (st.importance > main->importance) main = &st;
+            const float size = 26.f, padR = size * 0.78f;
+            float bestScore = -1e30f;
+            fuhgl::math::Vec2 best{0.f, 0.f};
+            for (int j = 2; j + 2 < g; j += 2)
+                for (int i = 2; i + 2 < g; i += 2) {
+                    const auto xz = cellPos(i, j);
+                    const float dc = std::hypot(xz.x - main->center.x, xz.y - main->center.y);
+                    if (dc < 40.f || dc > 110.f) continue;
+                    const std::size_t idx = static_cast<std::size_t>(i) + g * j;
+                    if (w.heightmap[idx] < waterN + 0.03f) continue;
+                    if (!w.roadDistance.empty() && w.roadDistance[idx] < padR + 4.f) continue;
+                    if (std::fabs(xz.x) > w.sizeX * 0.5f - padR - 6.f || std::fabs(xz.y) > w.sizeZ * 0.5f - padR - 6.f) continue;
+                    bool clear = true;
+                    for (const auto& bl : blockers)
+                        if (bl.contains(xz.x, xz.y, padR + 3.f)) { clear = false; break; }
+                    if (!clear) continue;
+                    // relief over the footprint: lower is better (less leveling, no cliff edge)
+                    float hmin = 1e9f, hmax = -1e9f;
+                    for (int a = 0; a < 8; ++a) {
+                        const float ang = a * fuhgl::math::kPi * 0.25f;
+                        const float hh = w.heightAt(xz.x + std::cos(ang) * padR, xz.y + std::sin(ang) * padR);
+                        hmin = std::min(hmin, hh);
+                        hmax = std::max(hmax, hh);
+                    }
+                    if (hmin < w.waterLevelWorld + 0.5f) continue;
+                    const float score = w.heightAt(xz.x, xz.y) - 1.6f * (hmax - hmin) - 0.02f * dc;
+                    if (score > bestScore) { bestScore = score; best = xz; }
+                }
+            if (bestScore > -1e29f) {
+                const LandmarkMesh lm = makeCastle(p.era, size, p.seed ^ 0xCA57u);
+                PlacedMesh pm;
+                pm.mesh = lm.walls;
+                pm.roofMesh = lm.roof;
+                pm.detailMesh = lm.details;
+                pm.facade = static_cast<int>(FacadeMaterial::Stone);
+                pm.roofType = static_cast<int>(CivicKind::Castle);
+                pm.position = {best.x, 0.f, best.y};
+                // gate (+z local) towards the settlement
+                pm.rotY = std::atan2(main->center.x - best.x, main->center.y - best.y);
+                w.landmarks.push_back(std::move(pm));
+                pads.push_back({best, padR});
+                blockers.push_back(Blocker::disc(best, padR + 2.f));
+            }
+        }
         // level a pad under every house (no house hangs over a slope or sinks into it): target
         // = mean ground over the footprint, full weight inside, smooth blend ring outside;
         // the blend fades out on the road bench so the carriageway stays as carved
@@ -1340,6 +1391,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 }
         }
         for (auto& b : w.buildings) b.position.y = w.heightAt(b.position.x, b.position.z);
+        for (auto& b : w.landmarks) b.position.y = w.heightAt(b.position.x, b.position.z) - 0.1f;
         // no grass under the city plates (the plate covers the terrain; grass would poke through)
         for (const auto& pc : w.cities)
             for (int j = 0; j < g; ++j)

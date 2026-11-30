@@ -49,6 +49,7 @@
 #include <fuhglgraphics/procedural/grass.hpp>
 #include <fuhglgraphics/procedural/vegetation.hpp>
 #include <fuhglgraphics/procedural/plant.hpp>
+#include <fuhglgraphics/procedural/landmarks.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
 
 #include <fuhgl/fuhgl.hpp>
@@ -2418,6 +2419,22 @@ int main(int argc, char** argv) {
                 e.materialId = 5;
             }
         }
+        // world-level civic buildings (castle on its hill)
+        for (std::size_t i = 0; i < world.landmarks.size(); ++i) {
+            const procedural::PlacedMesh& lm = world.landmarks[i];
+            scene::Node& ln = scene.root().createChild("wlandmark" + std::to_string(i));
+            ln.translation = lm.position;
+            ln.rotation = fuhgl::math::fromAxisAngle(lm.rotY, {0.f, 1.f, 0.f});
+            scene::MeshComponent& mc = ln.attach<scene::MeshComponent>();
+            for (const fuhgl::render::MeshData* md : {&lm.mesh, &lm.roofMesh, &lm.detailMesh}) {
+                if (md->vertexCount() == 0) continue;
+                scene::MeshEntry& e = mc.addMesh(arena.add(*md));
+                e.albedo = {1.f, 1.f, 1.f};
+                e.roughness = 0.85f;
+                e.castShadow = true;
+                e.materialId = 5;
+            }
+        }
         addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{-0.35f, 0.62f, 0.45f}));
         scene.root().effects.params.shadowRadius = 220.f;
         scene.root().effects.enable(render::Effect::Ssr);
@@ -2745,14 +2762,40 @@ int main(int argc, char** argv) {
         // 3b. era landmark (church / temple) of the first city, seen from the street in front
         for (const procedural::PlacedCity& c : world.cities) {
             if (c.landmarks.empty()) continue;
-            const procedural::PlacedMesh& lm = c.landmarks.front();
+            // the era's main civic building (church / temple / school: first in the era list)
+            const procedural::CivicKind mainKind = procedural::eraCivicBuildings(p.era).front();
+            const procedural::PlacedMesh* lmp = &c.landmarks.front();
+            for (const auto& l : c.landmarks)
+                if (l.roofType == static_cast<int>(mainKind)) lmp = &l;
+            const procedural::PlacedMesh& lm = *lmp;
             const fuhgl::math::Vec3 lp = c.origin + lm.position;
             const float fx = std::sin(lm.rotY), fz = std::cos(lm.rotY); // facing direction (local +z)
             // above the roofs of the dense city, in front of the portal / pronaos
-            const float camX = lp.x + fx * 26.f + fz * 9.f, camZ = lp.z + fz * 26.f - fx * 9.f;
-            cam.position = {camX, c.origin.y + 21.f, camZ};
-            aimAt(cam, {lp.x, c.origin.y + 7.f, lp.z});
+            // of 8 directions around the building, the one whose camera spot is farthest from
+            // any (possibly tall) house — high-rise centres would otherwise block the view
+            float bestClear = -1.f, camX = lp.x + fx * 24.f, camZ = lp.z + fz * 24.f;
+            for (int k = 0; k < 8; ++k) {
+                const float a = std::atan2(fx, fz) + static_cast<float>(k) * 0.785398f;
+                const float cx2 = lp.x + std::sin(a) * 24.f, cz2 = lp.z + std::cos(a) * 24.f;
+                float clear = 1e9f;
+                for (const auto& b : c.buildings)
+                    clear = std::min(clear, std::hypot(c.origin.x + b.position.x - cx2, c.origin.z + b.position.z - cz2));
+                if (clear > bestClear + 0.5f) { bestClear = clear; camX = cx2; camZ = cz2; }
+            }
+            cam.position = {camX, c.origin.y + 26.f, camZ};
+            aimAt(cam, {lp.x, c.origin.y + 6.f, lp.z});
             if (!shoot("_world_landmark.png")) return 1;
+            break;
+        }
+
+        // 3c. the castle on its hill (Burg / fort / Schloss), seen from below at a distance
+        for (const auto& lm : world.landmarks) {
+            if (lm.roofType != static_cast<int>(procedural::CivicKind::Castle)) continue;
+            const float fx = std::sin(lm.rotY), fz = std::cos(lm.rotY);
+            const float camX = lm.position.x + fx * 46.f + fz * 18.f, camZ = lm.position.z + fz * 46.f - fx * 18.f;
+            cam.position = {camX, std::max(groundY(camX, camZ), world.waterLevelWorld) + 14.f, camZ};
+            aimAt(cam, {lm.position.x, lm.position.y + 7.f, lm.position.z});
+            if (!shoot("_world_castle.png")) return 1;
             break;
         }
 
