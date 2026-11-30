@@ -383,8 +383,28 @@ camera seeing ~80 % of the field the batch path is only on par (nothing to cull)
 Test: 10 000 boxes, level 1 (flat box) beyond 18 m — GPU and CPU paths both draw 95 / 7 969
 instances per level = the CPU reference, identical frames.
 
-Next: world streaming (C3) — regions → async generation → CPU cache → GPU upload queue,
-feeding batches and the asset database.
+### C3a — World streaming: upload budget, region cache, registry (done)
+
+G42 already streamed chunks of a generated world (worker builds, nearest first, count-limited
+uploads, unload hysteresis, LOD chains). Measured on a 400 m world (8×8 chunks): build 170 ms
+per chunk on a worker, 11.6 MiB CPU data, upload 5–9 ms per chunk *at once* on the GL thread
+(worst frame 19 ms), and returning to an area rebuilt every chunk. New, opt-in in `StreamParams`:
+
+* `uploadBudgetMs` — chunks are uploaded one LOD level per step until the GL-thread budget is
+  spent and attached to the scene only when complete (no partial pop-in);
+* `cacheBytes` — the CPU data of resident chunks is kept and moved (no copy) into an LRU
+  region cache on unload; re-entering a cached chunk skips the worker rebuild;
+* resident chunk geometry is reported to the GPU registry (A4, category geometry;
+  `WorldStreamer::setGpuRegistry()`), `WorldStreamer::stats()` (builds, uploads, cache hits /
+  evictions / bytes, build ms, last / max upload ms, resident bytes); `ChunkData::buildMs`,
+  `byteSize()`.
+
+Result (2 ms budget, 512 MiB cache, A → B → A): mean update with uploads 5.4–7.9 → 0.8–1.7 ms,
+worst frame 19 → 9 ms (one large terrain level-0 buffer), returning to A 883 → 195 ms
+(8 of 10 chunks from the cache). Defaults unchanged (budget 0, cache off).
+
+Next: connect streaming with the asset database (derived chunk data on disk) and the culled
+instance batches (instanced vegetation per chunk instead of static batching).
 
 ## 6. Order after Milestone C
 
