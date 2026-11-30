@@ -19,6 +19,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `DeferredRenderer` routes the post graph per frame: every pass has a rule (active? / pass-through?); inactive pass-through passes (gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom, flare, taa, upscale at render scale 1, ca, dof) are no longer executed as full-screen copies — readers are redirected to the upstream resource (`chainSource()`, also for custom `PostPass` inputs). SSAO/HBAO write their neutral 1.0 once after being switched off and are skipped afterwards. Default scene: 6 instead of 14 post passes, frame GPU time −35 % (llvmpipe). Replaces the hand-written bypass ternaries (`transparentsOutput()` removed).
 - Behaviour change: the output texture of a bypassed pass is not written any more; use `DeferredRenderer::chainResource(name)` / `postGraphInfo()` (`Resource::aliasOf`, `Pass::passthrough`, dotted alias edges in the DOT export) instead of reading e.g. `postGraph().texture("hdrB")` directly. Images differ from before by ≤ 1 LSB almost everywhere (the old copies were not lossless).
 
+### Changed (road + bridge quality)
+
+- Road ribbons: dense stations (≤ ½ terrain cell) and columns (≤ 0.5 m), conservative terrain height (never pierced by the terrain mesh — the saw-toothed edges are gone), vertical edge skirts, class lift against z-fighting, terrain normals, wear noise, gravel shoulders, highway lane markings, along/across UVs. Bench carving at full strength under the whole ribbon; the splat verge is a worn grass/gravel/sand mix instead of a pale sand halo. Ruts never dip below the terrain.
+- Bridges: wood/steel decks get open railings (posts + top/mid rail) instead of solid parapet walls; stone parapets/planks vary per course.
+- `worldgen_screenshot`: new `<prefix>_bridge.png` close-up (landscape mode), per-stage world hash in the log (CI vs local determinism diagnosis), pipeline street camera stands on a street edge.
+- Test `testRibbonQuality` (no ribbon vertex below the terrain, skirts, lane paint, max edge < 1.2 cells, deterministic extrusion).
+
 ### Changed (phase 16a — lighting quality, rendering 2.0)
 
 - **sRGB albedo decode** in the G-buffer pass (authored colors were lit as linear and gamma-encoded twice → washed-out scenes). Every rendered image changes (more contrast and saturation); all screenshot references re-rendered.
