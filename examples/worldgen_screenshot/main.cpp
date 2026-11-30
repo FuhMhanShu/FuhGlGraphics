@@ -1030,6 +1030,35 @@ int main(int argc, char** argv) {
         {
             // phase 17: quantized hash after every pipeline stage (CI vs local: the first
             // differing entry names the stage where the worlds diverge)
+            // libm probe: hash of the math-library results the generator relies on (CI vs local:
+            // a mismatch means the C library returns different last bits on that machine)
+            {
+                const char* names[] = {"sinf", "cosf", "expf", "powf", "logf", "atan2f", "sin", "exp", "pow"};
+                std::fprintf(stderr, "worldgen_screenshot: libm probe");
+                for (int fn = 0; fn < 9; ++fn) {
+                    std::uint64_t h = 1469598103934665603ull;
+                    for (int i = 0; i < 20000; ++i) {
+                        const float x = -40.f + 0.0041f * static_cast<float>(i);
+                        float r = 0.f;
+                        switch (fn) {
+                            case 0: r = std::sin(x); break;
+                            case 1: r = std::cos(x); break;
+                            case 2: r = std::exp(x * 0.1f); break;
+                            case 3: r = std::pow(std::fabs(x) + 0.01f, 0.83f); break;
+                            case 4: r = std::log(std::fabs(x) + 0.01f); break;
+                            case 5: r = std::atan2(x, 3.1f); break;
+                            case 6: r = static_cast<float>(std::sin(static_cast<double>(x))); break;
+                            case 7: r = static_cast<float>(std::exp(static_cast<double>(x) * 0.1)); break;
+                            default: r = static_cast<float>(std::pow(std::fabs(static_cast<double>(x)) + 0.01, 0.83)); break;
+                        }
+                        std::uint32_t bits = 0;
+                        std::memcpy(&bits, &r, sizeof bits);
+                        for (int b = 0; b < 4; ++b) { h ^= (bits >> (8 * b)) & 0xffu; h *= 1099511628211ull; }
+                    }
+                    std::fprintf(stderr, " %s=%08llx", names[fn], static_cast<unsigned long long>(h & 0xffffffffull));
+                }
+                std::fprintf(stderr, "\n");
+            }
             std::fprintf(stderr, "worldgen_screenshot: landscape stage hashes");
             for (const procedural::WorldStageRecord& r : report.stages)
                 std::fprintf(stderr, " %s=%016llx", procedural::worldStageName(r.stage),

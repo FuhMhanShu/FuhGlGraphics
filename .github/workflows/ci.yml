@@ -331,6 +331,10 @@ jobs:
           # phase 12b wildfire: world::WorldSimulation (drought, wind-driven fire front, burn scar,
           # thinned trees) + G44 fires/heat haze — volumetric flames are llvmpipe-sensitive -> manual/
           FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot --prefix docs/images/ci/manual/g46 --width 1280 --height 720 --frames 16 --seed 777 --mode wildfire || true
+          # world eras (docs/WORLD_ERAS.md): medieval + antique worlds with civic buildings,
+          # city walls and the castle — manual/ (world shots, not PSNR-gated)
+          FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot --prefix docs/images/ci/manual/g47_medieval --width 1280 --height 720 --frames 16 --seed 777 --mode world --era medieval || true
+          FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_worldgen_screenshot --prefix docs/images/ci/manual/g47_antique --width 1280 --height 720 --frames 16 --seed 777 --mode world --era antique || true
 
       # G4: glTF demo needs a WITH_QT build (PNG/JPEG decode via QImage) + the CC0 demo
       # asset (Kenney, pinned commit — not vendored into the repo, see N7).
