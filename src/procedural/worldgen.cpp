@@ -1892,7 +1892,8 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
             // green spaces even when the WFC layout contains no plaza tiles)
             const bool isPark = name == "plaza" ||
                                 (name == "block" && x > 0 && z > 0 && x + 1 < gw && z + 1 < gw &&
-                                 rng.nextf() < p.parkFraction);
+                                 rng.nextf() < (p.era == Era::Medieval ? std::max(p.parkFraction, 0.2f)
+                                                                       : p.parkFraction));
             if (x + gw * z == landmarkCell) {
                 // era landmark on a paved lot, facing the first adjacent street
                 fuhgl::render::MeshData lot =
@@ -2002,6 +2003,12 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                 hp.seed = houseSeed;
                 hp.width *= (0.8f + 0.4f * n);
                 hp.depth *= (0.8f + 0.4f * noise.value2(wz * 0.07f, wx * 0.07f));
+                if (p.era == Era::Medieval) {
+                    // medieval towns: narrow gabled town houses with yards / alleys between
+                    // them instead of block-edge rows filling every lot
+                    hp.width = std::min(hp.width, p.cellSize * (0.5f + 0.1f * n));
+                    hp.depth = std::min(hp.depth, p.cellSize * 0.66f);
+                }
                 const HouseMesh hm = houseGen.generate(hp);
                 PlacedMesh pm;
                 pm.mesh = hm.walls;

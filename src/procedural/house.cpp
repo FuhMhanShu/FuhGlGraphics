@@ -1333,7 +1333,11 @@ FacadeMaterial eraFacade(FacadeMaterial f, const BuildingContext& c, unsigned se
     const bool rich = c.wealth > 0.65f;
     if (c.era == Era::Medieval) {
         if (f == FacadeMaterial::Concrete) return FacadeMaterial::Stone;
-        if (f == FacadeMaterial::Brick && !rich) return (seed & 1u) ? FacadeMaterial::Plaster : FacadeMaterial::Wood;
+        // clay walls outside hot dry land are half-timbered: the clay sits in the frame
+        if (f == FacadeMaterial::Adobe && !(c.temperature > 0.7f && c.humidity < 0.45f)) return FacadeMaterial::Plaster;
+        if (f == FacadeMaterial::Brick && !rich) return (seed % 4u) ? FacadeMaterial::Plaster : FacadeMaterial::Wood;
+        // half-timbered towns: three of four timber houses are framed + plastered (Fachwerk)
+        if (f == FacadeMaterial::Wood && (seed % 4u) != 0u) return FacadeMaterial::Plaster;
         return f;
     }
     // adobe only in hot dry land; everywhere else lime-washed plaster (stone for the rich)
@@ -1430,6 +1434,96 @@ void finishSurfaces(HouseMesh& hm, FacadeMaterial facade, const Palette& pal, co
         setColor(hm.walls, warm * var);
     }
     setColor(hm.roof, fuhgl::math::Vec3{1.f, 1.f, 1.f} * (0.88f + 0.2f * rng.nextf()));
+}
+} // namespace
+
+namespace {
+/// @brief Medieval half-timbering (Fachwerk) on all four walls: sill + storey beams + top
+/// plate, posts about every metre, a breast rail (Brüstungsriegel) and a lintel rail per
+/// storey, and K-braces (Streben, "Mann" figure) in the corner panels. Posts, rails and
+/// braces stay clear of the real window / door openings of the floorplan (when `plan` is
+/// given); without a plan the braces stay in the corner panels only.
+void addFachwerk(fuhgl::render::MeshData& md, float w, float d, int floors, float floorH, const Floorplan* plan,
+                 const fuhgl::math::Vec3& beam, unsigned seed) {
+    const float t = 0.025f; // standoff in front of the plaster
+    struct Open { float a, b, y0, y1; };
+    for (int wall = 0; wall < 4; ++wall) {
+        const int axis = wall < 2 ? 0 : 1;            // 0: front/back (along x), 1: sides (along z)
+        const float sign = (wall % 2 == 0) ? 1.f : -1.f;
+        const float L = axis == 0 ? w : d;
+        const float fixed = sign * ((axis == 0 ? d : w) * 0.5f + t);
+        const float rotY = axis == 0 ? 0.f : -fuhgl::math::kPi * 0.5f;
+        // openings on this wall (absolute y)
+        std::vector<Open> open;
+        if (plan) {
+            for (const PlanWindow& win : plan->windows)
+                if (win.axis == axis && win.fixed * sign > 0.f)
+                    open.push_back({win.center - win.width * 0.5f, win.center + win.width * 0.5f,
+                                    win.floor0 * floorH + win.sill, win.floor0 * floorH + win.sill + win.height});
+            for (const PlanDoor& dr : plan->doors)
+                if (dr.exterior && dr.axis == axis && dr.fixed * sign > 0.f)
+                    open.push_back({dr.center - dr.width * 0.5f, dr.center + dr.width * 0.5f, dr.floor0 * floorH,
+                                    dr.floor0 * floorH + dr.height});
+        }
+        auto blocked = [&](float a, float b, float y0, float y1) {
+            for (const Open& o : open)
+                if (a < o.b + 0.06f && b > o.a - 0.06f && y0 < o.y1 && y1 > o.y0) return true;
+            return false;
+        };
+        // wall-local (u along the wall, y) -> world box
+        auto beamBox = [&](float u0, float u1, float y0, float y1, float thick) {
+            const float um = 0.5f * (u0 + u1), ym = 0.5f * (y0 + y1);
+            fuhgl::render::MeshData b = fuhgl::render::shapes::boxData(
+                {std::max(0.04f, 0.5f * (u1 - u0)), std::max(0.04f, 0.5f * (y1 - y0)), thick}, beam);
+            const fuhgl::math::Mat4 m = axis == 0
+                ? fuhgl::math::translate({um, ym, fixed})
+                : fuhgl::math::translate({fixed, ym, um}) * fuhgl::math::rotateY(rotY);
+            appendTransformed(md, b, m);
+        };
+        auto brace = [&](float u0, float y0, float u1, float y1) {
+            const float len = std::hypot(u1 - u0, y1 - y0);
+            fuhgl::render::MeshData b = fuhgl::render::shapes::boxData({len * 0.5f, 0.055f, 0.022f}, beam * 0.95f);
+            const float a = std::atan2(y1 - y0, u1 - u0);
+            const float um = 0.5f * (u0 + u1), ym = 0.5f * (y0 + y1);
+            const fuhgl::math::Mat4 m = axis == 0
+                ? fuhgl::math::translate({um, ym, fixed}) * fuhgl::math::rotateZ(a)
+                : fuhgl::math::translate({fixed, ym, um}) * fuhgl::math::rotateY(rotY) * fuhgl::math::rotateZ(a);
+            appendTransformed(md, b, m);
+        };
+        const float h = floors * floorH;
+        // horizontal: sill, storey beams, top plate
+        for (int f = 0; f <= floors; ++f) beamBox(-L * 0.5f, L * 0.5f, f * floorH - 0.07f + (f == 0 ? 0.1f : 0.f),
+                                                  f * floorH + 0.07f + (f == 0 ? 0.1f : 0.f), 0.03f);
+        // posts: corners + about every metre (shifted per wall so walls do not look stamped)
+        const int n = std::max(2, static_cast<int>(std::round(L / 1.05f)));
+        const float jitter = 0.08f * static_cast<float>((seed >> (wall * 3)) % 3u);
+        for (int f = 0; f < floors; ++f) {
+            const float y0 = f * floorH + 0.07f, y1 = (f + 1) * floorH - 0.07f;
+            std::vector<float> posts;
+            for (int i = 0; i <= n; ++i) {
+                float u = -L * 0.5f + L * static_cast<float>(i) / n;
+                if (i > 0 && i < n) u += jitter;
+                if (i > 0 && i < n && blocked(u - 0.07f, u + 0.07f, y0, y1)) continue;
+                posts.push_back(u);
+                beamBox(u - 0.07f, u + 0.07f, y0, y1, 0.028f);
+            }
+            // breast rail + lintel rail between posts (not across openings)
+            for (std::size_t k = 0; k + 1 < posts.size(); ++k) {
+                const float a = posts[k] + 0.07f, b = posts[k + 1] - 0.07f;
+                const float rb = f * floorH + 0.85f, rl = f * floorH + floorH * 0.78f;
+                if (!blocked(a, b, rb - 0.06f, rb + 0.06f)) beamBox(a, b, rb - 0.06f, rb + 0.06f, 0.026f);
+                if (!blocked(a, b, rl - 0.06f, rl + 0.06f)) beamBox(a, b, rl - 0.06f, rl + 0.06f, 0.026f);
+            }
+            // K-braces in both corner panels (from the corner post foot up to the next post)
+            if (posts.size() >= 2) {
+                const float c0 = posts.front(), c1 = posts[1];
+                if (!blocked(c0, c1, y0, y1)) brace(c0 + 0.06f, y0, c1 - 0.06f, y1 - floorH * 0.25f);
+                const float e0 = posts.back(), e1 = posts[posts.size() - 2];
+                if (!blocked(e1, e0, y0, y1)) brace(e0 - 0.06f, y0, e1 + 0.06f, y1 - floorH * 0.25f);
+            }
+        }
+        (void)h;
+    }
 }
 } // namespace
 
@@ -1937,6 +2031,12 @@ HouseMesh HouseGenerator::generate(const Params& pIn) const {
         // free braces — they would cross the real window openings; board-clad wood houses get
         // corner boards / log ends instead)
         hm.spec.timberFrame = true;
+        if (p.context.era == Era::Medieval) {
+            // medieval: full half-timbering on all four walls (posts, rails, K-braces around
+            // the real openings), dark oak against lime plaster
+            addFachwerk(hm.details, w, d, p.floors, p.floorHeight, interior ? &hm.floorplan : nullptr,
+                        fuhgl::math::Vec3{0.20f, 0.13f, 0.08f}, p.seed);
+        }
         const float zf = d * 0.5f + 0.015f;
         for (int f = 0; f <= p.floors; ++f)
             appendBox(hm.details, {w * 0.5f + 0.02f, 0.07f, 0.02f}, {0.f, f * p.floorHeight, zf}, pal.beam);
