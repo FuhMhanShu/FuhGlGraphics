@@ -446,7 +446,30 @@ the prototype LOD chains. `InstanceBatch::setTransforms(nullptr, 0)` now empties
 Plants appear once their prototype's LOD chain is ready (background thread); trees and
 bushes cast shadows as before.
 
-## 6. Phase 17 groundwork — determinism
+## 6. Phase 11 — procedural world pipeline
+
+### 11a — Explicit pipeline stages (done)
+
+`generateLandscape` already ran as a pipeline over one shared `GeneratedWorld` (terrain →
+erosion/rivers → splat/climate/biomes → settlements/roads/houses → vegetation → life), but as
+one 1 200-line function: not observable, not measurable, not extensible. Without rewriting it:
+
+* `procedural::WorldStage` {Terrain, Hydrology, Climate, Settlements, Vegetation, Life; City for
+  Mode::City} marks the stage boundaries;
+* `generateWorld(params, &report)` → `WorldGenReport` with per-stage time and the cumulative
+  world hash after each stage; `firstDivergence()` names the first stage where two runs differ
+  (determinism debugging across platforms / after code changes);
+* `WorldGenParams::stopAfter` — previews (terrain only, terrain + climate, …) for the editor and
+  MCP; `WorldGenParams::stageHooks` — custom stages that read/modify the shared world data
+  right after a stage (visible to all later stages; stages are not re-run);
+* MCP `procedural_worldgen`: `stopAfter`, `vegetationVariants`, and the result carries
+  `stages` (name + ms) and `worldHash`.
+
+Worlds are bit-identical to before (all stage hashes equal). The first profile already points
+at the next target — 400 m world: terrain 52 ms, hydrology 7, climate 17, settlements 44,
+**vegetation 836**, life 28 (with 8 vegetation variants: vegetation 143, total 984 → 281 ms).
+
+## 7. Phase 17 groundwork — determinism
 
 The master plan requires: same seed + parameters ⇒ same world. Findings and fixes:
 
@@ -472,7 +495,7 @@ The master plan requires: same seed + parameters ⇒ same world. Findings and fi
   vegetation stage, quantization tolerance), `gl_smoke_particles` replay (60k particles/s, 3
   replays bit-identical — fails with the old shader).
 
-## 6. Order after Milestone C
+## 8. Order after Milestone C
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/
   permutations, program cache + binary cache, hot reload, readable errors) → material

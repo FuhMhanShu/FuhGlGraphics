@@ -27,6 +27,7 @@
 #include <fuhgl/render/mesh.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -40,6 +41,44 @@ enum class RoadSurface { Asphalt = 0, Cobble = 1, Paving = 2, Dirt = 3 };
 
 /// @brief Parameters of generateWorld(). `mode` switches between Landscape and City;
 /// all other members are plain knobs with sensible defaults.
+struct GeneratedWorld;
+
+/// @brief Phase 11: the stages of the world-generation pipeline, in execution order. Every
+/// stage reads and writes the shared GeneratedWorld; later stages consume what earlier ones
+/// produced (climate reads the eroded terrain, settlements read terrain + climate, roads are
+/// carved into the terrain, vegetation avoids roads/buildings, life reads everything).
+enum class WorldStage {
+    Terrain,     ///< heightmap shaping (continents, mountains, lake bed)
+    Hydrology,   ///< hydraulic/thermal erosion, terracing, rivers + ponds, flow map
+    Climate,     ///< splatmap, temperature/humidity, Whittaker biomes
+    Settlements, ///< settlements, cities, organic road network, houses, road props
+    Vegetation,  ///< trees, bushes (G37 ecophysiology / C3b prototypes), rocks
+    Life,        ///< ground clutter + ambient life zones
+    City,        ///< Mode::City: the whole WFC city in one stage
+    Done,        ///< sentinel: run every stage
+};
+const char* worldStageName(WorldStage s);
+
+/// @brief A hook runs right after its stage with the shared world data (read or modify — e.g.
+/// add a lake after Hydrology, mark a quarry before Vegetation). Modifications are visible to
+/// all later stages; note that stages are not re-run (a heightmap edit after Climate does not
+/// recompute the splatmap).
+using WorldStageHook = std::function<void(WorldStage stage, GeneratedWorld& world)>;
+
+/// @brief Per-stage timing + cumulative world hash (WorldHash::quantized after the stage):
+/// comparing two reports names the first stage where two runs diverged.
+struct WorldStageRecord {
+    WorldStage stage = WorldStage::Done;
+    double ms = 0.0;
+    std::uint64_t hash = 0;
+};
+struct WorldGenReport {
+    std::vector<WorldStageRecord> stages;
+    double totalMs = 0.0;
+    /// @brief First stage whose hash differs from `other` (Done when equal throughout).
+    WorldStage firstDivergence(const WorldGenReport& other) const;
+};
+
 struct WorldGenParams {
     /// Landscape: terrain + hamlets + roads + vegetation. City: a WFC city on a ground plate.
     /// World: "aus einem Guss" — the landscape pipeline with a settlement hierarchy (cities as
@@ -75,6 +114,10 @@ struct WorldGenParams {
     /// memory and generation time, and instanceable. PlacedMesh::prototype indexes
     /// GeneratedWorld::vegetationPrototypes; use GeneratedWorld::meshOf().
     int vegetationVariants = 0;
+    /// Phase 11: stop after this stage (fast previews: terrain only, terrain + climate, ...).
+    WorldStage stopAfter = WorldStage::Done;
+    /// Phase 11: hooks called after each stage (runtime-only, not serialized).
+    std::vector<WorldStageHook> stageHooks;
     int rockCount = 40;           ///< scattered rocks on steep/rocky splatmask areas (0 = off)
     int grassBlades = 4000;       ///< hint for the app: instanced grass blades over the terrain (scene-side)
     float treeMinDist = 6.f;      ///< min distance between scatter points (poisson disk)
@@ -341,6 +384,8 @@ void roadSurfaceStyle(RoadSurface s, bool wet, fuhgl::math::Vec3& color, float& 
 /// @brief Generates a whole world from `params` (landscape, city or the composed world, see
 /// WorldGenParams::mode). Deterministic per seed; pure CPU, no GL.
 GeneratedWorld generateWorld(const WorldGenParams& params);
+/// @brief Same, and fills `report` with per-stage timing + hashes (the hashing costs extra time).
+GeneratedWorld generateWorld(const WorldGenParams& params, WorldGenReport* report);
 
 /// @brief Determinism fingerprint of a generated world (phase 17: same seed + params => same
 /// hash). `exact` hashes the bit patterns (same binary/platform), `quantized` rounds every float
