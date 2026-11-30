@@ -578,6 +578,10 @@ The master plan requires: same seed + parameters ⇒ same world. Findings and fi
   parameter blocks/instances → SoA scene runtime → asset database.
 * **C** GPU culling + indirect draws (GL 4.3 path, CPU fallback at 3.3) → unified LOD
   (world → region → cell) → streaming with async upload queue.
+* **Editor 2.0 + MCP overhaul without Qt** (decided 2026-11, planned after the lighting /
+  roads / world-era work): see [EDITOR_ROADMAP.md](EDITOR_ROADMAP.md) — inventory of all Qt
+  uses, gaps of the own window/UI stack, order (commands/undo → PNG/JPEG decoder → window
+  text input → widgets → `tools/editor` → MCP → remove Qt).
 * Then world pipeline, simulation coupling, editor 2.0, command system/undo, MCP scene/world
   API (`AI → MCP → Command → Engine`), rendering 2.0 (clustered lighting, temporal
   framework), docs/SDK.

@@ -1,0 +1,49 @@
+# Editor 2.0 + MCP overhaul — Qt-free roadmap (planned, not started)
+
+Decision (2026-11): the editor and the MCP tooling are rebuilt on the engine's own stack —
+`fuhgl::Window` (FuhGLCore) + the G41 2D UI (`include/fuhglgraphics/ui/`) + the deferred
+renderer. **All Qt bindings are removed.** This document records the inventory and the
+planned order; it is picked up after the current rendering / roads / world-era work.
+
+## Where Qt is used today
+
+| Part | Qt use | Size |
+|---|---|---|
+| `tools/asset_creator/` (G12 asset creator = today's editor) | Qt Widgets: main window, scene tree, inspector, asset browser, chat panel, thumbnailer, MCP client, undo commands, i18n | ~2 900 lines |
+| `editor/gl_viewport_widget.cpp`, `include/fuhglgraphics/editor/gl_viewport_widget.hpp` | `QOpenGLWidget` viewport | ~300 lines |
+| `src/io/gltf.cpp` `GltfAsset::decodeImage` | `QImage` decodes PNG/JPEG — **without Qt, glTF textures are not decoded** | 1 function |
+| Build | `FUHGLGRAPHICS_WITH_QT` option, `FuhGlGraphics.pro` / `asset_creator.pro` (qmake), CI Linux Qt job, Qt6 install for the glTF demo | — |
+
+Already Qt-free: the whole core (`src/`), the MCP server (`src/mcp/`, `tools/mcp_server/`).
+
+## What the own stack already has
+
+- `fuhgl::Window`: X11 / EGL / Win32 / Cocoa backends, key / mouse button / cursor / scroll /
+  resize / close callbacks.
+- G41 UI: `Batch2D`, fonts, theme, data binding, overlay; widgets Label, Button, Checkbox,
+  RadioButton/RadioGroup, Slider, ProgressBar, LineEdit, ListBox, ComboBox, Separator, Panel,
+  ScrollArea, Image.
+
+## Gaps
+
+- FuhGLCore window: Unicode text input (char callback), clipboard, cursor shapes, DPI scale.
+- UI widgets: TreeView, PropertyGrid (inspector), MenuBar / context menu, Tabs, Splitter /
+  docking, multi-line TextArea (chat, logs), drag & drop, in-UI file browser (no native
+  dialogs).
+- Image decoding: own PNG (zlib inflate) + baseline JPEG decoder in the core.
+- MCP client: child process + stdio pipes without `QProcess`.
+
+## Planned order
+
+1. **Command system + undo/redo in the core** (phase 14) — `AI → MCP → Command → Engine`;
+   the editor and MCP use the same commands (port `tools/asset_creator/commands.cpp`).
+2. **PNG/JPEG decoder in the core** — glTF textures without Qt.
+3. **FuhGLCore window**: text input, clipboard, cursor shapes (FuhGLCore PR first, feature macro
+   in FuhGlGraphics like F48/F49).
+4. **Missing UI widgets** (list above), each with unit tests + a screenshot.
+5. **New editor `tools/editor`** on Window + UI + renderer: viewport, scene tree, inspector,
+   asset browser (AssetDatabase), chat/MCP panel, profiler/graph views (A1).
+6. **MCP overhaul** (phase 15): scene / world / simulation API on the commands (incl. phase 12c:
+   simulation state save + control), MCP client inside the editor.
+7. **Remove Qt**: asset creator, Qt viewport, `FUHGLGRAPHICS_WITH_QT`, `.pro` files, CI Qt job;
+   docs (ASSET_CREATOR.md → editor docs).
