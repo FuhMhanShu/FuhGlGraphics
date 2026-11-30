@@ -53,7 +53,11 @@ void MeshComponent::fill(const Node& node, FrameData& frame) const {
                          cb.locals.size() != instances.size();
             if (!cb.batch || cb.batch->mesh() != mesh || cb.batch->maxInstances() < n) {
                 cb.batch = std::make_unique<render::InstanceBatch>();
-                if (!cb.batch->create(*mesh, n)) {
+                // C2b: a LOD entry becomes a LOD batch (level per instance by camera distance)
+                const bool ok = e.lod && e.lod->levelCount() > 1
+                                    ? cb.batch->create(*const_cast<fuhgl::render::LodMesh*>(e.lod), n)
+                                    : cb.batch->create(*mesh, n);
+                if (!ok) {
                     cb.batch.reset(); // no GL: nothing to draw this frame
                     continue;
                 }

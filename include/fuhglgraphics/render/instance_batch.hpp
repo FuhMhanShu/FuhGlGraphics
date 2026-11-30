@@ -15,6 +15,11 @@
 ///   casters outside the camera frustum still cast). The mesh therefore belongs to the batch:
 ///   do not draw it elsewhere without instancing.
 ///
+/// - LOD (C2b): create(LodMesh&) — every instance is drawn with the level its camera distance
+///   selects (LodMesh::selectLevel semantics on the world bounding-sphere centre of level 0).
+///   GPU path: one culler per level with adjacent distance bands (FuhGLCore F49, compute);
+///   without F49 LOD batches use the CPU path. Shadows use level 0 for all instances.
+///
 /// Used through DeferredRenderer::setInstanceBatches().
 
 #include <fuhgl/math.hpp>
@@ -26,6 +31,7 @@
 namespace fuhgl::render {
 class Mesh;
 class Material;
+class LodMesh;
 } // namespace fuhgl::render
 
 namespace fuhglgraphics::render {
@@ -44,6 +50,8 @@ public:
     /// @brief Sets up culling for `mesh` (standard vertex layout) with up to `maxInstances`.
     /// GPU path when the context has compute shaders (GL >= 4.3) and `allowGpu`, else CPU.
     bool create(fuhgl::render::Mesh& mesh, int maxInstances, bool allowGpu = true);
+    /// @brief C2b: LOD batch — levels + switch distances from `lod` (must outlive the batch).
+    bool create(fuhgl::render::LodMesh& lod, int maxInstances, bool allowGpu = true);
     /// @brief World transforms of all instances (count <= maxInstances; static data — call
     /// again when they change).
     void setTransforms(const fuhgl::math::Mat4* world, int count);
@@ -64,23 +72,33 @@ public:
     fuhgl::math::Vec4 bounds() const { return bounds_; }
 
     // --- per frame (called by the renderer) -------------------------------------------------
-    void cull(const fuhgl::math::Mat4& viewProj);
+    /// @brief Frustum (+ LOD distance) culling; `cameraPos` selects the LOD levels.
+    void cull(const fuhgl::math::Mat4& viewProj, const fuhgl::math::Vec3& cameraPos);
+    void cull(const fuhgl::math::Mat4& viewProj) { cull(viewProj, fuhgl::math::Vec3{0.f, 0.f, 0.f}); }
     /// @brief Instanced draw of the visible instances (bound program reads attribs 4..7).
     void draw() const;
     /// @brief Visible instances of the last cull(): exact on the CPU path; on the GPU path it
     /// reads the atomic counter back (synchronizes — tests/debugging only).
     int visibleCount();
+    /// @brief Visible instances drawn with LOD level `level` (same sync caveat on the GPU path).
+    int visibleCount(int level);
+    int levelCount() const;
 
     /// @brief Pure CPU frustum test of world-space spheres (the fallback + the tests' reference):
     /// writes the indices of instances whose sphere intersects the frustum.
     static void cullSpheres(const fuhgl::math::Mat4& viewProj, const fuhgl::math::Mat4* world, int count,
                             const fuhgl::math::Vec4& localSphere, std::vector<int>& visible);
+    /// @brief Pure LOD selection (CPU reference): level per instance from the camera distance
+    /// of its world sphere centre (`distances` = LodMesh switch distances, ascending).
+    static int lodLevel(const fuhgl::math::Mat4& world, const fuhgl::math::Vec4& localSphere,
+                        const fuhgl::math::Vec3& cameraPos, const std::vector<float>& distances);
 
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     fuhgl::render::Mesh* mesh_ = nullptr;
     Path path_ = Path::None;
+    bool setupLevels(int maxInstances, bool allowGpu);
     int max_ = 0, count_ = 0, visible_ = 0;
     std::uint32_t uploads_ = 0;
     fuhgl::math::Vec4 bounds_{0.f, 0.f, 0.f, 0.f};
