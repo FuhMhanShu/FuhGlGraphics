@@ -54,6 +54,7 @@ uniform uint uMaterialId;      // -> GBufferAttachment::MaterialId
 uniform mat4 uPrevViewProj;     // previous frame's (jittered) view-projection, for motion vectors
 uniform vec2 uResolution;       // internal G-buffer resolution in pixels
 uniform int uSpecularAA;        // rendering 2.0: geometric specular AA on/off
+uniform int uSrgbAlbedo;        // rendering 2.0: decode sRGB albedo to linear
 uniform float uSpecularAAVariance;
 uniform float uSpecularAAMax;
 layout(location = 0) out vec4 oAlbedo;
@@ -114,6 +115,10 @@ void main() {
         vec3 nTS = texture(uNormalTex, uv).rgb * 2.0 - 1.0;
         N = normalize(T * nTS.x + B * nTS.y + N * nTS.z);
     }
+    // rendering 2.0: authored colors (constants, vertex colors, 8-bit textures) are sRGB —
+    // decode to linear before lighting (the tonemap pass re-encodes); before, they were lit
+    // as if linear and gamma-encoded once more, which washed every scene out
+    if (uSrgbAlbedo == 1) albedo = pow(max(albedo, vec3(0.0)), vec3(2.2));
     oAlbedo = vec4(albedo, 1.0);
     oNormal = vec4(N * 0.5 + 0.5, 1.0);
     // geometric specular AA (Tokuyoshi & Kaplanyan 2019): widen alpha^2 by the screen-space

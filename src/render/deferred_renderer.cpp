@@ -854,6 +854,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         gp.setUniform(gp.uniformLocation("uSpecularAA"), lighting.specularAA ? 1 : 0);
         gp.setUniform("uSpecularAAVariance", lighting.specularAAVariance);
         gp.setUniform("uSpecularAAMax", lighting.specularAAMax);
+        gp.setUniform(gp.uniformLocation("uSrgbAlbedo"), lighting.srgbAlbedo ? 1 : 0);
     };
     setSpecAA(prog);
     // B2: material parameters come from one uniform buffer (MaterialBlock, one slot per

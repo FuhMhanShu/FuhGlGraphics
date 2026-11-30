@@ -353,6 +353,10 @@ public:
         /// Lower bound of the shading roughness (avoids the GGX singularity / fireflies of
         /// perfectly smooth surfaces under point lights).
         float minRoughness = 0.045f;
+        /// Decode albedo (material color x vertex color x texture) from sRGB to linear in the
+        /// G-buffer pass. Authored colors are sRGB; lighting them as linear values and gamma-
+        /// encoding again washed scenes out (low contrast/saturation).
+        bool srgbAlbedo = true;
     } lighting;
 
     /// @brief G7: strength of the light-probe diffuse indirect term in the lighting pass
