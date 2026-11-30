@@ -144,7 +144,7 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
         if (bald) {
             return q.y > -0.24f && q.y < 0.04f && q.z < 0.02f;
         }
-        const float line = lerpF(backLevel, 0.22f, fuhgl::math::smoothstep(-0.15f, 0.25f, q.z));
+        const float line = lerpF(backLevel, 0.30f, fuhgl::math::smoothstep(-0.15f, 0.25f, q.z)); // hairline +0.30
         return q.y > line && !(std::fabs(q.x) > 0.3f && q.y < 0.02f && q.z > -0.12f); // keep ears free
     };
 
@@ -152,7 +152,7 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
     // face instead of hanging over the eyes)
     const auto keepFaceFree = [&](Vec3& p) {
         const Vec3 q = (p - c.hc) / c.hh;
-        if (q.z > 0.12f && q.y < 0.24f && q.y > -0.5f && std::fabs(q.x) < 0.33f) { // eyes + brows free
+        if (q.z > 0.12f && q.y < 0.2f && q.y > -0.5f && std::fabs(q.x) < 0.33f) { // eyes + brows free
             const float sx = q.x >= 0.f ? 1.f : -1.f;
             const float jit = 0.5f + 0.5f * std::sin(p.y * 917.f + p.z * 613.f); // no flat sheet
             p.x = c.hc.x + sx * (0.33f + 0.05f * jit) * c.hh;
@@ -243,7 +243,7 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
             const Vec3 o = c.hc + Vec3{qx, qy, 0.f} * c.hh;
             if (!surfaceAlong(c, o, {0.f, 0.f, 1.f}, 0.8f * c.hh, root)) continue;
             const Vec3 q = (root - c.hc) / c.hh;
-            const bool lips = std::fabs(q.x) < 0.1f && q.y > -0.31f && q.y < -0.21f;
+            const bool lips = std::fabs(q.x) < 0.1f && q.y > -0.35f && q.y < -0.25f;
             if (lips || q.z < 0.f || hash01(seed, 7000u + g) > density) continue;
             const Vec3 nn = gradient(c, root, 0.003f * c.hh);
             Strand s;

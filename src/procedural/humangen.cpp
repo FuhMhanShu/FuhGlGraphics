@@ -255,9 +255,12 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     // vertical face layout in head heights (vertex +0.5 .. chin -0.5): eyes at the middle,
     // nose base ~1/3 and mouth line ~1/2 of the way from the eyes to the chin; children
     // have a shorter lower face
-    const float yTip = lerpF(-0.105f, -0.13f, g), yAla = lerpF(-0.125f, -0.155f, g);
-    const float yNostril = lerpF(-0.14f, -0.172f, g);
-    const float yLipU = lerpF(-0.195f, -0.235f, g), yLipL = lerpF(-0.235f, -0.28f, g);
+    // measured on photos of adults (hairline .. chin = 0 .. 1: brows 0.31, eyes 0.40, nose
+    // base 0.65, mouth line 0.75 -> head heights: brows +0.07, eyes 0.0, nose base -0.21,
+    // mouth line -0.30)
+    const float yTip = lerpF(-0.13f, -0.165f, g), yAla = lerpF(-0.15f, -0.192f, g);
+    const float yNostril = lerpF(-0.165f, -0.205f, g);
+    const float yLipU = lerpF(-0.22f, -0.278f, g), yLipL = lerpF(-0.26f, -0.32f, g);
     const float yChin = lerpF(-0.37f, -0.40f, g);
     // cranium: the brain case, kept low and wide (a high, narrow dome reads as an egg)
     b.add("cranium", head, at(0.f, 0.08f, -0.06f), 0.37f * hh, Vec3{0.88f, 0.82f, 1.08f} * lerpF(1.04f, 1.f, g),
@@ -267,7 +270,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     b.add("forehead", head, at(0.f, 0.17f, 0.12f), 0.27f * hh, Vec3{1.f, 0.72f, 0.62f}, BodyPart::Head);
     // maxilla / dental arch: the narrow volume behind the lips (the skull no longer reaches
     // down there, so the lower face tapers from the cheekbones to the chin)
-    b.add("maxilla", head, at(0.f, -0.21f, ellZ(0.f, -0.21f) - 0.13f), 0.13f * hh, Vec3{1.05f, 0.85f, 0.8f},
+    b.add("maxilla", head, at(0.f, -0.245f, ellZ(0.f, -0.245f) - 0.13f), 0.13f * hh, Vec3{1.05f, 0.85f, 0.8f},
           BodyPart::Head);
     const int chin = b.add("chin", head, at(0.f, yChin, ellZ(0.f, yChin) - 0.05f), // projecting chin
                            0.095f * hh * jawS * lerpF(0.8f, 1.f, g), {1.25f, 0.8f, 0.9f}, BodyPart::Head);
@@ -275,7 +278,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         // unlinked: a head->jaw link capsule left a visible crease from temple to jaw angle
-        const int jw = b.add(sd == 0 ? "jawL" : "jawR", head, at(sx * (0.165f + 0.045f * bp.jaw), -0.31f, -0.09f),
+        const int jw = b.add(sd == 0 ? "jawL" : "jawR", head, at(sx * (0.15f + 0.04f * bp.jaw), -0.31f, -0.09f),
                              (0.085f + 0.03f * bp.jaw) * hh * lerpF(0.7f, 1.f, g), {0.82f, 1.f, 1.15f}, BodyPart::Head);
         b.s.nodes[static_cast<std::size_t>(jw)].linkToParent = false;
         const int jl = b.add(sd == 0 ? "jawLineL" : "jawLineR", head,
@@ -283,7 +286,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
                              0.068f * hh * jawS * lerpF(0.8f, 1.f, g), {0.9f, 0.8f, 1.1f}, BodyPart::Head);
         b.s.nodes[static_cast<std::size_t>(jl)].linkToParent = false;
         // cheekbones (zygomatic arch): width at the eye line
-        const int zy = b.add(sd == 0 ? "zygoL" : "zygoR", head, at(sx * 0.215f, -0.03f, 0.1f), 0.075f * hh,
+        const int zy = b.add(sd == 0 ? "zygoL" : "zygoR", head, at(sx * 0.215f, -0.065f, 0.1f), 0.075f * hh,
                              {1.f, 0.7f, 1.f}, BodyPart::Head);
         b.s.nodes[static_cast<std::size_t>(zy)].linkToParent = false;
     }
@@ -294,7 +297,12 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     for (std::size_t i = 0; i < probe.nodes.size(); ++i) { // same head blend as the final skeleton
         int a = static_cast<int>(i);
         while (a >= 0 && a != head) a = probe.nodes[static_cast<std::size_t>(a)].parent;
-        if (a == head) probe.nodes[i].blend = 0.55f;
+        if (a != head) continue;
+        // same blend radii as the final head (below): the softer lower face sits further out
+        const std::string& pn = probe.nodes[i].name;
+        const bool lower = pn == "chin" || pn == "jawL" || pn == "jawR" || pn == "jawLineL" || pn == "jawLineR" ||
+                           pn == "maxilla";
+        probe.nodes[i].blend = lower ? 0.9f : 0.55f;
     }
     probe.finalize();
     const Anatomy probeAn = deriveHumanAnatomy(bp);
@@ -317,21 +325,21 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     // a slender dorsum (narrow capsule from the nasion) ending in a small, defined tip; the
     // wings sit back and low beside the tip (a big tip sphere reads as a bulbous nose)
     const float tipY = yTip, tipZ = surfZ(0.f, tipY) + lerpF(0.025f, 0.05f, g) * noseS;
-    const int bridge = feat("noseBridge", head, 0.f, 0.02f, surfZ(0.f, 0.02f) - 0.004f, 0.021f * noseS,
+    const int bridge = feat("noseBridge", head, 0.f, -0.015f, surfZ(0.f, -0.015f) - 0.004f, 0.021f * noseS,
                             {0.72f, 1.f, 0.9f});
     const int noseTip = b.add("nose", bridge, at(0.f, tipY, tipZ), 0.029f * hh * noseS,
                               {0.9f, 0.82f, 0.9f}, BodyPart::Head);
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
-        feat(sd == 0 ? "alaL" : "alaR", noseTip, sx * 0.043f * noseS, yAla, tipZ - 0.045f * noseS,
+        feat(sd == 0 ? "alaL" : "alaR", noseTip, sx * 0.056f * noseS, yAla, tipZ - 0.048f * noseS,
              0.023f * noseS, {0.9f, 0.8f, 1.1f});
-        carve(sd == 0 ? "nostrilL" : "nostrilR", noseTip, sx * 0.019f * noseS, yNostril, tipZ - 0.02f * noseS,
+        carve(sd == 0 ? "nostrilL" : "nostrilR", noseTip, sx * 0.024f * noseS, yNostril, tipZ - 0.02f * noseS,
               0.0095f * noseS, {1.2f, 0.7f, 1.4f});
     }
     // eyes: deeper in carved, almond-shaped sockets, framed by upper and lower lids
     const float eyeR = lerpF(0.058f, 0.052f, g) * hh; // ~24 mm eyeball for an adult
     const float er = eyeR / hh;
-    const float ex = 0.16f, ey = 0.035f;
+    const float ex = 0.14f, ey = lerpF(0.02f, 0.0f, g); // interpupillary distance 0.28 head heights
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const std::string suf = sd == 0 ? "L" : "R";
@@ -346,10 +354,10 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         feat("lidLower" + suf, head, ec.x, ec.y - 0.78f * er, ec.z - 0.02f * er, 0.98f * er, {1.08f, 0.9f, 1.f});
         // brows (heavier with the male brow ridge), cheekbones (+ infant cheek fat)
         const float brow = 0.045f + 0.02f * bp.browRidge;
-        feat("brow" + suf, head, sx * 0.13f, 0.105f, surfZ(0.13f, 0.105f) - 0.03f, brow, {1.8f, 0.6f, 0.8f});
+        feat("brow" + suf, head, sx * 0.125f, 0.07f, surfZ(0.125f, 0.07f) - 0.03f, brow, {1.8f, 0.6f, 0.8f});
         const float ck = lerpF(0.065f, 0.05f, g) * (1.f + 0.45f * bp.babyFat);
         // cheek "apple" just below the cheekbone (lower cheek fat reads as jowls)
-        feat("cheek" + suf, head, sx * 0.17f, -0.055f, surfZ(0.17f, -0.055f) - 0.055f, ck, {1.1f, 0.85f, 0.8f});
+        feat("cheek" + suf, head, sx * 0.165f, -0.09f, surfZ(0.165f, -0.09f) - 0.055f, ck, {1.1f, 0.85f, 0.8f});
         // ears with a carved concha
         const int ear = b.add("ear" + suf, head, hc + Vec3{sx * (headR.x + 0.015f * hh), -0.02f * hh, -0.03f * hh},
                               0.10f * hh, {0.38f, 1.25f, 0.75f}, BodyPart::Head);
@@ -358,10 +366,11 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     // lips: fuller for women, smaller for children; the lower lip hangs on the chin (jaw)
     const float lipS = lerpF(0.8f, 1.f, g) * (male ? 1.f : 1.12f + 0.08f * P);
     const float lipZ = surfZ(0.f, yLipU);
-    feat("lipUpper", head, 0.f, yLipU, lipZ - 0.012f, 0.033f * lipS, {1.6f, 0.5f, 0.75f});
-    feat("lipLower", chin, 0.f, yLipL, surfZ(0.f, yLipL) - 0.014f, 0.035f * lipS, {1.4f, 0.58f, 0.75f});
+    // mouth width ~0.2 head heights (photos), lips just proud of the surface
+    feat("lipUpper", head, 0.f, yLipU, lipZ - 0.008f, 0.033f * lipS, {2.7f, 0.5f, 0.75f});
+    feat("lipLower", chin, 0.f, yLipL, surfZ(0.f, yLipL) - 0.009f, 0.035f * lipS, {2.3f, 0.58f, 0.75f});
     if (bp.browRidge > 0.1f)
-        feat("browRidge", head, 0.f, 0.11f, surfZ(0.f, 0.11f) - 0.04f, 0.05f * (0.4f + 0.6f * bp.browRidge),
+        feat("browRidge", head, 0.f, 0.075f, surfZ(0.f, 0.075f) - 0.04f, 0.05f * (0.4f + 0.6f * bp.browRidge),
              {3.2f, 0.55f, 0.8f});
     // hair volume: a cap shifted up/back (covers skull top/back, leaves the face free);
     // long hair adds strands down the back to the shoulders
@@ -616,9 +625,14 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
     const Vec3 lipL = nodePos("lipLower", hc + Vec3{0.f, -0.28f, 0.4f} * hh);
     const Vec3 nosL = nodePos("nostrilL", hc), nosR = nodePos("nostrilR", hc);
     const float mouthY = 0.5f * (lipU.y + lipL.y);
+    // eye line / brow line of the actual skeleton (head-space q.y), for the face paint
+    const float eyeQ = (0.5f * (eyeL.y + eyeR.y) - hc.y) / hh;
+    const Vec3 browNode = nodePos("browL", hc + Vec3{0.f, 0.07f, 0.4f} * hh);
+    const float browQ = (browNode.y - hc.y) / hh;
     // the lower-face paint rules were authored for a mouth line at -0.19 head heights: shift
     // them with the actual mouth line
     const float mouthShift = (mouthY - hc.y) / hh + 0.19f;
+    (void)browQ;
     const float adult = fuhgl::math::smoothstep(14.f, 20.f, bp.age);
     WoundShader wounds;
     wounds.init(skel, an);
@@ -648,7 +662,7 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                 hairMix = band * (1.f - fuhgl::math::smoothstep(-0.05f, 0.1f, q.z)) *
                           (q.y > -0.6f && q.y < 0.6f ? 1.f : 0.f);
             } else {
-                const float line = lerpF(hairBack, 0.20f, fuhgl::math::smoothstep(-0.15f, 0.25f, q.z));
+                const float line = lerpF(hairBack, 0.30f, fuhgl::math::smoothstep(-0.15f, 0.25f, q.z)); // hairline (photos: +0.32)
                 hairMix = fuhgl::math::smoothstep(line - 0.02f, line + 0.02f, q.y + 0.02f * fine);
                 if (reg == Skin && (q.y < -0.75f || std::fabs(q.x) > 0.7f)) hairMix = 0.f; // body skin
                 if (reg == HairR && skel.nodes[prim.node].name != "hair") hairMix = 1.f;  // long strands
@@ -729,17 +743,17 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                     col = col * (1.f - 0.6f * mouthLine);
                     // eyebrows: arched, thick at the inner end, tapering outward
                     const float bt = clamp01((bx - 0.055f) / 0.21f);
-                    const float browY = 0.098f + 0.028f * std::sin(fuhgl::math::kPi * std::fmin(1.f, bt * 1.15f));
+                    const float browY = browQ - 0.007f + 0.028f * std::sin(fuhgl::math::kPi * std::fmin(1.f, bt * 1.15f));
                     const float thick = lerpF(0.034f, 0.015f, bt) * (bp.sex == Sex::Male ? 1.25f : 1.f) * lerpF(0.6f, 1.f, adult);
                     const float browM = (1.f - fuhgl::math::smoothstep(thick * 0.6f, thick, std::fabs(q.y - browY))) *
                                         fuhgl::math::smoothstep(0.045f, 0.06f, bx) * (1.f - fuhgl::math::smoothstep(0.255f, 0.275f, bx)) * front;
                     const float strands = 0.88f + 0.12f * std::sin(q.x * 180.f + q.y * 90.f + 3.f * fine);
                     col = fuhgl::math::lerp(col, look.hair * 0.75f, 0.9f * browM * strands * (0.35f + 0.65f * clamp01(bp.age / 3.f)));
                     // cheek blush, soft shade under the eyes, nostril shadow
-                    const float cheek = std::exp(-((bx - 0.2f) * (bx - 0.2f) + (q.y + 0.1f) * (q.y + 0.1f)) / 0.006f) *
+                    const float cheek = std::exp(-((bx - 0.2f) * (bx - 0.2f) + (q.y - eyeQ + 0.135f) * (q.y - eyeQ + 0.135f)) / 0.006f) *
                                         front * (0.3f + 0.5f * bp.babyFat);
                     col = col * Vec3{1.f, 1.f - 0.12f * cheek, 1.f - 0.10f * cheek};
-                    const float under = std::exp(-((bx - 0.165f) * (bx - 0.165f) * 0.4f + (q.y + 0.04f) * (q.y + 0.04f)) / 0.0006f) * front;
+                    const float under = std::exp(-((bx - 0.165f) * (bx - 0.165f) * 0.4f + (q.y - eyeQ + 0.075f) * (q.y - eyeQ + 0.075f)) / 0.0006f) * front;
                     col = col * (1.f - 0.10f * under * (0.4f + bp.elderly));
                     const float nost = std::fmin(fuhgl::math::length(p - nosL), fuhgl::math::length(p - nosR)) / hh;
                     col = col * (1.f - 0.45f * (1.f - fuhgl::math::smoothstep(0.012f, 0.03f, nost)));
@@ -765,8 +779,8 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                         for (float fy : {0.17f, 0.205f, 0.24f})
                             lines += (1.f - fuhgl::math::smoothstep(0.f, 0.005f, std::fabs(q.y - fy - 0.01f * std::sin(q.x * 18.f)))) *
                                      (1.f - fuhgl::math::smoothstep(0.12f, 0.2f, bx));
-                        const float crow = (1.f - fuhgl::math::smoothstep(0.f, 0.006f, std::fabs(std::fmod(std::atan2(q.y - 0.035f, bx - 0.24f) * 4.f + 20.f, 1.f) - 0.5f) * 0.05f)) *
-                                           (1.f - fuhgl::math::smoothstep(0.03f, 0.07f, fuhgl::math::length(Vec3{bx - 0.25f, q.y - 0.035f, 0.f}))) *
+                        const float crow = (1.f - fuhgl::math::smoothstep(0.f, 0.006f, std::fabs(std::fmod(std::atan2(q.y - eyeQ, bx - 0.24f) * 4.f + 20.f, 1.f) - 0.5f) * 0.05f)) *
+                                           (1.f - fuhgl::math::smoothstep(0.03f, 0.07f, fuhgl::math::length(Vec3{bx - 0.25f, q.y - eyeQ, 0.f}))) *
                                            fuhgl::math::smoothstep(0.235f, 0.25f, bx);
                         // nasolabial: line from the nose wing (0.06, -0.1) to the mouth corner (0.11, -0.21)
                         const float qyN = q.y - mouthShift;
