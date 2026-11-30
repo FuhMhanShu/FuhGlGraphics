@@ -28,6 +28,10 @@ enum class InstanceLayout {
 /// drawn as `count` instances in one instanced draw call (F24 via Mesh::setInstanceData).
 struct Instancing {
     bool enabled = false;
+    /// @brief C2: draw through a frustum-culled render::InstanceBatch (FrameData::instanceBatches
+    /// -> DeferredRenderer::setInstanceBatches) instead of an instanced draw item. The world
+    /// transforms are uploaded only when the node transform or the instances change.
+    bool culled = false;
     int count = 0;                              ///< number of instances
     InstanceLayout layout = InstanceLayout::Grid;
     fuhgl::math::Vec3 extent{10.f, 10.f, 10.f}; ///< grid area / random box, centered at the node origin

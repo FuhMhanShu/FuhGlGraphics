@@ -354,9 +354,23 @@ Frames are pixel-identical to the per-item reference on both paths; the visible 
 the CPU reference exactly. On llvmpipe the vertex work of the culled instances is the saving;
 on hardware the 20 000× fewer draw calls dominate.
 
-Next (C2): LOD selection inside the batch (per-instance distance → LOD buckets, one indirect
-command per level on the GPU path) and wiring `scene::Node::instancing` + the vegetation
-generator to batches; then world streaming (C3).
+### C2a — Scene instancing through culled batches (done)
+
+* `scene::Instancing::culled` (opt-in, serialized): a `MeshComponent` on such a node keeps one
+  persistent `InstanceBatch` per mesh entry and emits it in `FrameData::instanceBatches`
+  (→ `DeferredRenderer::setInstanceBatches()`) instead of an instanced draw item;
+* the world transforms are re-uploaded only when the node transform or the local instances
+  change (`InstanceBatch::uploads()`); with the explicit layout the transforms are compared in
+  place (no per-frame copy);
+* `worldgen_screenshot` and `vegetation_showcase` grass layers use it: CI shots ≥ 79 dB to
+  before (≤ 76 differing pixels — draw order of the grass vs. the other items).
+
+Measured (llvmpipe, 50 000 explicit grass instances, camera inside the field, 5 858 visible):
+G-buffer 24.1 → 7.4 ms (−69 %), frame CPU 25.5 → 8.7 ms, fill + upload 1.6 → 1.1 ms. With the
+camera seeing ~80 % of the field the batch path is only on par (nothing to cull).
+
+Next (C2b): LOD inside batches (per-instance distance buckets, one indirect command per
+level on the GPU path); then world streaming (C3).
 
 ## 6. Order after Milestone C
 

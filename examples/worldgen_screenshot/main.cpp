@@ -162,6 +162,7 @@ bool renderToPng(fuhglgraphics::scene::Scene& scn, fuhgl::FirstPersonCamera& cam
         if (water) water->update(1.f / 60.f);
         if (perFrame) perFrame(1.f / 60.f);
         if (g_ambientLifeTick) g_ambientLifeTick(1.f / 60.f, cam.position);
+        renderer.setInstanceBatches(&frame.instanceBatches); // C2 culled instancing
         renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems,
                         frame.lightProbes, &frame.decals, frame.water, &frame.skins, &frame.subsurface,
                         frame.weather);
@@ -839,6 +840,7 @@ void attachGrass(fuhglgraphics::scene::Scene& scene, MeshArena& arena,
     for (const auto& layer : field.layers) {
         fuhglgraphics::scene::Node& gn = scene.root().createChild("grass_" + layer.name);
         gn.instancing.enabled = true;
+        gn.instancing.culled = true; // C2: frustum-culled instance batch
         gn.instancing.layout = fuhglgraphics::scene::InstanceLayout::Explicit;
         gn.instancing.transforms = layer.transforms;
         fuhglgraphics::scene::MeshEntry& ge = gn.attach<fuhglgraphics::scene::MeshComponent>().addMesh(arena.add(layer.tuft));

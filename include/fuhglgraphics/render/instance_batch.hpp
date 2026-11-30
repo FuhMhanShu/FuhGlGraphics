@@ -57,6 +57,8 @@ public:
     Path path() const { return path_; }
     int instanceCount() const { return count_; }
     int maxInstances() const { return max_; }
+    /// @brief setTransforms() calls so far (scene integration uploads only on change).
+    std::uint32_t uploads() const { return uploads_; }
     fuhgl::render::Mesh* mesh() const { return mesh_; }
     /// @brief World bounding sphere of the whole batch (xyz centre, w radius).
     fuhgl::math::Vec4 bounds() const { return bounds_; }
@@ -80,6 +82,7 @@ private:
     fuhgl::render::Mesh* mesh_ = nullptr;
     Path path_ = Path::None;
     int max_ = 0, count_ = 0, visible_ = 0;
+    std::uint32_t uploads_ = 0;
     fuhgl::math::Vec4 bounds_{0.f, 0.f, 0.f, 0.f};
 };
 

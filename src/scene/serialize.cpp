@@ -287,6 +287,7 @@ io::Json nodeToJson(const Node& n) {
         io::Json in;
         in.type = io::Json::Type::Object;
         in.obj["enabled"] = boolJson(n.instancing.enabled);
+        in.obj["culled"] = boolJson(n.instancing.culled);
         in.obj["count"] = numJson(n.instancing.count);
         in.obj["layout"] = strJson(n.instancing.layout == InstanceLayout::Grid     ? "grid"
                                    : n.instancing.layout == InstanceLayout::Random ? "random"
@@ -412,6 +413,7 @@ bool nodeFromJson(Node& n, const io::Json& j, const MeshResolver& resolveMesh,
         const io::Json& in = j.at("instancing");
         if (in.type == io::Json::Type::Object) {
             n.instancing.enabled = in.at("enabled").asBool(false);
+            n.instancing.culled = in.at("culled").asBool(false);
             n.instancing.count = in.at("count").asInt(0);
             const std::string lay = in.at("layout").asString();
             n.instancing.layout = lay == "random"     ? InstanceLayout::Random

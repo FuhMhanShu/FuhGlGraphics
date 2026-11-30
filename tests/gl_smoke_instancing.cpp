@@ -6,6 +6,9 @@
 
 #include <fuhglgraphics/graphics.hpp>
 #include <fuhglgraphics/render/instance_batch.hpp>
+#include <fuhglgraphics/scene/component.hpp>
+#include <fuhglgraphics/scene/node.hpp>
+#include <fuhglgraphics/scene/scene.hpp>
 #include <fuhglgraphics/render/render_graph_info.hpp>
 
 #include <fuhgl/fuhgl.hpp>
@@ -149,6 +152,45 @@ int main() {
         renderer.setInstanceBatches(&batches);
         expect(diffPixels(ref, frame(base)) > W * H / 100, "no-shadow batch differs (shadows came from the batch)");
         renderer.setInstanceBatches(nullptr);
+    }
+    // C2: scene instancing through culled batches — same frame as the instanced draw item,
+    // transforms uploaded only when the node or its instances change
+    {
+        fuhglgraphics::scene::Scene sc;
+        fuhglgraphics::scene::Node& gn = sc.root().createChild("grid");
+        gn.instancing.enabled = true;
+        gn.instancing.layout = fuhglgraphics::scene::InstanceLayout::Explicit;
+        gn.instancing.transforms = world;
+        fuhglgraphics::scene::MeshEntry& me = gn.attach<fuhglgraphics::scene::MeshComponent>().addMesh(&batchBox);
+        me.material = &boxMat;
+        auto sceneFrame = [&](bool culled) {
+            gn.instancing.culled = culled;
+            fuhglgraphics::scene::FrameData f;
+            sc.fillFrame(f, &cam, W, H, false);
+            fuhgl::render::SceneView v = base;
+            for (const auto& it : f.view.items) v.items.push_back(it);
+            renderer.setInstanceBatches(&f.instanceBatches);
+            const auto img = frame(v);
+            renderer.setInstanceBatches(nullptr);
+            return std::make_pair(img, f.instanceBatches);
+        };
+        const auto plain = sceneFrame(false);
+        const auto culled = sceneFrame(true);
+        expect(plain.second.empty() && culled.second.size() == 1, "culled node -> one batch, no draw item");
+        expect(diffPixels(plain.first, culled.first) <= W * H / 500, "scene batch frame = instanced draw item frame");
+        InstanceBatch* sb = culled.second.empty() ? nullptr : culled.second[0];
+        fuhglgraphics::scene::FrameData f;
+        sc.fillFrame(f, &cam, W, H, false);
+        sc.fillFrame(f, &cam, W, H, false);
+        expect(sb && sb->uploads() == 1, "unchanged placement: uploaded once");
+        gn.translation = {0.f, 0.f, -1.f};
+        sc.fillFrame(f, &cam, W, H, false);
+        expect(sb && sb->uploads() == 2, "node moved: re-uploaded");
+        gn.instancing.transforms[5] = fuhgl::math::translate({100.f, 0.f, 0.f});
+        sc.fillFrame(f, &cam, W, H, false);
+        expect(sb && sb->uploads() == 3, "instance edited: re-uploaded");
+        sc.fillFrame(f, &cam, W, H, false);
+        expect(sb && sb->uploads() == 3 && f.instanceBatches.size() == 1, "and stable again");
     }
     expect(fuhgl::gl::functions().glGetError() == 0, "no GL error");
     if (failures) return 1;

@@ -67,6 +67,7 @@ bool InstanceBatch::create(fuhgl::render::Mesh& mesh, int maxInstances, bool all
 void InstanceBatch::setTransforms(const fuhgl::math::Mat4* world, int count) {
     if (path_ == Path::None || !world) return;
     count_ = std::clamp(count, 0, max_);
+    ++uploads_;
     impl_->world.assign(world, world + count_);
     if (path_ == Path::Gpu) impl_->culler.setInstances(world, count_);
     // shadows draw every instance through the mesh's own instance data
