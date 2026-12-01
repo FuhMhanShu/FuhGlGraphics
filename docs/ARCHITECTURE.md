@@ -7,6 +7,91 @@ built. Feature docs stay in [USER_GUIDE.md](USER_GUIDE.md) / [DEVELOPMENT.md](DE
 Guiding rule: **no new isolated features** — first make what exists faster, measurable,
 composable. Every step is incremental, backwards compatible, built and tested.
 
+## 0. System status matrix
+
+Consolidated audit of the whole engine against the code (2026-11, HEAD `5b6a71b`). The
+sections below tell the *story* per milestone; this table is the at-a-glance state. A
+system counts as DONE only when it ships with tests and a measurement.
+
+| System | Status | Evidence / remaining gap |
+|---|---|---|
+| Deferred renderer, G-buffer, PBR lighting, IBL | DONE | G3 + 16a (`gl_smoke_render`, `gl_smoke_lighting`) |
+| SSAO/HBAO, SSR, Bloom, TAA, upscaling, tonemap, DoF, decals, glass, fire, parallax, SSS | DONE | `gl_smoke_ssao`/`_hbao`/`_ssr`/`_bloom`/`_tonemap`/`_g10`/`_decals`/`_fx`/`_parallax`/`_sss` |
+| Water, wetness, volumetric fog, weather, GPU particles, GPU skinning, light probes | DONE | `gl_smoke_water`/`_wetness`/`_volumetric`/`_weather`/`_particles`/`_gpu_skin`/`_probes` |
+| Frame profiler + graph introspection (A1) | DONE | `test_profiler`, `gl_smoke_profiler` |
+| Post-graph pass-through routing (A2) | DONE | `test_postpass` |
+| Transient aliasing + read validation (A3) | DONE (post chain) | G-buffer/shadows/reflection still outside the graph → **Full frame render graph: PARTIAL** |
+| GPU resource registry (A4) | DONE for renderer-owned resources | scene-owned systems (meshes, particle/probe/skin buffers) migrate as touched |
+| Shader library (B1) | DONE | GLSL still embedded C++ literals; move to `shaders/*.glsl` build-embedded files + material permutations: TODO (next B step) |
+| Material blocks/instances (B2a) | DONE | special materials (water/glass/fire/terrain) not yet mapped onto blocks |
+| Scene runtime hot paths (B3a) | DONE (−56 % instructions) | **Runtime Scene View (flat SoA arrays): TODO** — 100k-node fills still pointer-chase and scale super-linearly |
+| Asset database (B4a) | DONE (source → derived, ids, dependency graph, incremental import) | **GPU asset pipeline: PARTIAL** — no GPU asset objects (GpuMesh/GpuTexture/…), shader library not reading through the database, editor asset browser missing |
+| GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
+| Scene instancing through batches (C2a), LOD batches (C2b) | DONE | — |
+| World streaming (G42 + C3a) | DONE for terrain/vegetation/props/buildings | upload budget, LRU region cache, telemetry (`stats()`), registry done; **cities (`PlacedCity`) not streamed: TODO**; no async *GPU* upload (GL-thread copy only): PARTIAL |
+| Instanced vegetation streaming (C3b/C3c) | DONE | city house meshes are still unique per house (~190 MB per 240 m city) — prototype pooling like C3b: TODO |
+| World pipeline stages + parallel vegetation (11a/11b) | DONE | — |
+| Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | **serialization (12c), MCP control, live sim → GPU/terrain shader: TODO** (burn scars are baked once per shot) |
+| World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) | libm-dependent transcendental functions diverge across machines (documented §9): deterministic math layer TODO (next 17 step) |
+| Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
+| Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
+| Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
+| Command system + undo/redo (core) | TODO in core | Qt undo commands exist only inside `tools/asset_creator/` (per EDITOR_ROADMAP) |
+| MCP: scene/render/water/procedural tools | PARTIAL | no unified `scene/world/terrain/weather/simulation` API over commands; no simulation query/control; no render-graph tool (data exists via `postGraphInfo()`) |
+| Qt-free editor 2.0 | TODO (planned) | Qt still required for the asset creator + glTF texture decode (EDITOR_ROADMAP) |
+| SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
+| FSR-like upscaling | DONE (FSR1-style EASU+RCAS after TAA) | — |
+| MCP simulation API | TODO | blocked by 12c serialization + command system |
+
+### Dependencies between the open points
+
+```
+Runtime Scene View (SoA) ──► GPU-driven culling consumes it directly
+        ▲
+AssetDatabase → GPU assets ──► async streaming loads, editor asset browser
+        ▲
+Command system ──► undo/redo ──► MCP scene/world API ──► AI world generation
+Simulation serialization (12c) ──► MCP simulation API; live sim → GPU texture needs the
+                                     GPU asset/upload path
+Full frame render graph (G-buffer/shadows/reflection in) ──► pass timing for the whole
+                                     frame, clustered lighting benefits from frame structure
+Deterministic math layer ──► cross-machine world references (CI vs local)
+```
+
+Recommended order (P0 first): ① full frame render graph → ② runtime scene view → ③ GPU
+asset pipeline → ④ world streaming 2.0 (cities, async GPU upload) → ⑤ simulation 12c
++ live sim → GPU. Commands/undo and the MCP APIs sit on top of ② and ③.
+
+### Known performance bottlenecks (measured)
+
+| Bottleneck | Evidence | Planned fix |
+|---|---|---|
+| Scene fill pointer-chasing at 100k+ nodes (super-linear) | B3a callgrind profile | Runtime Scene View SoA arrays (P0) |
+| Lighting loops all lights per pixel (≤ 64) | §8 “Next (16b+)” | Clustered/tiled lighting (P4) |
+| City house meshes unique per house: ~190 MB CPU per 240 m `CityWorld`, ~1 GB transient in the citygen tests | this audit (see `tests/test_procedural_citygen.cpp`) | prototype/variation pooling like C3b for houses (P1) |
+| Burn scars baked once at heightmap resolution; sim not live in the terrain shader | 12b “Limits” | sim fields → GPU texture (P1) |
+| Cross-machine world divergence via libm | §9 finding | deterministic math layer (P1) |
+
+### Documentation vs code discrepancies (fixed in this pass)
+
+* `WORLD_STREAMING.md` described only static batching and the G42 defaults; the C3a/C3c
+  opt-ins (`uploadBudgetMs`, `cacheBytes`, `instancedVegetation`, `stats()`, GPU registry,
+  `preload()`) and the un-streamed cities were not reflected — updated.
+* The citygen unit tests kept up to six `CityWorld`s alive at once (~1 GB peak on top of
+  the rest of the suite) and were OOM-killed on 6 GiB machines; they now keep at most two
+  alive (hash comparisons instead of full vertex-vector compares). All checks preserved.
+
+### Technical debt (non-blocking, fix when touched)
+
+* `render → procedural` include (only `noise.hpp` for the sky) and `weather → scene`
+  (`EffectParams`) — both documented in §1 as layering smells.
+* `fuhgl::Buffer::setData/setSubData` require an explicit `bind()` first (B2a finding) —
+  API-level footgun in FuhGLCore.
+* `g10_hud`, `g38_weather_rain/storm` reference shots are non-deterministic run-to-run
+  (frame-time text; rain particles) — HUD text and weather particle determinism.
+* GLSL as C++ literals makes shader review diff-unfriendly (B1 already virtualizes names;
+  file migration pending).
+
 ## 1. Layering (target and current state)
 
 ```
@@ -211,6 +296,32 @@ error and a matching centre pixel on every driver.
 
 Milestone A (A1–A4) complete: profiling, generic pass bypass, transient aliasing with read
 validation, resource registry. Images unchanged except the MSAA fix.
+
+### A5 — Full frame render graph (planned, P0; not started)
+
+Goal: the G-buffer, shadow maps and the water reflection join the graph, so the planner
+sees and times the *whole* frame (today they own FBOs in `DeferredRenderer::Impl`:
+`gbuffer`/`resolve`/`output` and `reflFbo`; shadow maps live in the FuhGLCore shadow kit).
+Minimal-invasive plan, no pass rewrite:
+
+1. **FuhGLCore first** (as with F48/F49): an "external FBO pass" — a graph pass whose
+   execution binds a caller-owned `Framebuffer` instead of a pooled texture (the G-buffer
+   is MSAA-attached and has a depth attachment; both exceed the current graph's plain-
+   colour-texture model). Persistent, non-aliased, declared like any resource so
+   `RenderGraphInfo`/DOT/JSON and pass timing see it.
+2. **Renderer**: declare `reflection`, `shadows`, `gbuffer` (and the MSAA `resolve` blit)
+   as external passes ahead of the post chain; `updatePassRouting()` culls them by their
+   existing enable rules (shadows off, water without a surface, …) — today that culling is
+   hand-written at the call sites.
+3. **Introspection**: extend `RenderGraphInfo` with the external passes so the editor's
+   RenderGraph panel and the profiler's pass tree cover the full frame (`postGraphInfo()`
+   → `frameGraphInfo()`), keep the old name as an alias.
+4. **Aliasing later**: MSAA + depth attachments stay dedicated; only the reflection target
+   (plain RGBA16F) is a candidate for the existing transient planner.
+
+Acceptance: identical images (PSNR gate), `gl_smoke_profiler` extended to assert the full-
+frame pass list/order, per-pass timing covers `reflection`/`shadows`/`gbuffer`/`post`/`hud`
+in one graph snapshot; no new VRAM (the planner must not duplicate the external targets).
 
 ## 4. Milestone B — shaders, materials, scene runtime, assets
 

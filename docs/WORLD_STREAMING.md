@@ -1,8 +1,26 @@
-# World streaming (G42)
+# World streaming (G42 + C3a/C3c)
+
+Status: terrain, vegetation, props and buildings are streamed; **cities (`PlacedCity`,
+city-local meshes) are not streamed yet** — attach them as before (see the end of this
+document).
 
 `world::WorldStreamer` (`include/fuhglgraphics/world/streaming.hpp`) keeps large
 `procedural::generateWorld()` worlds fluid: only the chunks around the camera live on the GPU,
 everything is built on worker threads, and every chunk carries LOD levels.
+
+## Opt-in streaming quality knobs (`StreamParams`, C3a/C3c)
+
+| Parameter | Default | Effect |
+|---|---|---|
+| `uploadBudgetMs` | 0 (off) | chunks are uploaded one LOD level per step until the GL-thread budget is spent; a chunk is attached to the scene only when complete (no partial pop-in). Worst `update()` frame: 19 → 9 ms in the reference world. |
+| `cacheBytes` | 0 (off) | CPU data of resident chunks is kept and moved into an LRU region cache on unload; re-entering a chunk skips the worker rebuild. Reference: return visit 883 → 195 ms (8 of 10 chunks from cache). |
+| `instancedVegetation` | false | prototype plants (set `WorldGenParams::vegetationVariants`) are no longer baked into the chunk meshes; the streamer keeps one culled LOD `InstanceBatch` per prototype over all resident chunks (`instanceBatches()` → `DeferredRenderer::setInstanceBatches()`, `setBatchSetup()` for materials). `buildChunk` 395 ms/25.8 MiB → 2 ms/0.3 MiB; settle after a camera jump 869 → 21–35 ms. |
+
+Telemetry: `WorldStreamer::stats()` (builds, uploads, cache hits/evictions/bytes, build ms,
+last/max upload ms, resident bytes), `ChunkData::buildMs` / `byteSize()`, and
+`setGpuRegistry()` reports resident chunk geometry to the A4 GPU registry (category
+`geometry`). Prototype LOD chains are simplified on a background thread; `preload()` waits
+for them too.
 
 ## What it does per chunk
 
@@ -38,8 +56,8 @@ while (running) {
 }
 ```
 
-The `GeneratedWorld` must outlive the streamer and must not be changed while it runs. Cities
-(`PlacedCity`, city-local meshes) are not streamed. Attach them as before.
+The `GeneratedWorld` must outlive the streamer and must not be changed while it runs.
+Cities (`PlacedCity`, city-local meshes) are not streamed yet — attach them as before.
 
 ## Tuning
 

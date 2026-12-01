@@ -7,6 +7,22 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (status audit — see docs/ARCHITECTURE.md §0)
+
+- `docs/ARCHITECTURE.md` gains a consolidated system status matrix (DONE / PARTIAL / TODO /
+  DEFERRED / EXPERIMENTAL over the whole engine), the dependency graph between the open
+  points, the measured performance bottlenecks and the technical-debt list.
+- `docs/WORLD_STREAMING.md` documents the C3a/C3c opt-ins (`uploadBudgetMs`, `cacheBytes`,
+  `instancedVegetation`), the streaming telemetry (`stats()`, GPU registry) and the fact
+  that cities are not streamed yet.
+
+### Fixed (tests)
+
+- The citygen unit tests kept up to six `CityWorld`s (~190 MB of meshes each) alive at once
+  and were OOM-killed on 6 GiB machines; `testCitygenRoads` now keeps at most two alive and
+  compares road meshes by an FNV-1a vertex hash instead of full vertex vectors. All checks
+  preserved; full unit suite passes (7.58 M checks).
+
 ### Added (engine consolidation, Milestone A1 — see docs/ARCHITECTURE.md)
 
 - **Frame profiler** `render/gpu_profiler.hpp`: `GpuProfiler` with nested CPU + GPU scopes (`GL_TIMESTAMP` query pairs, non-blocking 3-frame ring, KHR_debug group per scope), `FrameCounters` (draw calls, triangles, instances, passes run/skipped), `ProfileAccumulator` (32-frame window mean/max), `formatFrameProfile()` / `frameProfileToJson()`. `DeferredRenderer::profiler()` records `reflection` / `shadows` / `gbuffer` / `post` (+ one child per executed post pass) / `hud`.
