@@ -21,6 +21,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Frame profiler + graph introspection (A1) | DONE | `test_profiler`, `gl_smoke_profiler` |
 | Post-graph pass-through routing (A2) | DONE | `test_postpass` |
 | Transient aliasing + read validation (A3) | DONE (post chain) | G-buffer/shadows/reflection still outside the graph → **Full frame render graph: PARTIAL** |
+| Whole-frame graph introspection (A5 step 1) | DONE (`frameGraphInfo()`, `gl_smoke_profiler`) | graph *execution* of the pre-passes needs the FuhGLCore external-output pass (A5 steps 1–2) |
 | GPU resource registry (A4) | DONE for renderer-owned resources | scene-owned systems (meshes, particle/probe/skin buffers) migrate as touched |
 | Shader library (B1) | DONE | GLSL still embedded C++ literals; move to `shaders/*.glsl` build-embedded files + material permutations: TODO (next B step) |
 | Material blocks/instances (B2a) | DONE | special materials (water/glass/fire/terrain) not yet mapped onto blocks |
@@ -297,7 +298,7 @@ error and a matching centre pixel on every driver.
 Milestone A (A1–A4) complete: profiling, generic pass bypass, transient aliasing with read
 validation, resource registry. Images unchanged except the MSAA fix.
 
-### A5 — Full frame render graph (planned, P0; not started)
+### A5 — Full frame render graph (P0; step 1 done)
 
 Goal: the G-buffer, shadow maps and the water reflection join the graph, so the planner
 sees and times the *whole* frame (today they own FBOs in `DeferredRenderer::Impl`:
@@ -307,21 +308,33 @@ Minimal-invasive plan, no pass rewrite:
 1. **FuhGLCore first** (as with F48/F49): an "external FBO pass" — a graph pass whose
    execution binds a caller-owned `Framebuffer` instead of a pooled texture (the G-buffer
    is MSAA-attached and has a depth attachment; both exceed the current graph's plain-
-   colour-texture model). Persistent, non-aliased, declared like any resource so
-   `RenderGraphInfo`/DOT/JSON and pass timing see it.
+   colour-texture model; the graph's `attachPass` would also attach a multisample texture
+   via `glFramebufferTexture2D` → `GL_INVALID_OPERATION`). Persistent, non-aliased,
+   declared like any resource so `RenderGraphInfo`/DOT/JSON and pass timing see it.
+   **Blocked on a FuhGLCore PR** — FuhGlGraphics cannot add this alone.
 2. **Renderer**: declare `reflection`, `shadows`, `gbuffer` (and the MSAA `resolve` blit)
    as external passes ahead of the post chain; `updatePassRouting()` culls them by their
    existing enable rules (shadows off, water without a surface, …) — today that culling is
    hand-written at the call sites.
-3. **Introspection**: extend `RenderGraphInfo` with the external passes so the editor's
-   RenderGraph panel and the profiler's pass tree cover the full frame (`postGraphInfo()`
-   → `frameGraphInfo()`), keep the old name as an alias.
+3. **Introspection (done)**: `DeferredRenderer::frameGraphInfo()` returns the whole-frame
+   snapshot — the pre-graph passes (`reflection` → `refl`, `shadows` → `shadowMaps`,
+   `gbuffer` reads `shadowMaps`, writes the G-buffer textures) merged in front of the post
+   chain, one combined execution order, per-pass timing from the profiler scopes of the
+   same names; the frame resources are declared (external). The `refl` dependency is
+   declared in the post graph itself (the `water` pass reads `refl`), so DOT/JSON show the
+   reflection → water edge. `postGraphInfo()` keeps returning the post chain unchanged.
 4. **Aliasing later**: MSAA + depth attachments stay dedicated; only the reflection target
    (plain RGBA16F) is a candidate for the existing transient planner.
 
-Acceptance: identical images (PSNR gate), `gl_smoke_profiler` extended to assert the full-
-frame pass list/order, per-pass timing covers `reflection`/`shadows`/`gbuffer`/`post`/`hud`
-in one graph snapshot; no new VRAM (the planner must not duplicate the external targets).
+Status: step 3 done (FuhGlGraphics-only, no image change, `gl_smoke_profiler` asserts the
+frame snapshot + order). Steps 1–2 need the FuhGLCore external-output pass; the shadow maps
+additionally need the kit to expose `const Texture*` handles (today only `textureId()`),
+otherwise they stay declared aggregates.
+
+Acceptance when 1–2 land: identical images (PSNR gate), the graph *executes* the pre-passes
+(culling via pass rules), per-pass timing covers `reflection`/`shadows`/`gbuffer`/`post`/
+`hud` in one graph snapshot; no new VRAM (the planner must not duplicate the external
+targets).
 
 ## 4. Milestone B — shaders, materials, scene runtime, assets
 

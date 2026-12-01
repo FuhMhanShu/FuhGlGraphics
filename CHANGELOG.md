@@ -7,6 +7,19 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (A5 step 1 — whole-frame render graph introspection)
+
+- `DeferredRenderer::frameGraphInfo()`: the whole-frame snapshot — the pre-graph passes
+  (reflection → `refl`, shadows → `shadowMaps`, gbuffer reads `shadowMaps` and writes the
+  G-buffer textures) merged in front of the post chain with one combined execution order
+  and per-pass timing from the profiler scopes. The reflection → water dependency is now
+  declared in the post graph itself (`water` reads the `refl` external). `postGraphInfo()`
+  is unchanged; the editor's RenderGraph panel and the future MCP `render_graph` tool can
+  switch to `frameGraphInfo()`.
+- `tests/gl_smoke_profiler.cpp`: asserts the frame snapshot (references, order
+  shadows → gbuffer → lighting → present, ran flags); `test_profiler.cpp`: empty frame
+  graph for a renderer that was never created.
+
 ### Added (status audit — see docs/ARCHITECTURE.md §0)
 
 - `docs/ARCHITECTURE.md` gains a consolidated system status matrix (DONE / PARTIAL / TODO /

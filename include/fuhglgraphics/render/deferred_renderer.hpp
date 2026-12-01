@@ -534,6 +534,11 @@ public:
     /// inputs/outputs, whether they ran last frame and their averaged CPU/GPU time, plus the
     /// compiled execution order. See renderGraphToDot()/renderGraphToJson().
     RenderGraphInfo postGraphInfo() const;
+    /// @brief A5: snapshot of the WHOLE frame — the pre-graph passes (reflection, shadows,
+    /// gbuffer) merged in front of the post graph, with the frame resources (reflection
+    /// target, shadow maps) and the combined execution order. Same data model as
+    /// postGraphInfo(); pass timing comes from the profiler scopes of the same names.
+    RenderGraphInfo frameGraphInfo() const;
     /// @brief A3: share post-graph textures between resources whose lifetimes in the frame
     /// do not overlap (FuhGLCore F48 transient aliasing; default on). Only hdrTexture(),
     /// texSsao() and the "hbao" target stay readable after render(); other chain textures
@@ -689,6 +694,15 @@ private:
     float lastFrameMs_ = 0.f;    ///< measured render() duration (HUD)
     GpuProfiler profiler_;       ///< Milestone A frame profiler (survives createInternal)
     RenderGraphInfo graphDecl_;  ///< post-graph declarations recorded by buildPostGraph()
+    /// @brief A5: one frame pre-pass (reflection/shadows/gbuffer) — declared like a graph
+    /// pass so frameGraphInfo() covers the whole frame; executed by render() outside the
+    /// fuhgl::render::RenderGraph until the graph supports external-output passes (the
+    /// G-buffer is MSAA + depth, the shadow maps are raw handles of the FuhGLCore kit).
+    struct FramePass {
+        RenderGraphInfo::Pass decl;
+        std::function<bool()> active; ///< empty = always runs
+    };
+    std::vector<FramePass> framePasses_; ///< frame order: reflection, shadows, gbuffer
     /// @brief A2 routing rule of one post pass (parallel to graphDecl_.passes): `active`
     /// empty = always runs; `passthrough` = its off-path is an exact copy of input 0.
     struct PassRule {
