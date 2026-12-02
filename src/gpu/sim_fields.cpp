@@ -97,6 +97,9 @@ bool SimFieldTexture::create(const world::WorldSimulation& sim, std::string* err
     im.originZ = sim.originZ();
     im.uploadedStep = sim.stepCount();
     im.texture.create(fuhgl::Texture::Target::Tex2D);
+    // setImage2D does NOT bind — the upload must hit THIS texture, not whatever
+    // is currently bound (a stale G-buffer attachment would be re-defined/corrupted)
+    im.texture.bind();
     im.texture.setImage2D(0, fuhgl::gl::GL_RGBA16F, im.w, im.h, fuhgl::gl::GL_RGBA,
                           fuhgl::gl::GL_HALF_FLOAT, pixels.data());
     im.texture.setParameteri(fuhgl::gl::GL_TEXTURE_MIN_FILTER, fuhgl::gl::GL_LINEAR);
@@ -118,6 +121,7 @@ bool SimFieldTexture::update(const world::WorldSimulation& sim) {
     if (!sameGrid) return create(sim); // re-initialized to another grid: reallocate
     if (sim.stepCount() == im.uploadedStep) return true; // unchanged this frame
     const std::vector<std::uint16_t> pixels = packSimFields(sim);
+    im.texture.bind(); // setSubImage2D does NOT bind (same bug class as setImage2D)
     im.texture.setSubImage2D(0, 0, 0, im.w, im.h, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_HALF_FLOAT,
                              pixels.data());
     ++im.uploads;
