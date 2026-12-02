@@ -58,6 +58,7 @@
 #include <fuhglgraphics/scene/component.hpp>
 #include <fuhglgraphics/scene/effects.hpp>
 #include <fuhglgraphics/scene/node.hpp>
+#include <fuhglgraphics/scene/runtime_view.hpp>
 #include <fuhglgraphics/scene/scene.hpp>
 #include <fuhglgraphics/scene/picking.hpp>
 #include <fuhglgraphics/scene/serialize.hpp>

@@ -25,7 +25,8 @@ system counts as DONE only when it ships with tests and a measurement.
 | GPU resource registry (A4) | DONE for renderer-owned resources | scene-owned systems (meshes, particle/probe/skin buffers) migrate as touched |
 | Shader library (B1) | DONE | GLSL still embedded C++ literals; move to `shaders/*.glsl` build-embedded files + material permutations: TODO (next B step) |
 | Material blocks/instances (B2a) | DONE | special materials (water/glass/fire/terrain) not yet mapped onto blocks |
-| Scene runtime hot paths (B3a) | DONE (−56 % instructions) | **Runtime Scene View (flat SoA arrays): TODO** — 100k-node fills still pointer-chase and scale super-linearly |
+| Scene runtime hot paths (B3a) | DONE (−56 % instructions) | — |
+| Runtime scene view (B3b) | DONE (flat pre-order records, linear update, flat fill) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
 | Asset database (B4a) | DONE (source → derived, ids, dependency graph, incremental import) | **GPU asset pipeline: PARTIAL** — no GPU asset objects (GpuMesh/GpuTexture/…), shader library not reading through the database, editor asset browser missing |
 | GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
 | Scene instancing through batches (C2a), LOD batches (C2b) | DONE | — |
@@ -426,6 +427,34 @@ Tried and dropped: an identity fast path for `world * localOffset` (−1.5 %, no
 Still pointer-chasing (100k nodes scale super-linearly): the next step is the flat runtime
 view of the plan — transforms/AABBs/draw records in contiguous arrays, rebuilt on structural
 change, updated linearly — which GPU-driven culling (C) will consume directly.
+
+### B3b — Runtime scene view (done)
+
+`scene/runtime_view.hpp`: `RuntimeView` — the flat pre-order linearization of the graph:
+
+* `sync(root)` rebuilds the record array (`Node*`, parent index, depth) when the global
+  structure stamp changed — every node/component add/remove bumps it (`graphStamp()`),
+  structural edits are edit-time events, so the rebuild is O(n) at edit time only;
+* `update()` runs two linear passes over the contiguous records: pre-order world-matrix
+  composition (parents first), reverse pre-order world AABBs (children first) — the same
+  values as the former recursive `Node::updateWorld()` (removed; the flat view is the
+  single implementation now, `computeAabb()` stayed on Node);
+* `Scene::fillFrame()` walks the flat records (`fillFlat`): identical pre-order effects
+  merge + component fill, culled subtrees skipped by depth (the depth field replaces the
+  recursion); camera search is a flat pre-order scan (`Scene::runtimeView()` exposes the
+  records for tests and future GPU-culling consumers);
+* no API change: `fillFrame()`/`updateWorldTransforms()` signatures and output are
+  unchanged.
+
+Measured (this container, Release): 100 000 nodes, 10-wide tree — update 5.9–7.9 ms,
+fill 9.1–14.8 ms. B3a had measured 30.6 ms fill wall time on a different (noisier shared)
+machine — the numbers are directional, the structure is what matters: one contiguous
+record per node, no unique_ptr chasing, no recursion in the per-frame path.
+
+Tests: `test_scene_runtime.cpp` extends the B3a checks with a 32-deep chain (world matrix ==
+composed local matrices, AABB propagated to the root), structure-stamp invalidation (a new
+child appears in the next fill without a manual rebuild), frustum-culling parity (culled
+subtree skipped by depth) and the printed 100k-node measurement.
 
 ### B4a — Asset database (done)
 

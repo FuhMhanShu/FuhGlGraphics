@@ -7,6 +7,21 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (B3b — runtime scene view)
+
+- `scene/runtime_view.hpp`: `RuntimeView` — flat pre-order linearization of the scene graph
+  (node pointer, parent index, depth, world matrix per record), rebuilt when the graph
+  structure changes (new global `scene::graphStamp()`, bumped by every node/component
+  add/remove) and updated linearly per frame: pre-order world matrices, reverse pre-order
+  world AABBs — identical values to the former recursive `Node::updateWorld()` (removed;
+  the flat view is the single implementation).
+- `Scene::fillFrame()` walks the flat records instead of recursing through the node tree
+  (culled subtrees are skipped by depth; camera search is a flat scan; output unchanged).
+  `Scene::runtimeView()` exposes the records for tests and future GPU-culling consumers.
+- Measured (Release, this container): 100 000 nodes — update 5.9–7.9 ms, fill 9.1–14.8 ms.
+- Tests: deep-chain matrix/AABB equivalence, structure-stamp invalidation, frustum-culling
+  parity, printed 100k-node measurement (`tests/test_scene_runtime.cpp`).
+
 ### Added (A5 step 1 — whole-frame render graph introspection)
 
 - `DeferredRenderer::frameGraphInfo()`: the whole-frame snapshot — the pre-graph passes

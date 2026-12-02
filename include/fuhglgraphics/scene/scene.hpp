@@ -17,6 +17,7 @@
 #include "../render/glass.hpp"
 #include "effects.hpp"
 #include "node.hpp"
+#include "runtime_view.hpp"
 
 #include <fuhgl/math/frustum.hpp>
 #include <fuhgl/render/scene.hpp>
@@ -92,10 +93,17 @@ public:
     void fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, int height,
                    bool cull = true);
 
+    /// @brief B3b: the flat runtime view this scene fills frames from (records in pre-order,
+    /// world matrices + node AABBs valid after updateWorldTransforms()/fillFrame()). Tests
+    /// and future GPU-culling consumers read it; do not mutate the graph through it.
+    const RuntimeView& runtimeView() const { return runtime_; }
+
 private:
-    void fillNode(const Node& node, FrameData& frame, const fuhgl::math::Frustum* frustum) const;
+    void fillFlat(FrameData& frame, const fuhgl::math::Frustum* frustum) const; ///< B3b
+    const fuhgl::Camera* findCameraFlat() const; ///< B3b: first CameraComponent, pre-order
 
     Node root_{"root"};
+    RuntimeView runtime_; ///< B3b: flat pre-order cache, kept in sync via graphStamp()
 };
 
 } // namespace fuhglgraphics::scene

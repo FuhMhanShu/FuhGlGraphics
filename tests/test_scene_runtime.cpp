@@ -12,7 +12,10 @@
 #include <fuhgl/math.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <string>
 
 using namespace fuhglgraphics::scene;
 namespace m = fuhgl::math;
@@ -85,4 +88,76 @@ void runSceneRuntimeTests() {
     CHECK(frame.view.items[0].material == &explicitMat);
     // component type queries
     CHECK(mc.asMesh() == &mc && mc.asWater() == nullptr && mc.asTerrain() == nullptr);
+
+    // --- B3b runtime view: deep tree, world matrices == composed local matrices ---
+    Scene deep;
+    Node* cursor = &deep.root();
+    m::Mat4 expected = m::Mat4{}; // manual reference: compose local matrices down the chain
+    for (int i = 0; i < 32; ++i) {
+        cursor = &cursor->createChild("d" + std::to_string(i));
+        cursor->translation = {0.5f, 0.1f, -0.25f};
+        cursor->rotation = m::fromAxisAngle(0.05f * (i + 1), m::normalize(m::Vec3{0.f, 1.f, 0.f}));
+        cursor->scale = {1.01f, 1.f, 0.99f};
+        expected = expected * cursor->localMatrix();
+    }
+    MeshComponent& deepMesh = cursor->attach<MeshComponent>();
+    deepMesh.addMesh(&mesh).hasAabb = true;
+    deepMesh.meshes[0].aabbMin = {-0.5f, -0.5f, -0.5f};
+    deepMesh.meshes[0].aabbMax = {0.5f, 0.5f, 0.5f};
+    deep.updateWorldTransforms();
+    for (int i = 0; i < 16; ++i) CHECK_NEAR(cursor->worldMatrix().m[i], expected.m[i], 1e-4);
+    CHECK(deep.root().hasAabb()); // the AABB propagated up the whole chain
+
+    // structure stamp: a new child appears in the NEXT fill without a manual rebuild
+    FrameData deepFrame;
+    deep.fillFrame(deepFrame, &cam, 64, 64, false);
+    CHECK(deepFrame.view.items.size() == 1);
+    Node& extra = cursor->createChild("extra");
+    extra.attach<MeshComponent>().addMesh(&mesh);
+    deep.fillFrame(deepFrame, &cam, 64, 64, false);
+    CHECK(deepFrame.view.items.size() == 2); // rebuilt on the changed stamp
+    CHECK(deep.root().childCount() > 0 && extra.parent() == cursor);
+
+    // frustum culling parity: the flat traversal skips culled subtrees like the recursion
+    Scene cullScene;
+    Node& far = cullScene.root().createChild("far");
+    far.translation = {500.f, 0.f, 0.f};
+    far.attach<MeshComponent>().addMesh(&mesh);
+    Node& farChild = far.createChild("farChild");
+    farChild.attach<MeshComponent>().addMesh(&mesh);
+    Node& near = cullScene.root().createChild("near");
+    near.attach<MeshComponent>().addMesh(&mesh);
+    cullScene.fillFrame(deepFrame, &cam, 64, 64, true);
+    const std::size_t culledItems = deepFrame.view.items.size();
+    CHECK(culledItems == 1); // only the near node (the far subtree is skipped by depth)
+    cullScene.fillFrame(deepFrame, &cam, 64, 64, false);
+    CHECK(deepFrame.view.items.size() == culledItems + 2); // far + farChild appear
+
+    // --- B3b measurement: ~100k nodes, flat update + fill (reference: docs/ARCHITECTURE.md
+    // B3a measured 100k nodes at 30.6 ms fill wall time after the B3a fixes) ---
+    {
+        Scene bench;
+        std::vector<Node*> level{&bench.root()};
+        std::size_t built = 1;
+        while (built < 100000) { // breadth-first, fanout 10: 1 + 10 + ... + 10^5
+            std::vector<Node*> next;
+            for (Node* p : level)
+                for (int i = 0; i < 10 && built < 100000; ++i) {
+                    next.push_back(&p->createChild("n"));
+                    ++built;
+                }
+            level = std::move(next);
+        }
+        bench.updateWorldTransforms(); // first pass: also builds the flat records
+        auto t0 = std::chrono::steady_clock::now();
+        bench.updateWorldTransforms();
+        auto t1 = std::chrono::steady_clock::now();
+        const double updateMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        FrameData benchFrame;
+        bench.fillFrame(benchFrame, &cam, 64, 64, false);
+        auto t2 = std::chrono::steady_clock::now();
+        const double fillMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
+        std::fprintf(stderr, "scene runtime view: %zu nodes, update %.2f ms, fill %.2f ms\n",
+                     bench.runtimeView().size(), updateMs, fillMs);
+    }
 }
