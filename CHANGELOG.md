@@ -7,6 +7,20 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (C4 — streaming cities)
+
+- `StreamParams::streamCities` (opt-in): the cities (`GeneratedWorld::cities`) use the same
+  chunk streaming pipeline as terrain/vegetation/props/buildings instead of attaching at
+  once.
+- `prepareCityChunks()` cuts all cities into per-chunk parts once at streamer setup
+  (slabs by triangle centroid, placed objects by position); read-only afterwards, shared
+  with the worker threads via `shared_ptr`.
+- `ChunkMeshKind` 12 → 17 (`CityGround`, `CityRoads`, `CityPavements`, `CityDistricts`,
+  `CityWalls`); `ChunkMeshData` carries `city`/`cityBuilding` tags; `EntrySetup` grew to
+  `(entry, kind, building, city, cityBuilding)`.
+- Tests: `testCityStreaming` (preservation, determinism, tagged builds) + updated
+  `gl_smoke_streaming`.
+
 ### Added (12c — simulation serialization)
 
 - `io/binary.hpp`: `BlobWriter`/`BlobReader` — little-endian, bounds-checked blob I/O with

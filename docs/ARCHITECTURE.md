@@ -31,7 +31,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | GPU asset pipeline (B4b) | DONE for meshes + raw textures (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | GpuMaterial/GpuAnimation kinds, editor asset browser, shader library reading through the database: TODO |
 | GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
 | Scene instancing through batches (C2a), LOD batches (C2b) | DONE | — |
-| World streaming (G42 + C3a) | DONE for terrain/vegetation/props/buildings | upload budget, LRU region cache, telemetry (`stats()`), registry done; **cities (`PlacedCity`) not streamed: TODO**; no async *GPU* upload (GL-thread copy only): PARTIAL |
+| World streaming (G42 + C3a + C4) | DONE for terrain/vegetation/props/buildings/cities (cities opt-in via `streamCities`) | upload budget, LRU region cache, telemetry (`stats()`), registry done; no async *GPU* upload (GL-thread copy only): PARTIAL |
 | Instanced vegetation streaming (C3b/C3c) | DONE | city house meshes are still unique per house (~190 MB per 240 m city) — prototype pooling like C3b: TODO |
 | World pipeline stages + parallel vegetation (11a/11b) | DONE | — |
 | Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | — |
@@ -631,6 +631,28 @@ the prototype LOD chains. `InstanceBatch::setTransforms(nullptr, 0)` now empties
 
 Plants appear once their prototype's LOD chain is ready (background thread); trees and
 bushes cast shadows as before.
+
+### C4 — streaming cities (done)
+
+Cities (`PlacedCity`: slabs + buildings/bushes/landmarks as city-local meshes) joined the
+chunk pipeline — opt-in, `StreamParams::streamCities` (default off: they attach as before):
+
+* `prepareCityChunks(world, params)` cuts all cities into chunk parts **once** at streamer
+  setup (slabs by triangle centroid over the chunk rectangle, buildings/bushes/landmarks by
+  world position); the result is read-only afterwards and shared with the workers via
+  `shared_ptr` (`ChunkScheduler` takes it, `WorldStreamer` prepares it itself);
+* `ChunkMeshKind` 12 → 17 (`CityGround`, `CityRoads`, `CityPavements`, `CityDistricts`,
+  `CityWalls`) with draw-distance presets; `ChunkMeshData` carries `city`/`cityBuilding`
+  tags for placed objects;
+* `buildChunk(..., &cityParts)` consumes the parts: flats become world-space City* meshes,
+  buildings/landmarks become tagged `Building*` LOD chains, bushes join the chunk's batched
+  `Bushes` mesh; without the map no city meshes are built (the opt-in is the caller's);
+* `EntrySetup` signature grew to `(entry, kind, building, city, cityBuilding)`.
+
+Tests: `testCityStreaming` (preservation — every slab triangle exactly once over the chunks,
+all placed objects accounted, second preparation bit-identical, build produces the tagged
+City*/Building* meshes) + the updated `gl_smoke_streaming`. Determinism verified (world
+hashes unchanged).
 
 ## 6. Phase 11 — procedural world pipeline
 

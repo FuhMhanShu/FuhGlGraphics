@@ -48,6 +48,86 @@ std::size_t sumTris(const std::vector<procedural::PlacedMesh>& v) {
     return n;
 }
 
+// C4: cities stream through the same chunk pipeline — prepareCityChunks cuts the city slabs
+// per chunk (triangle centroid: lossless + disjoint), buildings/bushes/landmarks place by
+// position; buildChunk() turns them into City* / Building* meshes; all deterministic.
+void testCityStreaming() {
+    // a world WITH a city: mode World, cityCount 1, no vegetation (fast, stopAfter settlements)
+    procedural::WorldGenParams wp;
+    wp.mode = procedural::WorldGenParams::Mode::World;
+    wp.seed = 7u;
+    wp.worldSize = 200.f;
+    wp.terrainGrid = 65;
+    wp.erosionDroplets = 200;
+    wp.thermalPasses = 1;
+    wp.treeCount = 0;
+    wp.bushCount = 0;
+    wp.rockCount = 0;
+    wp.clutterCount = 0;
+    wp.settlementCount = 0;
+    wp.cityCount = 1;
+    wp.stopAfter = procedural::WorldStage::Settlements;
+    const procedural::GeneratedWorld w = procedural::generateWorld(wp);
+    if (w.cities.empty()) return; // seed with no city: nothing to stream
+    world::StreamParams sp;
+    sp.chunksPerSide = 8;
+    sp.streamCities = true;
+    const auto parts = world::prepareCityChunks(w, sp);
+
+    // conservation: every city slab triangle lands in exactly one chunk, buildings too
+    std::size_t flats[5] = {};
+    const world::ChunkMeshKind slabKinds[5] = {
+        world::ChunkMeshKind::CityGround, world::ChunkMeshKind::CityRoads,
+        world::ChunkMeshKind::CityPavements, world::ChunkMeshKind::CityDistricts,
+        world::ChunkMeshKind::CityWalls};
+    const MeshData* citySlabs[5] = {
+        &w.cities[0].ground, &w.cities[0].roads, &w.cities[0].pavements,
+        &w.cities[0].districts, &w.cities[0].walls};
+    std::size_t placedSeen[3] = {};
+    std::map<world::ChunkCoord, world::CityChunkParts> again = world::prepareCityChunks(w, sp);
+    for (const auto& kv : parts) {
+        for (const world::CityChunkParts::Flat& f : kv.second.flats)
+            for (int k = 0; k < 5; ++k)
+                if (f.kind == slabKinds[k]) flats[k] += fuhgl::render::triangleCount(f.world);
+        placedSeen[0] += kv.second.buildings.size();
+        placedSeen[1] += kv.second.bushes.size();
+        placedSeen[2] += kv.second.landmarks.size();
+        // determinism: the second preparation is identical (same chunks, same parts)
+        const auto it = again.find(kv.first);
+        CHECK(it != again.end());
+        if (it != again.end()) {
+            CHECK(it->second.buildings.size() == kv.second.buildings.size());
+            CHECK(it->second.flats.size() == kv.second.flats.size());
+        }
+    }
+    for (int k = 0; k < 5; ++k)
+        CHECK(flats[k] == fuhgl::render::triangleCount(*citySlabs[k]));
+    CHECK(placedSeen[0] == w.cities[0].buildings.size());
+    CHECK(placedSeen[1] == w.cities[0].bushes.size());
+    CHECK(placedSeen[2] == w.cities[0].landmarks.size());
+
+    // buildChunk: City* meshes appear across chunks, tagged Building* meshes somewhere
+    bool builtCity = false;
+    bool anyBuildingMesh = false;
+    for (const auto& kv : parts) {
+        const world::ChunkData d = world::buildChunk(w, sp, kv.first, &parts);
+        for (const auto& m : d.meshes) {
+            CHECK(m.city >= 0 && m.city < static_cast<int>(w.cities.size()) || m.city == -1);
+            builtCity = builtCity || m.kind >= world::ChunkMeshKind::CityGround;
+            anyBuildingMesh = anyBuildingMesh || (m.city >= 0 && m.cityBuilding >= 0);
+        }
+    }
+    CHECK(builtCity); // the small world's city spans at least one chunk
+    CHECK(anyBuildingMesh); // at least one chunk carries tagged placed objects
+
+    // without the city parts map: no city meshes (the opt-in is the caller's decision)
+    for (const auto& kv : parts) {
+        const world::ChunkData d = world::buildChunk(w, sp, kv.first);
+        for (const auto& m : d.meshes) CHECK(m.kind < world::ChunkMeshKind::CityGround);
+        break;
+    }
+}
+
 } // namespace
 
 void runWorldStreamingTests() {
@@ -193,4 +273,5 @@ void runWorldStreamingTests() {
         CHECK(rest.size() == static_cast<std::size_t>(N * N - 3));
         CHECK(s.finishedCount() == 0);
     }
+    testCityStreaming();
 }

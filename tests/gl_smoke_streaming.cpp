@@ -76,7 +76,7 @@ int main() {
     int setupCalls = 0;
     {
         world::WorldStreamer streamer(world, worldNode, sp);
-        streamer.setEntrySetup([&](scene::MeshEntry& e, world::ChunkMeshKind kind, int) {
+        streamer.setEntrySetup([&](scene::MeshEntry& e, world::ChunkMeshKind kind, int, int, int) {
             ++setupCalls;
             if (kind == world::ChunkMeshKind::Terrain) e.roughness = 0.9f;
         });
