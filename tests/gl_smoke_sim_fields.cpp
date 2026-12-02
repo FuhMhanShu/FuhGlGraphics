@@ -1,9 +1,10 @@
 // Headless 12d smoke test (label "gl_context"): a ground plane opts into the
 // live simulation field tint (MeshEntry::simTint, DeferredRenderer::setSimFields).
-// The scene renders once with the pristine atlas and once after the simulation
-// burnt + dried the centre — the tinted frame must be measurably darker there
-// (the atlas is live, not a once-per-shot bake) and no GL error may be left
-// over. Skips cleanly with exit code 77 without GL >= 3.3.
+// The G-buffer albedo attachment is read directly (no post-chain noise) for three
+// configurations — opt-in with the pristine atlas, opt-in with the burnt atlas,
+// and the burnt atlas with the opt-in OFF. Expectations: the tint path works
+// (a != c: the atlas tints the ground), and the burnt state darkens it (b < a).
+// Skips cleanly with exit code 77 without GL >= 3.3.
 
 #include <fuhglgraphics/graphics.hpp>
 #include <fuhglgraphics/gpu/sim_fields.hpp>
@@ -40,35 +41,38 @@ bool headlessContext(fuhgl::Window& window) {
     return true;
 }
 
-std::vector<unsigned char> renderFrame(fuhglgraphics::scene::Scene& scene, fuhgl::FirstPersonCamera& cam,
-                                       fuhglgraphics::render::DeferredRenderer& renderer,
-                                       fuhglgraphics::gpu::SimFieldTexture* sim) {
+/// Renders the scene and returns the mean G-buffer albedo (0..255) over the
+/// lower frame half — the part of the view that shows the ground quad.
+double renderGbufferAlbedo(fuhglgraphics::scene::Scene& scene, fuhgl::FirstPersonCamera& cam,
+                            fuhglgraphics::render::DeferredRenderer& renderer,
+                            fuhglgraphics::gpu::SimFieldTexture* sim) {
     using namespace fuhglgraphics;
     renderer.setSimFields(sim);
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 2; ++i) {
         scene::FrameData frame;
         scene.fillFrame(frame, &cam, W, H);
-        frame.effects.enable(render::Effect::Tonemap);
         frame.effects.applyTo(renderer);
         renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems,
                         frame.lightProbes, &frame.decals, frame.water, &frame.skins,
                         &frame.subsurface, frame.weather, &frame.simTint);
     }
-    renderer.output().bind();
     std::vector<unsigned char> px(static_cast<std::size_t>(W) * H * 4, 0);
-    fuhgl::gl::readPixels(0, 0, W, H, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, px.data());
-    fuhgl::gl::flush();
-    return px;
-}
-
-long centerLuma(const std::vector<unsigned char>& px) {
-    long sum = 0;
-    for (int y = H / 3; y < 2 * H / 3; ++y)
-        for (int x = W / 3; x < 2 * W / 3; ++x) {
+    renderer.texAlbedo().bind(fuhgl::gl::GL_TEXTURE0);
+    fuhgl::gl::functions().glGetTexImage(fuhgl::gl::GL_TEXTURE_2D, 0, fuhgl::gl::GL_RGBA,
+                                         fuhgl::gl::GL_UNSIGNED_BYTE, px.data());
+    double sum = 0;
+    int count = 0;
+    for (int y = H / 2; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
             const std::size_t i = (static_cast<std::size_t>(y) * W + x) * 4;
             sum += px[i] + px[i + 1] + px[i + 2];
+            ++count;
         }
-    return sum;
+    if (fuhgl::gl::functions().glGetError() != 0) {
+        std::fprintf(stderr, "gl_smoke_sim_fields: GL error left over\n");
+        std::exit(1);
+    }
+    return sum / count;
 }
 
 } // namespace
@@ -79,8 +83,8 @@ int main() {
     if (!headlessContext(window)) return kSkip;
 
     // a flat 8x8 cell grid (cellSize 2 m -> 16 m extent) centred on the origin;
-    // the ground quad spans the same rectangle. Moisture 0.1 (dry) so the centre
-    // cell carries ignitable fuel (ignitionMoisture 0.45) and shows the drought tint
+    // the ground quad spans the same rectangle. Moisture 0.1 (dry): the centre
+    // cell carries ignitable fuel (ignitionMoisture 0.45) and shows the drought tint.
     world::WorldSimulation sim;
     sim.initUniform(8, 8, 2.f, 0.1f, 0.8f);
     gpu::SimFieldTexture simTex;
@@ -114,10 +118,10 @@ int main() {
     if (!renderer.create(W, H, 0)) return 1;
     renderer.setEffectEnabled(render::Effect::Taa, false);
 
-    // baseline: the live atlas is attached, the simulation state is still pristine
-    const auto pristine = renderFrame(scene, cam, renderer, &simTex);
+    // a) opt-in + pristine atlas
+    const double albedoPristine = renderGbufferAlbedo(scene, cam, renderer, &simTex);
 
-    // burn + dry the centre: char + drought change the fields -> the atlas -> the frame
+    // burn + dry the centre: char + drought change the fields -> the atlas -> the tint
     if (!sim.ignite(0.f, 0.f)) {
         std::fprintf(stderr, "gl_smoke_sim_fields: the centre cell carries no dry fuel\n");
         return 1;
@@ -130,25 +134,29 @@ int main() {
         std::fprintf(stderr, "gl_smoke_sim_fields: atlas update failed\n");
         return 1;
     }
-    const auto burnt = renderFrame(scene, cam, renderer, &simTex);
-
-    // the atlas was really re-uploaded (live, not a once-per-shot bake)
     if (simTex.uploads() < 2) {
         std::fprintf(stderr, "gl_smoke_sim_fields: no re-upload after the sim advanced\n");
         return 1;
     }
 
-    const long lumaPristine = centerLuma(pristine);
-    const long lumaBurnt = centerLuma(burnt);
-    std::fprintf(stderr, "gl_smoke_sim_fields: pristine=%ld burnt=%ld uploads=%llu bytes=%llu\n",
-                 lumaPristine, lumaBurnt, (unsigned long long)simTex.uploads(),
+    // b) opt-in + burnt atlas / c) opt-out + burnt atlas
+    const double albedoBurnt = renderGbufferAlbedo(scene, cam, renderer, &simTex);
+    ge.simTint = false;
+    const double albedoUntinted = renderGbufferAlbedo(scene, cam, renderer, &simTex);
+    ge.simTint = true;
+
+    std::fprintf(stderr,
+                 "gl_smoke_sim_fields: gbuffer albedo %.1f (pristine+simTint) / %.1f (burnt+simTint)"
+                 " / %.1f (burnt, no simTint), uploads=%llu bytes=%llu\n",
+                 albedoPristine, albedoBurnt, albedoUntinted, (unsigned long long)simTex.uploads(),
                  (unsigned long long)simTex.uploadBytes());
-    if (lumaBurnt >= lumaPristine) {
-        std::fprintf(stderr, "gl_smoke_sim_fields: the burnt state did not darken the ground\n");
+
+    if (std::fabs(albedoPristine - albedoUntinted) < 1.0) {
+        std::fprintf(stderr, "gl_smoke_sim_fields: the atlas does not tint the opt-in item\n");
         return 1;
     }
-    if (fuhgl::gl::functions().glGetError() != 0) {
-        std::fprintf(stderr, "gl_smoke_sim_fields: GL error left over\n");
+    if (albedoBurnt >= albedoPristine) {
+        std::fprintf(stderr, "gl_smoke_sim_fields: the burnt state did not darken the ground\n");
         return 1;
     }
     std::fprintf(stderr, "gl_smoke_sim_fields: ok\n");
