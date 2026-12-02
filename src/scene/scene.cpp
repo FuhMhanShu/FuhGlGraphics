@@ -26,6 +26,7 @@ void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, 
     auto castShadow = std::move(frame.castShadow);
     auto skins = std::move(frame.skins);
     auto subsurface = std::move(frame.subsurface);
+    auto simTint = std::move(frame.simTint);
     auto batches = std::move(frame.instanceBatches);
     frame = FrameData{};
     batches.clear();
@@ -36,12 +37,14 @@ void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, 
     castShadow.clear();
     skins.clear();
     subsurface.clear();
+    simTint.clear();
     frame.view.items = std::move(items);
     frame.view.lights = std::move(lights);
     frame.materialIds = std::move(materialIds);
     frame.castShadow = std::move(castShadow);
     frame.skins = std::move(skins);
     frame.subsurface = std::move(subsurface);
+    frame.simTint = std::move(simTint);
     frame.view.camera = camera;
     frame.view.width = width;
     frame.view.height = height;

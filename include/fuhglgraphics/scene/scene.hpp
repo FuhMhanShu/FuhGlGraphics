@@ -64,6 +64,7 @@ struct FrameData {
     const water::WaterSurface* water = nullptr;                    ///< G13 water surface (first wins)
     std::vector<const anim::GpuSkinner*> skins;                    ///< G14 GPU skinning, parallel to view.items (MeshEntry::gpuSkin)
     std::vector<float> subsurface;                                 ///< G33 SSS factors, parallel to view.items (MeshEntry::subsurface)
+    std::vector<bool> simTint;                                     ///< 12d sim-field tint opt-in, parallel to view.items (MeshEntry::simTint)
     const weather::WeatherSystem* weather = nullptr;               ///< G38 weather state (first WeatherComponent in the graph wins)
     std::vector<render::FireSource> fires;                         ///< G44 fires (FireComponent) -> DeferredRenderer::setFires
     std::vector<render::GlassItem> glass;                          ///< G45 glass items (GlassComponent) -> DeferredRenderer::setGlass

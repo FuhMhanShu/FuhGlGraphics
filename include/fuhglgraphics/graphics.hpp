@@ -43,6 +43,7 @@
 #include <fuhglgraphics/render/gpu_profiler.hpp>
 #include <fuhglgraphics/render/render_graph_info.hpp>
 #include <fuhglgraphics/gpu/gpu_resources.hpp>
+#include <fuhglgraphics/gpu/sim_fields.hpp>
 #include <fuhglgraphics/shader/shader_library.hpp>
 #include <fuhglgraphics/assets/asset_database.hpp>
 #include <fuhglgraphics/assets/mesh_pack.hpp>

@@ -47,6 +47,7 @@ int main() {
     runUiTests();
     runProfilerTests();
     runGpuAssetsTests();
+    runSimFieldsTests();
     runGpuResourceTests();
     runShaderLibraryTests();
     runMaterialBlockTests();

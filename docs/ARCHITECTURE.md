@@ -36,6 +36,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | World pipeline stages + parallel vegetation (11a/11b) | DONE | — |
 | Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | — |
 | Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP sim query/control on top: P3 |
+| Live sim → GPU terrain (12d) | DONE (RGBA16F field atlas + G-buffer `simTint` sampling, opt-in `--live-sim`) | per-pixel wetness darkening via the G22 post effect stays global (camera sample): TODO |
 | World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) | libm-dependent transcendental functions diverge across machines (documented §9): deterministic math layer TODO (next 17 step) |
 | Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
 | Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
@@ -773,19 +774,32 @@ tint or sample the sim fields in its shader).
   verified by the world hash (Phase 17);
 * the state hash (`WorldSimulation::hash()`) stays the determinism fingerprint on top.
 
-Open (12d+): MCP simulation query/control on top of this (P3), live sim fields → GPU
-terrain texture (below).
+Open (12d+): MCP simulation query/control on top of this (P3).
 
-### 12d — live sim → GPU (planned, P1)
+### 12d — live sim → GPU (done)
 
-Today `surfaceTint()` bakes burn scars/drought into the terrain albedo once per shot. Plan:
-the five sim fields (`moisture`, `surfaceWet`, `vegetation`, `fire`, `char` — already
-exposed as raw arrays for exactly this) upload into one RG/R texture per field (or a packed
-RGBA16F atlas), re-uploaded (sub-image) when a step changed cells; the terrain shader
-replaces the baked tint by sampling the fields (uniform grid extent = sim origin/cellSize,
-bilinear in-shader). Consume through the B4b GPU asset/upload path; acceptance: burn scars
-appear live during a wildfire run, no per-shot bake, deterministic (fields are already
-hash-verified).
+The simulation surface fields now reach the terrain **live** — `surfaceTint()` stays as the
+CPU/reference path (tests, non-GL consumers), the renderer no longer needs a per-shot bake:
+
+* `gpu::SimFieldTexture` (`gpu/sim_fields.hpp`): one **RGBA16F atlas over the sim cell grid**
+  (R = soil moisture, G = surface wetness, B = vegetation, A = char) with a half-float packer
+  (`packHalfFloat`, round-to-nearest-even) and `packSimFields()` (pure CPU, unit-tested,
+  deterministic like the fields). `update()` re-uploads one whole-image sub-image when
+  `stepCount()`/geometry changed — **90 µs CPU per upload for the 128² reference grid
+  (128 KiB)**, measured over 2 000 uploads;
+* the G-buffer pass samples the atlas for the items that opt in
+  (`MeshEntry::simTint`, unit `kTextureUnitSimFields` = 2 — free in that pass) and applies
+  the **same drought/ash math as `surfaceTint()`**, in the same stage (authored sRGB space,
+  before the sRGB decode), so the live path renders identically to the baked one for an
+  identical field state. Fire stays on the G44 FireSource volumes; per-pixel wetness
+  darkening via the G22 post effect is still camera-sampled (global) — TODO;
+* `worldgen_screenshot --live-sim`: the wildfire shot bakes the splat albedo untinted,
+  binds the atlas and steps the simulation during the warmup frames (deterministically —
+  the fire front keeps moving); without the flag everything is as before.
+
+Tests: `test_sim_fields` (packing + interleaving + determinism) and
+`gl_smoke_sim_fields` (GL: pristine vs. burnt frame measurably darker at the scar,
+no GL error, upload counter verified).
 
 ## 8. Phase 16 — rendering 2.0
 

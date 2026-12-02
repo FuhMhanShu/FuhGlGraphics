@@ -48,6 +48,7 @@ add_executable(fuhglgraphics_tests
     test_material_block.cpp
     test_scene_runtime.cpp
     test_asset_database.cpp
+    test_sim_fields.cpp
     test_instance_batch.cpp
     test_world_simulation.cpp
     test_procedural_landmarks.cpp
@@ -347,6 +348,14 @@ add_executable(fuhglgraphics_gl_smoke_gpu_assets gl_smoke_gpu_assets.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_gpu_assets PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_gpu_assets COMMAND fuhglgraphics_gl_smoke_gpu_assets)
 set_tests_properties(fuhglgraphics_gl_smoke_gpu_assets PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# 12d live simulation fields smoke test (label "gl_context"): the RGBA16F field atlas is
+# uploaded + re-uploaded when the sim advances, sampled in the G-buffer pass (simTint) —
+# the burnt frame is measurably darker.
+add_executable(fuhglgraphics_gl_smoke_sim_fields gl_smoke_sim_fields.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_sim_fields PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_sim_fields COMMAND fuhglgraphics_gl_smoke_sim_fields)
+set_tests_properties(fuhglgraphics_gl_smoke_sim_fields PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 
 # Milestone B2 material system smoke test (label "gl_context"): MaterialBlock UBO path in the
 # G-buffer pass — shared materials deduplicated, per-item MaterialInstance overrides visible in

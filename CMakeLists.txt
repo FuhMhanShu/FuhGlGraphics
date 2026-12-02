@@ -44,6 +44,7 @@ add_library(fuhglgraphics STATIC
     src/render/instance_batch.cpp
     src/gpu/gpu_assets.cpp
     src/gpu/gpu_resources.cpp
+    src/gpu/sim_fields.cpp
     src/shader/shader_library.cpp
     src/assets/asset_database.cpp
     src/assets/mesh_pack.cpp

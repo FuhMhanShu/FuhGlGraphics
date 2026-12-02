@@ -43,6 +43,7 @@
 // Exit code 2 when no headless GL context is available.
 
 #include <fuhglgraphics/graphics.hpp>
+#include <fuhglgraphics/gpu/sim_fields.hpp>
 #include <fuhglgraphics/procedural/ambient_life.hpp>
 #include <fuhglgraphics/procedural/building_materials.hpp>
 #include <fuhglgraphics/procedural/citygen.hpp>
@@ -96,6 +97,7 @@ struct Args {
     std::string surface = "asphalt"; // asphalt | cobble | paving | dirt (city road surface)
     std::string fx = "all"; // village extra effects: all | none | comma list (hbao,ssr,bloom,volumetric,wetness)
     bool wet = false; // wet roads: dark + reflective
+    bool liveSim = false; // --live-sim: wildfire terrain tint sampled live from the sim field atlas (12d), not baked
     std::string only; // --mode daycycle / rain: render only this shot (e.g. "night", "street")
 };
 
@@ -113,6 +115,7 @@ Args parseArgs(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--surface") == 0 && i + 1 < argc) a.surface = argv[++i];
         else if (std::strcmp(argv[i], "--fx") == 0 && i + 1 < argc) a.fx = argv[++i];
         else if (std::strcmp(argv[i], "--wet") == 0) a.wet = true;
+        else if (std::strcmp(argv[i], "--live-sim") == 0) a.liveSim = true;
         else if (std::strcmp(argv[i], "--era") == 0 && i + 1 < argc) {
             if (!fuhglgraphics::procedural::eraFromName(argv[++i], a.era))
                 std::fprintf(stderr, "worldgen_screenshot: unknown --era '%s' (modern|medieval|antique)\n", argv[i]);
@@ -174,7 +177,7 @@ bool renderToPng(fuhglgraphics::scene::Scene& scn, fuhgl::FirstPersonCamera& cam
         renderer.setFires(frame.fires.empty() ? nullptr : &frame.fires); // G44 (FireComponent)
         renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems,
                         frame.lightProbes, &frame.decals, frame.water, &frame.skins, &frame.subsurface,
-                        frame.weather);
+                        frame.weather, &frame.simTint);
         renderer.setFires(nullptr);
     }
     fuhgl::gl::flush();
@@ -1844,8 +1847,12 @@ int main(int argc, char** argv) {
 
         scene::Scene scene;
         MeshArena arena;
+        // 12d --live-sim: the splat albedo stays untinted; the drought/burn-scar tint is applied
+        // in the G-buffer pass by sampling the live sim field atlas (kept current per frame below)
         const fuhgl::Texture splatTex = makeSplatAlbedoTex(
-            world, [&](const fuhgl::math::Vec3& c, float x, float z) { return sim.surfaceTint(c, x, z); });
+            world, [&](const fuhgl::math::Vec3& c, float x, float z) {
+                return args.liveSim ? c : sim.surfaceTint(c, x, z);
+            });
         scene::Node& tn = scene.root().createChild("terrain");
         fuhgl::render::Mesh terrainMesh;
         terrainMesh.setMeshData(terrainMeshData(world));
@@ -1856,6 +1863,7 @@ int main(int argc, char** argv) {
             te.roughness = 1.f;
             te.castShadow = true;
             te.materialId = 1;
+            if (args.liveSim) te.simTint = true; // 12d: sample the live field atlas in the G-buffer pass
         }
         scene.root().effects.enable(render::Effect::Water);
         scene::WaterComponent* water = nullptr;
@@ -1909,8 +1917,21 @@ int main(int argc, char** argv) {
         cam.position = {camX, std::max(world.heightAt(camX, camZ), world.waterLevelWorld) + 20.f, camZ};
         aimAt(cam, {front.x + wdx * 8.f, front.y + 1.f, front.z + wdz * 8.f});
         const std::string path = args.prefix + "_wildfire.png";
+        // 12d --live-sim: the atlas follows the simulation every frame (the fire front keeps
+        // moving across the warmup frames, deterministically), the terrain samples it live
+        gpu::SimFieldTexture liveSimTex;
+        if (args.liveSim && !liveSimTex.create(sim)) {
+            std::fprintf(stderr, "worldgen_screenshot: live-sim atlas creation failed\n");
+            return 1;
+        }
+        if (args.liveSim) renderer.setSimFields(&liveSimTex);
+        const auto liveTick = [&](float) {
+            if (!args.liveSim) return;
+            sim.step(fireWeather, 1.f / 60.f);
+            liveSimTex.update(sim);
+        };
         if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, path,
-                         water ? &water->surface : nullptr, &env)) {
+                         water ? &water->surface : nullptr, &env, nullptr, 1.f, 0.f, liveTick)) {
             std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", path.c_str());
             return 1;
         }

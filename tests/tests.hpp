@@ -45,6 +45,7 @@ void runWeatherTests();
 void runUiTests();
 void runProfilerTests();
 void runGpuAssetsTests();
+void runSimFieldsTests();
 void runGpuResourceTests();
 void runShaderLibraryTests();
 void runMaterialBlockTests();

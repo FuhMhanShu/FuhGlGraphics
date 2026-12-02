@@ -1,6 +1,7 @@
 #include "fuhglgraphics/render/deferred_renderer.hpp"
 #include "fuhglgraphics/render/sky.hpp"
 #include "fuhglgraphics/gpu/gpu_resources.hpp"
+#include "fuhglgraphics/gpu/sim_fields.hpp"
 #include "fuhglgraphics/shader/shader_library.hpp"
 #include "fuhglgraphics/render/material_block.hpp"
 
@@ -834,7 +835,8 @@ bool DeferredRenderer::buildPostGraph() {
 void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
                                      const std::vector<std::uint32_t>* materialIds,
                                      const std::vector<const anim::GpuSkinner*>* skins,
-                                     const std::vector<float>* subsurface) {
+                                     const std::vector<float>* subsurface,
+                                     const std::vector<bool>* simTint) {
     Impl& im = *impl_;
     auto& f = fuhgl::gl::functions();
     fuhgl::gl::enable(fuhgl::gl::Cap::DepthTest);
@@ -898,18 +900,33 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     mats.upload();
     profiler_.counters().materialSlots = static_cast<std::uint32_t>(mats.slotCount());
     struct ItemLocs {
-        fuhgl::gl::GLint model, instanced, materialId, sss;
+        fuhgl::gl::GLint model, instanced, materialId, sss, simTint;
     };
-    auto locsOf = [](fuhgl::Program& p) {
+    // 12d: the live sim field atlas is bound once per G-buffer program (unit 2 is free in this
+    // pass: the material textures sit on units 3/4/5, shadow units are lighting-pass-only)
+    const bool simBound = simFields_ && simFields_->texture() != nullptr;
+    auto bindSimUniforms = [&](fuhgl::Program& p) {
         p.use();
+        p.setUniform(p.uniformLocation("uSimTex"), kTextureUnitSimFields);
+        p.setUniform("uSimTint", 0); // default; set per item below
+        if (simBound) {
+            p.setUniform("uSimGrid", simFields_->gridSize());
+            p.setUniform("uSimOriginCell", fuhgl::math::Vec3(simFields_->origin().x, simFields_->origin().y,
+                                                             simFields_->cellSize()));
+            fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + kTextureUnitSimFields);
+            f.glBindTexture(fuhgl::gl::GL_TEXTURE_2D, simFields_->texture()->id());
+        }
+    };
+    auto locsOf = [&](fuhgl::Program& p) {
+        bindSimUniforms(p);
         p.setUniform(p.uniformLocation("uMatTex"), fuhgl::render::kTextureUnitAlbedo);
         p.setUniform(p.uniformLocation("uNormalTex"), fuhgl::render::kTextureUnitNormalMap);
         p.setUniform(p.uniformLocation("uHeightTex"), fuhgl::render::kTextureUnitHeightMap);
         return ItemLocs{p.uniformLocation("uModel"), p.uniformLocation("uInstanced"), p.uniformLocation("uMaterialId"),
-                        p.uniformLocation("uSss")};
+                        p.uniformLocation("uSss"), p.uniformLocation("uSimTint")};
     };
     const bool skinAvailable = im.skinProgramReady && effectEnabled(Effect::GpuSkinning);
-    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1};
+    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1};
     const ItemLocs plainLocs = locsOf(prog); // leaves the plain program current
     fuhgl::gl::GLuint boundTex[3] = {~0u, ~0u, ~0u}; // albedo, normal, height units
     auto bindTex = [&](int k, int unit, const fuhgl::Texture* t) {
@@ -926,6 +943,8 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         // G33: per-item subsurface factor -> oPbr.a (parallel array, 0 when absent / no preset)
         const bool preset = item.material && item.material->builtinShader;
         p.setUniform(l.sss, preset && subsurface && i < subsurface->size() ? (*subsurface)[i] : 0.f);
+        // 12d: per-item sim-field tint opt-in (terrain)
+        p.setUniform(l.simTint, simBound && simTint && i < simTint->size() && (*simTint)[i] ? 1 : 0);
         mats.bind(itemSlot[i]);
         if (preset) {
             bindTex(0, fuhgl::render::kTextureUnitAlbedo, item.material->albedoTexture);
@@ -988,6 +1007,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             prog.setUniform(plainLocs.materialId, batch->materialId);
             const bool preset = batch->material && batch->material->builtinShader;
             prog.setUniform(plainLocs.sss, preset ? batch->subsurface : 0.f);
+            prog.setUniform(plainLocs.simTint, 0); // 12d: batches opt out (vegetation handles burns on the CPU)
             mats.bind(batchSlot[b]);
             if (preset) {
                 bindTex(0, fuhgl::render::kTextureUnitAlbedo, batch->material->albedoTexture);
@@ -1214,7 +1234,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
                               const water::WaterSurface* water,
                               const std::vector<const anim::GpuSkinner*>* skins,
                               const std::vector<float>* subsurface,
-                              const weather::WeatherSystem* weather) {
+                              const weather::WeatherSystem* weather,
+                              const std::vector<bool>* simTint) {
     if (!scene.camera || width_ <= 0) return;
     const auto t0 = std::chrono::steady_clock::now();
     fuhgl::render::SceneView s = scene;
@@ -1368,7 +1389,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
 
     curScene_ = &s;
     profiler_.push("gbuffer");
-    renderGBuffer(s, materialIds, skins, subsurface); // G14 skins + G33 SSS factors forwarded to the G-buffer pass
+    renderGBuffer(s, materialIds, skins, subsurface, simTint); // G14 skins + G33 SSS + 12d sim tint
     frameRan("gbuffer");
     profiler_.pop(); // gbuffer
     scene.lastLodLevel = s.lastLodLevel;  // G20: propagate the resolved LOD level (F41) to the caller

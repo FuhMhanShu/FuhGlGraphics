@@ -156,6 +156,9 @@ public:
     int width() const { return w_; }
     int height() const { return h_; }
     float cellSize() const { return cell_; }
+    float originX() const { return originX_; } ///< world x of the cell-grid left edge
+    float originZ() const { return originZ_; } ///< world z of the cell-grid top edge
+    std::uint64_t stepCount() const { return steps_; } ///< fixed steps taken (12d: upload trigger)
     const SimParams& params() const { return p_; }
     /// @brief Raw fields (row-major, x + width * z) for upload as textures / debugging.
     const std::vector<float>& moisture() const { return moist_; }

@@ -7,6 +7,21 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (12d — live simulation fields on the GPU)
+
+- `gpu::SimFieldTexture` (`gpu/sim_fields.hpp`): one RGBA16F atlas over the
+  `WorldSimulation` cell grid (moisture, surface wetness, vegetation, char), re-uploaded
+  (sub-image) when the simulation advanced — 90 µs CPU / 128 KiB per upload on the 128²
+  reference grid.
+- The G-buffer pass samples the atlas for opt-in items (`MeshEntry::simTint`,
+  `DeferredRenderer::setSimFields()`), applying the same drought/burn-scar tint as
+  `WorldSimulation::surfaceTint()` in-shader — burn scars/drought render live instead of
+  baked per shot.
+- `worldgen_screenshot --live-sim`: the wildfire shot steps the simulation during the
+  warmup frames and samples the atlas live (deterministic).
+- Tests: `test_sim_fields` (packing, interleaving, determinism) +
+  `gl_smoke_sim_fields` (pristine vs. burnt frame darker, no GL error).
+
 ### Added (C4 — streaming cities)
 
 - `StreamParams::streamCities` (opt-in): the cities (`GeneratedWorld::cities`) use the same
