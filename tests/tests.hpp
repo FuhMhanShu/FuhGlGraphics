@@ -44,6 +44,7 @@ void runProceduralVegetationTests();
 void runWeatherTests();
 void runUiTests();
 void runProfilerTests();
+void runGpuAssetsTests();
 void runGpuResourceTests();
 void runShaderLibraryTests();
 void runMaterialBlockTests();

@@ -27,7 +27,8 @@ system counts as DONE only when it ships with tests and a measurement.
 | Material blocks/instances (B2a) | DONE | special materials (water/glass/fire/terrain) not yet mapped onto blocks |
 | Scene runtime hot paths (B3a) | DONE (−56 % instructions) | — |
 | Runtime scene view (B3b) | DONE (flat pre-order records, linear update, flat fill) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
-| Asset database (B4a) | DONE (source → derived, ids, dependency graph, incremental import) | **GPU asset pipeline: PARTIAL** — no GPU asset objects (GpuMesh/GpuTexture/…), shader library not reading through the database, editor asset browser missing |
+| Asset database (B4a) | DONE (source → derived, ids, dependency graph, incremental import) | — |
+| GPU asset pipeline (B4b) | DONE for meshes + raw textures (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | GpuMaterial/GpuAnimation kinds, editor asset browser, shader library reading through the database: TODO |
 | GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
 | Scene instancing through batches (C2a), LOD batches (C2b) | DONE | — |
 | World streaming (G42 + C3a) | DONE for terrain/vegetation/props/buildings | upload budget, LRU region cache, telemetry (`stats()`), registry done; **cities (`PlacedCity`) not streamed: TODO**; no async *GPU* upload (GL-thread copy only): PARTIAL |
@@ -479,6 +480,37 @@ pipeline *source → import settings → dependency graph → derived asset*:
 Not yet: GPU-side asset objects (textures/meshes created from derived data), the editor asset
 browser, wiring the shader library to read through the database — next steps once the world
 streaming (C) needs asynchronous asset loads.
+
+### B4b — GPU asset pipeline (done for meshes + raw textures)
+
+The missing *derived → GPU* stage of the plan (`source → importer → derived → GPU asset`):
+
+* `assets/mesh_pack.hpp` — the binary derived formats (pure, unit-tested): a mesh pack
+  `"FGGM"` (all glTF primitives in order) and the raw texture layout `"FGGT"` (RGBA8);
+* the glTF importer (version **2**, its old derived data is invalidated) now emits the
+  packed geometry instead of passing the source through — GPU assets are created from
+  content-hash keyed, incrementally re-imported bytes; external buffer/image URIs stay
+  tracked dependencies; glTF **images** are not decoded yet (no Qt-free decoder — see the
+  editor roadmap's PNG/JPEG step);
+* `gpu/gpu_assets.hpp`: `GpuAssets` — the cache of GL assets over the database:
+  `requestMeshes(id)` / `requestTexture(id)` return resident objects or start an async
+  load (`loadAsync`); `update()` completes finished loads on the GL thread (unpack →
+  `Mesh::create` + `setMeshData`, texture upload); assets with identical derived data
+  **share their GL objects** (dedup by derived key); `release()`/`clear()` evict;
+  `reloadIfChanged(id)` recreates when the derived key changed (source or dependency
+  edited) and keeps identical objects; `stats()` (created/deduped/pending/evicted/failed,
+  resident mesh + texture bytes); meshes are size-tracked in the A4 registry (category
+  Geometry), textures are registered as `TrackedResource` records that die with the asset;
+* no Qt, no exceptions, GL 3.3 baseline (no compute needed for the upload path).
+
+Tests: `test_gpu_assets.cpp` (formats: roundtrip single/multi-primitive, bad magic,
+truncation, broken stride, texture extent checks; GpuAssets bookkeeping without GL) and
+`gl_smoke_gpu_assets.cpp` (project with the quad glTF + a copy + a raw texture: async
+create, exact vertex/index counts, dedup shares the GL meshes, registry bytes, reload
+after an edit creates new objects with the new key, release/clear empties everything).
+
+Next in B4: GpuMaterial/GpuAnimation asset kinds, the editor asset browser on the
+AssetDatabase, the shader library reading sources through the database.
 
 ## 5. Milestone C — GPU culling, indirect rendering, LOD, streaming
 

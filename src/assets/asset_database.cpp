@@ -1,5 +1,7 @@
 #include "fuhglgraphics/assets/asset_database.hpp"
 
+#include "fuhglgraphics/assets/mesh_pack.hpp"
+#include "fuhglgraphics/io/gltf.hpp"
 #include "fuhglgraphics/io/json.hpp"
 
 #include <algorithm>
@@ -170,6 +172,11 @@ bool importShader(ImportContext& ctx) {
 }
 
 // .gltf: external buffer/image URIs are dependencies (a changed .bin re-imports the asset)
+// B4b version 2: the derived data is the packed geometry (mesh_pack.hpp "FGGM"), so GPU
+// assets are created from content-hash keyed, incrementally re-imported bytes instead of
+// re-parsing the glTF source. External buffer/image URIs stay tracked as dependencies.
+// Note: the primitive geometry is parsed from the on-disk source (io::loadGltf); images
+// are not part of the mesh pack (PNG/JPEG decode without Qt is a later editor step).
 bool importGltf(ImportContext& ctx) {
     const std::string ext = lower(fs::path(ctx.path).extension().string());
     if (ext == ".gltf") {
@@ -192,7 +199,12 @@ bool importGltf(ImportContext& ctx) {
             }
         }
     }
-    ctx.derived = ctx.source;
+    io::GltfAsset asset;
+    if (!io::loadGltf((fs::path(ctx.root) / ctx.path).string(), asset, &ctx.error)) return false;
+    std::vector<fuhgl::render::MeshData> primitives;
+    for (const io::GltfMesh& mesh : asset.meshes)
+        primitives.insert(primitives.end(), mesh.primitives.begin(), mesh.primitives.end());
+    ctx.derived = packMeshDataList(primitives);
     return true;
 }
 
@@ -357,8 +369,8 @@ bool AssetDatabase::open(const std::string& root, const std::string& cacheDir, s
     impl_->cache = fs::absolute(cacheDir);
     impl_->records.clear();
     for (const char* e : {".glsl", ".vert", ".frag", ".geom", ".comp"}) impl_->importers[e] = {"shader", 1, importShader};
-    impl_->importers[".gltf"] = {"gltf", 1, importGltf};
-    impl_->importers[".glb"] = {"gltf", 1, importGltf};
+    impl_->importers[".gltf"] = {"gltf", 2, importGltf}; // v2: derived = packed geometry (B4b)
+    impl_->importers[".glb"] = {"gltf", 2, importGltf};
     // index of a previous session
     std::vector<unsigned char> bytes;
     io::Json idx;

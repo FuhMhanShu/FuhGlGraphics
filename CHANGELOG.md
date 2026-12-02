@@ -7,6 +7,23 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (B4b — GPU asset pipeline)
+
+- `assets/mesh_pack.hpp`: the binary derived formats of the GPU asset pipeline (pure,
+  unit-tested) — mesh pack `"FGGM"` (packed `MeshData` primitives) and raw RGBA8 texture
+  `"FGGT"`.
+- glTF importer **v2**: the derived data of `.gltf`/`.glb` is now the packed geometry
+  instead of a source pass-through (old entries invalidated, one-time re-import); external
+  buffer/image URIs remain tracked dependencies. glTF images are not decoded yet (Qt-free
+  decoder comes with the editor roadmap's PNG/JPEG step).
+- `gpu/gpu_assets.hpp`: `GpuAssets` — derived → GPU stage: `requestMeshes`/`requestTexture`
+  (resident object or async load), `update()` completes loads on the GL thread, **dedup by
+  derived key** (identical derived data shares the GL meshes), `release`/`clear`,
+  `reloadIfChanged` recreates only when the derived key changed, `stats()`, registry
+  tracking (Geometry bytes + per-texture `TrackedResource` records).
+- Tests `test_gpu_assets.cpp` (formats + bookkeeping without GL) and
+  `gl_smoke_gpu_assets.cpp` (async create, dedup, reload, registry, GL-error-free).
+
 ### Added (B3b — runtime scene view)
 
 - `scene/runtime_view.hpp`: `RuntimeView` — flat pre-order linearization of the scene graph
