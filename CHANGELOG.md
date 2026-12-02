@@ -7,6 +7,21 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (12c — simulation serialization)
+
+- `io/binary.hpp`: `BlobWriter`/`BlobReader` — little-endian, bounds-checked blob I/O with
+  FNV-1a integrity checksums, shared by the engine's versioned binary formats (mesh_pack
+  refactored onto it).
+- `WorldSimulation::serialize()/deserialize()` ("FGSIM"): params, grid, static + dynamic
+  fields, step/counters, trailing checksum — the restored simulation evolves bit-identically
+  (randomness derives from seed/step/cell).
+- `WeatherSystem::serialize()/deserialize()` ("FGWX"): params + blend, sky time,
+  auto-advance, lightning state and the splitmix RNG state — bit-identical continuation.
+- `saveWorldState()/loadWorldState()` ("FGWS"): simulation + weather in one reproducible
+  file; corrupt files are rejected (checksums) and modify neither object.
+- Tests `test_world_simulation.cpp::testSerialization` (roundtrip, continuation identity,
+  corruption rejection, file container).
+
 ### Added (B4b — GPU asset pipeline)
 
 - `assets/mesh_pack.hpp`: the binary derived formats of the GPU asset pipeline (pure,

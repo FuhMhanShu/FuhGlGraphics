@@ -34,7 +34,8 @@ system counts as DONE only when it ships with tests and a measurement.
 | World streaming (G42 + C3a) | DONE for terrain/vegetation/props/buildings | upload budget, LRU region cache, telemetry (`stats()`), registry done; **cities (`PlacedCity`) not streamed: TODO**; no async *GPU* upload (GL-thread copy only): PARTIAL |
 | Instanced vegetation streaming (C3b/C3c) | DONE | city house meshes are still unique per house (~190 MB per 240 m city) — prototype pooling like C3b: TODO |
 | World pipeline stages + parallel vegetation (11a/11b) | DONE | — |
-| Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | **serialization (12c), MCP control, live sim → GPU/terrain shader: TODO** (burn scars are baked once per shot) |
+| Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | — |
+| Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP sim query/control on top: P3 |
 | World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) | libm-dependent transcendental functions diverge across machines (documented §9): deterministic math layer TODO (next 17 step) |
 | Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
 | Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
@@ -728,7 +729,41 @@ Limits: the terrain albedo is baked at heightmap resolution (129² over 200 m), 
 soft; the scar/drought state is baked once per shot (a live terrain would re-upload the
 tint or sample the sim fields in its shader).
 
-Open (12c+): sim state in serialization and MCP, live terrain-shader sampling.
+### 12c — simulation serialization (done)
+
+`World + Simulation + Weather` are now reproducible save/load states:
+
+* `io/binary.hpp`: `BlobWriter`/`BlobReader` — the little-endian, bounds-checked blob I/O
+  shared by the engine's versioned formats (sim state, weather state, B4b mesh packs;
+  mesh_pack now uses it too);
+* `WorldSimulation::serialize()/deserialize()` ("FGSIM"): params, grid geometry, static
+  fields (re-derivable from the world, stored anyway — load never needs the world),
+  dynamic fields, step/counters, trailing FNV-1a checksum over every byte; randomness is
+  derived from (seed, step, cell), so the restored simulation evolves **bit-identically**
+  given the same inputs (tested: 120 steps → save → restore into a differently initialized
+  simulation → identical hash/queries/stats → 60 more steps → identical hashes);
+* `WeatherSystem::serialize()/deserialize()` ("FGWX"): params + blend, sky time, auto-advance
+  schedule, lightning state and the **splitmix RNG state** — the restored weather continues
+  bit-identically (tested: 200 further updates, identical params + flash envelope);
+* `saveWorldState()/loadWorldState()` ("FGWS" container, `world/simulation.hpp`): sim +
+  weather in one file; corrupt files are rejected by the checksums and modify neither
+  object. The world itself is not stored — it regenerates from seed + params and is
+  verified by the world hash (Phase 17);
+* the state hash (`WorldSimulation::hash()`) stays the determinism fingerprint on top.
+
+Open (12d+): MCP simulation query/control on top of this (P3), live sim fields → GPU
+terrain texture (below).
+
+### 12d — live sim → GPU (planned, P1)
+
+Today `surfaceTint()` bakes burn scars/drought into the terrain albedo once per shot. Plan:
+the five sim fields (`moisture`, `surfaceWet`, `vegetation`, `fire`, `char` — already
+exposed as raw arrays for exactly this) upload into one RG/R texture per field (or a packed
+RGBA16F atlas), re-uploaded (sub-image) when a step changed cells; the terrain shader
+replaces the baked tint by sampling the fields (uniform grid extent = sim origin/cellSize,
+bilinear in-shader). Consume through the B4b GPU asset/upload path; acceptance: burn scars
+appear live during a wildfire run, no per-shot bake, deterministic (fields are already
+hash-verified).
 
 ## 8. Phase 16 — rendering 2.0
 
