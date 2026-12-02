@@ -15,6 +15,7 @@
 #include <fuhglgraphics/particles/particle_system.hpp>
 
 #include <cstdint>
+#include <string>
 
 namespace fuhgl::render { struct SceneView; }
 namespace fuhglgraphics::scene { struct EffectParams; }
