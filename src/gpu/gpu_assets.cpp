@@ -32,6 +32,9 @@ struct GpuAssets::Impl {
     std::vector<Pending> pending;
     std::unordered_map<std::uint64_t, assets::AssetId> meshByKey;    ///< derived key -> owner id
     std::unordered_map<std::uint64_t, assets::AssetId> textureByKey; ///< derived key -> owner id
+    /// @brief A4 registry records for the mesh vertex/index bytes (one per owner id; the
+    /// TrackedResource must outlive the call, otherwise it unregisters immediately).
+    std::map<assets::AssetId, TrackedResource> meshTracking;
     GpuAssets::Stats stats;
 };
 
@@ -136,7 +139,8 @@ int GpuAssets::update() {
                 impl_->meshByKey[key] = p.id; // we become the key's owner
             }
             if (registry_)
-                trackBytes(*registry_, "FGG.gpu.mesh", ResourceCategory::Geometry, meshBytesOf(asset));
+                impl_->meshTracking[p.id] = trackBytes(*registry_, "FGG.gpu.mesh",
+                                                       ResourceCategory::Geometry, meshBytesOf(asset));
             impl_->stats.meshBytes += meshBytesOf(asset);
             ++impl_->stats.created;
             ++created;
@@ -183,6 +187,7 @@ int GpuAssets::update() {
 bool GpuAssets::release(const assets::AssetId& id) {
     bool found = false;
     if (const auto it = impl_->meshes.find(id); it != impl_->meshes.end()) {
+        impl_->meshTracking.erase(id); // unregisters the registry record
         impl_->stats.meshBytes -= meshBytesOf(it->second);
         if (it->second.derivedKey != 0) {
             const auto owner = impl_->meshByKey.find(it->second.derivedKey);
@@ -209,6 +214,7 @@ bool GpuAssets::release(const assets::AssetId& id) {
 }
 
 void GpuAssets::clear() {
+    impl_->meshTracking.clear(); // unregisters the registry records
     impl_->meshes.clear();
     impl_->textures.clear();
     impl_->pending.clear();
