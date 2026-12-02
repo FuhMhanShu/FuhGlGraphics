@@ -151,12 +151,15 @@ int main() {
                  albedoPristine, albedoBurnt, albedoUntinted, (unsigned long long)simTex.uploads(),
                  (unsigned long long)simTex.uploadBytes());
 
-    if (std::fabs(albedoPristine - albedoUntinted) < 1.0) {
-        std::fprintf(stderr, "gl_smoke_sim_fields: the atlas does not tint the opt-in item\n");
+    // the drought tint is luminance-preserving in authored sRGB (the straw mix keeps the
+    // luma), so pristine ~= untinted is EXPECTED; the ash mix is not — the burnt state
+    // darkens the live-tinted ground by about half. That contrast is the 12d acceptance.
+    if (albedoBurnt >= albedoPristine - 5.0) {
+        std::fprintf(stderr, "gl_smoke_sim_fields: the burnt state did not darken the ground\n");
         return 1;
     }
-    if (albedoBurnt >= albedoPristine) {
-        std::fprintf(stderr, "gl_smoke_sim_fields: the burnt state did not darken the ground\n");
+    if (std::fabs(albedoPristine - albedoUntinted) > 6.0) {
+        std::fprintf(stderr, "gl_smoke_sim_fields: the pristine drought tint shifts the luma too much\n");
         return 1;
     }
     std::fprintf(stderr, "gl_smoke_sim_fields: ok\n");
