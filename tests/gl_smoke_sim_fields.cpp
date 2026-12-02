@@ -79,9 +79,10 @@ int main() {
     if (!headlessContext(window)) return kSkip;
 
     // a flat 8x8 cell grid (cellSize 2 m -> 16 m extent) centred on the origin;
-    // the ground quad spans the same rectangle
+    // the ground quad spans the same rectangle. Moisture 0.1 (dry) so the centre
+    // cell carries ignitable fuel (ignitionMoisture 0.45) and shows the drought tint
     world::WorldSimulation sim;
-    sim.initUniform(8, 8, 2.f, 0.6f, 0.8f);
+    sim.initUniform(8, 8, 2.f, 0.1f, 0.8f);
     gpu::SimFieldTexture simTex;
     if (!simTex.create(sim)) {
         std::fprintf(stderr, "gl_smoke_sim_fields: atlas creation failed\n");

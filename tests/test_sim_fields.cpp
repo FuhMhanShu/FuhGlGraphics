@@ -11,6 +11,7 @@
 #include <fuhglgraphics/world/simulation.hpp>
 
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <vector>
 
@@ -52,7 +53,8 @@ void runSimFieldsTests() {
     // overflow clamps to the largest finite half, NaN becomes 0
     CHECK(packHalfFloat(1e30f) == 0x7BFFu);
     CHECK(packHalfFloat(-1e30f) == 0xFBFFu);
-    CHECK(packHalfFloat(0.f / 0.f) == 0x0000u);
+    const float nan = std::numeric_limits<float>::quiet_NaN(); // no compile-time 0/0 (MSVC C2124)
+    CHECK(packHalfFloat(nan) == 0x0000u);
     // subnormal underflow: tiny values round to 0, 2^-14 stays exact
     CHECK(packHalfFloat(1e-8f) == 0x0000u);
     CHECK(packHalfFloat(6.1035156e-5f) == 0x0400u); // 2^-14
