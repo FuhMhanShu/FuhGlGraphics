@@ -220,6 +220,8 @@ void GpuAssets::clear() {
     impl_->pending.clear();
     impl_->meshByKey.clear();
     impl_->textureByKey.clear();
+    impl_->stats.meshBytes = 0;   // nothing resident after clear()
+    impl_->stats.textureBytes = 0;
 }
 
 bool GpuAssets::reloadIfChanged(const assets::AssetId& id) {
