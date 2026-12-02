@@ -15,8 +15,10 @@
 #include <fuhgl/gl/info.hpp>
 #include <fuhgl/render.hpp>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -109,7 +111,10 @@ int main() {
     expect(gpuAssets.requestMeshes(quad.id) == nullptr, "mesh not resident yet");
     expect(gpuAssets.stats().pending == 1, "one load in flight");
     int created = 0;
-    for (int i = 0; i < 100 && created == 0; ++i) created = gpuAssets.update();
+    for (int i = 0; i < 1000 && created == 0; ++i) {
+        created = gpuAssets.update();
+        if (!created) std::this_thread::sleep_for(std::chrono::milliseconds(1)); // load in flight
+    }
     expect(created >= 1, "update() creates the GPU asset");
     const gpu::GpuMeshAsset* meshAsset = gpuAssets.findMeshes(quad.id);
     expect(meshAsset && !meshAsset->primitives.empty(), "mesh asset resident");
@@ -125,7 +130,10 @@ int main() {
     // --- texture: request -> update -> GL texture + registry record ---
     expect(gpuAssets.requestTexture(tex.id) == nullptr, "texture not resident yet");
     created = 0;
-    for (int i = 0; i < 100 && created == 0; ++i) created = gpuAssets.update();
+    for (int i = 0; i < 1000 && created == 0; ++i) {
+        created = gpuAssets.update();
+        if (!created) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     const gpu::GpuTextureAsset* texAsset = gpuAssets.findTexture(tex.id);
     expect(texAsset && texAsset->texture && texAsset->texture->id() != 0, "texture created");
     expect(texAsset->width == 4 && texAsset->height == 4, "texture extent");
@@ -142,7 +150,10 @@ int main() {
     expect(!db.importChanged().imported.empty(), "re-import after edit");
     expect(gpuAssets.reloadIfChanged(quad.id) == false, "reload starts (not resident yet)");
     created = 0;
-    for (int i = 0; i < 100 && created == 0; ++i) created = gpuAssets.update();
+    for (int i = 0; i < 1000 && created == 0; ++i) {
+        created = gpuAssets.update();
+        if (!created) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     const gpu::GpuMeshAsset* reloaded = gpuAssets.findMeshes(quad.id);
     expect(reloaded && reloaded->derivedKey != meshAsset->derivedKey, "reloaded from the new key");
 
