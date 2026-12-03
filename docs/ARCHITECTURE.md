@@ -42,7 +42,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
 | Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
 | Command system + undo/redo (core) | TODO in core | Qt undo commands exist only inside `tools/asset_creator/` (per EDITOR_ROADMAP) |
-| MCP: scene/render/water/procedural tools | PARTIAL | no unified `scene/world/terrain/weather/simulation` API over commands; no simulation query/control; no render-graph tool (data exists via `postGraphInfo()`) |
+| MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; no simulation query/control; no render-graph tool (data exists via `postGraphInfo()`) |
 | Qt-free editor 2.0 | TODO (planned) | Qt still required for the asset creator + glTF texture decode (EDITOR_ROADMAP) |
 | SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
 | FSR-like upscaling | DONE (FSR1-style EASU+RCAS after TAA) | — |
@@ -833,9 +833,19 @@ Measurements (1M ops, Release, GCC): stack `execute`+push **3.3 µs/command**, u
 redo 3.2 (LambdaCommand worst case, one heap allocation each) — no per-frame render cost,
 edit-time only.
 
-Open (13b+): command set beyond node CRUD (materials, effects, world edits,
+### 13b — MCP scene tools over the command system (done)
+
+The `AI -> MCP -> Command -> Engine` seam is live: `ToolHost::commands` (opt-in
+`CommandStack*`) routes the scene mutation tools (`scene_add_node`, `scene_remove_node`,
+`scene_set_trs`, `scene_add_shape`, `scene_add_light`) through undoable commands; the new
+`command_undo` / `command_redo` / `command_log` tools expose the history to the AI
+(the log IS the audit trail of every AI-made edit). Null stack = direct mutation
+(backwards compatible). Measured: `scene_add_node` via `callTool` 0.59 µs direct vs
+3.62 µs with the stack (the stack's own cost, edit-time only).
+
+Open (13c+): command set beyond node CRUD (materials, effects, world edits,
 generate/regenerate with the world hash as the undo state), editor/Qt port
-(EDITOR_ROADMAP step 1), MCP scene/world/simulation API on top (phase 15),
+(EDITOR_ROADMAP step 1), MCP world/terrain/weather/simulation API on top (phase 15),
 **async GPU upload** — blocked on the FuhCore shared-context/staging-buffer API
 (same dependency as A5 steps 1–2).
 

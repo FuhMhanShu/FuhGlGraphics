@@ -7,6 +7,25 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (13b — MCP scene tools over the command system)
+
+- `ToolHost::commands` (opt-in `command::CommandStack*`): when bound, the scene mutation
+  tools (`scene_add_node`, `scene_remove_node`, `scene_set_trs`, `scene_add_shape`,
+  `scene_add_light`) execute through undoable commands — the
+  `AI -> MCP -> Command -> Engine` seam; null keeps the previous direct mutation
+  (backwards compatible).
+- New tools `command_undo` / `command_redo` / `command_log`: undo/redo over the host's
+  stack and the recent audit trail (sequence, command, action, ok, err) — the AI sees and
+  can revert exactly what it changed.
+- Node addressing stays by name (first match); the commands capture name paths for the
+  JSON replay, so MCP edit sessions are reproducible (`replaySceneCommands`).
+- Tests: `testCommandBackedSceneTools` (undo/redo round trips incl. subtree
+  preservation, subset TRS semantics, no-stack backwards compatibility, determinism:
+  same tool-call sequence on two fresh scenes -> identical command logs + trees).
+- Measured: `scene_add_node` via `callTool` 0.59 us direct vs 3.62 us with the command
+  stack (20k calls, -O2) — the overhead is the stack itself (matches the 3.3 us/command
+  of 13a); edit-time only, no per-frame render cost.
+
 ### Added (P3 — deterministic math layer)
 
 - `math/deterministic.hpp`: the `fuhglgraphics::math::dmath` namespace — bit-identical

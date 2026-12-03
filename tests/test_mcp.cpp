@@ -171,6 +171,110 @@ void testSceneTools() {
     CHECK(mcp::callTool("scene_remove_node", obj({{"name", jsonString("root")}}), host, &err).isNull());
 }
 
+// --- command-backed scene tools (the AI -> MCP -> Command -> Engine seam, phase 13a) --------
+
+scene::Node* findByName(scene::Node& n, const std::string& name) {
+    if (n.name() == name) return &n;
+    for (const auto& c : n.children())
+        if (scene::Node* f = findByName(*c, name)) return f;
+    return nullptr;
+}
+
+void testCommandBackedSceneTools() {
+    using fuhglgraphics::command::CommandStack;
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    CommandStack stack;
+    host.commands = &stack;
+    std::string err;
+
+    // command tools without ... with a stack: add node with TRS -> 2 undoable commands
+    io::Json r = mcp::callTool("scene_add_node", obj({{"name", jsonString("hero")},
+                                                       {"translation", jsonArray({jsonNumber(1), jsonNumber(2), jsonNumber(3)})}}),
+                               host, &err);
+    CHECK(r.isObject() && r.at("node").asString() == "hero");
+    CHECK(stack.depth() == 2); // createNode + setTransform
+    scene::Node* hero = findByName(scene.root(), "hero");
+    CHECK(hero != nullptr);
+    CHECK_NEAR(hero->translation.y, 2.f, 1e-6f);
+
+    // the audit log shows both commands in order
+    r = mcp::callTool("command_log", obj({{"limit", jsonNumber(10)}}), host, &err);
+    CHECK(r.at("entries").arr.size() == 2);
+    CHECK(r.at("entries").arr[0].at("command").asString() == "createNode");
+    CHECK(r.at("entries").arr[1].at("command").asString() == "setTransform");
+    CHECK(r.at("entries").arr[1].at("action").asString() == "execute");
+    CHECK(r.at("canRedo").asBool() == false);
+
+    // undo: first the TRS, then the node itself; node comes back bit-identical on redo
+    CHECK(mcp::callTool("command_undo", jsonObject({}), host, &err).isObject());
+    CHECK_NEAR(hero->translation.x, 0.f, 1e-6f); // identity restored
+    CHECK(findByName(scene.root(), "hero") != nullptr); // still attached
+    CHECK(mcp::callTool("command_undo", jsonObject({}), host, &err).isObject());
+    CHECK(findByName(scene.root(), "hero") == nullptr); // detached
+    CHECK(!mcp::callTool("command_undo", jsonObject({}), host, &err).isObject()); // empty stack
+    CHECK(mcp::callTool("command_redo", jsonObject({}), host, &err).isObject());
+    CHECK(mcp::callTool("command_redo", jsonObject({}), host, &err).isObject());
+    hero = findByName(scene.root(), "hero");
+    CHECK(hero != nullptr);
+    CHECK_NEAR(hero->translation.z, 3.f, 1e-6f);
+
+    // subset semantics: only scale -> translation/rotation preserved
+    r = mcp::callTool("scene_set_trs", obj({{"name", jsonString("hero")},
+                                             {"scale", jsonArray({jsonNumber(2), jsonNumber(2), jsonNumber(2)})}}),
+                      host, &err);
+    CHECK(r.isObject());
+    CHECK_NEAR(hero->scale.x, 2.f, 1e-6f);
+    CHECK_NEAR(hero->translation.x, 1.f, 1e-6f);
+
+    // remove (subtree stays alive inside the command) + undo restores it unchanged
+    r = mcp::callTool("scene_remove_node", obj({{"name", jsonString("hero")}}), host, &err);
+    CHECK(r.at("removed").asString() == "hero");
+    CHECK(findByName(scene.root(), "hero") == nullptr);
+    CHECK(mcp::callTool("command_undo", jsonObject({}), host, &err).isObject());
+    hero = findByName(scene.root(), "hero");
+    CHECK(hero != nullptr);
+    CHECK_NEAR(hero->scale.y, 2.f, 1e-6f);
+    CHECK_NEAR(hero->translation.z, 3.f, 1e-6f);
+
+    // subtree preservation through remove/undo
+    CHECK(mcp::callTool("scene_add_node", obj({{"name", jsonString("town")}}), host, &err).isObject());
+    CHECK(mcp::callTool("scene_add_node", obj({{"name", jsonString("leaf")}, {"parent", jsonString("town")}}), host, &err).isObject());
+    CHECK(mcp::callTool("scene_remove_node", obj({{"name", jsonString("town")}}), host, &err).isObject());
+    CHECK(findByName(scene.root(), "leaf") == nullptr);
+    CHECK(mcp::callTool("command_undo", jsonObject({}), host, &err).isObject());
+    CHECK(findByName(scene.root(), "leaf") != nullptr);
+
+    // backwards compatible: without a stack the tools mutate directly (no undo)
+    scene::Scene plainScene;
+    mcp::ToolHost plain = makeHost(plainScene);
+    CHECK(mcp::callTool("scene_add_node", obj({{"name", jsonString("direct")}}), plain, &err).isObject());
+    CHECK(findByName(plainScene.root(), "direct") != nullptr);
+    CHECK(mcp::callTool("command_undo", jsonObject({}), plain, &err).isNull()); // no stack
+
+    // determinism: the same tool-call sequence on two fresh scenes -> identical logs + trees
+    scene::Scene s1, s2;
+    mcp::ToolHost h1 = makeHost(s1), h2 = makeHost(s2);
+    CommandStack st1, st2;
+    h1.commands = &st1;
+    h2.commands = &st2;
+    for (mcp::ToolHost* h : {&h1, &h2}) {
+        mcp::callTool("scene_add_node", obj({{"name", jsonString("a")}, {"translation", jsonArray({jsonNumber(5), jsonNumber(0), jsonNumber(0)})}}), *h, &err);
+        mcp::callTool("scene_add_node", obj({{"name", jsonString("b")}, {"parent", jsonString("a")}, {"scale", jsonArray({jsonNumber(2), jsonNumber(2), jsonNumber(2)})}}), *h, &err);
+        mcp::callTool("scene_remove_node", obj({{"name", jsonString("b")}}), *h, &err);
+    }
+    CHECK(st1.log().size() == st2.log().size());
+    bool logsEqual = true;
+    for (std::size_t i = 0; i < st1.log().size(); ++i) {
+        logsEqual = logsEqual && st1.log()[i].command == st2.log()[i].command
+                    && st1.log()[i].action == st2.log()[i].action && st1.log()[i].ok == st2.log()[i].ok;
+    }
+    CHECK(logsEqual);
+    scene::Node *a1 = findByName(s1.root(), "a"), *a2 = findByName(s2.root(), "a");
+    CHECK(a1 && a2 && a1->childCount() == a2->childCount());
+    CHECK_NEAR(a1->translation.x, a2->translation.x, 0.f);
+}
+
 void testRenderTools() {
     scene::Scene scene;
     mcp::ToolHost host = makeHost(scene);
@@ -510,6 +614,7 @@ void runMcpTests() {
     testJsonRpc();
     testToolCatalogBasics();
     testSceneTools();
+    testCommandBackedSceneTools();
     testRenderTools();
     testWaterTools();
     testProceduralTools();

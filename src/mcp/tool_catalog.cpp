@@ -20,28 +20,22 @@ io::Json tSceneAddNode(const io::Json& a, ToolHost& host, std::string* err) {
     if (!parent) { if (err) *err = "parent not found: " + argStr(a, "parent"); return jsonNull(); }
     std::string name = argStr(a, "name");
     if (name.empty()) name = "node" + std::to_string(parent->childCount() + 1);
-    scene::Node& n = parent->createChild(name);
-    if (a.contains("translation")) n.translation = argVec3(a, "translation", n.translation);
-    if (a.contains("scale")) n.scale = argVec3(a, "scale", n.scale);
-    if (a.contains("rotation")) {
-        const io::Json& r = a.at("rotation");
-        if (r.isArray() && r.arr.size() >= 4)
-            n.rotation = fuhgl::math::Quat{static_cast<float>(r.arr[0].asNumber(0)),
-                                           static_cast<float>(r.arr[1].asNumber(0)),
-                                           static_cast<float>(r.arr[2].asNumber(0)),
-                                           static_cast<float>(r.arr[3].asNumber(1))};
-    }
-    return payload({{"node", jsonString(n.name())}, {"parent", jsonString(parent->name())}});
+    scene::Node* n = createChildTracked(host, parent, name, err); // undoable via host.commands
+    if (!n) return jsonNull();
+    applyTrsTracked(host, *n, a, err);
+    return payload({{"node", jsonString(n->name())}, {"parent", jsonString(parent->name())}});
 }
 
 io::Json tSceneRemoveNode(const io::Json& a, ToolHost& host, std::string* err) {
     if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
     const std::string name = argStr(a, "name");
     if (name.empty() || name == "root") { if (err) *err = "cannot remove root"; return jsonNull(); }
-    scene::Node* child = nullptr;
-    scene::Node* parent = findParentOf(*host.scene, name, &child);
-    if (!parent) { if (err) *err = "node not found: " + name; return jsonNull(); }
-    parent->removeChild(child);
+    scene::Node* node = findNode(*host.scene, name);
+    if (!node || node == &host.scene->root()) {
+        if (err) *err = "node not found: " + name;
+        return jsonNull();
+    }
+    if (!removeNodeTracked(host, node, err)) return jsonNull(); // undoable via host.commands
     return payload({{"removed", jsonString(name)}});
 }
 
@@ -49,16 +43,7 @@ io::Json tSceneSetTrs(const io::Json& a, ToolHost& host, std::string* err) {
     if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
     scene::Node* n = findNode(*host.scene, argStr(a, "name"));
     if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
-    if (a.contains("translation")) n->translation = argVec3(a, "translation", n->translation);
-    if (a.contains("scale")) n->scale = argVec3(a, "scale", n->scale);
-    if (a.contains("rotation")) {
-        const io::Json& r = a.at("rotation");
-        if (r.isArray() && r.arr.size() >= 4)
-            n->rotation = fuhgl::math::Quat{static_cast<float>(r.arr[0].asNumber(0)),
-                                            static_cast<float>(r.arr[1].asNumber(0)),
-                                            static_cast<float>(r.arr[2].asNumber(0)),
-                                            static_cast<float>(r.arr[3].asNumber(1))};
-    }
+    applyTrsTracked(host, *n, a, err); // one undoable SetTransformCommand via host.commands
     const io::Json j = nodeToJson(*n);
     return payload({{"node", jsonString(n->name())},
                     {"translation", j.at("translation")},
@@ -88,8 +73,10 @@ io::Json tSceneAddShape(const io::Json& a, ToolHost& host, std::string* err) {
     }
     std::string name = argStr(a, "name");
     if (name.empty()) name = shape + std::to_string(parent->childCount() + 1);
-    scene::Node& node = parent->createChild(name);
-    if (a.contains("translation")) node.translation = argVec3(a, "translation", node.translation);
+    scene::Node* nodePtr = createChildTracked(host, parent, name, err); // undoable via host.commands
+    if (!nodePtr) return jsonNull();
+    scene::Node& node = *nodePtr;
+    applyTrsTracked(host, node, a, err);
     io::Json r = payload({{"node", jsonString(name)}});
     if (host.meshResolver && host.meshArena) {
         auto mesh = host.meshResolver(spec);
@@ -121,8 +108,10 @@ io::Json tSceneAddLight(const io::Json& a, ToolHost& host, std::string* err) {
     if (!parent) { if (err) *err = "parent not found: " + argStr(a, "parent"); return jsonNull(); }
     std::string name = argStr(a, "name");
     if (name.empty()) name = "light" + std::to_string(parent->childCount() + 1);
-    scene::Node& node = parent->createChild(name);
-    if (a.contains("translation")) node.translation = argVec3(a, "translation", node.translation);
+    scene::Node* nodePtr = createChildTracked(host, parent, name, err); // undoable via host.commands
+    if (!nodePtr) return jsonNull();
+    scene::Node& node = *nodePtr;
+    applyTrsTracked(host, node, a, err);
     scene::LightComponent& lc = node.attach<scene::LightComponent>();
     if (type == "directional")
         lc.light = fuhgl::render::Light::directional(dir, color, intensity);
@@ -299,6 +288,48 @@ io::Json tWaterAddToScene(const io::Json& a, ToolHost& host, std::string* err) {
                     {"note", jsonString(ready ? "GL surface created" : "no waterCreate in host — surface not uploaded yet")}});
 }
 
+// --- command history tools (undo/redo over the AI -> MCP -> Command -> Engine seam) -------
+
+io::Json tCommandUndo(const io::Json& /*a*/, ToolHost& host, std::string* err) {
+    if (!host.commands) { if (err) *err = "no command stack in host"; return jsonNull(); }
+    if (!host.commands->undo(err)) return jsonNull();
+    return payload({{"undone", jsonBool(true)},
+                    {"depth", jsonNumber(static_cast<double>(host.commands->depth()))},
+                    {"canRedo", jsonBool(host.commands->canRedo())}});
+}
+
+io::Json tCommandRedo(const io::Json& /*a*/, ToolHost& host, std::string* err) {
+    if (!host.commands) { if (err) *err = "no command stack in host"; return jsonNull(); }
+    if (!host.commands->redo(err)) return jsonNull();
+    return payload({{"redone", jsonBool(true)},
+                    {"depth", jsonNumber(static_cast<double>(host.commands->depth()))},
+                    {"canUndo", jsonBool(host.commands->canUndo())}});
+}
+
+io::Json tCommandLog(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.commands) { if (err) *err = "no command stack in host"; return jsonNull(); }
+    const std::size_t limit = static_cast<std::size_t>(clampInt(static_cast<int>(argNum(a, "limit", 32)), 1, 1024));
+    const std::vector<command::LogEntry>& log = host.commands->log();
+    const std::size_t first = log.size() > limit ? log.size() - limit : 0;
+    std::vector<io::Json> entries;
+    for (std::size_t i = first; i < log.size(); ++i) {
+        const command::LogEntry& e = log[i];
+        entries.push_back(payload({{"sequence", jsonNumber(static_cast<double>(e.sequence))},
+                                   {"command", jsonString(e.command)},
+                                   {"action", jsonString(e.action == command::LogEntry::Action::Undo
+                                                             ? "undo"
+                                                             : e.action == command::LogEntry::Action::Redo
+                                                                 ? "redo"
+                                                                 : "execute")},
+                                   {"ok", jsonBool(e.ok)},
+                                   {"err", jsonString(e.err)}}));
+    }
+    return payload({{"entries", jsonArray(std::move(entries))},
+                    {"depth", jsonNumber(static_cast<double>(host.commands->depth()))},
+                    {"canUndo", jsonBool(host.commands->canUndo())},
+                    {"canRedo", jsonBool(host.commands->canRedo())}});
+}
+
 // --- catalog / dispatch --------------------------------------------------------------------
 
 struct ToolDef {
@@ -344,6 +375,12 @@ const std::vector<ToolDef>& catalog() {
                                  {"intensity", prop("number", "light intensity")},
                                  {"range", prop("number", "point light range")},
                                  {"coneOuterDeg", prop("number", "spot outer cone, degrees")}})},
+        {"command_undo", "Undo the last command executed via this host (needs a command stack in the host).",
+         tCommandUndo, schema({})},
+        {"command_redo", "Redo the most recently undone command (needs a command stack in the host).",
+         tCommandRedo, schema({})},
+        {"command_log", "The recent command history (sequence, command, action execute/undo/redo, ok, err) — the audit trail of every AI-made edit.",
+         tCommandLog, schema({{"limit", prop("integer", "max entries to return (default 32)")}})},
         {"render_list_effects", "List all deferred-renderer effects (render::Effect) with enabled/supported state.",
          tRenderListEffects, schema({})},
         {"render_set_effect", "Enable/disable one deferred-renderer effect by name (e.g. \"bloom\", \"water\", \"SSAO\").",
