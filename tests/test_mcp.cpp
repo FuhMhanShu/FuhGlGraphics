@@ -672,6 +672,51 @@ void testWorldCommandTools() {
     CHECK(gen2.at("worldHash").asString() == worldHashHex);
 }
 
+// --- terrain tools (13f: query + undoable brush) ---------------------------------------------
+
+void testTerrainTools() {
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    fuhglgraphics::command::CommandStack stack;
+    host.commands = &stack;
+    std::string err;
+
+    // a hand-filled terrain (no GL: TerrainComponent::create is not called)
+    scene::Node& terrainNode = scene.root().createChild("ground");
+    scene::TerrainComponent& tc = terrainNode.attach<scene::TerrainComponent>();
+    tc.gridW = tc.gridH = 9;
+    tc.sizeX = tc.sizeZ = 8.f;
+    tc.heightScale = 10.f;
+    tc.heights.assign(81, 0.5f);
+
+    // query: grid info + height probe (node-local, centered)
+    io::Json r = mcp::callTool("terrain_query", obj({{"name", jsonString("ground")},
+                                                      {"x", jsonNumber(0)}, {"z", jsonNumber(0)}}), host, &err);
+    CHECK(r.isObject() && r.at("gridW").asNumber() == 9);
+    CHECK_NEAR(r.at("heightAt").asNumber(), 5.0, 1e-4);
+    CHECK(mcp::callTool("terrain_query", obj({{"name", jsonString("nope")}}), host, &err).isNull());
+
+    // brush: undoable raise through the stack + command_undo restores
+    r = mcp::callTool("terrain_brush", obj({{"name", jsonString("ground")}, {"x", jsonNumber(0)},
+                                             {"z", jsonNumber(0)}, {"radius", jsonNumber(2)},
+                                             {"mode", jsonString("raise")}, {"amount", jsonNumber(0.1)}}),
+                      host, &err);
+    CHECK(r.isObject() && r.at("undoable").asBool() == true);
+    CHECK(r.at("changedCells").asNumber() > 0);
+    CHECK(stack.depth() == 1);
+    CHECK_NEAR(tc.heightAt(0.f, 0.f), 6.f, 1e-4);
+    CHECK(mcp::callTool("command_undo", jsonObject({}), host, &err).isObject());
+    CHECK_NEAR(tc.heightAt(0.f, 0.f), 5.f, 1e-4);
+    CHECK(mcp::callTool("command_redo", jsonObject({}), host, &err).isObject());
+    CHECK_NEAR(tc.heightAt(0.f, 0.f), 6.f, 1e-4);
+
+    // unknown mode / off-map brush are clean errors
+    CHECK(mcp::callTool("terrain_brush", obj({{"name", jsonString("ground")},
+                                               {"mode", jsonString("carve")}}), host, &err).isNull());
+    CHECK(mcp::callTool("terrain_brush", obj({{"name", jsonString("ground")}, {"x", jsonNumber(100)},
+                                               {"z", jsonNumber(100)}}), host, &err).isNull());
+}
+
 void testMcpServer() {
     scene::Scene scene;
     mcp::ToolHost host = makeHost(scene);
@@ -778,6 +823,7 @@ void runMcpTests() {
     testCommandBackedSceneTools();
     testSimWeatherTools();
     testWorldCommandTools();
+    testTerrainTools();
     testRenderTools();
     testWaterTools();
     testProceduralTools();

@@ -56,6 +56,7 @@ add_library(fuhglgraphics STATIC
     src/command/command.cpp
     src/command/scene_commands.cpp
     src/command/scene_editor.cpp
+    src/command/terrain_commands.cpp
     src/scene/node.cpp
     src/scene/runtime_view.cpp
     src/scene/scene.cpp

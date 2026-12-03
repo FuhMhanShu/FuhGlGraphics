@@ -7,6 +7,26 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (13f — terrain command set + MCP terrain tools)
+
+- `command/terrain_commands.hpp`: `TerrainBrushCommand` — brush edits on a
+  `TerrainComponent` heightmap as undoable commands (modes raise/lower/flatten/set,
+  disc brush with falloff exponent over node-local CENTERED coordinates like
+  `heightAt`). The affected region's OLD heights are captured at construction (the
+  gizmo-drag flow: mutate live, then push); undo restores them bit-identically.
+  `rebuildLod()` re-uploads the meshes best-effort — guarded by `gl::isInitialized()`
+  (the vao bind is unguarded in FuhGLCore; without a context the CPU heightmap stays
+  correct and a later rebuild picks the edit up).
+- MCP tools: `terrain_query` (grid info + height probe, subtree search for the
+  component) and `terrain_brush` (undoable through the host's command stack; direct
+  apply without).
+- Measured: brush capture+apply on a 129×129 heightmap (r=8, no GL rebuild) 4.0 µs/op —
+  interactive; the LOD rebuild (GL upload) comes on top when a context exists.
+- Tests: `runTerrainCommandTests` (raise/flatten/undo bit-identical/redo, stacked
+  brushes in reverse order, off-map brush rejected, heightAt consistency) +
+  `testTerrainTools` (query + undoable brush via `command_undo`/`command_redo`,
+  unknown-mode/off-map errors).
+
 ### Added (13e — world-state tools + undoable world generation)
 
 - `sim_save` / `sim_load`: the 12c FGWS world-state files (simulation + weather, the

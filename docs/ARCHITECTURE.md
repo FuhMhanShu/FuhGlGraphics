@@ -856,13 +856,13 @@ deleting a subtree clears the selection when it points inside it; a cleared sele
 the scene root. Measured: 3.69 µs createNode / 3.21 µs setTransform through the editor
 (the stack's own cost dominates; path resolution + selection bookkeeping are noise).
 
-Open (13f+): command set beyond node CRUD (materials, effects, terrain modify —
-generate/regenerate with the world hash as the undo state is DONE: 13e's
-`GenerateWorldCommand` undoes an O(subtree) detach/attach at ~0.001 ms vs 63 ms
-generation), MCP terrain API, editor/Qt port
-(EDITOR_ROADMAP step 1 — command system DONE there, next: PNG/JPEG decoder),
-**async GPU upload** — blocked on the FuhCore shared-context/staging-buffer API
-(same dependency as A5 steps 1–2).
+Open (13g+): command set beyond node CRUD (materials, effects — generate/regenerate
+with the world hash as the undo state is DONE: 13e's `GenerateWorldCommand` undoes an
+O(subtree) detach/attach at ~0.001 ms vs 63 ms generation; terrain modify is DONE:
+13f's `TerrainBrushCommand` + `terrain_brush`/`terrain_query`, 4 µs/brush),
+editor/Qt port (EDITOR_ROADMAP step 1 — command system DONE there, next: PNG/JPEG
+decoder), **async GPU upload** — blocked on the FuhCore shared-context/staging-buffer
+API (same dependency as A5 steps 1–2).
 
 ## 9. Phase 16 — rendering 2.0
 

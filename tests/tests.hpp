@@ -49,6 +49,7 @@ void runSimFieldsTests();
 void runCommandTests();
 void runSceneCommandTests();
 void runSceneEditorTests();
+void runTerrainCommandTests();
 void runGpuResourceTests();
 void runShaderLibraryTests();
 void runMaterialBlockTests();

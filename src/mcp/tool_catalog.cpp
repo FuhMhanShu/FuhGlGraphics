@@ -1,5 +1,6 @@
 #include "tool_catalog_internal.hpp"
 
+#include "fuhglgraphics/command/terrain_commands.hpp"
 #include "fuhglgraphics/math/deterministic.hpp"
 #include "fuhglgraphics/weather/weather.hpp"
 #include "fuhglgraphics/world/simulation.hpp"
@@ -548,6 +549,67 @@ io::Json tWeatherSet(const io::Json& a, ToolHost& host, std::string* err) {
     return r;
 }
 
+// --- terrain tools (13f: query + undoable brush edits on a TerrainComponent heightmap) -----
+
+/// @brief Depth-first search for the first TerrainComponent in `n`'s subtree
+/// (terrain nodes often wrap the component one or two levels deeper).
+scene::TerrainComponent* findTerrainIn(scene::Node& n) {
+    if (scene::TerrainComponent* t = n.find<scene::TerrainComponent>()) return t;
+    for (const auto& c : n.children())
+        if (scene::TerrainComponent* t = findTerrainIn(*c)) return t;
+    return nullptr;
+}
+
+io::Json tTerrainQuery(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    const scene::TerrainComponent* t = findTerrainIn(*n);
+    if (!t) { if (err) *err = "node has no TerrainComponent: " + argStr(a, "name"); return jsonNull(); }
+    io::Json r = payload({{"node", jsonString(n->name())},
+                          {"gridW", jsonNumber(t->gridW)}, {"gridH", jsonNumber(t->gridH)},
+                          {"sizeX", jsonNumber(t->sizeX)}, {"sizeZ", jsonNumber(t->sizeZ)},
+                          {"heightScale", jsonNumber(t->heightScale)},
+                          {"cellSize", jsonNumber(t->sizeX / std::max(1, t->gridW - 1))}});
+    if (a.contains("x") || a.contains("z")) { // optional height probe (node-local coords)
+        const float x = static_cast<float>(argNum(a, "x", 0.0));
+        const float z = static_cast<float>(argNum(a, "z", 0.0));
+        r.obj["heightAt"] = jsonNumber(t->heightAt(x, z));
+    }
+    return r;
+}
+
+io::Json tTerrainBrush(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    scene::TerrainComponent* t = findTerrainIn(*n); // the command mutates + undo restores
+    if (!t) { if (err) *err = "node has no TerrainComponent: " + argStr(a, "name"); return jsonNull(); }
+    const std::string mode = argStr(a, "mode", "raise");
+    command::TerrainBrushMode m;
+    if (mode == "raise") m = command::TerrainBrushMode::Raise;
+    else if (mode == "lower") m = command::TerrainBrushMode::Lower;
+    else if (mode == "flatten") m = command::TerrainBrushMode::Flatten;
+    else if (mode == "set") m = command::TerrainBrushMode::Set;
+    else { if (err) *err = "unknown brush mode: " + mode + " (raise|lower|flatten|set)"; return jsonNull(); }
+    auto cmd = std::make_unique<command::TerrainBrushCommand>(
+        *t, // the command mutates the heightmap (undo restores it bit-identically)
+        static_cast<float>(argNum(a, "x", 0.0)), static_cast<float>(argNum(a, "z", 0.0)),
+        static_cast<float>(argNum(a, "radius", 5.0)), m,
+        static_cast<float>(argNum(a, "amount", 0.05)),
+        static_cast<float>(argNum(a, "targetHeight", 0.0)),
+        static_cast<float>(argNum(a, "falloff", 2.0)));
+    const std::size_t cells = cmd->changedCells();
+    if (!host.commands) { // backwards compatible: apply directly, no undo
+        if (!cmd->execute(err)) return jsonNull();
+    } else if (!host.commands->execute(std::move(cmd), err)) {
+        return jsonNull();
+    }
+    return payload({{"brushed", jsonBool(true)}, {"mode", jsonString(mode)},
+                    {"changedCells", jsonNumber(static_cast<double>(cells))},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
 // --- catalog / dispatch --------------------------------------------------------------------
 
 struct ToolDef {
@@ -631,6 +693,19 @@ const std::vector<ToolDef>& catalog() {
          tSimSave, schema({{"path", prop("string", "file path for the .fgws world state")}}, {"path"})},
         {"sim_load", "Restore a sim_save() FGWS file into the bound simulation + weather. Undoable when the host has a command stack (the pre-load state is kept as a blob).",
          tSimLoad, schema({{"path", prop("string", "file path of the .fgws world state")}}, {"path"})},
+        {"terrain_query", "Terrain info of a node (grid, size, cell size) + optional height probe at node-local (x, z).",
+         tTerrainQuery, schema({{"name", prop("string", "node name (searches the subtree for a TerrainComponent)")},
+                                {"x", prop("number", "probe x, node-local")},
+                                {"z", prop("number", "probe z, node-local")}})},
+        {"terrain_brush", "Brush edit on a terrain heightmap (disc at node-local x/z; modes raise|lower|flatten|set). Undoable when the host has a command stack.",
+         tTerrainBrush, schema({{"name", prop("string", "terrain node name")},
+                                {"x", prop("number", "brush center x, node-local")},
+                                {"z", prop("number", "brush center z, node-local")},
+                                {"radius", prop("number", "brush radius in world units")},
+                                {"mode", prop("string", "raise|lower|flatten|set", {"raise", "lower", "flatten", "set"})},
+                                {"amount", prop("number", "delta (raise/lower) or target (set) in heightmap units 0..1")},
+                                {"targetHeight", prop("number", "absolute target for flatten (heightmap units 0..1)")},
+                                {"falloff", prop("number", "smooth edge exponent (default 2)")}}, {"name"})},
         {"weather_get", "Current weather: target type, transitioning, time of day and the live parameters.",
          tWeatherGet, schema({})},
         {"weather_set", "Set weather parameters (any subset) and/or transition to a type. Undoable when the host has a command stack.",

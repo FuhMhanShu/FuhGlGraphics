@@ -51,6 +51,7 @@ int main() {
     runCommandTests();
     runSceneCommandTests();
     runSceneEditorTests();
+    runTerrainCommandTests();
     runGpuResourceTests();
     runShaderLibraryTests();
     runMaterialBlockTests();

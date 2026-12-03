@@ -264,6 +264,8 @@ io::Json tSimIgnite(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tSimPause(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tSimSave(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tSimLoad(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tTerrainQuery(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tTerrainBrush(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tWeatherGet(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tWeatherSet(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tRenderListEffects(const io::Json& a, ToolHost& host, std::string* err);
