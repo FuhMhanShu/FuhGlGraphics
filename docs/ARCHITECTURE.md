@@ -942,21 +942,41 @@ run time, which differ in the last bits — and the worlds diverge from the very
 (terrain). Consequence today: world-generator screenshot references must come from the CI
 artifact.
 
-**Layer in place (P3) and WIRED:** `math/deterministic.hpp` provides the libm-free
-replacements (`dmath::sin/cos/tan/asin/acos/atan/atan2/exp/log/pow/sqrt` — argument
-reduction + fixed-order Horner polynomials in float, IEEE-exact reconstruction; accuracy
-~2e-7, tests `test_math_deterministic` + `test_worldgen_determinism`). The world pipeline
-sources (worldgen + the stage generators + the simulation, 15 files / ~95 sites) call
-`dmath::` and compile with `-ffp-contract=off` (no FMA contraction of the Horner chains —
-the last compiler-dependent bit source); noise was already libm-free. A **golden world
-hash** is pinned in `testWorldgenDeterminism.testGoldenWorldHash` (quantized
-`9777cdc95ce294fa` + exact `5cd60b4ae6164c28` for the fixed landscape params): on any
-machine where the worlds would diverge, this test fails and the per-stage report names
-the first diverging stage. Measured: worldgen 65×65 landscape 65.9 → 62.3 ms/run (the
-libm dispatch cost disappears; transcendentals are not the generation bottleneck).
+**Layer in place (P3/P3b) and WIRED:** `math/deterministic.hpp` provides the libm-free
+replacements (`dmath::sin/cos/tan/asin/acos/atan/atan2/exp/log/pow/sqrt/hypot/cosh` —
+argument reduction + fixed-order Horner polynomials in float, IEEE-exact reconstruction;
+accuracy ~2e-7, tests `test_math_deterministic` + `test_worldgen_determinism`). The world
+pipeline sources (worldgen + the stage generators + the simulation + weather, 16 files)
+call `dmath::` exclusively and compile with `-ffp-contract=off` (no FMA contraction of the
+Horner chains — the last compiler-dependent bit source); noise was already libm-free.
+`deterministic.hpp` also carries `#pragma fp_contract(off)` for MSVC, which *does* contract
+under its default `/fp:precise`. A **golden world hash** is pinned in
+`testWorldgenDeterminism.testGoldenWorldHash` (quantized `9777cdc95ce294fa` + exact
+`226d377ce411262f` for the fixed landscape params): on any machine where the worlds would
+diverge, this test fails, prints its own hash and the per-stage report names the first
+diverging stage. Measured: worldgen 65×65 landscape 65.9 → 62.3 ms/run (the libm dispatch
+cost disappears; transcendentals are not the generation bottleneck).
+
+**P3b — the wiring was incomplete, and `hypot` was the hole:** the first wiring pass left
+`std::hypot` (64 sites in the generator sources) and `std::cosh` (3 sites, the bridge
+catenary) in place. `hypot` is *not* correctly rounded and its last bits differ per libm
+(glibc rewrote the implementation, macOS differs), so one 1-ulp flip in a distance
+comparison flips a poisson-disk accept/reject and takes the whole layout with it: CI
+(Linux/macOS) produced a different world than the machine that pinned the golden hash —
+different tree/rock counts, worldgen reference shots at 8–23 dB PSNR, and one rock on the
+carriageway. `dmath::hypot` (scaled sqrt, overflow-safe) + `dmath::cosh` (on `dmath::exp`)
+close that hole; `weather.cpp` (sun/moon path, wetness lag) is converted too, so the 12c
+bit-identical continuation also holds across machines. Golden hash re-pinned (quantized
+unchanged — the new instances land inside the quantization, so the *content* is the same,
+only the last bits moved); Release and Debug binaries agree. The vegetation/rock scatter
+also refuses carriageway cells outright
+(`GeneratedWorld::kVegetationRoadMaskLimit`) instead of only thinning the density, which
+makes the "no plant on the road" invariant structural instead of luck.
+
 Remaining: the creature asset generators (43 sites — asset-level, not part of the world
-hash) wire in the same mechanical way; procedural reference shots must be re-rendered
-once by CI (the world hashes changed with this commit).
+hash) wire in the same mechanical way; the procedural reference shots are re-rendered from
+the CI artifact of this change (the worlds of earlier builds differ in the last bits, and
+the vegetation layout is chaotic by design).
 
 ## 11. Order after Milestone C
 

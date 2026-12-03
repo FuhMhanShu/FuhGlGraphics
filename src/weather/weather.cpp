@@ -8,8 +8,12 @@
 #include <fuhglgraphics/procedural/lsystem.hpp>
 #include <fuhglgraphics/scene/effects.hpp>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
 #include <cmath>
 #include <cstring>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
 
 namespace fuhglgraphics::weather {
 
@@ -189,7 +193,7 @@ void WeatherSystem::update(float dtSeconds) {
     {
         const float target = params_.rainIntensity;
         const float tau = target > params_.wetness ? 3.f : 45.f;
-        params_.wetness += (target - params_.wetness) * (1.f - std::exp(-dt / tau));
+        params_.wetness += (target - params_.wetness) * (1.f - dmath::exp(-dt / tau));
         params_.wetness = clamp(params_.wetness, 0.f, 1.f);
     }
 
@@ -209,7 +213,7 @@ void WeatherSystem::update(float dtSeconds) {
             // bolt direction: random azimuth, steep downward tilt
             const float az = rand() * kTwoPi;
             const float tilt = radians(lerpField(70.f, 88.f, rand()));
-            flashDir_ = Vec3{std::sin(az) * std::cos(tilt), -std::sin(tilt), std::cos(az) * std::cos(tilt)};
+            flashDir_ = Vec3{dmath::sin(az) * dmath::cos(tilt), -dmath::sin(tilt), dmath::cos(az) * dmath::cos(tilt)};
             scheduleNextFlash();
         }
     } else {
@@ -217,7 +221,7 @@ void WeatherSystem::update(float dtSeconds) {
     }
     if (flashT_ < 1e9f) {
         flashT_ += dt;
-        const float pulse = std::exp(-flashT_ * 9.f) + 0.6f * std::exp(-std::fabs(flashT_ - 0.09f) * 30.f);
+        const float pulse = dmath::exp(-flashT_ * 9.f) + 0.6f * dmath::exp(-std::fabs(flashT_ - 0.09f) * 30.f);
         flash_ = clamp(flashEnergy_ * pulse, 0.f, 1.f);
         if (flashT_ > 0.6f) {
             flash_ = 0.f;
@@ -231,16 +235,16 @@ namespace {
 /// declination and observer latitude (standard alt-az conversion; az 0 = +Z = south for the
 /// northern hemisphere, +X = west)
 Vec3 celestialDirection(float hourAngle, float declination, float latitude) {
-    const float sinEl = std::sin(latitude) * std::sin(declination) +
-                        std::cos(latitude) * std::cos(declination) * std::cos(hourAngle);
-    const float el = std::asin(clamp(sinEl, -1.f, 1.f));
-    const float az = std::atan2(std::sin(hourAngle) * std::cos(declination),
-                                std::cos(hourAngle) * std::sin(latitude) * std::cos(declination) -
-                                    std::sin(declination) * std::cos(latitude));
-    return Vec3{std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az)};
+    const float sinEl = dmath::sin(latitude) * dmath::sin(declination) +
+                        dmath::cos(latitude) * dmath::cos(declination) * dmath::cos(hourAngle);
+    const float el = dmath::asin(clamp(sinEl, -1.f, 1.f));
+    const float az = dmath::atan2(dmath::sin(hourAngle) * dmath::cos(declination),
+                                  dmath::cos(hourAngle) * dmath::sin(latitude) * dmath::cos(declination) -
+                                      dmath::sin(declination) * dmath::cos(latitude));
+    return Vec3{dmath::cos(el) * dmath::sin(az), dmath::sin(el), dmath::cos(el) * dmath::cos(az)};
 }
 float solarDeclination(int dayOfYear) {
-    return radians(23.44f) * std::sin(kTwoPi * (284.f + static_cast<float>(dayOfYear)) / 365.f);
+    return radians(23.44f) * dmath::sin(kTwoPi * (284.f + static_cast<float>(dayOfYear)) / 365.f);
 }
 } // namespace
 
@@ -255,12 +259,12 @@ Vec3 WeatherSystem::moonDirection() const {
     // the moon trails the sun by phase * 24 h (full moon: opposite the sun, rises at
     // sunset); its declination swings with the phase (simplified, no orbital inclination)
     const float hourAngle = (timeOfDay_ - 12.f - moonPhase_ * 24.f) / 12.f * fuhgl::math::kPi;
-    const float decl = -solarDeclination(dayOfYear_) * std::cos(kTwoPi * moonPhase_);
+    const float decl = -solarDeclination(dayOfYear_) * dmath::cos(kTwoPi * moonPhase_);
     return celestialDirection(hourAngle, decl, radians(latitude_));
 }
 
 float WeatherSystem::moonIllumination() const {
-    return 0.5f * (1.f - std::cos(kTwoPi * moonPhase_));
+    return 0.5f * (1.f - dmath::cos(kTwoPi * moonPhase_));
 }
 
 float WeatherSystem::nightFactor() const {
@@ -421,7 +425,7 @@ particles::EmitterConfig rainEmitterConfig(const WeatherParams& w) {
     cfg.alpha = 0.25f + 0.40f * clamp(w.rainIntensity, 0.f, 1.f);
     cfg.gravity = -6.f;               // accelerating drizzle
     const float wd = w.windDirection; // radians in the XZ plane, 0 = +Z
-    cfg.wind = {std::sin(wd) * w.windSpeed * 0.6f, 0.f, std::cos(wd) * w.windSpeed * 0.6f};
+    cfg.wind = {dmath::sin(wd) * w.windSpeed * 0.6f, 0.f, dmath::cos(wd) * w.windSpeed * 0.6f};
     cfg.drag = 0.15f;
     cfg.blend = particles::BlendMode::Alpha;
     cfg.flame = false;
@@ -490,7 +494,7 @@ fuhgl::render::MeshData makeLightningBolt(std::uint32_t seed, const fuhgl::math:
         q = fuhgl::math::fromAxisAngle(fuhgl::math::kPi, {1.f, 0.f, 0.f}); // 180 deg
     } else {
         const fuhgl::math::Vec3 axis = fuhgl::math::normalize(fuhgl::math::cross(up, d));
-        q = fuhgl::math::fromAxisAngle(std::acos(c), axis);
+        q = fuhgl::math::fromAxisAngle(dmath::acos(c), axis);
     }
     for (std::size_t i = 0; i + 10 < md.vertices.size(); i += 11) {
         float* v = md.vertices.data() + i;

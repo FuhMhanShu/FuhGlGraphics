@@ -1485,7 +1485,7 @@ void addFachwerk(fuhgl::render::MeshData& md, float w, float d, int floors, floa
             appendTransformed(md, b, m);
         };
         auto brace = [&](float u0, float y0, float u1, float y1) {
-            const float len = std::hypot(u1 - u0, y1 - y0);
+            const float len = dmath::hypot(u1 - u0, y1 - y0);
             fuhgl::render::MeshData b = fuhgl::render::shapes::boxData({len * 0.5f, 0.055f, 0.022f}, beam * 0.95f);
             const float a = dmath::atan2(y1 - y0, u1 - u0);
             const float um = 0.5f * (u0 + u1), ym = 0.5f * (y0 + y1);

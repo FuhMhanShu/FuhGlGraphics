@@ -35,7 +35,7 @@ float plane(const fuhgl::math::Vec3& p, float height) { return p.y - height; }
 float cylinder(const fuhgl::math::Vec3& p, float radius, float height) {
     const float d = fuhgl::math::length(fuhgl::math::Vec2{p.x, p.z}) - radius;
     const float h = std::fabs(p.y - height * 0.5f) - height * 0.5f;
-    const float outside = std::hypot(std::max(d, 0.f), std::max(h, 0.f));
+    const float outside = dmath::hypot(std::max(d, 0.f), std::max(h, 0.f));
     return outside + std::min(std::max(d, h), 0.f);
 }
 

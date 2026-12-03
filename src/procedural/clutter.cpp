@@ -316,13 +316,13 @@ float ClutterGenerator::waterlineWeight(const ClutterInput& in, float x, float z
 
 float ClutterGenerator::treeDistance(const ClutterInput& in, float x, float z) {
     float best = 1e9f;
-    for (const auto& t : in.treeSpots) best = std::min(best, std::hypot(t.x - x, t.y - z));
+    for (const auto& t : in.treeSpots) best = std::min(best, dmath::hypot(t.x - x, t.y - z));
     return best;
 }
 
 float ClutterGenerator::buildingDistance(const ClutterInput& in, float x, float z) {
     float best = 1e9f;
-    for (const auto& b : in.buildingSpots) best = std::min(best, std::hypot(b.x - x, b.y - z));
+    for (const auto& b : in.buildingSpots) best = std::min(best, dmath::hypot(b.x - x, b.y - z));
     return best;
 }
 

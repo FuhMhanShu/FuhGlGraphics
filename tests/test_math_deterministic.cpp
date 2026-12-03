@@ -28,6 +28,8 @@ void testReferenceValues() {
     CHECK_NEAR(dmath::pow(2.f, 0.5f), std::pow(2.f, 0.5f), 1e-5f);
     CHECK_NEAR(dmath::pow(1.05f, 3.7f), std::pow(1.05f, 3.7f), 1e-5f);
     CHECK_NEAR(dmath::sqrt(2.f), std::sqrt(2.f), 0.f);
+    CHECK_NEAR(dmath::hypot(3.f, 4.f), std::hypot(3.f, 4.f), 1e-6f);
+    CHECK_NEAR(dmath::cosh(1.5f), std::cosh(1.5f), 1e-6f);
 }
 
 void testAccuracyVsLibm() {
@@ -97,6 +99,21 @@ void testSymmetriesAndMonotonicity() {
         CHECK(e > previous); // strictly increasing
         previous = e;
     }
+    for (float v = -8.f; v <= 8.f; v += 0.25f) {
+        CHECK_NEAR(dmath::cosh(v), dmath::cosh(-v), 1e-6f * dmath::cosh(-v)); // even
+        CHECK_NEAR(dmath::hypot(v, 0.5f), dmath::hypot(-v, 0.5f), 1e-6f);     // even in x
+        CHECK_NEAR(dmath::hypot(v, 0.5f), dmath::hypot(0.5f, v), 1e-6f);       // symmetric
+    }
+}
+
+void testHypotRange() {
+    // the scaled form must stay finite where the naive sqrt(x^2 + y^2) overflows, and
+    // must not underflow to 0 for tiny operands (the generators compare distances)
+    CHECK_NEAR(dmath::hypot(1e30f, 1e30f) / 1e30f, 1.41421356f, 1e-5f);
+    CHECK(dmath::hypot(3e38f, 3e38f) > 3e38f);
+    CHECK(dmath::hypot(1e-30f, 1e-30f) > 0.f);
+    CHECK_NEAR(dmath::hypot(0.f, 0.f), 0.f, 0.f);
+    CHECK_NEAR(dmath::hypot(-0.f, -0.f), 0.f, 0.f);
 }
 
 void testBitStableRepeats() {
@@ -106,6 +123,8 @@ void testBitStableRepeats() {
         CHECK(dmath::bitsOf(dmath::log(v > 0.f ? v : 0.5f))
               == dmath::bitsOf(dmath::log(v > 0.f ? v : 0.5f)));
         CHECK(dmath::bitsOf(dmath::atan(v)) == dmath::bitsOf(dmath::atan(v)));
+        CHECK(dmath::bitsOf(dmath::hypot(v, 0.5f)) == dmath::bitsOf(dmath::hypot(v, 0.5f)));
+        CHECK(dmath::bitsOf(dmath::cosh(v)) == dmath::bitsOf(dmath::cosh(v)));
     }
 }
 
@@ -117,5 +136,6 @@ void runMathDeterministicTests() {
     testAtan2Quadrants();
     testEdgeCases();
     testSymmetriesAndMonotonicity();
+    testHypotRange();
     testBitStableRepeats();
 }

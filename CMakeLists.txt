@@ -143,11 +143,12 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(fuhglgraphics PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-# --- P3 determinism: the world pipeline sources route their transcendentals through the
-# dmath layer (math/deterministic.hpp) whose fixed Horner chains must NOT be contracted
-# into FMAs (a fused multiply-add changes the bits per compiler). IEEE float arithmetic
-# without contraction is bit-identical, so the same seed gives the same world on any
-# conformant compiler. MSVC does not contract under its default /fp:precise.
+# --- P3 determinism: the world pipeline sources route ALL their transcendentals through
+# the dmath layer (math/deterministic.hpp) whose fixed Horner chains must NOT be
+# contracted into FMAs (a fused multiply-add keeps one rounding and changes the bits per
+# compiler). IEEE float arithmetic without contraction is bit-identical, so the same seed
+# gives the same world on any conformant compiler. MSVC gets the equivalent from
+# `#pragma fp_contract(off)` inside the header itself.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(
         src/procedural/worldgen.cpp
@@ -165,6 +166,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         src/procedural/lsystem.cpp
         src/procedural/sdf.cpp
         src/world/simulation.cpp
+        src/weather/weather.cpp
+        src/mcp/tool_catalog.cpp
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 

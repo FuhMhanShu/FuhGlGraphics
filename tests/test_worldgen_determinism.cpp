@@ -9,6 +9,7 @@
 
 #include <fuhglgraphics/procedural/worldgen.hpp>
 
+#include <cstdio>
 #include <cstring>
 
 namespace {
@@ -93,8 +94,12 @@ void testStageHashesAreRecorded() {
 void testGoldenWorldHash() {
     const WorldGenParams p = landscapeParams();
     const WorldHash h = worldHash(generateWorld(p));
+    // printed unconditionally: a failure on ONE platform must show that platform's hash,
+    // otherwise "stale golden" and "non-deterministic math" cannot be told apart in the log
+    std::printf("worldgen golden hash: quantized %s, exact %016llx\n", h.hex().c_str(),
+                static_cast<unsigned long long>(h.exact));
     CHECK(h.hex() == "9777cdc95ce294fa"); // quantized: robust against last-bit jitter
-    CHECK(h.exact == 0x5cd60b4ae6164c28ull); // bit-identical world (dmath + no contraction)
+    CHECK(h.exact == 0x226d377ce411262full); // bit-identical world (dmath + no contraction)
 }
 
 } // namespace

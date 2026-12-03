@@ -219,7 +219,7 @@ float catenaryA(float halfLen, float depth) {
     float lo = 1e-3f, hi = std::max(1e4f, halfLen * 100.f);
     for (int it = 0; it < 80; ++it) {
         const float mid = 0.5f * (lo + hi);
-        const float f = mid * (std::cosh(halfLen / mid) - 1.f) - depth;
+        const float f = mid * (dmath::cosh(halfLen / mid) - 1.f) - depth;
         if (f > 0.f) lo = mid; else hi = mid;
     }
     return 0.5f * (lo + hi);
@@ -252,8 +252,8 @@ std::vector<BridgeSpan> BridgeGenerator::analyzeRuns(const RoadPath& path, const
             while (true) {
                 const std::size_t nk = dir < 0 ? (k == 0 ? 0 : k - 1) : (k + 1 >= n ? n - 1 : k + 1);
                 if (nk == k) break;
-                d += std::hypot(path.points[nk].x - path.points[k].x,
-                                path.points[nk].z - path.points[k].z);
+                d += dmath::hypot(path.points[nk].x - path.points[k].x,
+                                   path.points[nk].z - path.points[k].z);
                 if (d > bp.maxAnchorSearch) break;
                 bank = std::max(bank, heightWorld(in, path.points[nk].x, path.points[nk].z));
                 k = nk;
@@ -267,7 +267,7 @@ std::vector<BridgeSpan> BridgeGenerator::analyzeRuns(const RoadPath& path, const
         while (first > 0) {
             const Vec3& q = path.points[first - 1];
             const float hq = heightWorld(in, q.x, q.z);
-            d += std::hypot(q.x - path.points[first].x, q.z - path.points[first].z);
+            d += dmath::hypot(q.x - path.points[first].x, q.z - path.points[first].z);
             if (d > bp.maxAnchorSearch) break;
             --first;
             if (hq >= anchorH2) break; // this point is the stable shore anchor
@@ -276,7 +276,7 @@ std::vector<BridgeSpan> BridgeGenerator::analyzeRuns(const RoadPath& path, const
         while (last + 1 < n) {
             const Vec3& q = path.points[last + 1];
             const float hq = heightWorld(in, q.x, q.z);
-            d += std::hypot(q.x - path.points[last].x, q.z - path.points[last].z);
+            d += dmath::hypot(q.x - path.points[last].x, q.z - path.points[last].z);
             if (d > bp.maxAnchorSearch) break;
             ++last;
             if (hq >= anchorH2) break;
@@ -287,8 +287,8 @@ std::vector<BridgeSpan> BridgeGenerator::analyzeRuns(const RoadPath& path, const
         span.last = last;
         float spanLen = 0.f;
         for (std::size_t k = first; k < last && k + 1 < n; ++k)
-            spanLen += std::hypot(path.points[k + 1].x - path.points[k].x,
-                                  path.points[k + 1].z - path.points[k].z);
+            spanLen += dmath::hypot(path.points[k + 1].x - path.points[k].x,
+                                     path.points[k + 1].z - path.points[k].z);
         span.span = spanLen;
         const Vec3& pa = path.points[first];
         const Vec3& pb = path.points[last];
@@ -371,8 +371,8 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
     const std::size_t cnt = span.last - span.first + 1;
     std::vector<float> arc(cnt, 0.f);
     for (std::size_t k = 1; k < cnt; ++k)
-        arc[k] = arc[k - 1] + std::hypot(path.points[span.first + k].x - path.points[span.first + k - 1].x,
-                                          path.points[span.first + k].z - path.points[span.first + k - 1].z);
+        arc[k] = arc[k - 1] + dmath::hypot(path.points[span.first + k].x - path.points[span.first + k - 1].x,
+                                            path.points[span.first + k].z - path.points[span.first + k - 1].z);
     const float spanLen = std::max(arc.back(), 1e-3f);
     auto sAt = [&](std::size_t k) { return clamp01(arc[k] / spanLen); };
     std::vector<Vec3> deckY(cnt), tang(cnt), norm(cnt), bottomY(cnt);
@@ -382,7 +382,7 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
         const Vec3& prev = path.points[gi > span.first ? gi - 1 : gi];
         const Vec3& next = path.points[gi + 1 < n ? gi + 1 : gi];
         float tx = next.x - prev.x, tz = next.z - prev.z;
-        const float tl = std::hypot(tx, tz);
+        const float tl = dmath::hypot(tx, tz);
         if (tl > 1e-4f) { tx /= tl; tz /= tl; }
         tang[k] = {tx, 0.f, tz};
         norm[k] = {-tz, 0.f, tx};
@@ -477,7 +477,7 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
                 Vec3 c, nr;
                 float dy;
                 pointAtArc(a, c, nr, dy);
-                const float nl = std::max(1e-4f, std::hypot(nr.x, nr.z));
+                const float nl = std::max(1e-4f, dmath::hypot(nr.x, nr.z));
                 const float px = c.x + nr.x / nl * 0.94f * hw * side, pz = c.z + nr.z / nl * 0.94f * hw * side;
                 const Vec3 base{px, dy + ph, pz}, top{px, dy + railH, pz}, midP{px, dy + railH * 0.5f, pz};
                 addBeam(md, base, top, postR, railCol);
@@ -584,11 +584,11 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
         const float sagTarget = std::max(chordMid - bp.cableSag, deckMid + 0.6f);
         const float depth = std::max(chordMid - sagTarget, 0.05f);
         const float a = catenaryA(spanLen * 0.5f, depth);
-        const float coshHalf = std::cosh(spanLen * 0.5f / a);
+        const float coshHalf = dmath::cosh(spanLen * 0.5f / a);
         auto cableY = [&](float u) { // u in [0,1] along the span
             const float chord = y0 + (y1 - y0) * u;
             const float shape =
-                (std::cosh((u - 0.5f) * spanLen / a) - 1.f) / std::max(coshHalf - 1.f, 1e-6f);
+                (dmath::cosh((u - 0.5f) * spanLen / a) - 1.f) / std::max(coshHalf - 1.f, 1e-6f);
             return chord - depth * shape;
         };
         const int nHang = std::max(2, static_cast<int>(std::ceil(spanLen / bp.hangerEvery)));
@@ -734,7 +734,7 @@ void BridgeGenerator::blendShoreTerrain(std::vector<float>& heightmap, const Roa
                         if (h >= deckN) continue; // Aufschüttung only raises, never cuts
                         const float wx = (static_cast<float>(x) / (gw - 1) - 0.5f) * net.sizeX;
                         const float wz = (static_cast<float>(z) / (gh - 1) - 0.5f) * net.sizeZ;
-                        const float d = std::hypot(wx - a.x, wz - a.z);
+                        const float d = dmath::hypot(wx - a.x, wz - a.z);
                         if (d > blend) continue;
                         // Smoothstep: sanfte Angleichung an die Brückenauffahrt, keine Kanten
                         const float wgt = 1.f - smoothstep(blend * 0.25f, blend, d);

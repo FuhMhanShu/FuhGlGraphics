@@ -229,7 +229,7 @@ Texel wood(float u, float v) {
     fuhgl::math::Vec3 col = dark + (light - dark) * (0.35f + 0.45f * tone + 0.2f * rings);
     // knots
     const float kx = hashf(plank, ry, 44u), ky = 0.5f;
-    const float kd = std::hypot((fx - kx) * 4.f, (fy - ky) * 1.2f);
+    const float kd = dmath::hypot((fx - kx) * 4.f, (fy - ky) * 1.2f);
     if (hashf(plank, ry, 45u) < 0.35f) col = col * (0.55f + 0.45f * smooth(0.05f, 0.18f, kd));
     const float joint = smooth(0.0f, 0.012f, std::min(fx, 1.f - fx)); // butt joint
     const float gap = smooth(0.0f, 0.07f, fy);                       // shadow line under the board above
@@ -261,7 +261,7 @@ Texel concrete(float u, float v) {
     float hole = 1.f;
     for (int i = 0; i < 2; ++i)
         for (int j = 0; j < 2; ++j) {
-            const float d = std::hypot(fx - (0.25f + 0.5f * i), fy - (0.25f + 0.5f * j));
+            const float d = dmath::hypot(fx - (0.25f + 0.5f * i), fy - (0.25f + 0.5f * j));
             hole = std::min(hole, smooth(0.012f, 0.02f, d));
         }
     const float cloud = pfbm(u, v, 6, 4, 61u), pores = pfbm(u, v, 96, 1, 62u);

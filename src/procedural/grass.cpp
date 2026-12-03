@@ -153,7 +153,7 @@ GrassField scatterGrass(const GeneratedWorld& w, const GrassParams& p) {
                 const int qx = cx + dx, qz = cz + dz;
                 if (qx < 0 || qz < 0 || qx >= hn || qz >= hn) continue;
                 for (const auto& tp : shadeGrid[static_cast<std::size_t>(qx) + hn * qz]) {
-                    const float d = std::hypot(tp.x - x, tp.y - z);
+                    const float d = dmath::hypot(tp.x - x, tp.y - z);
                     s = std::max(s, 1.f - std::min(1.f, d / cs));
                 }
             }
@@ -189,11 +189,11 @@ GrassField scatterGrass(const GeneratedWorld& w, const GrassParams& p) {
                 // jittered grid sample (deterministic per cell, independent of the focus order)
                 const float x = -half + (i + hash01(i, j, p.seed)) * cell;
                 const float z = -half + (j + hash01(i, j, p.seed + 17u)) * cell;
-                const float df = std::hypot(x - f.center.x, z - f.center.y);
+                const float df = dmath::hypot(x - f.center.x, z - f.center.y);
                 if (df > f.radius) continue;
                 bool earlier = false; // cell already covered by an earlier focus disc
                 for (std::size_t e = 0; e < fi && !earlier; ++e)
-                    earlier = std::hypot(x - focus[e].center.x, z - focus[e].center.y) <= focus[e].radius;
+                    earlier = dmath::hypot(x - focus[e].center.x, z - focus[e].center.y) <= focus[e].radius;
                 if (earlier) continue;
                 if (std::fabs(x) > half * 0.98f || std::fabs(z) > half * 0.98f) continue;
                 const float y = w.heightAt(x, z);
