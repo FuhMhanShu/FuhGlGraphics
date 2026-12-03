@@ -946,37 +946,50 @@ artifact.
 replacements (`dmath::sin/cos/tan/asin/acos/atan/atan2/exp/log/pow/sqrt/hypot/cosh` —
 argument reduction + fixed-order Horner polynomials in float, IEEE-exact reconstruction;
 accuracy ~2e-7, tests `test_math_deterministic` + `test_worldgen_determinism`). The world
-pipeline sources (worldgen + the stage generators + the simulation + weather, 16 files)
-call `dmath::` exclusively and compile with `-ffp-contract=off` (no FMA contraction of the
-Horner chains — the last compiler-dependent bit source); noise was already libm-free.
-`deterministic.hpp` also carries `#pragma fp_contract(off)` for MSVC, which *does* contract
+pipeline (worldgen + the stage generators + the simulation + weather, 16 files) calls
+`dmath::` exclusively; the whole CMake tree compiles with `-ffp-contract=off` and the two
+deterministic headers also carry `#pragma fp_contract(off)` for MSVC, which *does* contract
 under its default `/fp:precise`. A **golden world hash** is pinned in
 `testWorldgenDeterminism.testGoldenWorldHash` (quantized `9777cdc95ce294fa` + exact
 `226d377ce411262f` for the fixed landscape params): on any machine where the worlds would
-diverge, this test fails, prints its own hash and the per-stage report names the first
-diverging stage. Measured: worldgen 65×65 landscape 65.9 → 62.3 ms/run (the libm dispatch
-cost disappears; transcendentals are not the generation bottleneck).
+diverge this test fails, prints its own hash plus the exact hash after every stage, and that
+first differing entry names the stage to look at. Measured: worldgen 65x65 landscape
+65.9 -> 62.3 ms/run (the libm dispatch cost disappears; transcendentals are not the
+generation bottleneck).
 
-**P3b — the wiring was incomplete, and `hypot` was the hole:** the first wiring pass left
-`std::hypot` (64 sites in the generator sources) and `std::cosh` (3 sites, the bridge
-catenary) in place. `hypot` is *not* correctly rounded and its last bits differ per libm
-(glibc rewrote the implementation, macOS differs), so one 1-ulp flip in a distance
-comparison flips a poisson-disk accept/reject and takes the whole layout with it: CI
-(Linux/macOS) produced a different world than the machine that pinned the golden hash —
-different tree/rock counts, worldgen reference shots at 8–23 dB PSNR, and one rock on the
-carriageway. `dmath::hypot` (scaled sqrt, overflow-safe) + `dmath::cosh` (on `dmath::exp`)
-close that hole; `weather.cpp` (sun/moon path, wetness lag) is converted too, so the 12c
-bit-identical continuation also holds across machines. Golden hash re-pinned (quantized
-unchanged — the new instances land inside the quantization, so the *content* is the same,
-only the last bits moved); Release and Debug binaries agree. The vegetation/rock scatter
-also refuses carriageway cells outright
-(`GeneratedWorld::kVegetationRoadMaskLimit`) instead of only thinning the density, which
-makes the "no plant on the road" invariant structural instead of luck.
+**P3b - two holes, and the second one was the real one:**
 
-Remaining: the creature asset generators (43 sites — asset-level, not part of the world
+1. *Incomplete wiring:* the first pass left `std::hypot` (64 sites in the generator
+   sources) and `std::cosh` (3 sites, the bridge catenary) in place. `hypot` is *not*
+   correctly rounded and its last bits differ per libm (glibc rewrote the implementation,
+   macOS differs). `dmath::hypot` (scaled sqrt, overflow-safe) + `dmath::cosh` (on
+   `dmath::exp`) close it; `weather.cpp` (sun/moon path, wetness lag) is converted too, so
+   the 12c bit-identical continuation also holds across machines.
+2. *The per-file `-ffp-contract=off` list could not work:* `dmath` and the noise live in
+   **headers**, so every TU that includes them emits its own inline/weak copy and the
+   **linker** picks one per program. TUs outside the flag list (`mcp/tool_catalog_procedural`,
+   `world/streaming`, `scene/*`, `render/*` ...) were still contracted, and on an FMA-capable
+   target (Apple arm64, Ubuntu's x86-64-v3, `-march=native`) the picked copy kept one
+   rounding per multiply-add: the terrain's `simplex2` came out 1 ulp different, the
+   hydraulic/thermal erosion amplified that into a completely different layout (different
+   rock/clutter counts, worldgen shots at 8-23 dB PSNR), while the *quantized* terrain hash
+   still matched - exactly what the CI logs showed. Fixed by
+   `add_compile_options(-ffp-contract=off)` **before** the first target plus
+   `#pragma fp_contract(off)` in `deterministic.hpp` **and** `procedural/noise.hpp`.
+
+**Verified, not assumed:** GCC 14 (x86-64 baseline, no FMA) and clang 22 with an FMA-capable
+native target - the second compiler reproduces the macOS CI hash before the fix - now
+produce *identical* exact hashes for every one of the six stages and the same golden hash.
+The golden value did not change with this fix (the deterministic instances and the road gate
+land inside the quantization, so the *content* is identical, only last bits moved against the
+pre-P3 build); Release and Debug binaries agree as well. The vegetation/rock scatter refuses
+carriageway cells outright (`GeneratedWorld::kVegetationRoadMaskLimit`) instead of only
+thinning the density, which makes the "no plant on the road" invariant structural instead of
+luck.
+
+Remaining: the creature asset generators (43 sites - asset-level, not part of the world
 hash) wire in the same mechanical way; the procedural reference shots are re-rendered from
-the CI artifact of this change (the worlds of earlier builds differ in the last bits, and
-the vegetation layout is chaotic by design).
+the CI artifact of this change, because the vegetation layout is chaotic by design.
 
 ## 11. Order after Milestone C
 

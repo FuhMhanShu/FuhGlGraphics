@@ -6,6 +6,19 @@ option(FUHGLGRAPHICS_BUILD_EXAMPLES "Build FuhGlGraphics examples (screenshot to
 option(FUHGLGRAPHICS_WITH_QT "Use Qt6 for editors/tools (OFF = Qt-free headless core)" ON)
 option(FUHGLGRAPHICS_ENABLE_HARDENING "Compiler/linker hardening (stack protector, FORTIFY, RELRO) for GNU/Clang" ON)
 
+# --- P3 determinism: the world pipeline routes ALL transcendentals through the dmath layer
+# (math/deterministic.hpp) and the seeded noise (procedural/noise.hpp). Their code lives in
+# HEADERS, so every TU that includes them emits its own inline/weak copy and the LINKER
+# picks one - a per-file flag list therefore does not work: a copy from an unflagged TU
+# (FMA-capable target: Apple arm64, x86-64-v3, -march=native) is contracted, keeps one
+# rounding per multiply-add and silently changes the last bits of the world. Every target in
+# this tree (library, tests, tools, examples - the linker picks an inline copy per PROGRAM)
+# is compiled with -ffp-contract=off instead, so all copies are identical. MSVC gets the same
+# from `#pragma fp_contract(off)` inside those headers.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-ffp-contract=off)
+endif()
+
 # --- FuhGLCore dependency (resolution order, see docs/REQUIREMENTS.md G1) ---------
 # 1) -DFUHGLGRAPHICS_FUHGLCORE_DIR=<path>  -> add_subdirectory (local checkout)
 # 2) find_package(FuhGLCore)               -> installed package
@@ -141,34 +154,6 @@ endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(fuhglgraphics PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-# --- P3 determinism: the world pipeline sources route ALL their transcendentals through
-# the dmath layer (math/deterministic.hpp) whose fixed Horner chains must NOT be
-# contracted into FMAs (a fused multiply-add keeps one rounding and changes the bits per
-# compiler). IEEE float arithmetic without contraction is bit-identical, so the same seed
-# gives the same world on any conformant compiler. MSVC gets the equivalent from
-# `#pragma fp_contract(off)` inside the header itself.
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set_source_files_properties(
-        src/procedural/worldgen.cpp
-        src/procedural/roadgen.cpp
-        src/procedural/citygen.cpp
-        src/procedural/house.cpp
-        src/procedural/landmarks.cpp
-        src/procedural/clutter.cpp
-        src/procedural/lifegen.cpp
-        src/procedural/vegetation.cpp
-        src/procedural/grass.cpp
-        src/procedural/bridgegen.cpp
-        src/procedural/building_materials.cpp
-        src/procedural/ambient_life.cpp
-        src/procedural/lsystem.cpp
-        src/procedural/sdf.cpp
-        src/world/simulation.cpp
-        src/weather/weather.cpp
-        src/mcp/tool_catalog.cpp
-        PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 # --- hardening flags (GNU/Clang, Linux; opt out with -DFUHGLGRAPHICS_ENABLE_HARDENING=OFF) ---

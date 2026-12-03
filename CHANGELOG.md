@@ -7,30 +7,38 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed (P3b — the world was still libm-dependent: `std::hypot`/`std::cosh`)
+### Fixed (P3b — cross-machine world determinism: `std::hypot` **and** FMA-contracted header code)
 
 - CI on #84 exposed that the P3 wiring was incomplete: the golden world hash failed on
   Linux **and** macOS while the machine that pinned it passed, and one rock sat on a road.
-  `worldgen`, `roadgen`, `citygen`, `house`, `clutter`, `grass`, `bridgegen`,
-  `building_materials` and `sdf` still called `std::hypot` (64 sites) and `bridgegen`
-  `std::cosh` (3 sites) for their distance/threshold tests. `hypot` is not correctly
-  rounded and its last bits differ per libm (glibc rewrote it; macOS differs), and one
-  1-ulp flip in a comparison flips a poisson-disk accept/reject — the whole layout follows:
-  different tree/rock counts, worldgen reference shots down to 8–23 dB PSNR.
-- `dmath::hypot` (scaled `sqrt`, overflow-safe) and `dmath::cosh` (on `dmath::exp`) added;
-  all those sites plus `weather.cpp` (sun/moon path, wetness lag — 15 sites) now go through
-  `dmath::`, and both files joined the `-ffp-contract=off` list (16 files). MSVC can
-  contract under its default `/fp:precise`, so `deterministic.hpp` now carries
-  `#pragma fp_contract(off)` — contraction-free there as well.
+  Two separate holes:
+  - the generator sources still called `std::hypot` (64 sites) and `std::cosh` (3 sites,
+    bridge catenary). `hypot` is not correctly rounded and its last bits differ per libm
+    (glibc rewrote it, macOS differs). `dmath::hypot` (scaled `sqrt`, overflow-safe) +
+    `dmath::cosh` (on `dmath::exp`) close it; `weather.cpp` (sun/moon path, wetness lag)
+    is converted too, so the 12c bit-identical continuation holds across machines as well.
+  - the per-source `-ffp-contract=off` list could not work: `dmath` and the noise are
+    header-inline, so every TU emits its own weak copy and the **linker** picks one per
+    program. TUs outside the list (`mcp/tool_catalog_procedural`, `world/streaming`,
+    `scene/*`, `render/*` …) were still contracted, and on an FMA-capable target (Apple
+    arm64, Ubuntu's x86-64-v3, `-march=native`) the picked copy kept one rounding per
+    multiply-add: the terrain's `simplex2` came out 1 ulp off, the erosion amplified it
+    into a different layout (different rock/clutter counts, worldgen shots at 8–23 dB
+    PSNR) — while the *quantized* terrain hash still matched. Now
+    `add_compile_options(-ffp-contract=off)` covers the whole tree, and
+    `#pragma fp_contract(off)` in `deterministic.hpp` + `procedural/noise.hpp` covers MSVC.
 - Golden hash re-pinned (quantized `9777cdc95ce294fa` unchanged, exact `5cd60b4ae6164c28` →
-  `226d377ce411262f`): the deterministic instances land inside the quantization, so the
-  generated *content* stays the same and only the last bits moved. The test now prints its
-  actual hash, so a platform failure names the value instead of just the expectation.
+  `226d377ce411262f`) — the deterministic instances land inside the quantization, so the
+  generated *content* is unchanged and only the last bits moved. The test now prints its
+  actual hash **and the exact hash after every stage**, so a platform failure names both the
+  value and the stage to look at.
 - Vegetation/rock scatter refuses carriageway cells outright
   (`GeneratedWorld::kVegetationRoadMaskLimit`, shared with the test) instead of only
   thinning the density — "no tree/rock on the road" is now a structural invariant.
-- Verified: Release **and** Debug binaries produce the same hash (no codegen/contraction
-  dependence), 7 584 331 checks green; the PSNR references are re-rendered from the CI
+- Verified with two compilers instead of assumed: GCC 14 (x86-64 baseline, no FMA) and
+  clang 22 on an FMA-capable native target (which reproduces the macOS CI hash before the
+  fix) now agree on the exact hash of *every* pipeline stage and on the golden hash; Release
+  == Debug as well, 7 584 331 checks green. The PSNR references are re-rendered from the CI
   artifact of this change.
 
 ### Added (13g — material + effect command sets)
@@ -117,11 +125,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   (no libm in the result bits): `worldgen.cpp`, `roadgen.cpp`, `citygen.cpp`, `house.cpp`,
   `landmarks.cpp`, `clutter.cpp`, `lifegen.cpp`, `vegetation.cpp`, `grass.cpp`,
   `bridgegen.cpp`, `building_materials.cpp`, `ambient_life.cpp`, `lsystem.cpp`, `sdf.cpp`,
-  `world/simulation.cpp` — ~95 call sites in 15 files. They compile with
-  `-ffp-contract=off` (GNU/Clang; MSVC via `#pragma fp_contract(off)` in the header — see
-  P3b above, which closed the `std::hypot`/`std::cosh` gap), so the same seed + parameters
-  produce the same world on every machine/compiler — the CI ≠ local divergence (§10) is
-  fixed at the source.
+  `world/simulation.cpp` — ~95 call sites in 15 files. The tree compiles with
+  `-ffp-contract=off` (GNU/Clang; MSVC via `#pragma fp_contract(off)` in the headers — see
+  P3b above, which closed the remaining `std::hypot`/`std::cosh` and FMA-copy gaps), so the
+  same seed + parameters produce the same world on every machine/compiler — the CI ≠ local
+  divergence (§10) is fixed at the source.
 - **The world hashes changed** (every world generated by earlier builds differs from the
   same seed now — the content is still valid, the values are just a different, now
   deterministic sample). Procedural reference shots (landscape/worldgen/vegetation/…)
