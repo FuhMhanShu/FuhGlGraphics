@@ -7,6 +7,25 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (13d — MCP simulation + weather API on the command seam)
+
+- New MCP tools over `ToolHost::simulation` / `ToolHost::weather`:
+  - query: `sim_stats` (aggregates + state hash + paused), `sim_get_cell` (field values at
+    a world position via the new read-only `WorldSimulation::fieldAt()`), `weather_get`
+    (target type, transitioning, time of day, live parameters);
+  - control: `sim_set_params` (any SimParams subset — **undoable** through the command
+    stack, the before-state is captured), `sim_step` (1..1000 fixed steps; drivers default
+    to the bound weather via `SimInputs::fromWeather`, arguments override), `sim_ignite`,
+    `sim_pause` (new `WorldSimulation::setPaused()` — step() ignores calls while paused),
+    `weather_set` (params subset + optional type transition — **undoable**).
+- `AI -> MCP -> Command -> Validation -> Engine`: parameter and weather edits through the
+  stack get undo/redo/audit-log/replay for free; without a bound stack the tools mutate
+  directly (backwards compatible). `sim_step`/`sim_ignite` are deliberately not undoable
+  (dynamic state) — documented in the tool descriptions.
+- Tests: `testSimWeatherTools` (clean refusal without a binding, stats/cell query,
+  undoable parameter + weather changes through the stack, pause gates `sim_step`,
+  ignition bool contract, unknown type error).
+
 ### Changed (17 — world pipeline wired to the deterministic math layer) ⚠ world hashes changed
 
 - The world pipeline sources now route ALL transcendentals through the `dmath::` layer

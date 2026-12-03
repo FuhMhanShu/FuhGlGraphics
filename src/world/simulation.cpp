@@ -244,6 +244,7 @@ void WorldSimulation::setWater(float x, float z, bool water) {
 
 void WorldSimulation::step(const SimInputs& in, float dt) {
     if (w_ <= 0 || h_ <= 0) return;
+    if (paused_) return; // 13d: MCP/editor control (state untouched)
     // lightning: one strike per rising edge of the flash envelope, at a seeded cell
     if (in.lightningFlash > 0.5f && prevFlash_ <= 0.5f) {
         ++strikes_;

@@ -1,8 +1,13 @@
 #include "tool_catalog_internal.hpp"
 
+#include "fuhglgraphics/math/deterministic.hpp"
+#include "fuhglgraphics/weather/weather.hpp"
+#include "fuhglgraphics/world/simulation.hpp"
 #include "fuhglgraphics/water/sea_state.hpp"
 
 #include <fuhgl/render/light.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3 constants (kTwoPi) without libm
 
 namespace fuhglgraphics::mcp {
 namespace tc {
@@ -330,6 +335,178 @@ io::Json tCommandLog(const io::Json& a, ToolHost& host, std::string* err) {
                     {"canRedo", jsonBool(host.commands->canRedo())}});
 }
 
+// --- world simulation + weather tools (13d: MCP query/control on the command seam) ---------
+
+io::Json tSimStats(const io::Json& /*a*/, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    const world::SimStats s = host.simulation->stats();
+    return payload({{"steps", jsonNumber(static_cast<double>(s.steps))},
+                    {"cells", jsonNumber(s.cells)},
+                    {"waterCells", jsonNumber(s.waterCells)},
+                    {"burningCells", jsonNumber(s.burningCells)},
+                    {"burntCells", jsonNumber(s.burntCells)},
+                    {"strikes", jsonNumber(s.strikes)},
+                    {"ignitions", jsonNumber(s.ignitions)},
+                    {"meanMoisture", jsonNumber(s.meanMoisture)},
+                    {"meanSurfaceWet", jsonNumber(s.meanSurfaceWet)},
+                    {"meanVegetation", jsonNumber(s.meanVegetation)},
+                    {"paused", jsonBool(host.simulation->paused())},
+                    {"hash", jsonNumber(static_cast<double>(host.simulation->hash()))}});
+}
+
+io::Json tSimGetCell(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    const float x = static_cast<float>(argNum(a, "x", 0.0));
+    const float z = static_cast<float>(argNum(a, "z", 0.0));
+    return payload({{"x", jsonNumber(x)}, {"z", jsonNumber(z)},
+                    {"moisture", jsonNumber(host.simulation->fieldAt(host.simulation->moisture(), x, z))},
+                    {"surfaceWet", jsonNumber(host.simulation->fieldAt(host.simulation->surfaceWet(), x, z))},
+                    {"vegetation", jsonNumber(host.simulation->fieldAt(host.simulation->vegetation(), x, z))},
+                    {"fire", jsonNumber(host.simulation->fieldAt(host.simulation->fire(), x, z))},
+                    {"char", jsonNumber(host.simulation->fieldAt(host.simulation->charMap(), x, z))}});
+}
+
+/// @brief Applies the provided SimParams subset of `a` onto `p` (missing members keep
+/// their value). Returns true when at least one member was present.
+bool applySimParams(const io::Json& a, world::SimParams& p) {
+    bool any = false;
+    const auto num = [&](const char* k, float& v) {
+        if (a.contains(k)) { v = static_cast<float>(argNum(a, k, v)); any = true; }
+    };
+    num("rainSoak", p.rainSoak); num("surfaceWetRate", p.surfaceWetRate);
+    num("surfaceDryRate", p.surfaceDryRate); num("evaporation", p.evaporation);
+    num("fieldCapacity", p.fieldCapacity); num("runoffRate", p.runoffRate);
+    num("channelMoisture", p.channelMoisture); num("canopyShade", p.canopyShade);
+    num("growthRate", p.growthRate); num("wiltMoisture", p.wiltMoisture);
+    num("wiltRate", p.wiltRate); num("ignitionMoisture", p.ignitionMoisture);
+    num("spreadRate", p.spreadRate); num("windSpread", p.windSpread);
+    num("burnRate", p.burnRate); num("heatDrying", p.heatDrying);
+    num("minFuel", p.minFuel);
+    return any;
+}
+
+io::Json tSimSetParams(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    world::WorldSimulation& sim = *host.simulation;
+    const world::SimParams before = sim.params(); // captured BEFORE the live mutation
+    world::SimParams p = before;
+    if (!applySimParams(a, p)) { if (err) *err = "no known parameter in arguments"; return jsonNull(); }
+    if (host.commands) { // undoable: redo applies `p`, undo restores `before`
+        host.commands->execute(std::make_unique<command::LambdaCommand>(
+            "simSetParams", [&sim, p](std::string*) { sim.setParams(p); return true; },
+            [&sim, before]() { sim.setParams(before); }), err);
+    } else {
+        sim.setParams(p); // backwards compatible: direct mutation, no undo
+    }
+    return payload({{"applied", jsonBool(true)}, {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
+io::Json tSimStep(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    world::WorldSimulation& sim = *host.simulation;
+    const int steps = clampInt(argInt(a, "steps", 1), 1, 1000);
+    world::SimInputs in;
+    if (host.weather) {
+        in = world::SimInputs::fromWeather(*host.weather); // the natural drivers
+    }
+    if (a.contains("rain")) in.rain = static_cast<float>(argNum(a, "rain", in.rain));
+    if (a.contains("windSpeed")) in.windSpeed = static_cast<float>(argNum(a, "windSpeed", in.windSpeed));
+    if (a.contains("windDirection")) in.windDirection = static_cast<float>(argNum(a, "windDirection", in.windDirection));
+    if (a.contains("sun")) in.sun = static_cast<float>(argNum(a, "sun", in.sun));
+    if (a.contains("airTemperature")) in.airTemperature = static_cast<float>(argNum(a, "airTemperature", in.airTemperature));
+    const float dt = static_cast<float>(argNum(a, "dt", sim.params().fixedDt));
+    for (int i = 0; i < steps; ++i) sim.step(in, dt);
+    const world::SimStats s = sim.stats();
+    return payload({{"stepped", jsonNumber(steps)}, {"dt", jsonNumber(dt)},
+                    {"totalSteps", jsonNumber(static_cast<double>(s.steps))},
+                    {"burningCells", jsonNumber(s.burningCells)},
+                    {"meanMoisture", jsonNumber(s.meanMoisture)}});
+}
+
+io::Json tSimIgnite(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    const float x = static_cast<float>(argNum(a, "x", 0.0));
+    const float z = static_cast<float>(argNum(a, "z", 0.0));
+    const bool ignited = host.simulation->ignite(x, z);
+    return payload({{"ignited", jsonBool(ignited)},
+                    {"x", jsonNumber(x)}, {"z", jsonNumber(z)},
+                    {"note", jsonString(ignited ? "fire started"
+                                                : "cell refused ignition (wet / no fuel / water)")}});
+}
+
+io::Json tSimPause(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    host.simulation->setPaused(argBool(a, "paused", true));
+    return payload({{"paused", jsonBool(host.simulation->paused())}});
+}
+
+io::Json tWeatherGet(const io::Json& /*a*/, ToolHost& host, std::string* err) {
+    if (!host.weather) { if (err) *err = "no weather system in host"; return jsonNull(); }
+    const weather::WeatherSystem& w = *host.weather;
+    const weather::WeatherParams& p = w.params();
+    return payload({{"targetType", jsonString(weather::weatherTypeName(w.targetType()))},
+                    {"transitioning", jsonBool(w.isTransitioning())},
+                    {"timeOfDay", jsonNumber(w.timeOfDay())},
+                    {"cloudCoverage", jsonNumber(p.cloudCoverage)},
+                    {"cloudDensity", jsonNumber(p.cloudDensity)},
+                    {"fogDensity", jsonNumber(p.fogDensity)},
+                    {"rainIntensity", jsonNumber(p.rainIntensity)},
+                    {"stormIntensity", jsonNumber(p.stormIntensity)},
+                    {"windSpeed", jsonNumber(p.windSpeed)},
+                    {"windDirection", jsonNumber(p.windDirection)},
+                    {"sunVisibility", jsonNumber(p.sunVisibility)},
+                    {"wetness", jsonNumber(p.wetness)}});
+}
+
+io::Json tWeatherSet(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.weather) { if (err) *err = "no weather system in host"; return jsonNull(); }
+    weather::WeatherSystem& w = *host.weather;
+    const weather::WeatherParams before = w.params(); // captured BEFORE the live mutation
+    weather::WeatherParams p = before;
+    bool any = false;
+    const auto num = [&](const char* k, float& v, float lo, float hi) {
+        if (a.contains(k)) { v = clampFloat(static_cast<float>(argNum(a, k, v)), lo, hi); any = true; }
+    };
+    num("cloudCoverage", p.cloudCoverage, 0.f, 1.f);
+    num("cloudDensity", p.cloudDensity, 0.f, 1.f);
+    num("fogDensity", p.fogDensity, 0.f, 0.1f);
+    num("rainIntensity", p.rainIntensity, 0.f, 1.f);
+    num("stormIntensity", p.stormIntensity, 0.f, 1.f);
+    num("windSpeed", p.windSpeed, 0.f, 120.f);
+    num("windDirection", p.windDirection, 0.f, dmath::kTwoPi);
+    num("sunVisibility", p.sunVisibility, 0.f, 1.f);
+    // weather type change (a transition, not an instant swap)
+    std::string typeChanged;
+    const std::string typeName = argStr(a, "type");
+    weather::WeatherType t;
+    if (!typeName.empty()) {
+        if (!weather::weatherTypeFromName(typeName.c_str(), t)) {
+            if (err) *err = "unknown weather type: " + typeName;
+            return jsonNull();
+        }
+        typeChanged = typeName;
+    }
+    if (!any && typeChanged.empty()) { if (err) *err = "no known parameter in arguments"; return jsonNull(); }
+    if (host.commands) { // undoable: redo applies the change, undo restores `before`
+        const std::string changed = typeChanged;
+        const weather::WeatherType targetType = t;
+        host.commands->execute(std::make_unique<command::LambdaCommand>(
+            "weatherSet",
+            [&w, p, changed, targetType](std::string*) {
+                w.setParams(p);
+                if (!changed.empty()) w.setTarget(targetType, 5.f);
+                return true;
+            },
+            [&w, before]() { w.setParams(before); }), err);
+    } else {
+        w.setParams(p);
+        if (!typeChanged.empty()) w.setTarget(t, 5.f);
+    }
+    io::Json r = payload({{"applied", jsonBool(true)}, {"undoable", jsonBool(host.commands != nullptr)}});
+    if (!typeChanged.empty()) r.obj["type"] = jsonString(typeChanged);
+    return r;
+}
+
 // --- catalog / dispatch --------------------------------------------------------------------
 
 struct ToolDef {
@@ -381,6 +558,46 @@ const std::vector<ToolDef>& catalog() {
          tCommandRedo, schema({})},
         {"command_log", "The recent command history (sequence, command, action execute/undo/redo, ok, err) — the audit trail of every AI-made edit.",
          tCommandLog, schema({{"limit", prop("integer", "max entries to return (default 32)")}})},
+        {"sim_stats", "Coupled world simulation aggregates (steps, cells, burning/burnt, moisture/vegetation means, state hash); needs a simulation in the host.",
+         tSimStats, schema({})},
+        {"sim_get_cell", "Simulation field values at a world position (moisture, surfaceWet, vegetation, fire, char); needs a simulation in the host.",
+         tSimGetCell, schema({{"x", prop("number", "world x")}, {"z", prop("number", "world z")}}, {"x", "z"})},
+        {"sim_set_params", "Set simulation tuning (any subset: rainSoak, growthRate, ignitionMoisture, spreadRate, windSpread, burnRate, ...). Undoable when the host has a command stack.",
+         tSimSetParams, schema({{"rainSoak", prop("number", "soil moisture gain per s at rain 1")},
+                                 {"surfaceWetRate", prop("number", "surface wetting rate per s")},
+                                 {"surfaceDryRate", prop("number", "surface drying rate per s")},
+                                 {"evaporation", prop("number", "soil moisture loss per s")},
+                                 {"fieldCapacity", prop("number", "soil moisture above which water runs off")},
+                                 {"runoffRate", prop("number", "fraction of excess moved per s")},
+                                 {"growthRate", prop("number", "vegetation growth per s")},
+                                 {"wiltMoisture", prop("number", "soil moisture below which biomass dies back")},
+                                 {"ignitionMoisture", prop("number", "fuel moisture above which a cell cannot burn")},
+                                 {"spreadRate", prop("number", "fire ignition probability per s from a burning neighbour")},
+                                 {"windSpread", prop("number", "downwind spread boost per m/s")},
+                                 {"burnRate", prop("number", "biomass consumed per s")}})},
+        {"sim_step", "Advance the simulation N fixed steps (drivers default to the bound weather; rain/windSpeed/windDirection/sun/airTemperature override). Not undoable (dynamic state).",
+         tSimStep, schema({{"steps", prop("integer", "fixed steps (1..1000)")},
+                           {"dt", prop("number", "seconds per step (default: the sim's fixedDt)")},
+                           {"rain", prop("number", "rain intensity 0..1")},
+                           {"windSpeed", prop("number", "wind speed m/s")},
+                           {"windDirection", prop("number", "wind direction radians (0 = +Z)")},
+                           {"sun", prop("number", "drying power 0..1")}})},
+        {"sim_ignite", "Try to ignite a cell at a world position (refused when wet/water/no fuel).",
+         tSimIgnite, schema({{"x", prop("number", "world x")}, {"z", prop("number", "world z")}}, {"x", "z"})},
+        {"sim_pause", "Pause/resume the simulation (state is untouched; step() calls are ignored while paused).",
+         tSimPause, schema({{"paused", prop("boolean", "true = pause (default), false = resume")}})},
+        {"weather_get", "Current weather: target type, transitioning, time of day and the live parameters.",
+         tWeatherGet, schema({})},
+        {"weather_set", "Set weather parameters (any subset) and/or transition to a type. Undoable when the host has a command stack.",
+         tWeatherSet, schema({{"type", prop("string", "weather type to transition to (see weather_get)")},
+                              {"cloudCoverage", prop("number", "0..1")},
+                              {"cloudDensity", prop("number", "0..1")},
+                              {"fogDensity", prop("number", "0..0.1")},
+                              {"rainIntensity", prop("number", "0..1")},
+                              {"stormIntensity", prop("number", "lightning activity 0..1")},
+                              {"windSpeed", prop("number", "m/s")},
+                              {"windDirection", prop("number", "radians (0 = +Z)")},
+                              {"sunVisibility", prop("number", "0..1")}})},
         {"render_list_effects", "List all deferred-renderer effects (render::Effect) with enabled/supported state.",
          tRenderListEffects, schema({})},
         {"render_set_effect", "Enable/disable one deferred-renderer effect by name (e.g. \"bloom\", \"water\", \"SSAO\").",

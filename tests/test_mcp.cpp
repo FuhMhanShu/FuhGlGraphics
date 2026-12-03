@@ -17,6 +17,8 @@
 #include <fuhglgraphics/scene/component.hpp>
 #include <fuhglgraphics/scene/serialize.hpp>
 #include <fuhglgraphics/water/water_surface.hpp>
+#include <fuhglgraphics/weather/weather.hpp>
+#include <fuhglgraphics/world/simulation.hpp>
 
 #include <cstdio>
 #include <cstring>
@@ -273,6 +275,79 @@ void testCommandBackedSceneTools() {
     scene::Node *a1 = findByName(s1.root(), "a"), *a2 = findByName(s2.root(), "a");
     CHECK(a1 && a2 && a1->childCount() == a2->childCount());
     CHECK_NEAR(a1->translation.x, a2->translation.x, 0.f);
+}
+
+// --- simulation + weather tools (13d: MCP query/control on the command seam) ----------------
+
+void testSimWeatherTools() {
+    using fuhglgraphics::command::CommandStack;
+    using fuhglgraphics::world::WorldSimulation;
+    using fuhglgraphics::weather::WeatherSystem;
+
+    WorldSimulation sim;
+    sim.initUniform(16, 16, 2.f, 0.3f, 0.6f); // dry-ish soil, living vegetation
+    WeatherSystem weather(7u);
+    CommandStack stack;
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    host.simulation = &sim;
+    host.weather = &weather;
+    host.commands = &stack;
+    std::string err;
+
+    // no simulation bound -> tools refuse cleanly
+    mcp::ToolHost bare = makeHost(scene);
+    CHECK(mcp::callTool("sim_stats", jsonObject({}), bare, &err).isNull());
+    CHECK(mcp::callTool("weather_get", jsonObject({}), bare, &err).isNull());
+
+    // query: stats + one cell
+    io::Json r = mcp::callTool("sim_stats", jsonObject({}), host, &err);
+    CHECK(r.isObject() && r.at("cells").asNumber() == 256.0);
+    CHECK(r.at("paused").asBool() == false);
+    CHECK(r.at("hash").asNumber() >= 0.0);
+    r = mcp::callTool("sim_get_cell", obj({{"x", jsonNumber(8)}, {"z", jsonNumber(8)}}), host, &err);
+    CHECK(r.isObject());
+    CHECK(r.at("moisture").asNumber() >= 0.0 && r.at("moisture").asNumber() <= 1.0);
+    CHECK(r.at("vegetation").asNumber() > 0.0);
+
+    // control: parameter change is UNDOABLE through the stack
+    r = mcp::callTool("sim_set_params", obj({{"growthRate", jsonNumber(0.5)}}), host, &err);
+    CHECK(r.at("undoable").asBool() == true);
+    CHECK_NEAR(sim.params().growthRate, 0.5f, 1e-6f);
+    CHECK(stack.depth() == 1);
+    CHECK(stack.undo());
+    CHECK_NEAR(sim.params().growthRate, 0.002f, 1e-6f); // the default restored
+    CHECK(mcp::callTool("sim_set_params", obj({{"nope", jsonNumber(1)}}), host, &err).isNull());
+
+    // control: pause/resume — steps accumulate only while unpaused
+    r = mcp::callTool("sim_step", obj({{"steps", jsonNumber(5)}, {"sun", jsonNumber(1.0)}}), host, &err);
+    CHECK(r.at("stepped").asNumber() == 5.0);
+    const std::uint64_t afterStep = sim.stepCount();
+    CHECK(afterStep >= 5);
+    mcp::callTool("sim_pause", obj({{"paused", jsonBool(true)}}), host, &err);
+    CHECK(sim.paused());
+    mcp::callTool("sim_step", obj({{"steps", jsonNumber(3)}}), host, &err);
+    CHECK(sim.stepCount() == afterStep); // ignored while paused
+    mcp::callTool("sim_pause", obj({{"paused", jsonBool(false)}}), host, &err);
+    mcp::callTool("sim_step", obj({{"steps", jsonNumber(2)}}), host, &err);
+    CHECK(sim.stepCount() == afterStep + 2);
+
+    // ignition reports whether the cell accepted it (dry cells may refuse — just a bool)
+    r = mcp::callTool("sim_ignite", obj({{"x", jsonNumber(8)}, {"z", jsonNumber(8)}}), host, &err);
+    CHECK(r.isObject() && r.contains("ignited"));
+
+    // weather: get + undoable set
+    r = mcp::callTool("weather_get", jsonObject({}), host, &err);
+    CHECK(r.isObject() && r.contains("targetType") && r.contains("rainIntensity"));
+    const double rainBefore = r.at("rainIntensity").asNumber();
+    r = mcp::callTool("weather_set", obj({{"rainIntensity", jsonNumber(0.8)},
+                                           {"windSpeed", jsonNumber(9.0)}}), host, &err);
+    CHECK(r.at("undoable").asBool() == true);
+    CHECK_NEAR(weather.params().rainIntensity, 0.8, 1e-6f);
+    CHECK_NEAR(weather.params().windSpeed, 9.0, 1e-6f);
+    CHECK(stack.undo());
+    CHECK(std::fabs(weather.params().rainIntensity - rainBefore) < 1e-6); // restored
+    CHECK(mcp::callTool("weather_set", obj({{"type", jsonString("nope")}}), host, &err).isNull());
 }
 
 void testRenderTools() {
@@ -615,6 +690,7 @@ void runMcpTests() {
     testToolCatalogBasics();
     testSceneTools();
     testCommandBackedSceneTools();
+    testSimWeatherTools();
     testRenderTools();
     testWaterTools();
     testProceduralTools();
