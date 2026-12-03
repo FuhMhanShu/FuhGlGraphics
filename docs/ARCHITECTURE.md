@@ -42,7 +42,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
 | Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
 | Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
-| Command system + undo/redo (core) | DONE (13a: Qt-free Command/LambdaCommand/CommandStack + scene CRUD commands with JSON replay; 13b: MCP scene tools over commands; 13c: `SceneEditor` editor core layer with tests) | world-edit commands (generate/regenerate with the world hash as the undo state), material/effect command sets: next (13d) |
+| Command system + undo/redo (core) | DONE (13a core + scene CRUD with JSON replay; 13b MCP scene tools over commands; 13c `SceneEditor`; 13e undoable `GenerateWorldCommand` + `sim_save/load`; 13f `TerrainBrushCommand`; 13g material/effect command sets — all with tests + measurements) | command replay records for world generation (full-params): TODO |
 | MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; no simulation query/control; no render-graph tool (data exists via `postGraphInfo()`) |
 | Qt-free editor 2.0 | TODO (planned) | Qt still required for the asset creator + glTF texture decode (EDITOR_ROADMAP) |
 | SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
