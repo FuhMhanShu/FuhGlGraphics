@@ -6,6 +6,10 @@
 #include <cmath>
 #include <cstdint>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace {
@@ -73,7 +77,7 @@ fuhgl::render::MeshData makeGrassTuft(GrassKind kind, unsigned seed, int blades)
     const int segs = 3;
     for (int b = 0; b < std::max(1, blades); ++b) {
         const float a = 2.f * fuhgl::math::kPi * (b + rng.nextf() * 0.7f) / blades;
-        const Vec3 out{std::cos(a), 0.f, std::sin(a)};
+        const Vec3 out{dmath::cos(a), 0.f, dmath::sin(a)};
         const Vec3 side{-out.z, 0.f, out.x};
         const float h = rng.range(pal.hMin, pal.hMax);
         const float lean = rng.range(0.15f, 0.55f) * h; // blades lean outwards and curve over
@@ -149,7 +153,7 @@ GrassField scatterGrass(const GeneratedWorld& w, const GrassParams& p) {
                 const int qx = cx + dx, qz = cz + dz;
                 if (qx < 0 || qz < 0 || qx >= hn || qz >= hn) continue;
                 for (const auto& tp : shadeGrid[static_cast<std::size_t>(qx) + hn * qz]) {
-                    const float d = std::hypot(tp.x - x, tp.y - z);
+                    const float d = dmath::hypot(tp.x - x, tp.y - z);
                     s = std::max(s, 1.f - std::min(1.f, d / cs));
                 }
             }
@@ -185,11 +189,11 @@ GrassField scatterGrass(const GeneratedWorld& w, const GrassParams& p) {
                 // jittered grid sample (deterministic per cell, independent of the focus order)
                 const float x = -half + (i + hash01(i, j, p.seed)) * cell;
                 const float z = -half + (j + hash01(i, j, p.seed + 17u)) * cell;
-                const float df = std::hypot(x - f.center.x, z - f.center.y);
+                const float df = dmath::hypot(x - f.center.x, z - f.center.y);
                 if (df > f.radius) continue;
                 bool earlier = false; // cell already covered by an earlier focus disc
                 for (std::size_t e = 0; e < fi && !earlier; ++e)
-                    earlier = std::hypot(x - focus[e].center.x, z - focus[e].center.y) <= focus[e].radius;
+                    earlier = dmath::hypot(x - focus[e].center.x, z - focus[e].center.y) <= focus[e].radius;
                 if (earlier) continue;
                 if (std::fabs(x) > half * 0.98f || std::fabs(z) > half * 0.98f) continue;
                 const float y = w.heightAt(x, z);

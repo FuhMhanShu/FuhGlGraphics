@@ -29,6 +29,9 @@
 #include <string>
 #include <vector>
 
+namespace fuhglgraphics::world { class WorldSimulation; }
+namespace fuhglgraphics::weather { class WeatherSystem; }
+
 namespace fuhglgraphics::mcp {
 
 /// @brief Everything a tools/call may touch (bound by the host: the Qt asset creator
@@ -43,6 +46,10 @@ struct ToolHost {
     /// `AI -> MCP -> Command -> Engine` seam; command_undo / command_redo / command_log
     /// need it. Null = the tools mutate the scene directly (backwards compatible).
     command::CommandStack* commands = nullptr;
+    /// @brief Optional coupled world simulation (13d sim_* tools: query + control).
+    world::WorldSimulation* simulation = nullptr;
+    /// @brief Optional weather system (13d weather_* tools: state + parameters).
+    weather::WeatherSystem* weather = nullptr;
     /// @brief Shape-spec -> GL mesh (like scene::defaultShapeResolver); empty = data-only.
     scene::MeshResolver meshResolver;
     /// @brief MeshData -> GL mesh (procedural attach); empty = data-only.

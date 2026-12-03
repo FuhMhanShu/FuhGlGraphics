@@ -7,6 +7,166 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (P3b — cross-machine world determinism: `std::hypot` **and** FMA-contracted header code)
+
+- CI on #84 exposed that the P3 wiring was incomplete: the golden world hash failed on
+  Linux **and** macOS while the machine that pinned it passed, and one rock sat on a road.
+  Two separate holes:
+  - the generator sources still called `std::hypot` (64 sites) and `std::cosh` (3 sites,
+    bridge catenary). `hypot` is not correctly rounded and its last bits differ per libm
+    (glibc rewrote it, macOS differs). `dmath::hypot` (scaled `sqrt`, overflow-safe) +
+    `dmath::cosh` (on `dmath::exp`) close it; `weather.cpp` (sun/moon path, wetness lag)
+    is converted too, so the 12c bit-identical continuation holds across machines as well.
+  - the per-source `-ffp-contract=off` list could not work: `dmath` and the noise are
+    header-inline, so every TU emits its own weak copy and the **linker** picks one per
+    program. TUs outside the list (`mcp/tool_catalog_procedural`, `world/streaming`,
+    `scene/*`, `render/*` …) were still contracted, and on an FMA-capable target (Apple
+    arm64, Ubuntu's x86-64-v3, `-march=native`) the picked copy kept one rounding per
+    multiply-add: the terrain's `simplex2` came out 1 ulp off, the erosion amplified it
+    into a different layout (different rock/clutter counts, worldgen shots at 8–23 dB
+    PSNR) — while the *quantized* terrain hash still matched. Now
+    `add_compile_options(-ffp-contract=off)` covers the whole tree, and
+    `#pragma fp_contract(off)` in `deterministic.hpp` + `procedural/noise.hpp` covers MSVC.
+- Golden hash re-pinned (quantized `9777cdc95ce294fa` unchanged, exact `5cd60b4ae6164c28` →
+  `226d377ce411262f`) — the deterministic instances land inside the quantization, so the
+  generated *content* is unchanged and only the last bits moved. The test now prints its
+  actual hash **and the exact hash after every stage**, so a platform failure names both the
+  value and the stage to look at.
+- Vegetation/rock scatter refuses carriageway cells outright
+  (`GeneratedWorld::kVegetationRoadMaskLimit`, shared with the test) instead of only
+  thinning the density — "no tree/rock on the road" is now a structural invariant.
+- Verified with two compilers instead of assumed: GCC 14 (x86-64 baseline, no FMA) and
+  clang 22 on an FMA-capable native target (which reproduces the macOS CI hash before the
+  fix) now agree on the exact hash of *every* pipeline stage and on the golden hash; Release
+  == Debug as well, 7 584 331 checks green. The PSNR references are re-rendered from the CI
+  artifact of this change.
+
+### Added (13g — material + effect command sets)
+
+- `command/scene_commands.hpp` grew the material/effect command sets (the editor
+  inspector and the MCP tools share them):
+  - `SetMaterialCommand`: one MeshEntry's material fields (albedo/metallic/roughness/ao/
+    emissive, any subset) — old values captured at construction, undo restores them;
+  - `SetEffectEnabledCommand`: one effect on a node's effect stack — undo restores the
+    previous enabled state;
+  - `SetEffectParamCommand`: one EffectParams field by name (the public
+    `scene::setEffectParam` mapping) — the old value captured via `effectParamToJson`,
+    undo writes it back, unknown names are rejected at construction.
+  All three serialize to the JSON replay format (`setMaterial`/`setEffectEnabled`/
+  `setEffectParam` records) and `createSceneCommand()` rebuilds them.
+- MCP tools: `scene_set_material` (out-of-range mesh index is an error, not a clamp),
+  `scene_set_effect`, `scene_set_effect_param` — undoable when the host has a command
+  stack, direct mutation without (backwards compatible). Cost: the command stack's own
+  ~3.6 µs/execute (measured 13b), no additional overhead per command type.
+- Tests: `testMaterialEffectTools` (subset semantics, undo/redo round trips, out-of-range
+  and unknown-name errors, per-node effect toggle distinct from the global root stack).
+
+### Added (13f — terrain command set + MCP terrain tools)
+
+- `command/terrain_commands.hpp`: `TerrainBrushCommand` — brush edits on a
+  `TerrainComponent` heightmap as undoable commands (modes raise/lower/flatten/set,
+  disc brush with falloff exponent over node-local CENTERED coordinates like
+  `heightAt`). The affected region's OLD heights are captured at construction (the
+  gizmo-drag flow: mutate live, then push); undo restores them bit-identically.
+  `rebuildLod()` re-uploads the meshes best-effort — guarded by `gl::isInitialized()`
+  (the vao bind is unguarded in FuhGLCore; without a context the CPU heightmap stays
+  correct and a later rebuild picks the edit up).
+- MCP tools: `terrain_query` (grid info + height probe, subtree search for the
+  component) and `terrain_brush` (undoable through the host's command stack; direct
+  apply without).
+- Measured: brush capture+apply on a 129×129 heightmap (r=8, no GL rebuild) 4.0 µs/op —
+  interactive; the LOD rebuild (GL upload) comes on top when a context exists.
+- Tests: `runTerrainCommandTests` (raise/flatten/undo bit-identical/redo, stacked
+  brushes in reverse order, off-map brush rejected, heightAt consistency) +
+  `testTerrainTools` (query + undoable brush via `command_undo`/`command_redo`,
+  unknown-mode/off-map errors).
+
+### Added (13e — world-state tools + undoable world generation)
+
+- `sim_save` / `sim_load`: the 12c FGWS world-state files (simulation + weather, the
+  world itself is regenerated from seed + params and hash-verified) over MCP. `sim_load`
+  through a command stack is **undoable** — the pre-load state is kept as an in-memory
+  blob (the 12c `serialize`/`deserialize`) and restored on undo.
+- **`GenerateWorldCommand`** (13e): `procedural_worldgen` with `attach` runs generation +
+  attach as ONE undoable command when the host has a stack — the attach logic lives in
+  the shared `attachGeneratedWorld()` (direct path unchanged). Undo detaches the whole
+  world subtree keeping it alive; redo re-attaches it unchanged; the command log records
+  the edit. Not JSON-serializable yet (full-params replay record: TODO).
+- Measured (landscape 17×17 test world): generation + attach 63.4 ms, undo **0.001 ms**,
+  redo **0.000 ms** — undo/redo is an O(subtree) detach/attach, ~4 orders of magnitude
+  below regeneration; and with the dmath layer a RE-generation would be bit-identical
+  anyway.
+- Tests: `testWorldCommandTools` (save/step/load round trip with hash + step-count
+  identity, undoable load through the stack, attach/undo/redo of the world subtree,
+  same-params determinism of the world hash across two hosts).
+
+### Added (13d — MCP simulation + weather API on the command seam)
+
+- New MCP tools over `ToolHost::simulation` / `ToolHost::weather`:
+  - query: `sim_stats` (aggregates + state hash + paused), `sim_get_cell` (field values at
+    a world position via the new read-only `WorldSimulation::fieldAt()`), `weather_get`
+    (target type, transitioning, time of day, live parameters);
+  - control: `sim_set_params` (any SimParams subset — **undoable** through the command
+    stack, the before-state is captured), `sim_step` (1..1000 fixed steps; drivers default
+    to the bound weather via `SimInputs::fromWeather`, arguments override), `sim_ignite`,
+    `sim_pause` (new `WorldSimulation::setPaused()` — step() ignores calls while paused),
+    `weather_set` (params subset + optional type transition — **undoable**).
+- `AI -> MCP -> Command -> Validation -> Engine`: parameter and weather edits through the
+  stack get undo/redo/audit-log/replay for free; without a bound stack the tools mutate
+  directly (backwards compatible). `sim_step`/`sim_ignite` are deliberately not undoable
+  (dynamic state) — documented in the tool descriptions.
+- Tests: `testSimWeatherTools` (clean refusal without a binding, stats/cell query,
+  undoable parameter + weather changes through the stack, pause gates `sim_step`,
+  ignition bool contract, unknown type error).
+
+### Changed (17 — world pipeline wired to the deterministic math layer) ⚠ world hashes changed
+
+- The world pipeline sources now route ALL transcendentals through the `dmath::` layer
+  (no libm in the result bits): `worldgen.cpp`, `roadgen.cpp`, `citygen.cpp`, `house.cpp`,
+  `landmarks.cpp`, `clutter.cpp`, `lifegen.cpp`, `vegetation.cpp`, `grass.cpp`,
+  `bridgegen.cpp`, `building_materials.cpp`, `ambient_life.cpp`, `lsystem.cpp`, `sdf.cpp`,
+  `world/simulation.cpp` — ~95 call sites in 15 files. The tree compiles with
+  `-ffp-contract=off` (GNU/Clang; MSVC via `#pragma fp_contract(off)` in the headers — see
+  P3b above, which closed the remaining `std::hypot`/`std::cosh` and FMA-copy gaps), so the
+  same seed + parameters produce the same world on every machine/compiler — the CI ≠ local
+  divergence (§10) is fixed at the source.
+- **The world hashes changed** (every world generated by earlier builds differs from the
+  same seed now — the content is still valid, the values are just a different, now
+  deterministic sample). Procedural reference shots (landscape/worldgen/vegetation/…)
+  must be re-rendered once by CI. Sim state files (12c) stay compatible (values, not
+  hashes).
+- `test_worldgen_determinism` pins the **golden world hash** for its fixed landscape
+  parameters (quantized `9777cdc95ce294fa`, exact `226d377ce411262f` — see P3b): any machine where
+  generation would diverge fails the test, and the stage report names the first diverging
+  stage.
+- Not yet wired: the creature asset generators (`creaturegen`/`humangen`/`hairgen`/
+  `creature`/`creature_rig`, 43 sites — asset-level, not part of the world hash).
+- Measured: `generateWorld` landscape 65×65: 65.9 → 62.3 ms/run (-O2) — no regression;
+  the glibc dispatch cost disappears and transcendentals are not the generation
+  bottleneck.
+
+### Added (13c — SceneEditor, the Qt-free editor core layer)
+
+- `command/scene_editor.hpp`: `SceneEditor` — one editing session over a scene graph:
+  selection by lazy name path (undo-safe, no dangling node pointers), create/delete/
+  transform operations all through the command stack, `replayLog()` (the currently
+  applied commands as JSON replay records; non-serializable commands skipped) and
+  `replay()` (records back through the stack). The editor/MCP/AI share this one edit
+  path; the core stays Qt-free.
+- `CreateNodeCommand` grew an initial-TRS variant: creation + transform are ONE undoable
+  command; the record carries `t`/`r`/`s` and `createSceneCommand()` parses them.
+- Selection semantics: deleting a subtree clears the selection when the selected path
+  points inside it (exact match or descendant prefix); a cleared selection is the scene
+  root; after an undo it stays cleared.
+- Tests: `test_scene_editor` (create/select/undo/redo with node identity + TRS restore,
+  ancestor/sibling/nonexistent delete selection semantics, replayLog round trip into a
+  fresh scene + replay determinism, non-serializable commands skipped, error path keeps
+  the applied prefix).
+- Measured: 3.69 µs createNode / 3.21 µs setTransform through the editor (200k ops,
+  -O2) — the command stack's own cost dominates; editor bookkeeping is noise.
+- Repo hygiene: the files existed since ae1f585 but were not compiled (missing
+  `replayLog()`, missing TRS constructor) — now built, tested and registered.
+
 ### Added (13b — MCP scene tools over the command system)
 
 - `ToolHost::commands` (opt-in `command::CommandStack*`): when bound, the scene mutation

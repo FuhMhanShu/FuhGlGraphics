@@ -549,11 +549,13 @@ void testLandscapeSettlementsAndRoads() {
             CHECK(w.roadDistanceAt(b.position.x, b.position.z) > p.roads.highwayWidth * 0.5f * 0.9f);
         }
     }
-    // vegetation keeps off the roads (trees/rocks only where the road mask is low)
+    // vegetation keeps off the roads (trees/rocks only where the road mask is below the
+    // documented carriageway limit — the scatter refuses those cells outright)
+    const float roadLimit = GeneratedWorld::kVegetationRoadMaskLimit;
     for (const auto& t : w.trees)
-        CHECK(sampleMap(w.roadMask, g, w.sizeX, t.position.x, t.position.z) < 0.7f);
+        CHECK(sampleMap(w.roadMask, g, w.sizeX, t.position.x, t.position.z) < roadLimit);
     for (const auto& r : w.rocks)
-        CHECK(sampleMap(w.roadMask, g, w.sizeX, r.position.x, r.position.z) < 0.7f);
+        CHECK(sampleMap(w.roadMask, g, w.sizeX, r.position.x, r.position.z) < roadLimit);
     // road props (milestones/lanterns/signs/walls) exist and carry meshes
     for (const auto& prop : w.roadProps) CHECK(prop.mesh.vertexCount() > 0);
     // determinism of the whole road/settlement phase

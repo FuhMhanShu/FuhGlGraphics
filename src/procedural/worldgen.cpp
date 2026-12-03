@@ -25,6 +25,10 @@
 #include <functional>
 #include <cstdio>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 Biome biomeFromClimate(float temperature, float humidity) {
@@ -93,11 +97,11 @@ fuhgl::render::MeshData uvSphereData(float radius, int seg, const fuhgl::math::V
     md.vertices.reserve(static_cast<std::size_t>(rings + 1) * (seg + 1) * 11);
     for (int r = 0; r <= rings; ++r) {
         const float phi = fuhgl::math::kPi * static_cast<float>(r) / rings; // 0..pi, top to bottom
-        const float y = std::cos(phi) * radius;
-        const float rr = std::sin(phi) * radius;
+        const float y = dmath::cos(phi) * radius;
+        const float rr = dmath::sin(phi) * radius;
         for (int s = 0; s <= seg; ++s) {
             const float theta = 2.f * fuhgl::math::kPi * static_cast<float>(s) / seg;
-            const float x = rr * std::cos(theta), z = rr * std::sin(theta);
+            const float x = rr * dmath::cos(theta), z = rr * dmath::sin(theta);
             const fuhgl::math::Vec3 n = fuhgl::math::normalize({x, y, z});
             const float vert[11] = {x,  y,  z,  n.x, n.y, n.z, color.x, color.y, color.z,
                                     static_cast<float>(s) / seg, static_cast<float>(r) / rings};
@@ -240,7 +244,7 @@ struct Blocker {
     static Blocker rect(const fuhgl::math::Vec2& c, float hx, float hz) { return {c, hx, hz, true}; }
     bool contains(float x, float z, float margin) const {
         if (isRect) return std::fabs(x - c.x) <= hx + margin && std::fabs(z - c.y) <= hz + margin;
-        return std::hypot(x - c.x, z - c.y) <= hx + margin;
+        return dmath::hypot(x - c.x, z - c.y) <= hx + margin;
     }
 };
 
@@ -605,9 +609,9 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             float h = wl > 0.f ? (base > wl ? wl + (base - wl) * relief : base)
                                : base * relief;
             h += pv * p.pvWeight * std::max(0.f, base - wl * 0.9f);
-            h = std::pow(std::min(1.f, std::max(0.f, h)), expo);
+            h = dmath::pow(std::min(1.f, std::max(0.f, h)), expo);
             if (p.lakeRadius > 0.f) { // explicit round lake basin around the center
-                const float d = std::hypot(x, z);
+                const float d = dmath::hypot(x, z);
                 h *= smoothstep(p.lakeRadius * 0.55f, p.lakeRadius, d);
             }
             const float edge = std::max(std::fabs(u - 0.5f), std::fabs(v - 0.5f)) * 2.f;
@@ -860,7 +864,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         };
         auto farFromSpecs = [&](float x, float z, float r) {
             for (const auto& sp : specs)
-                if (std::hypot(x - sp.center.x, z - sp.center.y) < r + sp.radius) return false;
+                if (dmath::hypot(x - sp.center.x, z - sp.center.y) < r + sp.radius) return false;
             return true;
         };
 
@@ -887,7 +891,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     float score = st.sd * 0.5f + st.waterFrac * 4.f +
                                   std::max(0.f, st.median - w.waterLevelWorld - 4.f) * 0.12f;
                     score += std::min(3.f, std::max(0.f, wd) / 18.f);          // by the river/lake
-                    score += std::hypot(cx, cz) / half3 * 0.6f;                 // central-ish
+                    score += dmath::hypot(cx, cz) / half3 * 0.6f;                 // central-ish
                     if (siteBiome(cx, cz) == static_cast<int>(Biome::Desert)) score += 1.5f;
                     score += cityRng.nextf() * 0.05f;                           // seeded tie break
                     if (score < bestScore) {
@@ -904,7 +908,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     const auto xz = cellPos(i, j);
                     const float dx = std::max(0.f, std::fabs(xz.x - best.x) - cityHalf);
                     const float dz = std::max(0.f, std::fabs(xz.y - best.y) - cityHalf);
-                    const float t = 1.f - smoothstep(0.f, p.cityPadBlend, std::hypot(dx, dz));
+                    const float t = 1.f - smoothstep(0.f, p.cityPadBlend, dmath::hypot(dx, dz));
                     if (t <= 0.f) continue;
                     float& hv = w.heightmap[static_cast<std::size_t>(i) + g * j];
                     hv = hv * (1.f - t) + pn * t;
@@ -956,7 +960,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     // spread: prefer sites far from the already placed ones (not clumped)
                     float nearest = 1e9f;
                     for (const auto& sp : specs)
-                        nearest = std::min(nearest, std::hypot(cx - sp.center.x, cz - sp.center.y));
+                        nearest = std::min(nearest, dmath::hypot(cx - sp.center.x, cz - sp.center.y));
                     if (nearest < 1e8f) score += std::max(0.f, 1.f - nearest / (p.worldSize * 0.45f)) * 1.5f;
                     score += vilRng.nextf() * 0.4f;
                     if (score < bestScore) { bestScore = score; best = {cx, cz}; }
@@ -968,7 +972,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             for (int j = 0; j < g; ++j)
                 for (int i = 0; i < g; ++i) {
                     const auto xz = cellPos(i, j);
-                    const float d = std::hypot(xz.x - best.x, xz.y - best.y);
+                    const float d = dmath::hypot(xz.x - best.x, xz.y - best.y);
                     const float t = 0.7f * (1.f - smoothstep(vilR * 0.6f, vilR + 10.f, d));
                     if (t <= 0.f) continue;
                     float& hv = w.heightmap[static_cast<std::size_t>(i) + g * j];
@@ -997,7 +1001,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             int side = 0;
             {
                 const int sdx[4] = {1, 0, -1, 0}, sdz[4] = {0, 1, 0, -1};
-                const float tl = std::max(1e-3f, std::hypot(dx, dz));
+                const float tl = std::max(1e-3f, dmath::hypot(dx, dz));
                 float bestS = 1e9f;
                 for (int sd = 0; sd < 4; ++sd) {
                     int wet = 0, n = 0;
@@ -1019,7 +1023,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             }
             // preferred position along the side: projection of the target direction
             const float lat = (side == 0 || side == 2) ? dz : dx;
-            const float len = std::max(1e-3f, std::hypot(dx, dz));
+            const float len = std::max(1e-3f, dmath::hypot(dx, dz));
             const int along = std::min(pc.grid - 2, std::max(1, static_cast<int>(std::lround(
                 (pc.grid - 1) * 0.5f + lat / len * (pc.grid - 1) * 0.5f))));
             int gate = openCityGate(pc.cells, pc.tiles, pc.grid, side, along);
@@ -1097,7 +1101,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         auto siteWeight = [&](float x, float z) {
             if (w.heightAt(x, z) < w.waterLevelWorld + 0.5f) return 0.f;
             for (const auto& sp : specs) // keep apart from cities/villages
-                if (std::hypot(x - sp.center.x, z - sp.center.y) < sp.radius + 26.f) return 0.f;
+                if (dmath::hypot(x - sp.center.x, z - sp.center.y) < sp.radius + 26.f) return 0.f;
             const float slope = slopeMap[gridIdxAt(x, z)];
             float wgt = 1.f - smoothstep(0.22f, 0.55f, slope);
             const int b = siteBiome(x, z);
@@ -1234,8 +1238,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     const bool relaxed = t >= 110; // last resort: tighter setback, steeper ground
                     const float ang = houseRng.nextf() * 2.f * fuhgl::math::kPi;
                     const float r = std::sqrt(houseRng.nextf()) * sp.radius;
-                    hx = sp.center.x + std::cos(ang) * r;
-                    hz = sp.center.y + std::sin(ang) * r;
+                    hx = sp.center.x + dmath::cos(ang) * r;
+                    hz = sp.center.y + dmath::sin(ang) * r;
                     if (std::fabs(hx) > half3 * 0.95f || std::fabs(hz) > half3 * 0.95f) continue;
                     if (w.heightAt(hx, hz) < w.waterLevelWorld + 0.35f) continue;
                     if (slopeMap[gridIdxAt(hx, hz)] > (relaxed ? 1.2f : 0.75f)) continue; // no houses on cliffs
@@ -1247,7 +1251,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     ctx.waterProximity = waterProx;
                     ctx.wealth = std::min(1.f, std::max(0.f, 0.25f + sp.importance * 0.5f +
                         noise.fbm2(hx * 0.05f + 11.1f, hz * 0.05f + 5.3f, 3, Noise::Base::Simplex) * 0.3f));
-                    const float dc = std::hypot(hx - sp.center.x, hz - sp.center.y);
+                    const float dc = dmath::hypot(hx - sp.center.x, hz - sp.center.y);
                     ctx.density = village ? 0.45f - 0.3f * dc / sp.radius : 0.15f;
                     ctx.biome = set.biome;
                     ctx.soilColor = fuhgl::math::Vec3{0.36f, 0.29f, 0.21f} *
@@ -1259,7 +1263,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     hp.seed = houseSeed;
                     hp.width *= 0.8f + 0.4f * noise.value2(hx * 0.07f, hz * 0.07f + 3.3f);
                     hp.depth *= 0.8f + 0.4f * noise.value2(hz * 0.06f + 1.7f, hx * 0.06f);
-                    radius = 0.5f * std::hypot(hp.width, hp.depth) + 1.3f; // + annex/porch/eaves
+                    radius = 0.5f * dmath::hypot(hp.width, hp.depth) + 1.3f; // + annex/porch/eaves
                     const float rd = w.roadDistance.empty() ? 1e9f : w.roadDistanceAt(hx, hz);
                     const float minRoad = relaxed ? p.roads.highwayWidth * 0.5f + radius * 0.5f
                                                   : roadEdge + radius * 0.75f;
@@ -1267,7 +1271,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     if (frontage && rd > minRoad + 5.f) continue;        // front yard to the road
                     bool clash = false;                                  // footprint spacing
                     for (const Pad& o : pads)
-                        if (std::hypot(hx - o.c.x, hz - o.c.y) < radius + o.r + (relaxed ? 0.2f : 0.8f)) { clash = true; break; }
+                        if (dmath::hypot(hx - o.c.x, hz - o.c.y) < radius + o.r + (relaxed ? 0.2f : 0.8f)) { clash = true; break; }
                     if (clash) continue;
                     // orientation: the front door (local +z) faces the road (negative road-
                     // distance gradient) at the frontage, else the settlement center
@@ -1277,8 +1281,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                         fx = -(w.roadDistanceAt(hx + e, hz) - w.roadDistanceAt(hx - e, hz));
                         fz = -(w.roadDistanceAt(hx, hz + e) - w.roadDistanceAt(hx, hz - e));
                     }
-                    if (fx * fx + fz * fz < 1e-6f) { fx = std::cos(ang); fz = std::sin(ang); }
-                    rotY = std::atan2(fx, fz);
+                    if (fx * fx + fz * fz < 1e-6f) { fx = dmath::cos(ang); fz = dmath::sin(ang); }
+                    rotY = dmath::atan2(fx, fz);
                     ok = true;
                 }
                 if (!ok) continue;
@@ -1315,7 +1319,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             for (int j = 2; j + 2 < g; j += 2)
                 for (int i = 2; i + 2 < g; i += 2) {
                     const auto xz = cellPos(i, j);
-                    const float dc = std::hypot(xz.x - main->center.x, xz.y - main->center.y);
+                    const float dc = dmath::hypot(xz.x - main->center.x, xz.y - main->center.y);
                     if (dc < 40.f || dc > 110.f) continue;
                     const std::size_t idx = static_cast<std::size_t>(i) + g * j;
                     if (w.heightmap[idx] < waterN + 0.03f) continue;
@@ -1329,7 +1333,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     float hmin = 1e9f, hmax = -1e9f;
                     for (int a = 0; a < 8; ++a) {
                         const float ang = a * fuhgl::math::kPi * 0.25f;
-                        const float hh = w.heightAt(xz.x + std::cos(ang) * padR, xz.y + std::sin(ang) * padR);
+                        const float hh = w.heightAt(xz.x + dmath::cos(ang) * padR, xz.y + dmath::sin(ang) * padR);
                         hmin = std::min(hmin, hh);
                         hmax = std::max(hmax, hh);
                     }
@@ -1347,7 +1351,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 pm.roofType = static_cast<int>(CivicKind::Castle);
                 pm.position = {best.x, 0.f, best.y};
                 // gate (+z local) towards the settlement
-                pm.rotY = std::atan2(main->center.x - best.x, main->center.y - best.y);
+                pm.rotY = dmath::atan2(main->center.x - best.x, main->center.y - best.y);
                 w.landmarks.push_back(std::move(pm));
                 pads.push_back({best, padR});
                 blockers.push_back(Blocker::disc(best, padR + 2.f));
@@ -1361,7 +1365,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             int n = 0;
             for (int a = 0; a < 8; ++a) {
                 const float ang = a * fuhgl::math::kPi * 0.25f;
-                sum += w.heightAt(pd.c.x + std::cos(ang) * pd.r * 0.7f, pd.c.y + std::sin(ang) * pd.r * 0.7f);
+                sum += w.heightAt(pd.c.x + dmath::cos(ang) * pd.r * 0.7f, pd.c.y + dmath::sin(ang) * pd.r * 0.7f);
                 ++n;
             }
             sum += w.heightAt(pd.c.x, pd.c.y) * 2.f;
@@ -1374,7 +1378,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             for (int j = std::max(0, cj - static_cast<int>(cellsR)); j <= std::min(g - 1, cj + static_cast<int>(cellsR)); ++j)
                 for (int i = std::max(0, ci - static_cast<int>(cellsR)); i <= std::min(g - 1, ci + static_cast<int>(cellsR)); ++i) {
                     const auto xz = cellPos(i, j);
-                    const float d = std::hypot(xz.x - pd.c.x, xz.y - pd.c.y);
+                    const float d = dmath::hypot(xz.x - pd.c.x, xz.y - pd.c.y);
                     const std::size_t idx = static_cast<std::size_t>(i) + g * j;
                     float t = 1.f - smoothstep(pd.r * 0.85f, outer, d);
                     // the footprint itself is always leveled (a shore house gets its plinth
@@ -1457,7 +1461,9 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         const float grass = w.splatmap[idx + 0] / 255.f;
         const float rock = w.splatmap[idx + 1] / 255.f;
         float wgt = grass * (1.f - rock);
-        wgt *= 1.f - roadMaskAt(x, z); // vegetation keeps off the roads
+        const float road = roadMaskAt(x, z);
+        if (road >= GeneratedWorld::kVegetationRoadMaskLimit) return 0.f; // never on the road
+        wgt *= 1.f - road; // ... and thinning out towards the frayed road edge
         if (blocked(x, z, 1.2f)) return 0.f; // ... and off house pads / city plates
         const int b = biomeAt(x, z); // biome density: deserts/tundra/snow/rock are sparse
         if (b == static_cast<int>(Biome::Desert)) wgt *= 0.12f;
@@ -1470,7 +1476,9 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
         const std::size_t idx = (static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v)) * 4;
         if (blocked(x, z, 1.f)) return 0.f;
-        return w.splatmap[idx + 1] / 255.f * (1.f - roadMaskAt(x, z));
+        const float road = roadMaskAt(x, z);
+        if (road >= GeneratedWorld::kVegetationRoadMaskLimit) return 0.f; // never on the road
+        return w.splatmap[idx + 1] / 255.f * (1.f - road);
     };
     // bushes additionally grow as weeds (Unkraut) at the frayed road edges
     // --- G37 ecophysiological vegetation: ONE environment vector per plant site drives the
@@ -1499,8 +1507,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         if (w.waterLevelWorld > 0.f)
             for (int k = 0; k < 8 && wp < 1.f; ++k) {
                 const float a = k * fuhgl::math::kPi * 0.25f;
-                if (w.heightAt(x + std::cos(a) * 6.f, z + std::sin(a) * 6.f) < w.waterLevelWorld) wp = 1.f;
-                else if (w.heightAt(x + std::cos(a) * 12.f, z + std::sin(a) * 12.f) < w.waterLevelWorld) wp = std::max(wp, 0.5f);
+                if (w.heightAt(x + dmath::cos(a) * 6.f, z + dmath::sin(a) * 6.f) < w.waterLevelWorld) wp = 1.f;
+                else if (w.heightAt(x + dmath::cos(a) * 12.f, z + dmath::sin(a) * 12.f) < w.waterLevelWorld) wp = std::max(wp, 0.5f);
             }
         eco.waterProximity = wp;
         return eco;
@@ -1513,7 +1521,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         if (wgt > 0.f) {
             float nearest = 1e9f;
             for (const auto& t : w.trees)
-                nearest = std::min(nearest, std::hypot(t.position.x - x, t.position.z - z));
+                nearest = std::min(nearest, dmath::hypot(t.position.x - x, t.position.z - z));
             if (nearest < 1.6f) return 0.f;                         // not inside a trunk
             if (nearest < 9.f) wgt = std::min(1.f, wgt * 1.6f + 0.1f); // forest edge / understory
         }
@@ -1558,7 +1566,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             const auto& s = treePts[ti];
             int nb = 0;
             for (const auto& o : treePts)
-                if (std::hypot(o.x - s.x, o.y - s.y) < nr) ++nb;
+                if (dmath::hypot(o.x - s.x, o.y - s.y) < nr) ++nb;
             const std::uint32_t treeSeed = p.seed ^ (rng.next() * 2654435761u);
             const float rotYDraw = rng.nextf();
             Rng local(treeSeed);
@@ -1589,7 +1597,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         EcoEnvironment eco = ecoAt(s.x, s.y);
         float nearest = 1e9f;
         for (const auto& t : w.trees)
-            nearest = std::min(nearest, std::hypot(t.position.x - s.x, t.position.z - s.y));
+            nearest = std::min(nearest, dmath::hypot(t.position.x - s.x, t.position.z - s.y));
         eco.shade = std::max(0.f, 1.f - nearest / 6.f); // under / beside a crown
         eco.seed = bushSeed;
         const VegetationParams vp = VegetationGenerator::randomParams(eco, bushSeed, PlantHabit::Shrub);
@@ -1687,7 +1695,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 for (int i = 0; i < g; ++i) {
                     if (w.heightmap[static_cast<std::size_t>(i) + g * j] >= waterN) continue;
                     const auto xy = cellWorld2(i, j);
-                    if (std::hypot(xy.x, xy.y) > searchR) continue;
+                    if (dmath::hypot(xy.x, xy.y) > searchR) continue;
                     sx += xy.x;
                     sz += xy.y;
                     ++cnt;
@@ -1750,7 +1758,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         auto nearestBuilding = [&](const fuhgl::math::Vec2& xy) {
             float best = 1e9f;
             for (const auto& b : w.buildings)
-                best = std::min(best, std::hypot(b.position.x - xy.x, b.position.z - xy.y));
+                best = std::min(best, dmath::hypot(b.position.x - xy.x, b.position.z - xy.y));
             return best;
         };
         auto pickScored = [&](auto score, int excludeIdx, float excludeR) -> int {
@@ -1761,10 +1769,10 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     const std::size_t idx = static_cast<std::size_t>(i) + g * j;
                     if (w.heightmap[idx] < waterN + 0.03f) continue;
                     const auto xy = cellWorld2(i, j);
-                    if (std::hypot(xy.x, xy.y) > p.worldSize * 0.42f) continue; // not at the rim
+                    if (dmath::hypot(xy.x, xy.y) > p.worldSize * 0.42f) continue; // not at the rim
                     if (excludeIdx >= 0) {
                         const auto ex = cellWorld2(excludeIdx % g, excludeIdx / g);
-                        if (std::hypot(xy.x - ex.x, xy.y - ex.y) < excludeR) continue;
+                        if (dmath::hypot(xy.x - ex.x, xy.y - ex.y) < excludeR) continue;
                     }
                     if (nearestBuilding(xy) < 14.f) continue;
                     const float sc = score(idx, i, j);
@@ -1930,7 +1938,7 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
             for (int x = 1; x + 1 < gw; ++x) {
                 const WfcCell& c = w.cells[static_cast<std::size_t>(x) + gw * z];
                 if (c.tile < 0 || w.tiles[c.tile].name != "block") continue;
-                cand.push_back({std::hypot(x - (gw - 1) * 0.5f, z - (gw - 1) * 0.5f) + 1e-4f * (x + gw * z), x + gw * z});
+                cand.push_back({dmath::hypot(x - (gw - 1) * 0.5f, z - (gw - 1) * 0.5f) + 1e-4f * (x + gw * z), x + gw * z});
             }
         std::sort(cand.begin(), cand.end());
         const std::vector<CivicKind> kinds = eraCivicBuildings(p.era);
@@ -1983,7 +1991,7 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                     const int nx = x + dirX[d], nz = z + dirZ[d];
                     if (nx < 0 || nz < 0 || nx >= gw || nz >= gw) continue;
                     if (!isRoadCell(w.cells[static_cast<std::size_t>(nx) + gw * nz], w.tiles)) continue;
-                    pm.rotY = std::atan2(static_cast<float>(dirX[d]), static_cast<float>(dirZ[d]));
+                    pm.rotY = dmath::atan2(static_cast<float>(dirX[d]), static_cast<float>(dirZ[d]));
                     break;
                 }
                 w.landmarks.push_back(std::move(pm));
@@ -2054,7 +2062,7 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                     ctx.biome = climate->biome >= 0 ? climate->biome
                                                     : static_cast<int>(biomeFromClimate(ctx.temperature, ctx.humidity));
                 }
-                const float dc = std::hypot(wx, wz) / (size * 0.45f);
+                const float dc = dmath::hypot(wx, wz) / (size * 0.45f);
                 ctx.density = std::min(1.f, std::max(0.f, 1.15f - dc +
                     noise.fbm2(wx * 0.02f + 91.7f, wz * 0.02f + 43.1f, 3, Noise::Base::Simplex) * 0.3f));
                 ctx.wealth = std::min(1.f, std::max(0.f,
@@ -2104,7 +2112,7 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                         const int score = cellHasRoad(nc, w.tiles, kWfcOpposite[d]) ? 1 : 2;
                         if (score > bestScore) { bestScore = score; best = d; }
                     }
-                    if (best >= 0) pm.rotY = std::atan2(static_cast<float>(dirX[best]),
+                    if (best >= 0) pm.rotY = dmath::atan2(static_cast<float>(dirX[best]),
                                                         static_cast<float>(dirZ[best]));
                 }
                 w.buildings.push_back(std::move(pm));

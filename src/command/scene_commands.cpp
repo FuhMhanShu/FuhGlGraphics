@@ -5,6 +5,8 @@
 
 #include <fuhgl/math/quat.hpp>
 
+#include <fuhglgraphics/scene/serialize.hpp>
+
 namespace fuhglgraphics::command {
 
 namespace {
@@ -96,6 +98,15 @@ CreateNodeCommand::CreateNodeCommand(const scene::Scene& scene, scene::Node* par
     if (parent_ != nullptr) parentPath_ = nodePath(scene, parent_);
 }
 
+CreateNodeCommand::CreateNodeCommand(const scene::Scene& scene, scene::Node* parent,
+                                     std::string childName, const fuhgl::math::Vec3& translation,
+                                     const fuhgl::math::Quat& rotation,
+                                     const fuhgl::math::Vec3& scale)
+    : scene_(&scene), parent_(parent), childName_(std::move(childName)), translation_(translation),
+      rotation_(rotation), scale_(scale), hasTrs_(true) {
+    if (parent_ != nullptr) parentPath_ = nodePath(scene, parent_);
+}
+
 bool CreateNodeCommand::validate(std::string* err) const {
     if (parent_ == nullptr) {
         if (err) *err = "createNode: no parent node";
@@ -117,6 +128,11 @@ bool CreateNodeCommand::execute(std::string* err) {
     } else {
         created_ = &parent_->createChild(childName_);
     }
+    if (hasTrs_) { // idempotent: re-applied on the undo/redo re-attach path as well
+        created_->translation = translation_;
+        created_->rotation = rotation_;
+        created_->scale = scale_;
+    }
     return true;
 }
 
@@ -133,6 +149,11 @@ bool CreateNodeCommand::toJson(io::Json& out) const {
     out.obj["cmd"] = stringJson(name());
     out.obj["parent"] = stringJson(parentPath_);
     out.obj["name"] = stringJson(childName_);
+    if (hasTrs_) {
+        out.obj["t"] = vecJson(translation_);
+        out.obj["r"] = quatJson(rotation_);
+        out.obj["s"] = vecJson(scale_);
+    }
     return true;
 }
 
@@ -249,6 +270,13 @@ std::unique_ptr<Command> createSceneCommand(scene::Scene& scene, const io::Json&
         scene::Node* parent = findNodeByPath(scene, parentPath);
         if (parent == nullptr) return fail("createNode: parent path '" + parentPath + "' not found");
         if (childName.empty()) return fail("createNode: missing 'name'");
+        if (spec.find("t") && spec.find("r") && spec.find("s")) { // optional initial TRS
+            const fuhgl::math::Vec3 t = vecFromJson(spec.at("t"), fuhgl::math::Vec3{0.f, 0.f, 0.f});
+            const fuhgl::math::Quat r =
+                quatFromJson(spec.at("r"), fuhgl::math::Quat{0.f, 0.f, 0.f, 1.f});
+            const fuhgl::math::Vec3 s = vecFromJson(spec.at("s"), fuhgl::math::Vec3{1.f, 1.f, 1.f});
+            return std::make_unique<CreateNodeCommand>(scene, parent, childName, t, r, s);
+        }
         return std::make_unique<CreateNodeCommand>(scene, parent, childName);
     }
     if (cmd == "deleteNode") {
@@ -268,7 +296,211 @@ std::unique_ptr<Command> createSceneCommand(scene::Scene& scene, const io::Json&
             vecFromJson(spec.find("s") ? spec.at("s") : io::Json{}, node->scale);
         return std::make_unique<SetTransformCommand>(scene, node, t, r, s);
     }
+    if (cmd == "setMaterial") {
+        scene::Node* node = findNodeByPath(scene, path);
+        if (node == nullptr) return fail("setMaterial: node path '" + path + "' not found");
+        const std::size_t meshIndex = static_cast<std::size_t>(
+            spec.find("mesh") ? static_cast<long long>(spec.at("mesh").asNumber(0)) : 0);
+        const fuhgl::math::Vec3 albedo =
+            vecFromJson(spec.find("albedo") ? spec.at("albedo") : io::Json{}, {1.f, 1.f, 1.f});
+        const fuhgl::math::Vec3 emissive =
+            vecFromJson(spec.find("emissive") ? spec.at("emissive") : io::Json{}, {0.f, 0.f, 0.f});
+        return std::make_unique<SetMaterialCommand>(
+            scene, node, meshIndex, albedo,
+            static_cast<float>(spec.find("metallic") ? spec.at("metallic").asNumber(0) : 0.0),
+            static_cast<float>(spec.find("roughness") ? spec.at("roughness").asNumber(0.5) : 0.5),
+            static_cast<float>(spec.find("ao") ? spec.at("ao").asNumber(1) : 1.0), emissive,
+            static_cast<bool>(spec.find("albedo")), static_cast<bool>(spec.find("metallic")),
+            static_cast<bool>(spec.find("roughness")), static_cast<bool>(spec.find("ao")),
+            static_cast<bool>(spec.find("emissive")));
+    }
+    if (cmd == "setEffectEnabled" || cmd == "setEffectParam") {
+        scene::Node* node = findNodeByPath(scene, path);
+        if (node == nullptr) return fail(cmd + ": node path '" + path + "' not found");
+        if (cmd == "setEffectEnabled") {
+            const std::string effectName = spec.find("effect") ? spec.at("effect").asString() : "";
+            render::Effect e;
+            if (!render::effectFromName(effectName, e))
+                return fail("setEffectEnabled: unknown effect '" + effectName + "'");
+            return std::make_unique<SetEffectEnabledCommand>(
+                scene, node, e,
+                spec.find("enabled") ? spec.at("enabled").asBool(true) : true);
+        }
+        const std::string paramName = spec.find("name") ? spec.at("name").asString() : "";
+        if (paramName.empty() || !spec.find("value"))
+            return fail("setEffectParam: missing 'name'/'value'");
+        return std::make_unique<SetEffectParamCommand>(scene, node, paramName, spec.at("value"));
+    }
     return fail("unknown command '" + cmd + "'");
+}
+
+// --- SetMaterialCommand --------------------------------------------------------------------
+
+SetMaterialCommand::SetMaterialCommand(const scene::Scene& scene, scene::Node* node,
+                                       std::size_t meshIndex, const fuhgl::math::Vec3& albedo,
+                                       float metallic, float roughness, float ao,
+                                       const fuhgl::math::Vec3& emissive, bool hasAlbedo,
+                                       bool hasMetallic, bool hasRoughness, bool hasAo,
+                                       bool hasEmissive)
+    : scene_(&scene), node_(node), meshIndex_(meshIndex), oldAlbedo_{1.f, 1.f, 1.f}, albedo_(albedo),
+      oldEmissive_{0.f, 0.f, 0.f}, emissive_(emissive), oldMetallic_(0.f), metallic_(metallic),
+      oldRoughness_(0.5f), roughness_(roughness), oldAo_(1.f), ao_(ao), hasAlbedo_(hasAlbedo),
+      hasMetallic_(hasMetallic), hasRoughness_(hasRoughness), hasAo_(hasAo),
+      hasEmissive_(hasEmissive) {
+    if (node != nullptr) nodePath_ = nodePath(scene, node);
+    scene::MeshComponent* mc = node ? node->find<scene::MeshComponent>() : nullptr;
+    if (mc && meshIndex_ < mc->meshes.size()) {
+        const scene::MeshEntry& e = mc->meshes[meshIndex_];
+        oldAlbedo_ = e.albedo;
+        oldEmissive_ = e.emissive;
+        oldMetallic_ = e.metallic;
+        oldRoughness_ = e.roughness;
+        oldAo_ = e.ao;
+    }
+}
+
+bool SetMaterialCommand::validate(std::string* err) const {
+    if (node_ == nullptr) {
+        if (err) *err = "setMaterial: no node";
+        return false;
+    }
+    scene::MeshComponent* mc = node_->find<scene::MeshComponent>();
+    if (mc == nullptr || meshIndex_ >= mc->meshes.size()) {
+        if (err) *err = "setMaterial: node has no MeshComponent / mesh index out of range";
+        return false;
+    }
+    return true;
+}
+
+bool SetMaterialCommand::execute(std::string* err) {
+    if (!validate(err)) return false;
+    scene::MeshEntry& e = node_->find<scene::MeshComponent>()->meshes[meshIndex_];
+    if (hasAlbedo_) e.albedo = albedo_;
+    if (hasMetallic_) e.metallic = metallic_;
+    if (hasRoughness_) e.roughness = roughness_;
+    if (hasAo_) e.ao = ao_;
+    if (hasEmissive_) e.emissive = emissive_;
+    applied_ = true;
+    return true;
+}
+
+void SetMaterialCommand::undo() {
+    if (!applied_) return;
+    scene::MeshEntry& e = node_->find<scene::MeshComponent>()->meshes[meshIndex_];
+    e.albedo = oldAlbedo_;
+    e.emissive = oldEmissive_;
+    e.metallic = oldMetallic_;
+    e.roughness = oldRoughness_;
+    e.ao = oldAo_;
+    applied_ = false;
+}
+
+bool SetMaterialCommand::toJson(io::Json& out) const {
+    if (scene_ == nullptr || node_ == nullptr) return false;
+    out = io::Json{};
+    out.type = io::Json::Type::Object;
+    out.obj["cmd"] = stringJson(name());
+    out.obj["path"] = stringJson(nodePath_);
+    out.obj["mesh"] = numJson(static_cast<double>(meshIndex_));
+    if (hasAlbedo_) out.obj["albedo"] = vecJson(albedo_);
+    if (hasMetallic_) out.obj["metallic"] = numJson(metallic_);
+    if (hasRoughness_) out.obj["roughness"] = numJson(roughness_);
+    if (hasAo_) out.obj["ao"] = numJson(ao_);
+    if (hasEmissive_) out.obj["emissive"] = vecJson(emissive_);
+    return true;
+}
+
+// --- SetEffectEnabledCommand -----------------------------------------------------------------
+
+SetEffectEnabledCommand::SetEffectEnabledCommand(const scene::Scene& scene, scene::Node* node,
+                                                 render::Effect effect, bool enabled)
+    : scene_(&scene), node_(node), effect_(effect), enabled_(enabled) {
+    if (node != nullptr) nodePath_ = nodePath(scene, node);
+    if (node != nullptr) oldEnabled_ = node->effects.enabled(effect);
+}
+
+bool SetEffectEnabledCommand::validate(std::string* err) const {
+    if (node_ == nullptr) {
+        if (err) *err = "setEffectEnabled: no node";
+        return false;
+    }
+    return true;
+}
+
+bool SetEffectEnabledCommand::execute(std::string* err) {
+    if (!validate(err)) return false;
+    if (enabled_) node_->effects.enable(effect_);
+    else node_->effects.disable(effect_);
+    applied_ = true;
+    return true;
+}
+
+void SetEffectEnabledCommand::undo() {
+    if (!applied_) return;
+    if (oldEnabled_) node_->effects.enable(effect_);
+    else node_->effects.disable(effect_);
+    applied_ = false;
+}
+
+bool SetEffectEnabledCommand::toJson(io::Json& out) const {
+    if (scene_ == nullptr || node_ == nullptr) return false;
+    out = io::Json{};
+    out.type = io::Json::Type::Object;
+    out.obj["cmd"] = stringJson(name());
+    out.obj["path"] = stringJson(nodePath_);
+    out.obj["effect"] = stringJson(render::effectName(effect_));
+    out.obj["enabled"] = io::Json{};
+    out.obj["enabled"].type = io::Json::Type::Bool;
+    out.obj["enabled"].boolean = enabled_;
+    return true;
+}
+
+// --- SetEffectParamCommand -------------------------------------------------------------------
+
+SetEffectParamCommand::SetEffectParamCommand(const scene::Scene& scene, scene::Node* node,
+                                             std::string paramName, const io::Json& value)
+    : scene_(&scene), node_(node), paramName_(std::move(paramName)), value_(value) {
+    if (node != nullptr) {
+        nodePath_ = nodePath(scene, node);
+        oldValue_ = effectParamToJson(node->effects.params, paramName_); // Null when unknown
+    }
+}
+
+bool SetEffectParamCommand::validate(std::string* err) const {
+    if (node_ == nullptr) {
+        if (err) *err = "setEffectParam: no node";
+        return false;
+    }
+    if (oldValue_.isNull()) {
+        if (err) *err = "setEffectParam: unknown parameter name '" + paramName_ + "'";
+        return false;
+    }
+    return true;
+}
+
+bool SetEffectParamCommand::execute(std::string* err) {
+    if (!validate(err)) return false;
+    if (!setEffectParam(node_->effects.params, paramName_, value_, err)) return false;
+    applied_ = true;
+    return true;
+}
+
+void SetEffectParamCommand::undo() {
+    if (!applied_) return;
+    std::string err;
+    setEffectParam(node_->effects.params, paramName_, oldValue_, &err);
+    applied_ = false;
+}
+
+bool SetEffectParamCommand::toJson(io::Json& out) const {
+    if (scene_ == nullptr || node_ == nullptr) return false;
+    out = io::Json{};
+    out.type = io::Json::Type::Object;
+    out.obj["cmd"] = stringJson(name());
+    out.obj["path"] = stringJson(nodePath_);
+    out.obj["name"] = stringJson(paramName_);
+    out.obj["value"] = value_;
+    return true;
 }
 
 bool replaySceneCommands(CommandStack& stack, scene::Scene& scene,

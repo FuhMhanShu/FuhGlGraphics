@@ -17,6 +17,8 @@
 #include <fuhglgraphics/scene/component.hpp>
 #include <fuhglgraphics/scene/serialize.hpp>
 #include <fuhglgraphics/water/water_surface.hpp>
+#include <fuhglgraphics/weather/weather.hpp>
+#include <fuhglgraphics/world/simulation.hpp>
 
 #include <cstdio>
 #include <cstring>
@@ -275,6 +277,79 @@ void testCommandBackedSceneTools() {
     CHECK_NEAR(a1->translation.x, a2->translation.x, 0.f);
 }
 
+// --- simulation + weather tools (13d: MCP query/control on the command seam) ----------------
+
+void testSimWeatherTools() {
+    using fuhglgraphics::command::CommandStack;
+    using fuhglgraphics::world::WorldSimulation;
+    using fuhglgraphics::weather::WeatherSystem;
+
+    WorldSimulation sim;
+    sim.initUniform(16, 16, 2.f, 0.3f, 0.6f); // dry-ish soil, living vegetation
+    WeatherSystem weather(7u);
+    CommandStack stack;
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    host.simulation = &sim;
+    host.weather = &weather;
+    host.commands = &stack;
+    std::string err;
+
+    // no simulation bound -> tools refuse cleanly
+    mcp::ToolHost bare = makeHost(scene);
+    CHECK(mcp::callTool("sim_stats", jsonObject({}), bare, &err).isNull());
+    CHECK(mcp::callTool("weather_get", jsonObject({}), bare, &err).isNull());
+
+    // query: stats + one cell
+    io::Json r = mcp::callTool("sim_stats", jsonObject({}), host, &err);
+    CHECK(r.isObject() && r.at("cells").asNumber() == 256.0);
+    CHECK(r.at("paused").asBool() == false);
+    CHECK(r.at("hash").asNumber() >= 0.0);
+    r = mcp::callTool("sim_get_cell", obj({{"x", jsonNumber(8)}, {"z", jsonNumber(8)}}), host, &err);
+    CHECK(r.isObject());
+    CHECK(r.at("moisture").asNumber() >= 0.0 && r.at("moisture").asNumber() <= 1.0);
+    CHECK(r.at("vegetation").asNumber() > 0.0);
+
+    // control: parameter change is UNDOABLE through the stack
+    r = mcp::callTool("sim_set_params", obj({{"growthRate", jsonNumber(0.5)}}), host, &err);
+    CHECK(r.at("undoable").asBool() == true);
+    CHECK_NEAR(sim.params().growthRate, 0.5f, 1e-6f);
+    CHECK(stack.depth() == 1);
+    CHECK(stack.undo());
+    CHECK_NEAR(sim.params().growthRate, 0.002f, 1e-6f); // the default restored
+    CHECK(mcp::callTool("sim_set_params", obj({{"nope", jsonNumber(1)}}), host, &err).isNull());
+
+    // control: pause/resume — steps accumulate only while unpaused
+    r = mcp::callTool("sim_step", obj({{"steps", jsonNumber(5)}, {"sun", jsonNumber(1.0)}}), host, &err);
+    CHECK(r.at("stepped").asNumber() == 5.0);
+    const std::uint64_t afterStep = sim.stepCount();
+    CHECK(afterStep >= 5);
+    mcp::callTool("sim_pause", obj({{"paused", jsonBool(true)}}), host, &err);
+    CHECK(sim.paused());
+    mcp::callTool("sim_step", obj({{"steps", jsonNumber(3)}}), host, &err);
+    CHECK(sim.stepCount() == afterStep); // ignored while paused
+    mcp::callTool("sim_pause", obj({{"paused", jsonBool(false)}}), host, &err);
+    mcp::callTool("sim_step", obj({{"steps", jsonNumber(2)}}), host, &err);
+    CHECK(sim.stepCount() == afterStep + 2);
+
+    // ignition reports whether the cell accepted it (dry cells may refuse — just a bool)
+    r = mcp::callTool("sim_ignite", obj({{"x", jsonNumber(8)}, {"z", jsonNumber(8)}}), host, &err);
+    CHECK(r.isObject() && r.contains("ignited"));
+
+    // weather: get + undoable set
+    r = mcp::callTool("weather_get", jsonObject({}), host, &err);
+    CHECK(r.isObject() && r.contains("targetType") && r.contains("rainIntensity"));
+    const double rainBefore = r.at("rainIntensity").asNumber();
+    r = mcp::callTool("weather_set", obj({{"rainIntensity", jsonNumber(0.8)},
+                                           {"windSpeed", jsonNumber(9.0)}}), host, &err);
+    CHECK(r.at("undoable").asBool() == true);
+    CHECK_NEAR(weather.params().rainIntensity, 0.8, 1e-6f);
+    CHECK_NEAR(weather.params().windSpeed, 9.0, 1e-6f);
+    CHECK(stack.undo());
+    CHECK(std::fabs(weather.params().rainIntensity - rainBefore) < 1e-6); // restored
+    CHECK(mcp::callTool("weather_set", obj({{"type", jsonString("nope")}}), host, &err).isNull());
+}
+
 void testRenderTools() {
     scene::Scene scene;
     mcp::ToolHost host = makeHost(scene);
@@ -511,6 +586,193 @@ void testProceduralTools() {
     CHECK(mcp::callTool("procedural_worldgen", preview, host, &err).isNull() && err.find("stopAfter") != std::string::npos);
 }
 
+// --- world-state + undoable world generation (13d save/load, 13e GenerateWorldCommand) ------
+
+void testWorldCommandTools() {
+    using fuhglgraphics::command::CommandStack;
+    using fuhglgraphics::world::WorldSimulation;
+    using fuhglgraphics::weather::WeatherSystem;
+
+    WorldSimulation sim;
+    sim.initUniform(16, 16, 2.f, 0.3f, 0.6f);
+    WeatherSystem weather(7u);
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    host.simulation = &sim;
+    host.weather = &weather;
+    std::string err;
+
+    // save -> step away -> load restores the exact saved state
+    mcp::callTool("sim_step", obj({{"steps", jsonNumber(4)}}), host, &err);
+    const std::uint64_t savedSteps = sim.stepCount();
+    const std::uint64_t savedHash = static_cast<std::uint64_t>(sim.hash());
+    const std::string path = (std::filesystem::temp_directory_path() / "fuhgl_mcp_worldstate.fgws").string();
+    io::Json r = mcp::callTool("sim_save", obj({{"path", jsonString(path)}}), host, &err);
+    CHECK(r.isObject() && r.at("saved").asBool() == true);
+    mcp::callTool("sim_step", obj({{"steps", jsonNumber(9)}}), host, &err);
+    CHECK(sim.stepCount() == savedSteps + 9);
+    r = mcp::callTool("sim_load", obj({{"path", jsonString(path)}}), host, &err);
+    CHECK(r.isObject());
+    CHECK(sim.stepCount() == savedSteps);
+    CHECK(static_cast<std::uint64_t>(sim.hash()) == savedHash); // bit-identical continuation
+
+    // load through a command stack is undoable (the pre-load state returns as a blob)
+    CommandStack stack;
+    host.commands = &stack;
+    mcp::callTool("sim_step", obj({{"steps", jsonNumber(2)}}), host, &err);
+    const std::uint64_t preLoadSteps = sim.stepCount();
+    const std::uint64_t preLoadHash = static_cast<std::uint64_t>(sim.hash());
+    r = mcp::callTool("sim_load", obj({{"path", jsonString(path)}}), host, &err);
+    CHECK(r.at("undoable").asBool() == true);
+    CHECK(sim.stepCount() == savedSteps);
+    CHECK(stack.undo());
+    CHECK(sim.stepCount() == preLoadSteps);
+    CHECK(static_cast<std::uint64_t>(sim.hash()) == preLoadHash);
+    CHECK(stack.redo());
+    CHECK(sim.stepCount() == savedSteps);
+
+    // undoable world generation: attach -> undo -> gone -> redo -> back (same world)
+    scene::Scene ws;
+    mcp::ToolHost whost = makeHost(ws);
+    CommandStack wstack;
+    whost.commands = &wstack;
+    std::vector<std::unique_ptr<fuhgl::render::Mesh>> arena;
+    std::vector<std::unique_ptr<fuhgl::render::MeshData>> dataArena;
+    whost.meshArena = &arena;
+    whost.meshDataArena = &dataArena;
+    io::Json tiny = obj({{"mode", jsonString("landscape")}, {"seed", jsonNumber(42)},
+                         {"terrainGrid", jsonNumber(17)}, {"worldSize", jsonNumber(60)},
+                         {"treeCount", jsonNumber(3)}, {"bushCount", jsonNumber(2)},
+                         {"rockCount", jsonNumber(1)}, {"clutterCount", jsonNumber(5)},
+                         {"attach", jsonBool(true)}, {"name", jsonString("world")}});
+    io::Json gen = mcp::callTool("procedural_worldgen", tiny, whost, &err);
+    CHECK(gen.isObject() && gen.at("attachedNodes").asNumber() > 0);
+    const std::string worldHashHex = gen.at("worldHash").asString();
+    CHECK(worldHashHex.size() == 16);
+    scene::Node* worldNode = findByName(ws.root(), "world");
+    CHECK(worldNode != nullptr && worldNode->childCount() > 0);
+    CHECK(wstack.depth() == 1); // generation + attach = ONE undoable command
+
+    CHECK(wstack.undo());
+    CHECK(findByName(ws.root(), "world") == nullptr);
+    CHECK(wstack.redo());
+    worldNode = findByName(ws.root(), "world");
+    CHECK(worldNode != nullptr);
+
+    // determinism: the same params on a fresh host produce the same world hash
+    scene::Scene ws2;
+    mcp::ToolHost whost2 = makeHost(ws2);
+    CommandStack wstack2;
+    whost2.commands = &wstack2;
+    std::vector<std::unique_ptr<fuhgl::render::Mesh>> arena2;
+    std::vector<std::unique_ptr<fuhgl::render::MeshData>> dataArena2;
+    whost2.meshArena = &arena2;
+    whost2.meshDataArena = &dataArena2;
+    io::Json gen2 = mcp::callTool("procedural_worldgen", tiny, whost2, &err);
+    CHECK(gen2.at("worldHash").asString() == worldHashHex);
+}
+
+// --- terrain tools (13f: query + undoable brush) ---------------------------------------------
+
+void testTerrainTools() {
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    fuhglgraphics::command::CommandStack stack;
+    host.commands = &stack;
+    std::string err;
+
+    // a hand-filled terrain (no GL: TerrainComponent::create is not called)
+    scene::Node& terrainNode = scene.root().createChild("ground");
+    scene::TerrainComponent& tc = terrainNode.attach<scene::TerrainComponent>();
+    tc.gridW = tc.gridH = 9;
+    tc.sizeX = tc.sizeZ = 8.f;
+    tc.heightScale = 10.f;
+    tc.heights.assign(81, 0.5f);
+
+    // query: grid info + height probe (node-local, centered)
+    io::Json r = mcp::callTool("terrain_query", obj({{"name", jsonString("ground")},
+                                                      {"x", jsonNumber(0)}, {"z", jsonNumber(0)}}), host, &err);
+    CHECK(r.isObject() && r.at("gridW").asNumber() == 9);
+    CHECK_NEAR(r.at("heightAt").asNumber(), 5.0, 1e-4);
+    CHECK(mcp::callTool("terrain_query", obj({{"name", jsonString("nope")}}), host, &err).isNull());
+
+    // brush: undoable raise through the stack + command_undo restores
+    r = mcp::callTool("terrain_brush", obj({{"name", jsonString("ground")}, {"x", jsonNumber(0)},
+                                             {"z", jsonNumber(0)}, {"radius", jsonNumber(2)},
+                                             {"mode", jsonString("raise")}, {"amount", jsonNumber(0.1)}}),
+                      host, &err);
+    CHECK(r.isObject() && r.at("undoable").asBool() == true);
+    CHECK(r.at("changedCells").asNumber() > 0);
+    CHECK(stack.depth() == 1);
+    CHECK_NEAR(tc.heightAt(0.f, 0.f), 6.f, 1e-4);
+    CHECK(mcp::callTool("command_undo", jsonObject({}), host, &err).isObject());
+    CHECK_NEAR(tc.heightAt(0.f, 0.f), 5.f, 1e-4);
+    CHECK(mcp::callTool("command_redo", jsonObject({}), host, &err).isObject());
+    CHECK_NEAR(tc.heightAt(0.f, 0.f), 6.f, 1e-4);
+
+    // unknown mode / off-map brush are clean errors
+    CHECK(mcp::callTool("terrain_brush", obj({{"name", jsonString("ground")},
+                                               {"mode", jsonString("carve")}}), host, &err).isNull());
+    CHECK(mcp::callTool("terrain_brush", obj({{"name", jsonString("ground")}, {"x", jsonNumber(100)},
+                                               {"z", jsonNumber(100)}}), host, &err).isNull());
+}
+
+// --- material + per-node effect tools (13g: undoable over the command seam) -----------------
+
+void testMaterialEffectTools() {
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    fuhglgraphics::command::CommandStack stack;
+    host.commands = &stack;
+    std::string err;
+
+    scene::Node& box = scene.root().createChild("box");
+    scene::MeshEntry& e = box.attach<scene::MeshComponent>().addMesh(nullptr);
+    e.albedo = {0.5f, 0.5f, 0.5f};
+    e.metallic = 0.f;
+    e.roughness = 1.f;
+
+    // material subset: metallic + roughness (albedo untouched) — undoable
+    io::Json r = mcp::callTool("scene_set_material", obj({{"name", jsonString("box")},
+                                                          {"metallic", jsonNumber(0.9)},
+                                                          {"roughness", jsonNumber(0.2)}}), host, &err);
+    CHECK(r.isObject() && r.at("undoable").asBool() == true);
+    CHECK_NEAR(e.metallic, 0.9f, 1e-6f);
+    CHECK_NEAR(e.roughness, 0.2f, 1e-6f);
+    CHECK_NEAR(e.albedo.x, 0.5f, 1e-6f); // subset semantics
+    CHECK(stack.depth() == 1);
+    CHECK(stack.undo());
+    CHECK_NEAR(e.metallic, 0.f, 1e-6f); // the old values restored
+    CHECK_NEAR(e.roughness, 1.f, 1e-6f);
+    CHECK(stack.redo());
+    CHECK_NEAR(e.metallic, 0.9f, 1e-6f);
+    CHECK(mcp::callTool("scene_set_material", obj({{"name", jsonString("box")},
+                                                    {"mesh", jsonNumber(5)}, {"ao", jsonNumber(0.5)}}),
+                        host, &err).isNull()); // mesh index out of range
+
+    // per-node effect toggle + param, both undoable
+    r = mcp::callTool("scene_set_effect", obj({{"name", jsonString("box")},
+                                                {"effect", jsonString("bloom")},
+                                                {"enabled", jsonBool(true)}}), host, &err);
+    CHECK(r.isObject());
+    CHECK(box.effects.enabled(fuhglgraphics::render::Effect::Bloom));
+    CHECK(stack.undo());
+    CHECK(!box.effects.enabled(fuhglgraphics::render::Effect::Bloom));
+
+    const float exposureBefore = box.effects.params.exposure;
+    r = mcp::callTool("scene_set_effect_param", obj({{"name", jsonString("box")},
+                                                      {"param", jsonString("exposure")},
+                                                      {"value", jsonNumber(2.5)}}), host, &err);
+    CHECK(r.isObject());
+    CHECK_NEAR(box.effects.params.exposure, 2.5, 1e-6);
+    CHECK(stack.undo());
+    CHECK_NEAR(box.effects.params.exposure, exposureBefore, 1e-6);
+    CHECK(mcp::callTool("scene_set_effect_param", obj({{"name", jsonString("box")},
+                                                        {"param", jsonString("nope")},
+                                                        {"value", jsonNumber(1)}}), host, &err).isNull());
+    CHECK(mcp::callTool("scene_set_effect", obj({{"effect", jsonString("nope")}}), host, &err).isNull());
+}
+
 void testMcpServer() {
     scene::Scene scene;
     mcp::ToolHost host = makeHost(scene);
@@ -615,6 +877,10 @@ void runMcpTests() {
     testToolCatalogBasics();
     testSceneTools();
     testCommandBackedSceneTools();
+    testSimWeatherTools();
+    testWorldCommandTools();
+    testTerrainTools();
+    testMaterialEffectTools();
     testRenderTools();
     testWaterTools();
     testProceduralTools();

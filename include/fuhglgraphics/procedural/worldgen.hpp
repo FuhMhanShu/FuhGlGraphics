@@ -367,6 +367,10 @@ struct GeneratedWorld {
     std::vector<float> rutMask;
     /// @brief gridW*gridH bridge-over-water cells (place a water-crossing marker app-side).
     std::vector<unsigned char> bridgeMask;
+    /// @brief Road mask value from which a cell counts as carriageway: the vegetation and
+    /// rock scatter then refuses it outright (not just a reduced density), so no tree or
+    /// rock ever sits on the road. The vegetation tests assert exactly this limit.
+    static constexpr float kVegetationRoadMaskLimit = 0.7f;
     /// @brief gridW*gridH world-unit distance to the nearest road centerline — creatures
     /// use it as fast routes through rough terrain (see roadDistanceAt).
     std::vector<float> roadDistance;

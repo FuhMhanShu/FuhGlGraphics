@@ -32,6 +32,14 @@
 #include <cstdint>
 #include <cstring>
 
+// The Horner chains below must not be contracted into fused multiply-adds: FMA keeps a
+// single rounding, so it yields different bits per compiler/architecture. GCC/Clang get
+// -ffp-contract=off from CMake (see CMakeLists.txt); MSVC honours this pragma, which is
+// why every TU that includes this header is contraction-free there as well.
+#if defined(_MSC_VER)
+#pragma fp_contract(off)
+#endif
+
 namespace fuhglgraphics::math {
 namespace dmath {
 
@@ -233,6 +241,30 @@ inline float pow(float x, float y) {
     if (x == 0.f) return y > 0.f ? 0.f : INFINITY;
     if (x < 0.f || x != x || y != y) return std::nanf("");
     return exp(y * log(x));
+}
+
+/// @brief Deterministic cosh = (exp(x) + exp(-x)) / 2 on top of dmath::exp (no libm
+/// cosh). Max error ~2e-7 relative for |x| <= 20 (the catenary spans of the bridge
+/// generator); beyond that exp(20) amplifies the exp error, which stays ~1e-6.
+inline float cosh(float x) {
+    const float e = exp(x < 0.f ? -x : x);
+    if (e > 1e18f) return e * 0.5f; // exp(|x|) alone overflows past |x| ~ 88: drop exp(-|x|)
+    return 0.5f * (e + 1.f / e);
+}
+
+/// @brief Deterministic hypot = sqrt(x^2 + y^2) without the libm (whose last bits differ
+/// per implementation). The larger magnitude is factored out, so the intermediate does
+/// not overflow/underflow (|x| ~ 1e38 stays finite); IEEE-exact mul/add/div plus the
+/// correctly rounded sqrt. Max error ~1e-7 relative — enough for the distance tests in
+/// the generators/scatter code, where only the *bits* must be reproducible.
+inline float hypot(float x, float y) {
+    const float ax = x < 0.f ? -x : x;
+    const float ay = y < 0.f ? -y : y;
+    const float hi = ax > ay ? ax : ay;
+    const float lo = ax > ay ? ay : ax;
+    if (hi == 0.f) return 0.f;
+    const float ratio = lo / hi;            // [0, 1] -> scaling keeps everything in range
+    return hi * std::sqrt(1.f + ratio * ratio);
 }
 
 /// @brief sqrt: std::sqrt is IEEE 754 correctly rounded and hence already bit-identical

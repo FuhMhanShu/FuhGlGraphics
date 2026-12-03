@@ -9,7 +9,8 @@ composable. Every step is incremental, backwards compatible, built and tested.
 
 ## 0. System status matrix
 
-Consolidated audit of the whole engine against the code (2026-11, HEAD `5b6a71b`). The
+Consolidated audit of the whole engine against the code (audit 2026-11, rows for
+13a/13b/13c/P3 verified against the `vibe/status-matrix-4daba5` branch head). The
 sections below tell the *story* per milestone; this table is the at-a-glance state. A
 system counts as DONE only when it ships with tests and a measurement.
 
@@ -37,16 +38,16 @@ system counts as DONE only when it ships with tests and a measurement.
 | Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | — |
 | Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP sim query/control on top: P3 |
 | Live sim → GPU terrain (12d) | DONE (RGBA16F field atlas + G-buffer `simTint` sampling, opt-in `--live-sim`) | per-pixel wetness darkening via the G22 post effect stays global (camera sample): TODO |
-| World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) + deterministic math layer (P3: `math/deterministic.hpp`, header-only `dmath::`, tested, measured 1.1–3.5x libm per call) | generators/simulation still call `std::` transcendentals (~180 sites in 21 files) — wiring changes world hashes (world version bump + reference re-render): next 17 step (finding §10) |
+| World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) + deterministic math layer (P3) + **wired**: the world pipeline's ~95 `std::` transcendental sites in 15 files (worldgen, roads, cities, houses, landmarks, vegetation, clutter, life, SDF, L-systems, bridges, materials, simulation) now run on `dmath::` with `-ffp-contract=off`; golden world hash pinned in `test_worldgen_determinism` | creature asset generators (43 sites, not part of the world hash): TODO; procedural reference shots must be re-rendered by CI once (hash break documented in CHANGELOG) |
 | Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
 | Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
 | Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
-| Command system + undo/redo (core) | TODO in core | Qt undo commands exist only inside `tools/asset_creator/` (per EDITOR_ROADMAP) |
+| Command system + undo/redo (core) | DONE (13a core + scene CRUD with JSON replay; 13b MCP scene tools over commands; 13c `SceneEditor`; 13e undoable `GenerateWorldCommand` + `sim_save/load`; 13f `TerrainBrushCommand`; 13g material/effect command sets — all with tests + measurements) | command replay records for world generation (full-params): TODO |
 | MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; no simulation query/control; no render-graph tool (data exists via `postGraphInfo()`) |
 | Qt-free editor 2.0 | TODO (planned) | Qt still required for the asset creator + glTF texture decode (EDITOR_ROADMAP) |
 | SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
 | FSR-like upscaling | DONE (FSR1-style EASU+RCAS after TAA) | — |
-| MCP simulation API | TODO | blocked by 12c serialization + command system |
+| MCP simulation API | DONE (13d: `sim_stats`/`sim_get_cell`/`sim_set_params`/`sim_step`/`sim_ignite`/`sim_pause` + `weather_get`/`weather_set`; 13e: `sim_save`/`sim_load` with undoable load; parameter + weather edits undoable over the command stack) | render-graph tool (data exists via `postGraphInfo()`): TODO |
 
 ### Dependencies between the open points
 
@@ -843,11 +844,28 @@ The `AI -> MCP -> Command -> Engine` seam is live: `ToolHost::commands` (opt-in
 (backwards compatible). Measured: `scene_add_node` via `callTool` 0.59 µs direct vs
 3.62 µs with the stack (the stack's own cost, edit-time only).
 
-Open (13c+): command set beyond node CRUD (materials, effects, world edits,
-generate/regenerate with the world hash as the undo state), editor/Qt port
-(EDITOR_ROADMAP step 1), MCP world/terrain/weather/simulation API on top (phase 15),
-**async GPU upload** — blocked on the FuhCore shared-context/staging-buffer API
-(same dependency as A5 steps 1–2).
+### 13c — SceneEditor, the Qt-free editor core layer (done)
+
+`command/scene_editor.hpp`: one editing session over a scene graph — selection (by lazy
+name path, undo-safe) + create/delete/transform operations, ALL through the command
+stack, plus `replayLog()` (the applied commands as JSON records; non-serializable ones
+skipped) and `replay()`. The Qt widgets and the later editor 2.0 sit on this layer;
+the core stays Qt-free. `CreateNodeCommand` grew an initial-TRS variant (creation +
+transform as ONE undoable command, serialized in the replay record). Selection semantics:
+deleting a subtree clears the selection when it points inside it; a cleared selection is
+the scene root. Measured: 3.69 µs createNode / 3.21 µs setTransform through the editor
+(the stack's own cost dominates; path resolution + selection bookkeeping are noise).
+
+Open (13h+): generate/regenerate with the world hash as the undo state is DONE: 13e's
+`GenerateWorldCommand` undoes an O(subtree) detach/attach at ~0.001 ms vs 63 ms
+generation; terrain modify is DONE: 13f's `TerrainBrushCommand` +
+`terrain_brush`/`terrain_query` (4 µs/brush); materials + effects are DONE: 13g's
+`SetMaterialCommand`/`SetEffectEnabledCommand`/`SetEffectParamCommand` + the matching
+MCP tools (all three JSON-serializable for the replay). Remaining: world edit
+commands beyond generation (climate/weather-region sets already exist as
+`weather_set`/`sim_set_params`), editor/Qt port (EDITOR_ROADMAP step 1 — command
+system DONE there, next: PNG/JPEG decoder), **async GPU upload** — blocked on the
+FuhCore shared-context/staging-buffer API (same dependency as A5 steps 1–2).
 
 ## 9. Phase 16 — rendering 2.0
 
@@ -924,13 +942,54 @@ run time, which differ in the last bits — and the worlds diverge from the very
 (terrain). Consequence today: world-generator screenshot references must come from the CI
 artifact.
 
-**Layer in place (P3):** `math/deterministic.hpp` provides the libm-free replacements
-(`dmath::sin/cos/tan/asin/acos/atan/atan2/exp/log/pow/sqrt` — argument reduction + fixed-
-order Horner polynomials in float, IEEE-exact reconstruction; accuracy ~2e-7, measured
-1.1–3.5x libm per call, tests `test_math_deterministic` + `test_worldgen_determinism`).
-Next Phase 17 step: wire the generator/simulation call sites (~180 in 21 files) to
-`dmath::` — that changes the world hashes (world version bump + reference re-render in
-one commit) and makes the same seed give the same world on every machine.
+**Layer in place (P3/P3b) and WIRED:** `math/deterministic.hpp` provides the libm-free
+replacements (`dmath::sin/cos/tan/asin/acos/atan/atan2/exp/log/pow/sqrt/hypot/cosh` —
+argument reduction + fixed-order Horner polynomials in float, IEEE-exact reconstruction;
+accuracy ~2e-7, tests `test_math_deterministic` + `test_worldgen_determinism`). The world
+pipeline (worldgen + the stage generators + the simulation + weather, 16 files) calls
+`dmath::` exclusively; the whole CMake tree compiles with `-ffp-contract=off` and the two
+deterministic headers also carry `#pragma fp_contract(off)` for MSVC, which *does* contract
+under its default `/fp:precise`. A **golden world hash** is pinned in
+`testWorldgenDeterminism.testGoldenWorldHash` (quantized `9777cdc95ce294fa` + exact
+`226d377ce411262f` for the fixed landscape params): on any machine where the worlds would
+diverge this test fails, prints its own hash plus the exact hash after every stage, and that
+first differing entry names the stage to look at. Measured: worldgen 65x65 landscape
+65.9 -> 62.3 ms/run (the libm dispatch cost disappears; transcendentals are not the
+generation bottleneck).
+
+**P3b - two holes, and the second one was the real one:**
+
+1. *Incomplete wiring:* the first pass left `std::hypot` (64 sites in the generator
+   sources) and `std::cosh` (3 sites, the bridge catenary) in place. `hypot` is *not*
+   correctly rounded and its last bits differ per libm (glibc rewrote the implementation,
+   macOS differs). `dmath::hypot` (scaled sqrt, overflow-safe) + `dmath::cosh` (on
+   `dmath::exp`) close it; `weather.cpp` (sun/moon path, wetness lag) is converted too, so
+   the 12c bit-identical continuation also holds across machines.
+2. *The per-file `-ffp-contract=off` list could not work:* `dmath` and the noise live in
+   **headers**, so every TU that includes them emits its own inline/weak copy and the
+   **linker** picks one per program. TUs outside the flag list (`mcp/tool_catalog_procedural`,
+   `world/streaming`, `scene/*`, `render/*` ...) were still contracted, and on an FMA-capable
+   target (Apple arm64, Ubuntu's x86-64-v3, `-march=native`) the picked copy kept one
+   rounding per multiply-add: the terrain's `simplex2` came out 1 ulp different, the
+   hydraulic/thermal erosion amplified that into a completely different layout (different
+   rock/clutter counts, worldgen shots at 8-23 dB PSNR), while the *quantized* terrain hash
+   still matched - exactly what the CI logs showed. Fixed by
+   `add_compile_options(-ffp-contract=off)` **before** the first target plus
+   `#pragma fp_contract(off)` in `deterministic.hpp` **and** `procedural/noise.hpp`.
+
+**Verified, not assumed:** GCC 14 (x86-64 baseline, no FMA) and clang 22 with an FMA-capable
+native target - the second compiler reproduces the macOS CI hash before the fix - now
+produce *identical* exact hashes for every one of the six stages and the same golden hash.
+The golden value did not change with this fix (the deterministic instances and the road gate
+land inside the quantization, so the *content* is identical, only last bits moved against the
+pre-P3 build); Release and Debug binaries agree as well. The vegetation/rock scatter refuses
+carriageway cells outright (`GeneratedWorld::kVegetationRoadMaskLimit`) instead of only
+thinning the density, which makes the "no plant on the road" invariant structural instead of
+luck.
+
+Remaining: the creature asset generators (43 sites - asset-level, not part of the world
+hash) wire in the same mechanical way; the procedural reference shots are re-rendered from
+the CI artifact of this change, because the vegetation layout is chaotic by design.
 
 ## 11. Order after Milestone C
 

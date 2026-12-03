@@ -8,6 +8,7 @@
 /// convention, duplicates resolve to the first match in pre-order).
 
 #include <fuhglgraphics/command/command.hpp>
+#include <fuhglgraphics/render/effects.hpp>
 #include <fuhglgraphics/scene/node.hpp>
 #include <fuhglgraphics/scene/scene.hpp>
 
@@ -32,6 +33,12 @@ public:
     /// unique among its siblings (path addressing resolves the first match).
     CreateNodeCommand(const scene::Scene& scene, scene::Node* parent, std::string childName);
 
+    /// @brief Variant with an initial transform, applied right after creation (undo/redo
+    /// treat creation + transform as one command — the node keeps its TRS while detached).
+    CreateNodeCommand(const scene::Scene& scene, scene::Node* parent, std::string childName,
+                      const fuhgl::math::Vec3& translation, const fuhgl::math::Quat& rotation,
+                      const fuhgl::math::Vec3& scale);
+
     std::string name() const override { return "createNode"; }
     bool execute(std::string* err = nullptr) override;
     void undo() override;
@@ -47,6 +54,10 @@ private:
     std::string parentPath_;            ///< captured at construction (replay addressing)
     std::unique_ptr<scene::Node> kept_; ///< owns the child while it is undone
     scene::Node* created_ = nullptr;
+    fuhgl::math::Vec3 translation_{0.f, 0.f, 0.f};           ///< optional initial TRS
+    fuhgl::math::Quat rotation_;
+    fuhgl::math::Vec3 scale_{1.f, 1.f, 1.f};
+    bool hasTrs_ = false;
 };
 
 /// @brief Deletes a node (its subtree is detached but kept alive inside the command,
@@ -104,6 +115,84 @@ private:
     fuhgl::math::Quat beforeRotation_, rotation_;
     fuhgl::math::Vec3 beforeScale_, scale_;
     bool applied_ = false; ///< guards undo(): no-op before the first execute()
+};
+
+/// @brief Sets material parameters of one MeshEntry (13g: the material command set —
+/// the editor inspector and the MCP `scene_set_material` share it). The provided subset
+/// (albedo, metallic, roughness, ao, emissive) overwrites; missing members keep their
+/// value. The old values are captured at construction (gizmo/inspector-drag flow).
+class SetMaterialCommand : public Command {
+public:
+    /// @brief `meshIndex` selects one MeshEntry of the node's MeshComponent.
+    SetMaterialCommand(const scene::Scene& scene, scene::Node* node, std::size_t meshIndex,
+                       const fuhgl::math::Vec3& albedo, float metallic, float roughness, float ao,
+                       const fuhgl::math::Vec3& emissive, bool hasAlbedo, bool hasMetallic,
+                       bool hasRoughness, bool hasAo, bool hasEmissive);
+
+    std::string name() const override { return "setMaterial"; }
+    bool execute(std::string* err = nullptr) override;
+    void undo() override;
+    bool validate(std::string* err = nullptr) const override;
+    bool toJson(io::Json& out) const override;
+
+private:
+    const scene::Scene* scene_;
+    scene::Node* node_;
+    std::size_t meshIndex_;
+    std::string nodePath_;              ///< captured at construction (replay addressing)
+    fuhgl::math::Vec3 oldAlbedo_, albedo_;
+    fuhgl::math::Vec3 oldEmissive_, emissive_;
+    float oldMetallic_ = 0.f, metallic_ = 0.f;
+    float oldRoughness_ = 0.5f, roughness_ = 0.5f;
+    float oldAo_ = 1.f, ao_ = 1.f;
+    bool hasAlbedo_ = false, hasMetallic_ = false, hasRoughness_ = false, hasAo_ = false,
+        hasEmissive_ = false;
+    bool applied_ = false;
+};
+
+/// @brief Enables/disables one render effect on a node's Effects (13g). The old state is
+/// captured at construction; undo restores it.
+class SetEffectEnabledCommand : public Command {
+public:
+    SetEffectEnabledCommand(const scene::Scene& scene, scene::Node* node,
+                            render::Effect effect, bool enabled);
+
+    std::string name() const override { return "setEffectEnabled"; }
+    bool execute(std::string* err = nullptr) override;
+    void undo() override;
+    bool validate(std::string* err = nullptr) const override;
+    bool toJson(io::Json& out) const override;
+
+private:
+    const scene::Scene* scene_;
+    scene::Node* node_;
+    std::string nodePath_;
+    render::Effect effect_;
+    bool enabled_ = true, oldEnabled_ = false;
+    bool applied_ = false;
+};
+
+/// @brief Sets one EffectParams field by name (13g; the value mapping is the public
+/// `scene::setEffectParam`). The old value is captured via `effectParamToJson` at
+/// construction; undo writes it back (unknown names are rejected at construction).
+class SetEffectParamCommand : public Command {
+public:
+    SetEffectParamCommand(const scene::Scene& scene, scene::Node* node, std::string paramName,
+                          const io::Json& value);
+
+    std::string name() const override { return "setEffectParam"; }
+    bool execute(std::string* err = nullptr) override;
+    void undo() override;
+    bool validate(std::string* err = nullptr) const override;
+    bool toJson(io::Json& out) const override;
+
+private:
+    const scene::Scene* scene_;
+    scene::Node* node_;
+    std::string nodePath_;
+    std::string paramName_;
+    io::Json value_, oldValue_;
+    bool applied_ = false;
 };
 
 /// @brief Builds one scene command from its JSON replay record (the inverse of

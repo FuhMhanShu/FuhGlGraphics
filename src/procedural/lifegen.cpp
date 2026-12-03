@@ -9,6 +9,10 @@
 #include <cmath>
 #include <cstdint>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace {
@@ -56,7 +60,7 @@ fuhgl::math::Vec3 WindField::sample(float x, float y, float z, float t) const {
     // traveling gust front along the base direction: sin(dot(pos,dir)/lambda*2pi - t*w)
     const float phase = (x * dir_.x + z * dir_.z) / p_.gustWavelength * 2.f * fuhgl::math::kPi -
                         t * p_.gustSpeed / p_.gustWavelength * 2.f * fuhgl::math::kPi;
-    const float gust = 0.5f + 0.5f * std::sin(phase); // 0..1
+    const float gust = 0.5f + 0.5f * dmath::sin(phase); // 0..1
     fuhgl::math::Vec3 w = dir_ * (p_.baseSpeed + p_.gustAmp * gust);
     // turbulence: fbm in a moving frame + slight vertical shear
     const float turb = noise_.fbm3(x * p_.turbulenceScale + t * 0.7f,
@@ -65,7 +69,7 @@ fuhgl::math::Vec3 WindField::sample(float x, float y, float z, float t) const {
     w.x += turb * p_.turbulenceAmp;
     w.z += noise_.fbm3(z * p_.turbulenceScale * 1.3f - t * 0.4f, y * p_.turbulenceScale,
                        x * p_.turbulenceScale, 2, Noise::Base::Simplex) * p_.turbulenceAmp;
-    w.y += 0.15f * p_.turbulenceAmp * std::sin(t * 0.9f + x * 0.1f);
+    w.y += 0.15f * p_.turbulenceAmp * dmath::sin(t * 0.9f + x * 0.1f);
     return w;
 }
 
@@ -83,14 +87,14 @@ BoidsSim::BoidsSim(const BoidsParams& p)
         const float a = r.range(0.f, 6.283f), b = r.range(-1.f, 1.f);
         const float rr = r.range(0.f, p_.radius * 0.35f);
         const float s = std::sqrt(1.f - b * b);
-        fuhgl::math::Vec3 q = p_.center + fuhgl::math::Vec3{std::cos(a) * s * rr, b * rr * 0.3f,
-                                                            std::sin(a) * s * rr};
+        fuhgl::math::Vec3 q = p_.center + fuhgl::math::Vec3{dmath::cos(a) * s * rr, b * rr * 0.3f,
+                                                            dmath::sin(a) * s * rr};
         if (p_.ground) q.y = std::max(q.y, p_.ground(q.x, q.z) + p_.minAltitude);
         q.y = std::min(q.y, p_.maxY);
         pos_.push_back(q);
         const float va = heading + r.range(-0.4f, 0.4f);
-        vel_.push_back({std::cos(va) * p_.speed, r.range(-0.1f, 0.1f) * p_.speed,
-                        std::sin(va) * p_.speed});
+        vel_.push_back({dmath::cos(va) * p_.speed, r.range(-0.1f, 0.1f) * p_.speed,
+                        dmath::sin(va) * p_.speed});
         phase_.push_back(r.range(0.f, 6.283f));
     }
     rng_ = r.state;
@@ -154,7 +158,7 @@ void BoidsSim::step(float dt, const WindField& wind, float t) {
         v.y = std::clamp(v.y, -vyMax, vyMax);
         // cruise speed band: ease toward a slowly varying per-boid target (no hard snapping)
         const float vl = std::sqrt(dot(v, v));
-        const float target = p_.speed * (0.85f + 0.3f * (0.5f + 0.5f * std::sin(t * 0.37f + i * 1.3f)));
+        const float target = p_.speed * (0.85f + 0.3f * (0.5f + 0.5f * dmath::sin(t * 0.37f + i * 1.3f)));
         if (vl > 1e-4f) {
             const float k = std::min(1.f, dt * 2.5f);
             v = v * ((vl + (target - vl) * k) / vl);
@@ -182,7 +186,7 @@ InsectSwarm::InsectSwarm(const InsectSwarmParams& p) : p_(p), noise_(p.seed ^ 0x
     for (int i = 0; i < p_.count; ++i) {
         const float a = r.range(0.f, 6.283f);
         const float rr = std::sqrt(r.nextf()) * p_.radius;
-        const float x = p_.center.x + std::cos(a) * rr, z = p_.center.z + std::sin(a) * rr;
+        const float x = p_.center.x + dmath::cos(a) * rr, z = p_.center.z + dmath::sin(a) * rr;
         const float g = p_.ground ? p_.ground(x, z) : p_.center.y - 1.5f;
         pos_.push_back({x, g + r.range(p_.minHover + 0.2f, std::max(p_.minHover + 0.3f, p_.maxHover * 0.8f)), z});
     }
@@ -233,7 +237,7 @@ float fireflyGlow(unsigned seed, int i, float t) {
     const float pulse = 0.4f;                         // flash length
     if (ph > pulse) return 0.f;
     const float x = ph / pulse;                       // 0..1 inside the flash
-    return std::sin(x * fuhgl::math::kPi) * std::sin(x * fuhgl::math::kPi); // smooth on/off
+    return dmath::sin(x * fuhgl::math::kPi) * dmath::sin(x * fuhgl::math::kPi); // smooth on/off
 }
 
 // --- ambient particles -----------------------------------------------------------------
@@ -315,8 +319,8 @@ void AmbientParticleSim::step(float dt, const WindField& wind, float t) {
         const float shelter = std::clamp((q.y - f) / 2.f, 0.25f, 1.f);
         const float ph = t * freq_[i] * 2.f + phase_[i];
         // flutter: two incommensurate sines -> pendulum-like sway (leaves), never jittery
-        const fuhgl::math::Vec3 flut{std::sin(ph) * flutter, 0.35f * flutter * std::sin(ph * 1.7f + 1.3f),
-                                     std::cos(ph * 0.83f) * flutter * 0.7f};
+        const fuhgl::math::Vec3 flut{dmath::sin(ph) * flutter, 0.35f * flutter * dmath::sin(ph * 1.7f + 1.3f),
+                                     dmath::cos(ph * 0.83f) * flutter * 0.7f};
         // sand/spray hop: gusts lift them briefly
         float lift = 0.f;
         if (p_.kind == AmbientKind::Sand || p_.kind == AmbientKind::Spray)

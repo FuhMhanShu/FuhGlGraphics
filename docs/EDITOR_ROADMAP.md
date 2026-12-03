@@ -35,9 +35,11 @@ Already Qt-free: the whole core (`src/`), the MCP server (`src/mcp/`, `tools/mcp
 
 ## Planned order
 
-1. **Command system + undo/redo in the core** (phase 14) — `AI → MCP → Command → Engine`;
-   the editor and MCP use the same commands (port `tools/asset_creator/commands.cpp`).
-2. **PNG/JPEG decoder in the core** — glTF textures without Qt.
+1. **DONE (13a/13b/13c)** — command system + undo/redo in the core (`command/command.hpp`,
+   `command/scene_commands.hpp`, `command/scene_editor.hpp`) and the MCP scene tools over
+   commands (`ToolHost::commands`, `command_undo/redo/log`) — `AI → MCP → Command → Engine`
+   is live; the editor and MCP use the same commands.
+2. **PNG/JPEG decoder in the core** — glTF textures without Qt. **Next up.**
 3. **FuhGLCore window**: text input, clipboard, cursor shapes (FuhGLCore PR first, feature macro
    in FuhGlGraphics like F48/F49).
 4. **Missing UI widgets** (list above), each with unit tests + a screenshot.

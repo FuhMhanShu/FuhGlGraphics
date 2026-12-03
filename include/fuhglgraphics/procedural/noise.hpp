@@ -15,6 +15,14 @@
 #include <utility>
 #include <vector>
 
+// The world generators hash these noise results: a fused multiply-add keeps one rounding
+// and would change the last bits per compiler/target (see math/deterministic.hpp). MSVC
+// contracts under /fp:precise, GCC/Clang get -ffp-contract=off from CMake - this pragma
+// keeps the header's own inline copies contraction-free wherever they are instantiated.
+#if defined(_MSC_VER)
+#pragma fp_contract(off)
+#endif
+
 namespace fuhglgraphics::procedural {
 
 /// @brief Piecewise 1D mapping curve over sorted control points (x, y) with smoothstep

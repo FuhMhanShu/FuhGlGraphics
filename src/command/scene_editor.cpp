@@ -58,7 +58,10 @@ bool SceneEditor::deleteNode(const std::string& path, std::string* err) {
     }
     auto cmd = std::make_unique<DeleteNodeCommand>(*scene_, node);
     if (!stack_.execute(std::move(cmd), err)) return false;
-    if (selectedPath_ == path) clearSelection(); // the selected node is gone
+    // the selection dies with the deleted subtree: clear when the selected path IS the
+    // deleted node or lies inside it ("house/door" when "house" is deleted). Selecting
+    // an ancestor or sibling is untouched; after an undo the selection stays cleared.
+    if (selectedPath_ == path || selectedPath_.rfind(path + "/", 0) == 0) clearSelection();
     return true;
 }
 

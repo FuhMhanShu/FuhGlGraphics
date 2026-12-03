@@ -10,6 +10,10 @@
 #include <cmath>
 #include <fstream>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::world {
 
 namespace {
@@ -240,6 +244,7 @@ void WorldSimulation::setWater(float x, float z, bool water) {
 
 void WorldSimulation::step(const SimInputs& in, float dt) {
     if (w_ <= 0 || h_ <= 0) return;
+    if (paused_) return; // 13d: MCP/editor control (state untouched)
     // lightning: one strike per rising edge of the flash envelope, at a seeded cell
     if (in.lightningFlash > 0.5f && prevFlash_ <= 0.5f) {
         ++strikes_;
@@ -261,7 +266,7 @@ void WorldSimulation::step(const SimInputs& in, float dt) {
 void WorldSimulation::substep(const SimInputs& in) {
     const float dt = std::max(1e-3f, p_.fixedDt);
     const float rain = clamp01(in.rain), sun = clamp01(in.sun);
-    const float wx = std::sin(in.windDirection), wz = std::cos(in.windDirection);
+    const float wx = dmath::sin(in.windDirection), wz = dmath::cos(in.windDirection);
     const float windSpeed = std::max(0.f, in.windSpeed);
     const float runK = std::min(1.f, p_.runoffRate * dt);
     auto excess = [&](int j) {
@@ -298,7 +303,7 @@ void WorldSimulation::substep(const SimInputs& in) {
                 if (f <= 0.f && fuel > 0.f) {
                     // direction from the burning neighbour to this cell vs the wind
                     const float along = (-static_cast<float>(kDx[k]) * wx - static_cast<float>(kDz[k]) * wz) * wgt;
-                    const float windF = std::exp(p_.windSpread * windSpeed * along);
+                    const float windF = dmath::exp(p_.windSpread * windSpeed * along);
                     const float p = std::min(1.f, p_.spreadRate * dt * fj * wgt * windF * fuel);
                     noIgnite *= 1.f - p;
                 }

@@ -8,6 +8,7 @@
 
 #include <fuhglgraphics/command/command.hpp>
 #include <fuhglgraphics/command/scene_commands.hpp>
+#include <fuhglgraphics/command/terrain_commands.hpp>
 
 #include <memory>
 #include <string>
@@ -285,5 +286,55 @@ void runSceneCommandTests() {
         std::string err;
         CHECK(command::createSceneCommand(scene, spec, &err) == nullptr);
         CHECK(err.find("unknown command") == 0);
+    }
+}
+
+void runTerrainCommandTests() {
+    // --- brush raise/undo/redo on a hand-filled heightmap (no GL: rebuildLod best-effort) -----
+    {
+        scene::Scene scene;
+        scene::Node& terrainNode = scene.root().createChild("terrain");
+        scene::TerrainComponent& tc = terrainNode.attach<scene::TerrainComponent>();
+        tc.gridW = tc.gridH = 9;
+        tc.sizeX = tc.sizeZ = 8.f;      // 1 world unit per cell, centered at the node origin
+        tc.heightScale = 10.f;
+        tc.heights.assign(static_cast<std::size_t>(tc.gridW) * tc.gridH, 0.5f);
+
+        command::CommandStack stack;
+        std::string err;
+        auto cmd = std::make_unique<command::TerrainBrushCommand>(
+            tc, 0.f, 0.f, 2.f, command::TerrainBrushMode::Raise, 0.1f); // center disc
+        const std::size_t cells = cmd->changedCells();
+        CHECK(cells > 0);
+        CHECK(stack.execute(std::move(cmd), &err));
+        CHECK_NEAR(tc.heights[40], 0.6f, 1e-6f);              // center cell: full weight
+        CHECK_NEAR(tc.heightAt(0.f, 0.f), 6.f, 1e-4f);        // heightAt = sample * heightScale
+
+        CHECK(stack.undo(&err));
+        CHECK(tc.heights[40] == 0.5f);                        // bit-identical restore
+        CHECK(stack.redo(&err));
+        CHECK_NEAR(tc.heights[40], 0.6f, 1e-6f);
+
+        // flatten towards an absolute target (edge weight < 1 blends partially)
+        CHECK(stack.execute(std::make_unique<command::TerrainBrushCommand>(
+            tc, 0.f, 0.f, 2.f, command::TerrainBrushMode::Flatten, 0.f, 0.2f), &err));
+        CHECK_NEAR(tc.heights[40], 0.2f, 1e-6f);
+        CHECK(stack.undo(&err));
+        CHECK_NEAR(tc.heights[40], 0.6f, 1e-6f);
+
+        // a brush fully off the heightmap is rejected (nothing pushed)
+        const std::size_t before = stack.depth();
+        CHECK(!stack.execute(std::make_unique<command::TerrainBrushCommand>(
+            tc, 100.f, 100.f, 2.f, command::TerrainBrushMode::Raise, 0.1f), &err));
+        CHECK(stack.depth() == before);
+
+        // stacked brushes: undo undoes them in reverse order
+        CHECK(stack.execute(std::make_unique<command::TerrainBrushCommand>(
+            tc, 0.f, 0.f, 2.f, command::TerrainBrushMode::Lower, 0.05f), &err));
+        CHECK_NEAR(tc.heights[40], 0.55f, 1e-6f);
+        CHECK(stack.undo(&err));
+        CHECK_NEAR(tc.heights[40], 0.6f, 1e-6f);
+        CHECK(stack.undo(&err));
+        CHECK(tc.heights[40] == 0.5f);
     }
 }

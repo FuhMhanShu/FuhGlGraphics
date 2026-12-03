@@ -160,8 +160,20 @@ public:
     float originZ() const { return originZ_; } ///< world z of the cell-grid top edge
     std::uint64_t stepCount() const { return steps_; } ///< fixed steps taken (12d: upload trigger)
     const SimParams& params() const { return p_; }
+    /// @brief Replaces the tuning (13d MCP `sim_set_params`); takes effect on the next
+    /// step. Does NOT reset the state.
+    void setParams(const SimParams& p) { p_ = p; }
+    /// @brief MCP/editor control: a paused simulation ignores step() calls (the state is
+    /// untouched; unpausing continues exactly where it stopped).
+    void setPaused(bool p) { paused_ = p; }
+    bool paused() const { return paused_; }
     /// @brief Raw fields (row-major, x + width * z) for upload as textures / debugging.
     const std::vector<float>& moisture() const { return moist_; }
+    /// @brief Bilinear field sample at a world position (13d MCP `sim_get_cell`),
+    /// clamped to the grid. Read-only view over the private sample() helper.
+    float fieldAt(const std::vector<float>& field, float x, float z) const {
+        return sample(field, x, z);
+    }
     const std::vector<float>& surfaceWet() const { return surf_; }
     const std::vector<float>& vegetation() const { return veg_; }
     const std::vector<float>& fire() const { return fire_; }
@@ -170,6 +182,7 @@ public:
 private:
     void substep(const SimInputs& in);
     void finishInit();
+    bool paused_ = false; ///< 13d: set by setPaused(); step() early-returns
     int cellAt(float x, float z) const;
     float sample(const std::vector<float>& f, float x, float z) const;
 
