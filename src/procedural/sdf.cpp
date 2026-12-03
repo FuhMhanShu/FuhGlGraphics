@@ -9,6 +9,10 @@
 #include <algorithm>
 #include <cmath>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace sdf {
@@ -53,17 +57,17 @@ float mandelbulb(const fuhgl::math::Vec3& p, float power, int iterations) {
             dr = 1.f;
             continue;
         }
-        const float theta = std::acos(std::min(1.f, std::max(-1.f, z.z / r)));
-        const float phi = std::atan2(z.y, z.x);
-        dr = power * std::pow(r, power - 1.f) * dr + 1.f;
-        const float zr = std::pow(r, power);
+        const float theta = dmath::acos(std::min(1.f, std::max(-1.f, z.z / r)));
+        const float phi = dmath::atan2(z.y, z.x);
+        dr = power * dmath::pow(r, power - 1.f) * dr + 1.f;
+        const float zr = dmath::pow(r, power);
         const float tp = theta * power, pp = phi * power;
-        z = fuhgl::math::Vec3{zr * std::sin(tp) * std::cos(pp), zr * std::sin(tp) * std::sin(pp),
-                              zr * std::cos(tp)} +
+        z = fuhgl::math::Vec3{zr * dmath::sin(tp) * dmath::cos(pp), zr * dmath::sin(tp) * dmath::sin(pp),
+                              zr * dmath::cos(tp)} +
             p;
     }
     if (r < 1e-9f) return 0.f;
-    return 0.5f * std::log(r) * r / dr;
+    return 0.5f * dmath::log(r) * r / dr;
 }
 
 } // namespace sdf

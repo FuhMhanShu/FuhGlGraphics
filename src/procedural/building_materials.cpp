@@ -11,6 +11,10 @@
 #include <cstdint>
 #include <functional>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 fuhgl::math::Vec2 facadeTileMeters(FacadeMaterial m) {
@@ -220,7 +224,7 @@ Texel wood(float u, float v) {
     const float tone = hashf(plank, ry, 42u);
     // grain: stretched noise along u + growth rings
     const float g = pfbm(u * 0.25f + tone, v * 4.f, 8, 4, 43u);
-    const float rings = 0.5f + 0.5f * std::sin((v * rows * 6.f + g * 9.f + tone * 20.f) * 3.14159f);
+    const float rings = 0.5f + 0.5f * dmath::sin((v * rows * 6.f + g * 9.f + tone * 20.f) * 3.14159f);
     const fuhgl::math::Vec3 light{0.63f, 0.44f, 0.27f}, dark{0.40f, 0.26f, 0.15f};
     fuhgl::math::Vec3 col = dark + (light - dark) * (0.35f + 0.45f * tone + 0.2f * rings);
     // knots
@@ -281,7 +285,7 @@ Texel clayTiles(float u, float v) {
     const float x = u * 8.f + ((cy & 1) ? 0.08f : 0.f);
     const int cx = static_cast<int>(std::floor(x));
     const float fx = x - std::floor(x);
-    const float wave = 0.5f - 0.5f * std::cos(fx * 6.28318f);            // 0 in the trough, 1 on the crest
+    const float wave = 0.5f - 0.5f * dmath::cos(fx * 6.28318f);            // 0 in the trough, 1 on the crest
     const float course = 1.f - fy * 0.45f;                               // thick lower edge
     const float lip = smooth(0.0f, 0.05f, fy);                           // shadow under the course above
     const int ry = ((cy % rows) + rows) % rows, rx = ((cx % 8) + 8) % 8;

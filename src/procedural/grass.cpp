@@ -6,6 +6,10 @@
 #include <cmath>
 #include <cstdint>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace {
@@ -73,7 +77,7 @@ fuhgl::render::MeshData makeGrassTuft(GrassKind kind, unsigned seed, int blades)
     const int segs = 3;
     for (int b = 0; b < std::max(1, blades); ++b) {
         const float a = 2.f * fuhgl::math::kPi * (b + rng.nextf() * 0.7f) / blades;
-        const Vec3 out{std::cos(a), 0.f, std::sin(a)};
+        const Vec3 out{dmath::cos(a), 0.f, dmath::sin(a)};
         const Vec3 side{-out.z, 0.f, out.x};
         const float h = rng.range(pal.hMin, pal.hMax);
         const float lean = rng.range(0.15f, 0.55f) * h; // blades lean outwards and curve over

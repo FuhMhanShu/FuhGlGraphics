@@ -19,6 +19,10 @@
 #include <utility>
 #include <vector>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace {
@@ -644,8 +648,8 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
             const float ang = rng.nextf() * 2.f * fuhgl::math::kPi;
             const float len = p.desirePathMinLen +
                               rng.nextf() * (p.desirePathMaxLen - p.desirePathMinLen);
-            const fuhgl::math::Vec2 target{s.pos.x + std::cos(ang) * len,
-                                           s.pos.y + std::sin(ang) * len};
+            const fuhgl::math::Vec2 target{s.pos.x + dmath::cos(ang) * len,
+                                           s.pos.y + dmath::sin(ang) * len};
             const fuhgl::math::Vec2 g = worldToGrid(in, target.x, target.y);
             if (g.x < 1.f || g.y < 1.f || g.x > in.gridW - 2.f || g.y > in.gridH - 2.f) continue;
             const std::size_t ti =
@@ -959,7 +963,7 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                     const float ox = c.x + nx * side * (hwFull + 0.5f) * j;
                     const float oz = c.z + nz * side * (hwFull + 0.5f) * j;
                     prop.position = {ox, heightWorld(in, ox, oz), oz};
-                    prop.rotY = std::atan2(tx, tz);
+                    prop.rotY = dmath::atan2(tx, tz);
                     fuhgl::render::MeshData body =
                         fuhgl::render::shapes::boxData({0.13f, 0.45f, 0.13f}, {0.55f, 0.54f, 0.50f});
                     shiftY(body, 0.45f);
@@ -983,7 +987,7 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                     const float ox = c.x + nx * side * (hwFull + 0.4f) * j;
                     const float oz = c.z + nz * side * (hwFull + 0.4f) * j;
                     prop.position = {ox, heightWorld(in, ox, oz), oz};
-                    prop.rotY = std::atan2(tx, tz);
+                    prop.rotY = dmath::atan2(tx, tz);
                     // modern: steel lamp post; medieval / antique: wooden torch post with an
                     // iron basket (no street lighting before the modern era)
                     const bool torch = p.era != Era::Modern;
@@ -1020,7 +1024,7 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                         prop.position = {c.x + nx * side * (hwFull + 0.45f),
                                          std::min(hEdge, c.y) + 0.15f,
                                          c.z + nz * side * (hwFull + 0.45f)};
-                        prop.rotY = std::atan2(tx, tz);
+                        prop.rotY = dmath::atan2(tx, tz);
                         const float len = std::max(0.8f, segLen * 3.f);
                         fuhgl::render::MeshData wall =
                             fuhgl::render::shapes::boxData({0.16f, 0.18f, len * 0.5f},

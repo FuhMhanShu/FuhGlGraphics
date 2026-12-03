@@ -142,6 +142,31 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(fuhglgraphics PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# --- P3 determinism: the world pipeline sources route their transcendentals through the
+# dmath layer (math/deterministic.hpp) whose fixed Horner chains must NOT be contracted
+# into FMAs (a fused multiply-add changes the bits per compiler). IEEE float arithmetic
+# without contraction is bit-identical, so the same seed gives the same world on any
+# conformant compiler. MSVC does not contract under its default /fp:precise.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set_source_files_properties(
+        src/procedural/worldgen.cpp
+        src/procedural/roadgen.cpp
+        src/procedural/citygen.cpp
+        src/procedural/house.cpp
+        src/procedural/landmarks.cpp
+        src/procedural/clutter.cpp
+        src/procedural/lifegen.cpp
+        src/procedural/vegetation.cpp
+        src/procedural/grass.cpp
+        src/procedural/bridgegen.cpp
+        src/procedural/building_materials.cpp
+        src/procedural/ambient_life.cpp
+        src/procedural/lsystem.cpp
+        src/procedural/sdf.cpp
+        src/world/simulation.cpp
+        PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 # --- hardening flags (GNU/Clang, Linux; opt out with -DFUHGLGRAPHICS_ENABLE_HARDENING=OFF) ---
 if(FUHGLGRAPHICS_ENABLE_HARDENING AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     include(CheckCXXCompilerFlag)

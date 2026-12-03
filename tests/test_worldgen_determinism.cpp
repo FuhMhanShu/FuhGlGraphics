@@ -86,6 +86,17 @@ void testStageHashesAreRecorded() {
     CHECK(worldHash(w).parts.size() >= 5);
 }
 
+// THE cross-machine gate (the docs' "Determinismus" rule, ARCHITECTURE.md §10): the world
+// pipeline runs entirely on the dmath layer (no libm in the result bits, -ffp-contract=off),
+// so the same seed + parameters must produce this EXACT hash on every machine/compiler.
+// On divergence the stage report above names the first stage that flipped.
+void testGoldenWorldHash() {
+    const WorldGenParams p = landscapeParams();
+    const WorldHash h = worldHash(generateWorld(p));
+    CHECK(h.hex() == "9777cdc95ce294fa"); // quantized: robust against last-bit jitter
+    CHECK(h.exact == 0x5cd60b4ae6164c28ull); // bit-identical world (dmath + no contraction)
+}
+
 } // namespace
 
 void runWorldgenDeterminismTests() {
@@ -93,4 +104,5 @@ void runWorldgenDeterminismTests() {
     testSameSeedSameStageHashes();
     testSeedChangesTheWorld();
     testStageHashesAreRecorded();
+    testGoldenWorldHash();
 }

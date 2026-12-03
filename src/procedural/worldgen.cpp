@@ -25,6 +25,10 @@
 #include <functional>
 #include <cstdio>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 Biome biomeFromClimate(float temperature, float humidity) {
@@ -93,11 +97,11 @@ fuhgl::render::MeshData uvSphereData(float radius, int seg, const fuhgl::math::V
     md.vertices.reserve(static_cast<std::size_t>(rings + 1) * (seg + 1) * 11);
     for (int r = 0; r <= rings; ++r) {
         const float phi = fuhgl::math::kPi * static_cast<float>(r) / rings; // 0..pi, top to bottom
-        const float y = std::cos(phi) * radius;
-        const float rr = std::sin(phi) * radius;
+        const float y = dmath::cos(phi) * radius;
+        const float rr = dmath::sin(phi) * radius;
         for (int s = 0; s <= seg; ++s) {
             const float theta = 2.f * fuhgl::math::kPi * static_cast<float>(s) / seg;
-            const float x = rr * std::cos(theta), z = rr * std::sin(theta);
+            const float x = rr * dmath::cos(theta), z = rr * dmath::sin(theta);
             const fuhgl::math::Vec3 n = fuhgl::math::normalize({x, y, z});
             const float vert[11] = {x,  y,  z,  n.x, n.y, n.z, color.x, color.y, color.z,
                                     static_cast<float>(s) / seg, static_cast<float>(r) / rings};
@@ -605,7 +609,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             float h = wl > 0.f ? (base > wl ? wl + (base - wl) * relief : base)
                                : base * relief;
             h += pv * p.pvWeight * std::max(0.f, base - wl * 0.9f);
-            h = std::pow(std::min(1.f, std::max(0.f, h)), expo);
+            h = dmath::pow(std::min(1.f, std::max(0.f, h)), expo);
             if (p.lakeRadius > 0.f) { // explicit round lake basin around the center
                 const float d = std::hypot(x, z);
                 h *= smoothstep(p.lakeRadius * 0.55f, p.lakeRadius, d);
@@ -1234,8 +1238,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     const bool relaxed = t >= 110; // last resort: tighter setback, steeper ground
                     const float ang = houseRng.nextf() * 2.f * fuhgl::math::kPi;
                     const float r = std::sqrt(houseRng.nextf()) * sp.radius;
-                    hx = sp.center.x + std::cos(ang) * r;
-                    hz = sp.center.y + std::sin(ang) * r;
+                    hx = sp.center.x + dmath::cos(ang) * r;
+                    hz = sp.center.y + dmath::sin(ang) * r;
                     if (std::fabs(hx) > half3 * 0.95f || std::fabs(hz) > half3 * 0.95f) continue;
                     if (w.heightAt(hx, hz) < w.waterLevelWorld + 0.35f) continue;
                     if (slopeMap[gridIdxAt(hx, hz)] > (relaxed ? 1.2f : 0.75f)) continue; // no houses on cliffs
@@ -1277,8 +1281,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                         fx = -(w.roadDistanceAt(hx + e, hz) - w.roadDistanceAt(hx - e, hz));
                         fz = -(w.roadDistanceAt(hx, hz + e) - w.roadDistanceAt(hx, hz - e));
                     }
-                    if (fx * fx + fz * fz < 1e-6f) { fx = std::cos(ang); fz = std::sin(ang); }
-                    rotY = std::atan2(fx, fz);
+                    if (fx * fx + fz * fz < 1e-6f) { fx = dmath::cos(ang); fz = dmath::sin(ang); }
+                    rotY = dmath::atan2(fx, fz);
                     ok = true;
                 }
                 if (!ok) continue;
@@ -1329,7 +1333,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     float hmin = 1e9f, hmax = -1e9f;
                     for (int a = 0; a < 8; ++a) {
                         const float ang = a * fuhgl::math::kPi * 0.25f;
-                        const float hh = w.heightAt(xz.x + std::cos(ang) * padR, xz.y + std::sin(ang) * padR);
+                        const float hh = w.heightAt(xz.x + dmath::cos(ang) * padR, xz.y + dmath::sin(ang) * padR);
                         hmin = std::min(hmin, hh);
                         hmax = std::max(hmax, hh);
                     }
@@ -1347,7 +1351,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 pm.roofType = static_cast<int>(CivicKind::Castle);
                 pm.position = {best.x, 0.f, best.y};
                 // gate (+z local) towards the settlement
-                pm.rotY = std::atan2(main->center.x - best.x, main->center.y - best.y);
+                pm.rotY = dmath::atan2(main->center.x - best.x, main->center.y - best.y);
                 w.landmarks.push_back(std::move(pm));
                 pads.push_back({best, padR});
                 blockers.push_back(Blocker::disc(best, padR + 2.f));
@@ -1361,7 +1365,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             int n = 0;
             for (int a = 0; a < 8; ++a) {
                 const float ang = a * fuhgl::math::kPi * 0.25f;
-                sum += w.heightAt(pd.c.x + std::cos(ang) * pd.r * 0.7f, pd.c.y + std::sin(ang) * pd.r * 0.7f);
+                sum += w.heightAt(pd.c.x + dmath::cos(ang) * pd.r * 0.7f, pd.c.y + dmath::sin(ang) * pd.r * 0.7f);
                 ++n;
             }
             sum += w.heightAt(pd.c.x, pd.c.y) * 2.f;
@@ -1499,8 +1503,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         if (w.waterLevelWorld > 0.f)
             for (int k = 0; k < 8 && wp < 1.f; ++k) {
                 const float a = k * fuhgl::math::kPi * 0.25f;
-                if (w.heightAt(x + std::cos(a) * 6.f, z + std::sin(a) * 6.f) < w.waterLevelWorld) wp = 1.f;
-                else if (w.heightAt(x + std::cos(a) * 12.f, z + std::sin(a) * 12.f) < w.waterLevelWorld) wp = std::max(wp, 0.5f);
+                if (w.heightAt(x + dmath::cos(a) * 6.f, z + dmath::sin(a) * 6.f) < w.waterLevelWorld) wp = 1.f;
+                else if (w.heightAt(x + dmath::cos(a) * 12.f, z + dmath::sin(a) * 12.f) < w.waterLevelWorld) wp = std::max(wp, 0.5f);
             }
         eco.waterProximity = wp;
         return eco;
@@ -1983,7 +1987,7 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                     const int nx = x + dirX[d], nz = z + dirZ[d];
                     if (nx < 0 || nz < 0 || nx >= gw || nz >= gw) continue;
                     if (!isRoadCell(w.cells[static_cast<std::size_t>(nx) + gw * nz], w.tiles)) continue;
-                    pm.rotY = std::atan2(static_cast<float>(dirX[d]), static_cast<float>(dirZ[d]));
+                    pm.rotY = dmath::atan2(static_cast<float>(dirX[d]), static_cast<float>(dirZ[d]));
                     break;
                 }
                 w.landmarks.push_back(std::move(pm));
@@ -2104,7 +2108,7 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                         const int score = cellHasRoad(nc, w.tiles, kWfcOpposite[d]) ? 1 : 2;
                         if (score > bestScore) { bestScore = score; best = d; }
                     }
-                    if (best >= 0) pm.rotY = std::atan2(static_cast<float>(dirX[best]),
+                    if (best >= 0) pm.rotY = dmath::atan2(static_cast<float>(dirX[best]),
                                                         static_cast<float>(dirZ[best]));
                 }
                 w.buildings.push_back(std::move(pm));

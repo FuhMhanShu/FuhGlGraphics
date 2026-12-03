@@ -4,6 +4,10 @@
 #include <cmath>
 #include <cstdint>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace {
@@ -135,7 +139,7 @@ void appendCylinder(MeshData& md, float x, float z, float y0, float y1, float r,
     const std::uint32_t base = static_cast<std::uint32_t>(md.vertexCount());
     for (int i = 0; i <= sides; ++i) {
         const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(sides);
-        const Vec3 n{std::cos(a), 0.f, std::sin(a)};
+        const Vec3 n{dmath::cos(a), 0.f, dmath::sin(a)};
         vtx(md, {x + n.x * r, y0, z + n.z * r}, n, color);
         vtx(md, {x + n.x * r, y1, z + n.z * r}, n, color);
     }
@@ -156,7 +160,7 @@ void flutedShaft(MeshData& md, float x, float z, float y0, float y1, float r, in
     for (int i = 0; i <= sides; ++i) {
         const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(sides);
         const float rr = (i % 2) ? r * 0.93f : r;
-        const Vec3 n{std::cos(a), 0.f, std::sin(a)};
+        const Vec3 n{dmath::cos(a), 0.f, dmath::sin(a)};
         // entasis: the shaft tapers slightly towards the top
         vtx(md, {x + n.x * rr, y0, z + n.z * rr}, n, col);
         vtx(md, {x + n.x * rr * 0.86f, y1, z + n.z * rr * 0.86f}, n, col * 0.98f);
@@ -175,7 +179,7 @@ void disc(MeshData& md, float x, float z, float y0, float y1, float r, const Vec
     vtx(md, {x, y1, z}, {0.f, 1.f, 0.f}, col);
     for (int i = 0; i <= 16; ++i) {
         const float a = 6.2831853f * static_cast<float>(i) / 16.f;
-        vtx(md, {x + std::cos(a) * r, y1, z + std::sin(a) * r}, {0.f, 1.f, 0.f}, col);
+        vtx(md, {x + dmath::cos(a) * r, y1, z + dmath::sin(a) * r}, {0.f, 1.f, 0.f}, col);
     }
     for (std::uint32_t i = 0; i < 16; ++i) md.indices.insert(md.indices.end(), {c0, c0 + 2 + i, c0 + 1 + i});
 }
@@ -184,7 +188,7 @@ void disc(MeshData& md, float x, float z, float y0, float y1, float r, const Vec
 void cone(MeshData& md, float x, float z, float y0, float h, float r, const Vec3& col) {
     for (int i = 0; i < 16; ++i) {
         const float a0 = 6.2831853f * static_cast<float>(i) / 16.f, a1 = 6.2831853f * static_cast<float>(i + 1) / 16.f;
-        tri(md, {x + std::cos(a1) * r, y0, z + std::sin(a1) * r}, {x + std::cos(a0) * r, y0, z + std::sin(a0) * r},
+        tri(md, {x + dmath::cos(a1) * r, y0, z + dmath::sin(a1) * r}, {x + dmath::cos(a0) * r, y0, z + dmath::sin(a0) * r},
             {x, y0 + h, z}, col);
     }
 }
@@ -307,8 +311,8 @@ LandmarkMesh makeChurch(float lotSize, unsigned seed) {
     const float ry = th * 0.45f, rr = tw * 0.3f;
     for (int i = 0; i < 12; ++i) {
         const float a = 6.2831853f * static_cast<float>(i) / 12.f;
-        box(lm.details, {0.1f, 0.1f, 0.03f}, {std::cos(a) * rr, ry + std::sin(a) * rr, pz + 0.04f}, trim);
-        box(lm.details, {0.12f, 0.12f, 0.03f}, {std::cos(a) * rr * 0.55f, ry + std::sin(a) * rr * 0.55f, pz + 0.03f},
+        box(lm.details, {0.1f, 0.1f, 0.03f}, {dmath::cos(a) * rr, ry + dmath::sin(a) * rr, pz + 0.04f}, trim);
+        box(lm.details, {0.12f, 0.12f, 0.03f}, {dmath::cos(a) * rr * 0.55f, ry + dmath::sin(a) * rr * 0.55f, pz + 0.03f},
             i % 2 ? glass : Vec3{0.55f, 0.12f, 0.12f});
     }
     box(lm.details, {rr * 0.22f, rr * 0.22f, 0.03f}, {0.f, ry, pz + 0.04f}, gold);

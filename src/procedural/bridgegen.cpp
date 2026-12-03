@@ -15,6 +15,10 @@
 #include <cstdint>
 #include <vector>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace {
@@ -204,7 +208,7 @@ float archDropAt(float arc, float spanLen, const BridgeParams& bp) {
     const int nBays = std::max(1, static_cast<int>(std::lround(spanLen / bp.pierEvery)));
     const float bay = spanLen / nBays;
     const float u = std::fmod(std::max(0.f, arc), bay) / bay;
-    return bp.archHeight * (1.f - std::sin(fuhgl::math::kPi * u));
+    return bp.archHeight * (1.f - dmath::sin(fuhgl::math::kPi * u));
 }
 
 /// @brief Catenary parameter `a` of y = a*cosh(x/a) with sag `depth` over half-span `halfLen`
@@ -621,7 +625,7 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
             {hw * 1.15f, (top - bottom) * 0.5f, bp.abutmentSize * 0.5f}, colStruct);
         appendTransformed(md, block,
                           fuhgl::math::translate(center) *
-                              fuhgl::math::rotateY(std::atan2(tang[k].x, tang[k].z)));
+                              fuhgl::math::rotateY(dmath::atan2(tang[k].x, tang[k].z)));
     }
 
     // --- 4. entrance props (Steinlöwen / Wachturm / Zollhäuschen / Prellsteine) ---
@@ -677,7 +681,7 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
         const std::size_t gi = span.first + k;
         const Vec3& c = path.points[gi];
         const Vec3 outward = end == 0 ? Vec3{-tang[k].x, 0.f, -tang[k].z} : tang[k];
-        const float rotY = std::atan2(tang[k].x, tang[k].z);
+        const float rotY = dmath::atan2(tang[k].x, tang[k].z);
         const float jitter = (rng.nextf() - 0.5f) * 0.6f;
         const RoadProp::Kind gateKind =
             span.type == BridgeType::WoodBeam ? RoadProp::Kind::Bollard : RoadProp::Kind::StoneLion;

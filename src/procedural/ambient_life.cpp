@@ -9,6 +9,10 @@
 #include <cmath>
 #include <cstdint>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace {
@@ -72,14 +76,14 @@ void emitBird(Emitter& e, const Vec3& p, const Vec3& v, const Vec3& flockVel, fl
     const float sp = std::max(len(v), 1e-3f);
     const float bank = std::clamp(dot(flockVel - v, r) / sp * 1.8f, -0.75f, 0.75f);
     Vec3 u = safeNormalize(cross(r, f), up0);
-    const Vec3 rb = r * std::cos(bank) + u * std::sin(bank);
+    const Vec3 rb = r * dmath::cos(bank) + u * dmath::sin(bank);
     u = safeNormalize(cross(rb, f), up0);
     r = rb;
     // wing beat: flap while climbing, hold wings out (slight dihedral) while gliding
     const float climb = std::clamp(v.y / sp, -1.f, 1.f);
     const float flapAmt = std::clamp(0.45f + climb * 1.5f, 0.15f, 1.f);
-    const float a = std::sin(phase) * 0.75f * flapAmt + 0.12f;
-    const float aTip = std::sin(phase - 0.6f) * 0.95f * flapAmt + 0.1f; // tip lags the elbow
+    const float a = dmath::sin(phase) * 0.75f * flapAmt + 0.12f;
+    const float aTip = dmath::sin(phase - 0.6f) * 0.95f * flapAmt + 0.1f; // tip lags the elbow
     const Vec3 body = gull ? Vec3{0.88f, 0.89f, 0.9f} : Vec3{0.16f, 0.15f, 0.17f};
     const Vec3 wing = gull ? Vec3{0.62f, 0.65f, 0.7f} : Vec3{0.12f, 0.11f, 0.13f};
     const Vec3 tip = gull ? Vec3{0.08f, 0.08f, 0.09f} : Vec3{0.06f, 0.06f, 0.07f};
@@ -97,8 +101,8 @@ void emitBird(Emitter& e, const Vec3& p, const Vec3& v, const Vec3& flockVel, fl
     // wings: inner panel to the elbow + outer panel to the tip, both sides
     for (int side = -1; side <= 1; side += 2) {
         const Vec3 rs = r * static_cast<float>(side);
-        const Vec3 dirE = rs * std::cos(a) + u * std::sin(a);
-        const Vec3 dirT = rs * std::cos(aTip) + u * std::sin(aTip);
+        const Vec3 dirE = rs * dmath::cos(a) + u * dmath::sin(a);
+        const Vec3 dirT = rs * dmath::cos(aTip) + u * dmath::sin(aTip);
         const Vec3 rootF = p + f * (0.09f * s), rootB = p - f * (0.07f * s);
         const Vec3 elbF = rootF + dirE * (0.24f * s) + f * (0.02f * s);
         const Vec3 elbB = rootB + dirE * (0.24f * s) - f * (0.02f * s);
@@ -113,7 +117,7 @@ void emitFish(Emitter& e, const Vec3& p, const Vec3& v, float phase, float L) {
     const Vec3 f = safeNormalize(Vec3{v.x, v.y * 0.5f, v.z}, {1.f, 0.f, 0.f});
     const Vec3 r = safeNormalize(cross(f, up0), {0.f, 0.f, 1.f});
     const Vec3 u = safeNormalize(cross(r, f), up0);
-    const float wig = std::sin(phase * 1.6f);
+    const float wig = dmath::sin(phase * 1.6f);
     const Vec3 back{0.22f, 0.28f, 0.3f}, belly{0.74f, 0.77f, 0.78f}, fin{0.3f, 0.34f, 0.36f};
     const Vec3 nose = p + f * (0.5f * L) + r * (0.03f * L * wig);
     const Vec3 tailRoot = p - f * (0.35f * L) - r * (0.06f * L * wig);
@@ -125,7 +129,7 @@ void emitFish(Emitter& e, const Vec3& p, const Vec3& v, float phase, float L) {
     e.tri(tailRoot, rt, bt, belly); e.tri(tailRoot, bt, lt, belly);
     // tail fin swings opposite to the nose
     const float w = -wig * 0.55f;
-    const Vec3 td = f * -std::cos(w) + r * std::sin(w);
+    const Vec3 td = f * -dmath::cos(w) + r * dmath::sin(w);
     const Vec3 fe = tailRoot + td * (0.22f * L);
     e.tri(tailRoot, fe + u * (0.16f * L), fe - u * (0.16f * L), fin);
     // dorsal fin
@@ -144,11 +148,11 @@ void emitButterfly(Emitter& e, const Vec3& p, const Vec3& v, float phase, float 
     const Vec3 up0{0.f, 1.f, 0.f};
     const Vec3 f = safeNormalize(Vec3{v.x, 0.f, v.z}, {1.f, 0.f, 0.f});
     const Vec3 r = safeNormalize(cross(f, up0), {0.f, 0.f, 1.f});
-    const float a = 0.15f + 1.05f * (0.5f + 0.5f * std::sin(phase)); // 0.15..1.2 rad
+    const float a = 0.15f + 1.05f * (0.5f + 0.5f * dmath::sin(phase)); // 0.15..1.2 rad
     const Vec3 dark = col * 0.35f;
     e.tri(p + f * (0.35f * s), p - f * (0.45f * s), p + up0 * (0.06f * s), Vec3{0.08f, 0.07f, 0.06f});
     for (int side = -1; side <= 1; side += 2) {
-        const Vec3 d = r * (static_cast<float>(side) * std::cos(a)) + up0 * std::sin(a);
+        const Vec3 d = r * (static_cast<float>(side) * dmath::cos(a)) + up0 * dmath::sin(a);
         // forewing (bigger, swept forward) + hindwing (smaller, behind)
         e.tri(p + f * (0.15f * s), p + d * (1.0f * s) + f * (0.55f * s), p + d * (0.95f * s) - f * (0.1f * s), col);
         e.tri(p - f * (0.05f * s), p + d * (0.75f * s) - f * (0.25f * s), p + d * (0.35f * s) - f * (0.55f * s),
@@ -412,9 +416,9 @@ void AmbientLifeSystem::buildMesh(fuhgl::render::MeshData& body, fuhgl::render::
             Vec3 a, b;
             if (look.tumble) {
                 const float sp = sim.spins()[i], ax = var * 6.283f;
-                const Vec3 n = normalize(Vec3{std::sin(sp) * std::cos(ax), std::cos(sp) + 0.2f,
-                                              std::sin(sp) * std::sin(ax)});
-                a = safeNormalize(cross(n, Vec3{std::cos(ax + sp * 0.5f), 0.f, std::sin(ax + sp * 0.5f)}),
+                const Vec3 n = normalize(Vec3{dmath::sin(sp) * dmath::cos(ax), dmath::cos(sp) + 0.2f,
+                                              dmath::sin(sp) * dmath::sin(ax)});
+                a = safeNormalize(cross(n, Vec3{dmath::cos(ax + sp * 0.5f), 0.f, dmath::sin(ax + sp * 0.5f)}),
                                   {1.f, 0.f, 0.f});
                 b = cross(n, a);
                 a = a * s;
@@ -424,8 +428,8 @@ void AmbientLifeSystem::buildMesh(fuhgl::render::MeshData& body, fuhgl::render::
                 a = safeNormalize(cross(fwd, Vec3{0.f, 1.f, 0.f}), {1.f, 0.f, 0.f});
                 b = cross(a, fwd);
                 const float rot = sim.spins()[i];
-                const Vec3 ra = a * std::cos(rot) + b * std::sin(rot);
-                const Vec3 rb = b * std::cos(rot) - a * std::sin(rot);
+                const Vec3 ra = a * dmath::cos(rot) + b * dmath::sin(rot);
+                const Vec3 rb = b * dmath::cos(rot) - a * dmath::sin(rot);
                 a = ra * (s * 0.5f);
                 b = rb * (s * 0.5f);
             }

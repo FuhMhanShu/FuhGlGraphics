@@ -9,6 +9,10 @@
 #include <cmath>
 #include <stack>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 std::string LSystem::derive() const {
@@ -63,7 +67,7 @@ void addCylinder(fuhgl::render::MeshData& md, const fuhgl::math::Vec3& p0, const
     const std::uint32_t base = static_cast<std::uint32_t>(md.vertexCount());
     for (int i = 0; i < sides; ++i) {
         const float a = 2.f * fuhgl::math::kPi * i / sides;
-        const fuhgl::math::Vec3 n = u * std::cos(a) + v * std::sin(a);
+        const fuhgl::math::Vec3 n = u * dmath::cos(a) + v * dmath::sin(a);
         pushVertex(md, p0 + n * r0, n, color);
         pushVertex(md, p1 + n * r1, n, color);
     }
@@ -102,13 +106,13 @@ fuhgl::render::MeshData LSystem::generate(const fuhgl::math::Vec3& trunkColor,
     const std::string code = derive();
     if (code.empty()) return md;
     const float angle = fuhgl::math::radians(angleDeg);
-    const float ca = std::cos(angle), sa = std::sin(angle);
+    const float ca = dmath::cos(angle), sa = dmath::sin(angle);
     std::stack<TurtleState> stack;
     TurtleState t;
     for (const char c : code) {
         switch (c) {
             case 'F': {
-                const float r = radius0 * std::pow(radiusTaper, static_cast<float>(t.depth));
+                const float r = radius0 * dmath::pow(radiusTaper, static_cast<float>(t.depth));
                 const fuhgl::math::Vec3 p1 = t.pos + t.fwd * step;
                 addCylinder(md, t.pos, p1, r, r * 0.82f, sides, trunkColor);
                 t.pos = p1;

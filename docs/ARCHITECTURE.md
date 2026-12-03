@@ -38,7 +38,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | — |
 | Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP sim query/control on top: P3 |
 | Live sim → GPU terrain (12d) | DONE (RGBA16F field atlas + G-buffer `simTint` sampling, opt-in `--live-sim`) | per-pixel wetness darkening via the G22 post effect stays global (camera sample): TODO |
-| World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) + deterministic math layer (P3: `math/deterministic.hpp`, header-only `dmath::`, tested, measured 1.1–3.5x libm per call) | generators/simulation still call `std::` transcendentals (~180 sites in 21 files) — wiring changes world hashes (world version bump + reference re-render): next 17 step (finding §10) |
+| World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) + deterministic math layer (P3) + **wired**: the world pipeline's ~95 `std::` transcendental sites in 15 files (worldgen, roads, cities, houses, landmarks, vegetation, clutter, life, SDF, L-systems, bridges, materials, simulation) now run on `dmath::` with `-ffp-contract=off`; golden world hash pinned in `test_worldgen_determinism` | creature asset generators (43 sites, not part of the world hash): TODO; procedural reference shots must be re-rendered by CI once (hash break documented in CHANGELOG) |
 | Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
 | Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
 | Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
@@ -938,13 +938,21 @@ run time, which differ in the last bits — and the worlds diverge from the very
 (terrain). Consequence today: world-generator screenshot references must come from the CI
 artifact.
 
-**Layer in place (P3):** `math/deterministic.hpp` provides the libm-free replacements
-(`dmath::sin/cos/tan/asin/acos/atan/atan2/exp/log/pow/sqrt` — argument reduction + fixed-
-order Horner polynomials in float, IEEE-exact reconstruction; accuracy ~2e-7, measured
-1.1–3.5x libm per call, tests `test_math_deterministic` + `test_worldgen_determinism`).
-Next Phase 17 step: wire the generator/simulation call sites (~180 in 21 files) to
-`dmath::` — that changes the world hashes (world version bump + reference re-render in
-one commit) and makes the same seed give the same world on every machine.
+**Layer in place (P3) and WIRED:** `math/deterministic.hpp` provides the libm-free
+replacements (`dmath::sin/cos/tan/asin/acos/atan/atan2/exp/log/pow/sqrt` — argument
+reduction + fixed-order Horner polynomials in float, IEEE-exact reconstruction; accuracy
+~2e-7, tests `test_math_deterministic` + `test_worldgen_determinism`). The world pipeline
+sources (worldgen + the stage generators + the simulation, 15 files / ~95 sites) call
+`dmath::` and compile with `-ffp-contract=off` (no FMA contraction of the Horner chains —
+the last compiler-dependent bit source); noise was already libm-free. A **golden world
+hash** is pinned in `testWorldgenDeterminism.testGoldenWorldHash` (quantized
+`9777cdc95ce294fa` + exact `5cd60b4ae6164c28` for the fixed landscape params): on any
+machine where the worlds would diverge, this test fails and the per-stage report names
+the first diverging stage. Measured: worldgen 65×65 landscape 65.9 → 62.3 ms/run (the
+libm dispatch cost disappears; transcendentals are not the generation bottleneck).
+Remaining: the creature asset generators (43 sites — asset-level, not part of the world
+hash) wire in the same mechanical way; procedural reference shots must be re-rendered
+once by CI (the world hashes changed with this commit).
 
 ## 11. Order after Milestone C
 

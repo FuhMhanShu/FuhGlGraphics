@@ -14,6 +14,10 @@
 #include <functional>
 #include <vector>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace {
@@ -167,10 +171,10 @@ fuhgl::render::MeshData sphereMesh(float r, int seg, const fuhgl::math::Vec3& co
     const int rings = std::max(3, seg);
     for (int ri = 0; ri <= rings; ++ri) {
         const float phi = fuhgl::math::kPi * ri / rings;
-        const float y = std::cos(phi) * r, rr = std::sin(phi) * r;
+        const float y = dmath::cos(phi) * r, rr = dmath::sin(phi) * r;
         for (int s = 0; s <= seg; ++s) {
             const float th = 2.f * fuhgl::math::kPi * s / seg;
-            const float x = rr * std::cos(th), z = rr * std::sin(th);
+            const float x = rr * dmath::cos(th), z = rr * dmath::sin(th);
             const fuhgl::math::Vec3 n = fuhgl::math::normalize({x, y, z});
             const float v[11] = {x, y, z, n.x, n.y, n.z, color.x, color.y, color.z,
                                  static_cast<float>(s) / seg, static_cast<float>(ri) / rings};
@@ -424,7 +428,7 @@ std::vector<ClutterItem> ClutterGenerator::generate(const ClutterInput& in,
                  ++k, --buildingBudget) {
                 const float ang = rng.nextf() * 2.f * fuhgl::math::kPi;
                 const float r = 2.5f + rng.nextf() * 4.5f;
-                const float x = b.x + std::cos(ang) * r, z = b.y + std::sin(ang) * r;
+                const float x = b.x + dmath::cos(ang) * r, z = b.y + dmath::sin(ang) * r;
                 if (heightN(in, x, z) < in.waterLevel + 0.02f) continue;
                 const float roll = rng.nextf();
                 ClutterKind kind = ClutterKind::WeedTuft;
@@ -460,7 +464,7 @@ std::vector<ClutterItem> ClutterGenerator::generate(const ClutterInput& in,
         for (int k = 0; k < p.litterPerTree && static_cast<int>(out.size()) < p.maxItems; ++k) {
             const float ang = rng.nextf() * 2.f * fuhgl::math::kPi;
             const float r = 0.4f + rng.nextf() * tr;
-            const float x = t.x + std::cos(ang) * r, z = t.y + std::sin(ang) * r;
+            const float x = t.x + dmath::cos(ang) * r, z = t.y + dmath::sin(ang) * r;
             if (heightN(in, x, z) < in.waterLevel + 0.01f) continue;
             const float roll = rng.nextf();
             ClutterKind kind = ClutterKind::Branch;
@@ -476,8 +480,8 @@ std::vector<ClutterItem> ClutterGenerator::generate(const ClutterInput& in,
             if (rng.nextf() > hum * 0.9f) continue; // only in damp shade
             const float ang = rng.nextf() * 2.f * fuhgl::math::kPi;
             const float r = 0.5f + rng.nextf() * tr * 0.8f;
-            const float x = t.x + std::cos(ang) * r;
-            const float z = t.y - std::fabs(std::sin(ang)) * r - 0.3f; // north side
+            const float x = t.x + dmath::cos(ang) * r;
+            const float z = t.y - std::fabs(dmath::sin(ang)) * r - 0.3f; // north side
             if (heightN(in, x, z) < in.waterLevel + 0.01f) continue;
             pushItem(ClutterKind::Mushroom, x, z, 0.01f, 0.7f + 0.7f * rng.nextf());
         }

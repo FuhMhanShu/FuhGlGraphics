@@ -29,6 +29,10 @@
 #include <utility>
 #include <vector>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace {
@@ -478,7 +482,7 @@ void sagRoof(fuhgl::render::MeshData& md, float halfW, float sag) {
         float* v = &md.vertices[i * 11];
         if (v[1] > maxY - 0.05f) { // ridge line
             const float t = std::min(1.f, std::max(0.f, (v[0] + halfW) / (2.f * halfW)));
-            v[1] -= sag * std::sin(fuhgl::math::kPi * t);
+            v[1] -= sag * dmath::sin(fuhgl::math::kPi * t);
         }
     }
 }
@@ -1161,7 +1165,7 @@ void furnishRoom(fuhgl::render::MeshData& interior, const Floorplan& plan, int r
             appendSolid(interior, fs.table, 8, fs.wood, fuhgl::math::translate({cx, y, cz}));
             for (int k = 0; k < 4; ++k) {
                 const float a = (k + 0.5f) * fuhgl::math::kPi * 0.5f;
-                place(fs.chair, 6, fs.wood, cx + std::cos(a) * 1.0f, cz + std::sin(a) * 1.0f,
+                place(fs.chair, 6, fs.wood, cx + dmath::cos(a) * 1.0f, cz + dmath::sin(a) * 1.0f,
                       -a + fuhgl::math::kPi);
             }
             ++count;
@@ -1483,7 +1487,7 @@ void addFachwerk(fuhgl::render::MeshData& md, float w, float d, int floors, floa
         auto brace = [&](float u0, float y0, float u1, float y1) {
             const float len = std::hypot(u1 - u0, y1 - y0);
             fuhgl::render::MeshData b = fuhgl::render::shapes::boxData({len * 0.5f, 0.055f, 0.022f}, beam * 0.95f);
-            const float a = std::atan2(y1 - y0, u1 - u0);
+            const float a = dmath::atan2(y1 - y0, u1 - u0);
             const float um = 0.5f * (u0 + u1), ym = 0.5f * (y0 + y1);
             const fuhgl::math::Mat4 m = axis == 0
                 ? fuhgl::math::translate({um, ym, fixed}) * fuhgl::math::rotateZ(a)
@@ -1856,7 +1860,7 @@ HouseMesh HouseGenerator::generate(const Params& pIn) const {
     // roof penetrations per "structural rules": solar panels + flush roof windows on the slopes
     if ((hm.spec.roofType == RoofType::Gable || hm.spec.roofType == RoofType::Hipped)) {
         const float hd = d * 0.5f + oh;
-        const float slope = std::atan2(roofH, hd);
+        const float slope = dmath::atan2(roofH, hd);
         if (rng.nextf() < 0.15f + 0.4f * p.clutter && modern) { // solar panels (dark blue, tilted on the slope)
             hm.spec.hasSolar = true;
             for (int k = 0; k < 2; ++k) {
