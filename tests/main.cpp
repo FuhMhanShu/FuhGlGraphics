@@ -48,6 +48,8 @@ int main() {
     runProfilerTests();
     runGpuAssetsTests();
     runSimFieldsTests();
+    runCommandTests();
+    runSceneCommandTests();
     runGpuResourceTests();
     runShaderLibraryTests();
     runMaterialBlockTests();

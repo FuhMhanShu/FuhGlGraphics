@@ -46,6 +46,8 @@ void runUiTests();
 void runProfilerTests();
 void runGpuAssetsTests();
 void runSimFieldsTests();
+void runCommandTests();
+void runSceneCommandTests();
 void runGpuResourceTests();
 void runShaderLibraryTests();
 void runMaterialBlockTests();

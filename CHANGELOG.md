@@ -7,6 +7,25 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Phase 13a — command system core)
+
+- `command::Command` / `command::LambdaCommand` / `command::CommandStack`
+  (`command/command.hpp`): the Qt-free core command system — validate → execute → push,
+  undo/redo with redo-tail truncation, bounded undo depth, bounded log (LogEntry with
+  sequence/command/action/ok/err). All editor/MCP/AI state changes go through commands
+  (AI → MCP → Command → Engine).
+- `command/scene_commands.hpp`: scene-graph command set — `CreateNodeCommand`,
+  `DeleteNodeCommand` (the deleted subtree stays alive inside the command; undo restores
+  it unchanged), `SetTransformCommand` (before-state capture at construction + a
+  drag-start constructor for the gizmo-drag flow).
+- JSON replay format: commands serialize via `toJson()`; `createSceneCommand()` rebuilds
+  from a record (node addressing by name path) and `replaySceneCommands()` replays a
+  record list — the record list is the reproducible edit log.
+- Tests: `tests/test_command.cpp` (stack semantics, validation gate, depth limit, log
+  bound, subtree preservation, gizmo-drag flow, replay determinism, error indexing).
+- Measured: 3.3 µs per execute/undo/redo (1M ops, LambdaCommand worst case) — edit-time
+  only, no per-frame render cost.
+
 ### Added (12d — live simulation fields on the GPU)
 
 - `gpu::SimFieldTexture` (`gpu/sim_fields.hpp`): one RGBA16F atlas over the

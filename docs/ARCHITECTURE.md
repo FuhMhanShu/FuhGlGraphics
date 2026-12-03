@@ -801,7 +801,45 @@ Tests: `test_sim_fields` (packing + interleaving + determinism) and
 `gl_smoke_sim_fields` (GL: pristine vs. burnt frame measurably darker at the scar,
 no GL error, upload counter verified).
 
-## 8. Phase 16 — rendering 2.0
+## 8. Phase 13 — command system + undo/redo (P2 core)
+
+### 13a — command system core (done)
+
+The engine state changes through **commands** — the same ones for the editor, MCP and AI
+(`AI → MCP → Command → Engine`, phases 14/15 build on this):
+
+* `command::Command` (`command/command.hpp`): `name()` (stable id for log/replay/MCP),
+  `validate()` (cheap precondition gate), `execute()` (bool + err, repo convention),
+  `undo()`, `redo()` (defaults to execute()), `toJson()` (replay records; false = not
+  serializable). No exceptions; Qt-free core;
+* `command::LambdaCommand`: the generic two-lambda command (port of the asset creator's
+  pattern) for quick edits;
+* `command::CommandStack`: validate → execute → push (the redo tail drops on a new
+  execute), undo/redo, bounded undo depth (`setLimit`), bounded **log**
+  (`LogEntry` sequence/command/action/ok/err, default 1024 entries — the audit trail for
+  the MCP layer), `clear()`;
+* scene command set (`command/scene_commands.hpp`): `CreateNodeCommand` /
+  `DeleteNodeCommand` (the deleted subtree stays alive inside the command — undo
+  re-attaches it **unchanged**) / `SetTransformCommand` (captures the before state at
+  construction; a second constructor carries an explicit drag-start state for the
+  gizmo-drag flow — mutate live, then push);
+* **JSON replay**: the commands serialize their records (`toJson`);
+  `createSceneCommand()` rebuilds a command from a record (node addressing by name path,
+  `nodePath()`/`findNodeByPath()`, first match) and `replaySceneCommands()` applies a
+  record list through the stack — the record list IS the reproducible edit log
+  (determinism test: replay into two fresh scenes → identical state).
+
+Measurements (1M ops, Release, GCC): stack `execute`+push **3.3 µs/command**, undo 3.3,
+redo 3.2 (LambdaCommand worst case, one heap allocation each) — no per-frame render cost,
+edit-time only.
+
+Open (13b+): command set beyond node CRUD (materials, effects, world edits,
+generate/regenerate with the world hash as the undo state), editor/Qt port
+(EDITOR_ROADMAP step 1), MCP scene/world/simulation API on top (phase 15),
+**async GPU upload** — blocked on the FuhCore shared-context/staging-buffer API
+(same dependency as A5 steps 1–2).
+
+## 9. Phase 16 — rendering 2.0
 
 ### 16a — Lighting quality (done)
 
@@ -840,7 +878,7 @@ decode; its visibility check is unchanged).
 Next (16b+): tiled/clustered light culling (today ≤ 64 lights, every pixel loops all of them),
 per-scene light/exposure retuning, temporal framework.
 
-## 9. Phase 17 groundwork — determinism
+## 10. Phase 17 groundwork — determinism
 
 The master plan requires: same seed + parameters ⇒ same world. Findings and fixes:
 
@@ -878,7 +916,7 @@ artifact. Fix (next Phase 17 step): the generator's transcendental functions go 
 own deterministic math layer (polynomial `sin`/`cos`/`exp`/`log`/`pow`, no libm), so the
 same seed gives the same world on every machine.
 
-## 10. Order after Milestone C
+## 11. Order after Milestone C
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/
   permutations, program cache + binary cache, hot reload, readable errors) → material

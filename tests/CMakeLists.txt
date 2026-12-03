@@ -49,6 +49,7 @@ add_executable(fuhglgraphics_tests
     test_scene_runtime.cpp
     test_asset_database.cpp
     test_sim_fields.cpp
+    test_command.cpp
     test_instance_batch.cpp
     test_world_simulation.cpp
     test_procedural_landmarks.cpp
