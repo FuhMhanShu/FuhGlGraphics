@@ -48,6 +48,7 @@ void runGpuAssetsTests();
 void runSimFieldsTests();
 void runCommandTests();
 void runSceneCommandTests();
+void runSceneEditorTests();
 void runGpuResourceTests();
 void runShaderLibraryTests();
 void runMaterialBlockTests();

@@ -32,6 +32,12 @@ public:
     /// unique among its siblings (path addressing resolves the first match).
     CreateNodeCommand(const scene::Scene& scene, scene::Node* parent, std::string childName);
 
+    /// @brief Variant with an initial transform, applied right after creation (undo/redo
+    /// treat creation + transform as one command — the node keeps its TRS while detached).
+    CreateNodeCommand(const scene::Scene& scene, scene::Node* parent, std::string childName,
+                      const fuhgl::math::Vec3& translation, const fuhgl::math::Quat& rotation,
+                      const fuhgl::math::Vec3& scale);
+
     std::string name() const override { return "createNode"; }
     bool execute(std::string* err = nullptr) override;
     void undo() override;
@@ -47,6 +53,10 @@ private:
     std::string parentPath_;            ///< captured at construction (replay addressing)
     std::unique_ptr<scene::Node> kept_; ///< owns the child while it is undone
     scene::Node* created_ = nullptr;
+    fuhgl::math::Vec3 translation_{0.f, 0.f, 0.f};           ///< optional initial TRS
+    fuhgl::math::Quat rotation_;
+    fuhgl::math::Vec3 scale_{1.f, 1.f, 1.f};
+    bool hasTrs_ = false;
 };
 
 /// @brief Deletes a node (its subtree is detached but kept alive inside the command,

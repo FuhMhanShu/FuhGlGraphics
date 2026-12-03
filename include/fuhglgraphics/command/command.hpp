@@ -118,6 +118,19 @@ public:
     void setLogLimit(std::size_t maxEntries);
     void clearLog() { log_.clear(); sequence_ = 0; }
 
+    /// @brief The currently applied commands ([0, depth)) as JSON replay records — the
+    /// reproducible edit log. Non-serializable commands (toJson() = false, e.g. ad-hoc
+    /// LambdaCommands) are skipped: their edits cannot be replayed.
+    std::vector<io::Json> replayLog() const {
+        std::vector<io::Json> records;
+        records.reserve(next_);
+        for (std::size_t i = 0; i < next_; ++i) {
+            io::Json record;
+            if (history_[i]->toJson(record)) records.push_back(std::move(record));
+        }
+        return records;
+    }
+
     static constexpr std::size_t kLogLimit = 1024; ///< default log bound (entries)
 
 private:

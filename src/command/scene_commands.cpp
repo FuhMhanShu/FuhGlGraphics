@@ -96,6 +96,15 @@ CreateNodeCommand::CreateNodeCommand(const scene::Scene& scene, scene::Node* par
     if (parent_ != nullptr) parentPath_ = nodePath(scene, parent_);
 }
 
+CreateNodeCommand::CreateNodeCommand(const scene::Scene& scene, scene::Node* parent,
+                                     std::string childName, const fuhgl::math::Vec3& translation,
+                                     const fuhgl::math::Quat& rotation,
+                                     const fuhgl::math::Vec3& scale)
+    : scene_(&scene), parent_(parent), childName_(std::move(childName)), translation_(translation),
+      rotation_(rotation), scale_(scale), hasTrs_(true) {
+    if (parent_ != nullptr) parentPath_ = nodePath(scene, parent_);
+}
+
 bool CreateNodeCommand::validate(std::string* err) const {
     if (parent_ == nullptr) {
         if (err) *err = "createNode: no parent node";
@@ -117,6 +126,11 @@ bool CreateNodeCommand::execute(std::string* err) {
     } else {
         created_ = &parent_->createChild(childName_);
     }
+    if (hasTrs_) { // idempotent: re-applied on the undo/redo re-attach path as well
+        created_->translation = translation_;
+        created_->rotation = rotation_;
+        created_->scale = scale_;
+    }
     return true;
 }
 
@@ -133,6 +147,11 @@ bool CreateNodeCommand::toJson(io::Json& out) const {
     out.obj["cmd"] = stringJson(name());
     out.obj["parent"] = stringJson(parentPath_);
     out.obj["name"] = stringJson(childName_);
+    if (hasTrs_) {
+        out.obj["t"] = vecJson(translation_);
+        out.obj["r"] = quatJson(rotation_);
+        out.obj["s"] = vecJson(scale_);
+    }
     return true;
 }
 
@@ -249,6 +268,13 @@ std::unique_ptr<Command> createSceneCommand(scene::Scene& scene, const io::Json&
         scene::Node* parent = findNodeByPath(scene, parentPath);
         if (parent == nullptr) return fail("createNode: parent path '" + parentPath + "' not found");
         if (childName.empty()) return fail("createNode: missing 'name'");
+        if (spec.find("t") && spec.find("r") && spec.find("s")) { // optional initial TRS
+            const fuhgl::math::Vec3 t = vecFromJson(spec.at("t"), fuhgl::math::Vec3{0.f, 0.f, 0.f});
+            const fuhgl::math::Quat r =
+                quatFromJson(spec.at("r"), fuhgl::math::Quat{0.f, 0.f, 0.f, 1.f});
+            const fuhgl::math::Vec3 s = vecFromJson(spec.at("s"), fuhgl::math::Vec3{1.f, 1.f, 1.f});
+            return std::make_unique<CreateNodeCommand>(scene, parent, childName, t, r, s);
+        }
         return std::make_unique<CreateNodeCommand>(scene, parent, childName);
     }
     if (cmd == "deleteNode") {

@@ -9,7 +9,8 @@ composable. Every step is incremental, backwards compatible, built and tested.
 
 ## 0. System status matrix
 
-Consolidated audit of the whole engine against the code (2026-11, HEAD `5b6a71b`). The
+Consolidated audit of the whole engine against the code (audit 2026-11, rows for
+13a/13b/13c/P3 verified against the `vibe/status-matrix-4daba5` branch head). The
 sections below tell the *story* per milestone; this table is the at-a-glance state. A
 system counts as DONE only when it ships with tests and a measurement.
 
@@ -41,12 +42,12 @@ system counts as DONE only when it ships with tests and a measurement.
 | Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
 | Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
 | Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
-| Command system + undo/redo (core) | TODO in core | Qt undo commands exist only inside `tools/asset_creator/` (per EDITOR_ROADMAP) |
+| Command system + undo/redo (core) | DONE (13a: Qt-free Command/LambdaCommand/CommandStack + scene CRUD commands with JSON replay; 13b: MCP scene tools over commands; 13c: `SceneEditor` editor core layer with tests) | world-edit commands (generate/regenerate with the world hash as the undo state), material/effect command sets: next (13d) |
 | MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; no simulation query/control; no render-graph tool (data exists via `postGraphInfo()`) |
 | Qt-free editor 2.0 | TODO (planned) | Qt still required for the asset creator + glTF texture decode (EDITOR_ROADMAP) |
 | SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
 | FSR-like upscaling | DONE (FSR1-style EASU+RCAS after TAA) | — |
-| MCP simulation API | TODO | blocked by 12c serialization + command system |
+| MCP simulation API | TODO (UNBLOCKED — 12c serialization + 13a command system are DONE) | sim query/control tools on the command seam: next 13d step |
 
 ### Dependencies between the open points
 
@@ -843,9 +844,22 @@ The `AI -> MCP -> Command -> Engine` seam is live: `ToolHost::commands` (opt-in
 (backwards compatible). Measured: `scene_add_node` via `callTool` 0.59 µs direct vs
 3.62 µs with the stack (the stack's own cost, edit-time only).
 
-Open (13c+): command set beyond node CRUD (materials, effects, world edits,
-generate/regenerate with the world hash as the undo state), editor/Qt port
-(EDITOR_ROADMAP step 1), MCP world/terrain/weather/simulation API on top (phase 15),
+### 13c — SceneEditor, the Qt-free editor core layer (done)
+
+`command/scene_editor.hpp`: one editing session over a scene graph — selection (by lazy
+name path, undo-safe) + create/delete/transform operations, ALL through the command
+stack, plus `replayLog()` (the applied commands as JSON records; non-serializable ones
+skipped) and `replay()`. The Qt widgets and the later editor 2.0 sit on this layer;
+the core stays Qt-free. `CreateNodeCommand` grew an initial-TRS variant (creation +
+transform as ONE undoable command, serialized in the replay record). Selection semantics:
+deleting a subtree clears the selection when it points inside it; a cleared selection is
+the scene root. Measured: 3.69 µs createNode / 3.21 µs setTransform through the editor
+(the stack's own cost dominates; path resolution + selection bookkeeping are noise).
+
+Open (13d+): command set beyond node CRUD (materials, effects, world edits,
+generate/regenerate with the world hash as the undo state), MCP world/terrain/weather/
+simulation API on top (unblocked: 12c + 13a done), editor/Qt port
+(EDITOR_ROADMAP step 1 — command system DONE there, next: PNG/JPEG decoder),
 **async GPU upload** — blocked on the FuhCore shared-context/staging-buffer API
 (same dependency as A5 steps 1–2).
 

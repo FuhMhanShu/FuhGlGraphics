@@ -7,6 +7,28 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (13c — SceneEditor, the Qt-free editor core layer)
+
+- `command/scene_editor.hpp`: `SceneEditor` — one editing session over a scene graph:
+  selection by lazy name path (undo-safe, no dangling node pointers), create/delete/
+  transform operations all through the command stack, `replayLog()` (the currently
+  applied commands as JSON replay records; non-serializable commands skipped) and
+  `replay()` (records back through the stack). The editor/MCP/AI share this one edit
+  path; the core stays Qt-free.
+- `CreateNodeCommand` grew an initial-TRS variant: creation + transform are ONE undoable
+  command; the record carries `t`/`r`/`s` and `createSceneCommand()` parses them.
+- Selection semantics: deleting a subtree clears the selection when the selected path
+  points inside it (exact match or descendant prefix); a cleared selection is the scene
+  root; after an undo it stays cleared.
+- Tests: `test_scene_editor` (create/select/undo/redo with node identity + TRS restore,
+  ancestor/sibling/nonexistent delete selection semantics, replayLog round trip into a
+  fresh scene + replay determinism, non-serializable commands skipped, error path keeps
+  the applied prefix).
+- Measured: 3.69 µs createNode / 3.21 µs setTransform through the editor (200k ops,
+  -O2) — the command stack's own cost dominates; editor bookkeeping is noise.
+- Repo hygiene: the files existed since ae1f585 but were not compiled (missing
+  `replayLog()`, missing TRS constructor) — now built, tested and registered.
+
 ### Added (13b — MCP scene tools over the command system)
 
 - `ToolHost::commands` (opt-in `command::CommandStack*`): when bound, the scene mutation

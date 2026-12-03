@@ -55,6 +55,7 @@ add_library(fuhglgraphics STATIC
     src/scene/effects.cpp
     src/command/command.cpp
     src/command/scene_commands.cpp
+    src/command/scene_editor.cpp
     src/scene/node.cpp
     src/scene/runtime_view.cpp
     src/scene/scene.cpp
