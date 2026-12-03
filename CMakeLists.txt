@@ -42,15 +42,21 @@ add_library(fuhglgraphics STATIC
     src/render/gpu_profiler.cpp
     src/render/material_block.cpp
     src/render/instance_batch.cpp
+    src/gpu/gpu_assets.cpp
     src/gpu/gpu_resources.cpp
+    src/gpu/sim_fields.cpp
     src/shader/shader_library.cpp
     src/assets/asset_database.cpp
+    src/assets/mesh_pack.cpp
     src/render/ssao.cpp
     src/render/fire.cpp
     src/render/glass.cpp
     src/scene/component.cpp
     src/scene/effects.cpp
+    src/command/command.cpp
+    src/command/scene_commands.cpp
     src/scene/node.cpp
+    src/scene/runtime_view.cpp
     src/scene/scene.cpp
     src/world/streaming.cpp
     src/world/simulation.cpp

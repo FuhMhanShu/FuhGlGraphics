@@ -43,8 +43,10 @@
 #include <fuhglgraphics/render/gpu_profiler.hpp>
 #include <fuhglgraphics/render/render_graph_info.hpp>
 #include <fuhglgraphics/gpu/gpu_resources.hpp>
+#include <fuhglgraphics/gpu/sim_fields.hpp>
 #include <fuhglgraphics/shader/shader_library.hpp>
 #include <fuhglgraphics/assets/asset_database.hpp>
+#include <fuhglgraphics/assets/mesh_pack.hpp>
 #include <fuhglgraphics/render/ssao.hpp>
 #include <fuhglgraphics/render/ssr.hpp>
 #include <fuhglgraphics/render/bloom.hpp>
@@ -58,6 +60,7 @@
 #include <fuhglgraphics/scene/component.hpp>
 #include <fuhglgraphics/scene/effects.hpp>
 #include <fuhglgraphics/scene/node.hpp>
+#include <fuhglgraphics/scene/runtime_view.hpp>
 #include <fuhglgraphics/scene/scene.hpp>
 #include <fuhglgraphics/scene/picking.hpp>
 #include <fuhglgraphics/scene/serialize.hpp>

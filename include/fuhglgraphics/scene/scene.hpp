@@ -17,6 +17,7 @@
 #include "../render/glass.hpp"
 #include "effects.hpp"
 #include "node.hpp"
+#include "runtime_view.hpp"
 
 #include <fuhgl/math/frustum.hpp>
 #include <fuhgl/render/scene.hpp>
@@ -63,6 +64,7 @@ struct FrameData {
     const water::WaterSurface* water = nullptr;                    ///< G13 water surface (first wins)
     std::vector<const anim::GpuSkinner*> skins;                    ///< G14 GPU skinning, parallel to view.items (MeshEntry::gpuSkin)
     std::vector<float> subsurface;                                 ///< G33 SSS factors, parallel to view.items (MeshEntry::subsurface)
+    std::vector<bool> simTint;                                     ///< 12d sim-field tint opt-in, parallel to view.items (MeshEntry::simTint)
     const weather::WeatherSystem* weather = nullptr;               ///< G38 weather state (first WeatherComponent in the graph wins)
     std::vector<render::FireSource> fires;                         ///< G44 fires (FireComponent) -> DeferredRenderer::setFires
     std::vector<render::GlassItem> glass;                          ///< G45 glass items (GlassComponent) -> DeferredRenderer::setGlass
@@ -92,10 +94,17 @@ public:
     void fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, int height,
                    bool cull = true);
 
+    /// @brief B3b: the flat runtime view this scene fills frames from (records in pre-order,
+    /// world matrices + node AABBs valid after updateWorldTransforms()/fillFrame()). Tests
+    /// and future GPU-culling consumers read it; do not mutate the graph through it.
+    const RuntimeView& runtimeView() const { return runtime_; }
+
 private:
-    void fillNode(const Node& node, FrameData& frame, const fuhgl::math::Frustum* frustum) const;
+    void fillFlat(FrameData& frame, const fuhgl::math::Frustum* frustum) const; ///< B3b
+    const fuhgl::Camera* findCameraFlat() const; ///< B3b: first CameraComponent, pre-order
 
     Node root_{"root"};
+    RuntimeView runtime_; ///< B3b: flat pre-order cache, kept in sync via graphStamp()
 };
 
 } // namespace fuhglgraphics::scene

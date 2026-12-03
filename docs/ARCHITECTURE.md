@@ -7,6 +7,96 @@ built. Feature docs stay in [USER_GUIDE.md](USER_GUIDE.md) / [DEVELOPMENT.md](DE
 Guiding rule: **no new isolated features** — first make what exists faster, measurable,
 composable. Every step is incremental, backwards compatible, built and tested.
 
+## 0. System status matrix
+
+Consolidated audit of the whole engine against the code (2026-11, HEAD `5b6a71b`). The
+sections below tell the *story* per milestone; this table is the at-a-glance state. A
+system counts as DONE only when it ships with tests and a measurement.
+
+| System | Status | Evidence / remaining gap |
+|---|---|---|
+| Deferred renderer, G-buffer, PBR lighting, IBL | DONE | G3 + 16a (`gl_smoke_render`, `gl_smoke_lighting`) |
+| SSAO/HBAO, SSR, Bloom, TAA, upscaling, tonemap, DoF, decals, glass, fire, parallax, SSS | DONE | `gl_smoke_ssao`/`_hbao`/`_ssr`/`_bloom`/`_tonemap`/`_g10`/`_decals`/`_fx`/`_parallax`/`_sss` |
+| Water, wetness, volumetric fog, weather, GPU particles, GPU skinning, light probes | DONE | `gl_smoke_water`/`_wetness`/`_volumetric`/`_weather`/`_particles`/`_gpu_skin`/`_probes` |
+| Frame profiler + graph introspection (A1) | DONE | `test_profiler`, `gl_smoke_profiler` |
+| Post-graph pass-through routing (A2) | DONE | `test_postpass` |
+| Transient aliasing + read validation (A3) | DONE (post chain) | G-buffer/shadows/reflection still outside the graph → **Full frame render graph: PARTIAL** |
+| Whole-frame graph introspection (A5 step 1) | DONE (`frameGraphInfo()`, `gl_smoke_profiler`) | graph *execution* of the pre-passes needs the FuhGLCore external-output pass (A5 steps 1–2) |
+| GPU resource registry (A4) | DONE for renderer-owned resources | scene-owned systems (meshes, particle/probe/skin buffers) migrate as touched |
+| Shader library (B1) | DONE | GLSL still embedded C++ literals; move to `shaders/*.glsl` build-embedded files + material permutations: TODO (next B step) |
+| Material blocks/instances (B2a) | DONE | special materials (water/glass/fire/terrain) not yet mapped onto blocks |
+| Scene runtime hot paths (B3a) | DONE (−56 % instructions) | — |
+| Runtime scene view (B3b) | DONE (flat pre-order records, linear update, flat fill) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
+| Asset database (B4a) | DONE (source → derived, ids, dependency graph, incremental import) | — |
+| GPU asset pipeline (B4b) | DONE for meshes + raw textures (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | GpuMaterial/GpuAnimation kinds, editor asset browser, shader library reading through the database: TODO |
+| GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
+| Scene instancing through batches (C2a), LOD batches (C2b) | DONE | — |
+| World streaming (G42 + C3a + C4) | DONE for terrain/vegetation/props/buildings/cities (cities opt-in via `streamCities`) | upload budget, LRU region cache, telemetry (`stats()`), registry done; no async *GPU* upload (GL-thread copy only): PARTIAL |
+| Instanced vegetation streaming (C3b/C3c) | DONE | city house meshes are still unique per house (~190 MB per 240 m city) — prototype pooling like C3b: TODO |
+| World pipeline stages + parallel vegetation (11a/11b) | DONE | — |
+| Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | — |
+| Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP sim query/control on top: P3 |
+| Live sim → GPU terrain (12d) | DONE (RGBA16F field atlas + G-buffer `simTint` sampling, opt-in `--live-sim`) | per-pixel wetness darkening via the G22 post effect stays global (camera sample): TODO |
+| World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) + deterministic math layer (P3: `math/deterministic.hpp`, header-only `dmath::`, tested, measured 1.1–3.5x libm per call) | generators/simulation still call `std::` transcendentals (~180 sites in 21 files) — wiring changes world hashes (world version bump + reference re-render): next 17 step (finding §10) |
+| Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
+| Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
+| Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
+| Command system + undo/redo (core) | TODO in core | Qt undo commands exist only inside `tools/asset_creator/` (per EDITOR_ROADMAP) |
+| MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; no simulation query/control; no render-graph tool (data exists via `postGraphInfo()`) |
+| Qt-free editor 2.0 | TODO (planned) | Qt still required for the asset creator + glTF texture decode (EDITOR_ROADMAP) |
+| SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
+| FSR-like upscaling | DONE (FSR1-style EASU+RCAS after TAA) | — |
+| MCP simulation API | TODO | blocked by 12c serialization + command system |
+
+### Dependencies between the open points
+
+```
+Runtime Scene View (SoA) ──► GPU-driven culling consumes it directly
+        ▲
+AssetDatabase → GPU assets ──► async streaming loads, editor asset browser
+        ▲
+Command system ──► undo/redo ──► MCP scene/world API ──► AI world generation
+Simulation serialization (12c) ──► MCP simulation API; live sim → GPU texture needs the
+                                     GPU asset/upload path
+Full frame render graph (G-buffer/shadows/reflection in) ──► pass timing for the whole
+                                     frame, clustered lighting benefits from frame structure
+Deterministic math layer ──► cross-machine world references (CI vs local)
+```
+
+Recommended order (P0 first): ① full frame render graph → ② runtime scene view → ③ GPU
+asset pipeline → ④ world streaming 2.0 (cities, async GPU upload) → ⑤ simulation 12c
++ live sim → GPU. Commands/undo and the MCP APIs sit on top of ② and ③.
+
+### Known performance bottlenecks (measured)
+
+| Bottleneck | Evidence | Planned fix |
+|---|---|---|
+| Scene fill pointer-chasing at 100k+ nodes (super-linear) | B3a callgrind profile | Runtime Scene View SoA arrays (P0) |
+| Lighting loops all lights per pixel (≤ 64) | §8 “Next (16b+)” | Clustered/tiled lighting (P4) |
+| City house meshes unique per house: ~190 MB CPU per 240 m `CityWorld`, ~1 GB transient in the citygen tests | this audit (see `tests/test_procedural_citygen.cpp`) | prototype/variation pooling like C3b for houses (P1) |
+| Burn scars baked once at heightmap resolution; sim not live in the terrain shader | 12b “Limits” | sim fields → GPU texture (P1) |
+| Cross-machine world divergence via libm | §9 finding | deterministic math layer (P1) |
+
+### Documentation vs code discrepancies (fixed in this pass)
+
+* `WORLD_STREAMING.md` described only static batching and the G42 defaults; the C3a/C3c
+  opt-ins (`uploadBudgetMs`, `cacheBytes`, `instancedVegetation`, `stats()`, GPU registry,
+  `preload()`) and the un-streamed cities were not reflected — updated.
+* The citygen unit tests kept up to six `CityWorld`s alive at once (~1 GB peak on top of
+  the rest of the suite) and were OOM-killed on 6 GiB machines; they now keep at most two
+  alive (hash comparisons instead of full vertex-vector compares). All checks preserved.
+
+### Technical debt (non-blocking, fix when touched)
+
+* `render → procedural` include (only `noise.hpp` for the sky) and `weather → scene`
+  (`EffectParams`) — both documented in §1 as layering smells.
+* `fuhgl::Buffer::setData/setSubData` require an explicit `bind()` first (B2a finding) —
+  API-level footgun in FuhGLCore.
+* `g10_hud`, `g38_weather_rain/storm` reference shots are non-deterministic run-to-run
+  (frame-time text; rain particles) — HUD text and weather particle determinism.
+* GLSL as C++ literals makes shader review diff-unfriendly (B1 already virtualizes names;
+  file migration pending).
+
 ## 1. Layering (target and current state)
 
 ```
@@ -212,6 +302,44 @@ error and a matching centre pixel on every driver.
 Milestone A (A1–A4) complete: profiling, generic pass bypass, transient aliasing with read
 validation, resource registry. Images unchanged except the MSAA fix.
 
+### A5 — Full frame render graph (P0; step 1 done)
+
+Goal: the G-buffer, shadow maps and the water reflection join the graph, so the planner
+sees and times the *whole* frame (today they own FBOs in `DeferredRenderer::Impl`:
+`gbuffer`/`resolve`/`output` and `reflFbo`; shadow maps live in the FuhGLCore shadow kit).
+Minimal-invasive plan, no pass rewrite:
+
+1. **FuhGLCore first** (as with F48/F49): an "external FBO pass" — a graph pass whose
+   execution binds a caller-owned `Framebuffer` instead of a pooled texture (the G-buffer
+   is MSAA-attached and has a depth attachment; both exceed the current graph's plain-
+   colour-texture model; the graph's `attachPass` would also attach a multisample texture
+   via `glFramebufferTexture2D` → `GL_INVALID_OPERATION`). Persistent, non-aliased,
+   declared like any resource so `RenderGraphInfo`/DOT/JSON and pass timing see it.
+   **Blocked on a FuhGLCore PR** — FuhGlGraphics cannot add this alone.
+2. **Renderer**: declare `reflection`, `shadows`, `gbuffer` (and the MSAA `resolve` blit)
+   as external passes ahead of the post chain; `updatePassRouting()` culls them by their
+   existing enable rules (shadows off, water without a surface, …) — today that culling is
+   hand-written at the call sites.
+3. **Introspection (done)**: `DeferredRenderer::frameGraphInfo()` returns the whole-frame
+   snapshot — the pre-graph passes (`reflection` → `refl`, `shadows` → `shadowMaps`,
+   `gbuffer` reads `shadowMaps`, writes the G-buffer textures) merged in front of the post
+   chain, one combined execution order, per-pass timing from the profiler scopes of the
+   same names; the frame resources are declared (external). The `refl` dependency is
+   declared in the post graph itself (the `water` pass reads `refl`), so DOT/JSON show the
+   reflection → water edge. `postGraphInfo()` keeps returning the post chain unchanged.
+4. **Aliasing later**: MSAA + depth attachments stay dedicated; only the reflection target
+   (plain RGBA16F) is a candidate for the existing transient planner.
+
+Status: step 3 done (FuhGlGraphics-only, no image change, `gl_smoke_profiler` asserts the
+frame snapshot + order). Steps 1–2 need the FuhGLCore external-output pass; the shadow maps
+additionally need the kit to expose `const Texture*` handles (today only `textureId()`),
+otherwise they stay declared aggregates.
+
+Acceptance when 1–2 land: identical images (PSNR gate), the graph *executes* the pre-passes
+(culling via pass rules), per-pass timing covers `reflection`/`shadows`/`gbuffer`/`post`/
+`hud` in one graph snapshot; no new VRAM (the planner must not duplicate the external
+targets).
+
 ## 4. Milestone B — shaders, materials, scene runtime, assets
 
 ### B1 — Shader library (done)
@@ -303,6 +431,34 @@ Still pointer-chasing (100k nodes scale super-linearly): the next step is the fl
 view of the plan — transforms/AABBs/draw records in contiguous arrays, rebuilt on structural
 change, updated linearly — which GPU-driven culling (C) will consume directly.
 
+### B3b — Runtime scene view (done)
+
+`scene/runtime_view.hpp`: `RuntimeView` — the flat pre-order linearization of the graph:
+
+* `sync(root)` rebuilds the record array (`Node*`, parent index, depth) when the global
+  structure stamp changed — every node/component add/remove bumps it (`graphStamp()`),
+  structural edits are edit-time events, so the rebuild is O(n) at edit time only;
+* `update()` runs two linear passes over the contiguous records: pre-order world-matrix
+  composition (parents first), reverse pre-order world AABBs (children first) — the same
+  values as the former recursive `Node::updateWorld()` (removed; the flat view is the
+  single implementation now, `computeAabb()` stayed on Node);
+* `Scene::fillFrame()` walks the flat records (`fillFlat`): identical pre-order effects
+  merge + component fill, culled subtrees skipped by depth (the depth field replaces the
+  recursion); camera search is a flat pre-order scan (`Scene::runtimeView()` exposes the
+  records for tests and future GPU-culling consumers);
+* no API change: `fillFrame()`/`updateWorldTransforms()` signatures and output are
+  unchanged.
+
+Measured (this container, Release): 100 000 nodes, 10-wide tree — update 5.9–7.9 ms,
+fill 9.1–14.8 ms. B3a had measured 30.6 ms fill wall time on a different (noisier shared)
+machine — the numbers are directional, the structure is what matters: one contiguous
+record per node, no unique_ptr chasing, no recursion in the per-frame path.
+
+Tests: `test_scene_runtime.cpp` extends the B3a checks with a 32-deep chain (world matrix ==
+composed local matrices, AABB propagated to the root), structure-stamp invalidation (a new
+child appears in the next fill without a manual rebuild), frustum-culling parity (culled
+subtree skipped by depth) and the printed 100k-node measurement.
+
 ### B4a — Asset database (done)
 
 New Qt-free module `assets/` (`include/fuhglgraphics/assets/asset_database.hpp`), the
@@ -326,6 +482,37 @@ pipeline *source → import settings → dependency graph → derived asset*:
 Not yet: GPU-side asset objects (textures/meshes created from derived data), the editor asset
 browser, wiring the shader library to read through the database — next steps once the world
 streaming (C) needs asynchronous asset loads.
+
+### B4b — GPU asset pipeline (done for meshes + raw textures)
+
+The missing *derived → GPU* stage of the plan (`source → importer → derived → GPU asset`):
+
+* `assets/mesh_pack.hpp` — the binary derived formats (pure, unit-tested): a mesh pack
+  `"FGGM"` (all glTF primitives in order) and the raw texture layout `"FGGT"` (RGBA8);
+* the glTF importer (version **2**, its old derived data is invalidated) now emits the
+  packed geometry instead of passing the source through — GPU assets are created from
+  content-hash keyed, incrementally re-imported bytes; external buffer/image URIs stay
+  tracked dependencies; glTF **images** are not decoded yet (no Qt-free decoder — see the
+  editor roadmap's PNG/JPEG step);
+* `gpu/gpu_assets.hpp`: `GpuAssets` — the cache of GL assets over the database:
+  `requestMeshes(id)` / `requestTexture(id)` return resident objects or start an async
+  load (`loadAsync`); `update()` completes finished loads on the GL thread (unpack →
+  `Mesh::create` + `setMeshData`, texture upload); assets with identical derived data
+  **share their GL objects** (dedup by derived key); `release()`/`clear()` evict;
+  `reloadIfChanged(id)` recreates when the derived key changed (source or dependency
+  edited) and keeps identical objects; `stats()` (created/deduped/pending/evicted/failed,
+  resident mesh + texture bytes); meshes are size-tracked in the A4 registry (category
+  Geometry), textures are registered as `TrackedResource` records that die with the asset;
+* no Qt, no exceptions, GL 3.3 baseline (no compute needed for the upload path).
+
+Tests: `test_gpu_assets.cpp` (formats: roundtrip single/multi-primitive, bad magic,
+truncation, broken stride, texture extent checks; GpuAssets bookkeeping without GL) and
+`gl_smoke_gpu_assets.cpp` (project with the quad glTF + a copy + a raw texture: async
+create, exact vertex/index counts, dedup shares the GL meshes, registry bytes, reload
+after an edit creates new objects with the new key, release/clear empties everything).
+
+Next in B4: GpuMaterial/GpuAnimation asset kinds, the editor asset browser on the
+AssetDatabase, the shader library reading sources through the database.
 
 ## 5. Milestone C — GPU culling, indirect rendering, LOD, streaming
 
@@ -446,6 +633,28 @@ the prototype LOD chains. `InstanceBatch::setTransforms(nullptr, 0)` now empties
 Plants appear once their prototype's LOD chain is ready (background thread); trees and
 bushes cast shadows as before.
 
+### C4 — streaming cities (done)
+
+Cities (`PlacedCity`: slabs + buildings/bushes/landmarks as city-local meshes) joined the
+chunk pipeline — opt-in, `StreamParams::streamCities` (default off: they attach as before):
+
+* `prepareCityChunks(world, params)` cuts all cities into chunk parts **once** at streamer
+  setup (slabs by triangle centroid over the chunk rectangle, buildings/bushes/landmarks by
+  world position); the result is read-only afterwards and shared with the workers via
+  `shared_ptr` (`ChunkScheduler` takes it, `WorldStreamer` prepares it itself);
+* `ChunkMeshKind` 12 → 17 (`CityGround`, `CityRoads`, `CityPavements`, `CityDistricts`,
+  `CityWalls`) with draw-distance presets; `ChunkMeshData` carries `city`/`cityBuilding`
+  tags for placed objects;
+* `buildChunk(..., &cityParts)` consumes the parts: flats become world-space City* meshes,
+  buildings/landmarks become tagged `Building*` LOD chains, bushes join the chunk's batched
+  `Bushes` mesh; without the map no city meshes are built (the opt-in is the caller's);
+* `EntrySetup` signature grew to `(entry, kind, building, city, cityBuilding)`.
+
+Tests: `testCityStreaming` (preservation — every slab triangle exactly once over the chunks,
+all placed objects accounted, second preparation bit-identical, build produces the tagged
+City*/Building* meshes) + the updated `gl_smoke_streaming`. Determinism verified (world
+hashes unchanged).
+
 ## 6. Phase 11 — procedural world pipeline
 
 ### 11a — Explicit pipeline stages (done)
@@ -543,9 +752,104 @@ Limits: the terrain albedo is baked at heightmap resolution (129² over 200 m), 
 soft; the scar/drought state is baked once per shot (a live terrain would re-upload the
 tint or sample the sim fields in its shader).
 
-Open (12c+): sim state in serialization and MCP, live terrain-shader sampling.
+### 12c — simulation serialization (done)
 
-## 8. Phase 16 — rendering 2.0
+`World + Simulation + Weather` are now reproducible save/load states:
+
+* `io/binary.hpp`: `BlobWriter`/`BlobReader` — the little-endian, bounds-checked blob I/O
+  shared by the engine's versioned formats (sim state, weather state, B4b mesh packs;
+  mesh_pack now uses it too);
+* `WorldSimulation::serialize()/deserialize()` ("FGSIM"): params, grid geometry, static
+  fields (re-derivable from the world, stored anyway — load never needs the world),
+  dynamic fields, step/counters, trailing FNV-1a checksum over every byte; randomness is
+  derived from (seed, step, cell), so the restored simulation evolves **bit-identically**
+  given the same inputs (tested: 120 steps → save → restore into a differently initialized
+  simulation → identical hash/queries/stats → 60 more steps → identical hashes);
+* `WeatherSystem::serialize()/deserialize()` ("FGWX"): params + blend, sky time, auto-advance
+  schedule, lightning state and the **splitmix RNG state** — the restored weather continues
+  bit-identically (tested: 200 further updates, identical params + flash envelope);
+* `saveWorldState()/loadWorldState()` ("FGWS" container, `world/simulation.hpp`): sim +
+  weather in one file; corrupt files are rejected by the checksums and modify neither
+  object. The world itself is not stored — it regenerates from seed + params and is
+  verified by the world hash (Phase 17);
+* the state hash (`WorldSimulation::hash()`) stays the determinism fingerprint on top.
+
+Open (12d+): MCP simulation query/control on top of this (P3).
+
+### 12d — live sim → GPU (done)
+
+The simulation surface fields now reach the terrain **live** — `surfaceTint()` stays as the
+CPU/reference path (tests, non-GL consumers), the renderer no longer needs a per-shot bake:
+
+* `gpu::SimFieldTexture` (`gpu/sim_fields.hpp`): one **RGBA16F atlas over the sim cell grid**
+  (R = soil moisture, G = surface wetness, B = vegetation, A = char) with a half-float packer
+  (`packHalfFloat`, round-to-nearest-even) and `packSimFields()` (pure CPU, unit-tested,
+  deterministic like the fields). `update()` re-uploads one whole-image sub-image when
+  `stepCount()`/geometry changed — **90 µs CPU per upload for the 128² reference grid
+  (128 KiB)**, measured over 2 000 uploads;
+* the G-buffer pass samples the atlas for the items that opt in
+  (`MeshEntry::simTint`, unit `kTextureUnitSimFields` = 2 — free in that pass) and applies
+  the **same drought/ash math as `surfaceTint()`**, in the same stage (authored sRGB space,
+  before the sRGB decode), so the live path renders identically to the baked one for an
+  identical field state. Fire stays on the G44 FireSource volumes; per-pixel wetness
+  darkening via the G22 post effect is still camera-sampled (global) — TODO;
+* `worldgen_screenshot --live-sim`: the wildfire shot bakes the splat albedo untinted,
+  binds the atlas and steps the simulation during the warmup frames (deterministically —
+  the fire front keeps moving); without the flag everything is as before.
+
+Tests: `test_sim_fields` (packing + interleaving + determinism) and
+`gl_smoke_sim_fields` (GL: pristine vs. burnt frame measurably darker at the scar,
+no GL error, upload counter verified).
+
+## 8. Phase 13 — command system + undo/redo (P2 core)
+
+### 13a — command system core (done)
+
+The engine state changes through **commands** — the same ones for the editor, MCP and AI
+(`AI → MCP → Command → Engine`, phases 14/15 build on this):
+
+* `command::Command` (`command/command.hpp`): `name()` (stable id for log/replay/MCP),
+  `validate()` (cheap precondition gate), `execute()` (bool + err, repo convention),
+  `undo()`, `redo()` (defaults to execute()), `toJson()` (replay records; false = not
+  serializable). No exceptions; Qt-free core;
+* `command::LambdaCommand`: the generic two-lambda command (port of the asset creator's
+  pattern) for quick edits;
+* `command::CommandStack`: validate → execute → push (the redo tail drops on a new
+  execute), undo/redo, bounded undo depth (`setLimit`), bounded **log**
+  (`LogEntry` sequence/command/action/ok/err, default 1024 entries — the audit trail for
+  the MCP layer), `clear()`;
+* scene command set (`command/scene_commands.hpp`): `CreateNodeCommand` /
+  `DeleteNodeCommand` (the deleted subtree stays alive inside the command — undo
+  re-attaches it **unchanged**) / `SetTransformCommand` (captures the before state at
+  construction; a second constructor carries an explicit drag-start state for the
+  gizmo-drag flow — mutate live, then push);
+* **JSON replay**: the commands serialize their records (`toJson`);
+  `createSceneCommand()` rebuilds a command from a record (node addressing by name path,
+  `nodePath()`/`findNodeByPath()`, first match) and `replaySceneCommands()` applies a
+  record list through the stack — the record list IS the reproducible edit log
+  (determinism test: replay into two fresh scenes → identical state).
+
+Measurements (1M ops, Release, GCC): stack `execute`+push **3.3 µs/command**, undo 3.3,
+redo 3.2 (LambdaCommand worst case, one heap allocation each) — no per-frame render cost,
+edit-time only.
+
+### 13b — MCP scene tools over the command system (done)
+
+The `AI -> MCP -> Command -> Engine` seam is live: `ToolHost::commands` (opt-in
+`CommandStack*`) routes the scene mutation tools (`scene_add_node`, `scene_remove_node`,
+`scene_set_trs`, `scene_add_shape`, `scene_add_light`) through undoable commands; the new
+`command_undo` / `command_redo` / `command_log` tools expose the history to the AI
+(the log IS the audit trail of every AI-made edit). Null stack = direct mutation
+(backwards compatible). Measured: `scene_add_node` via `callTool` 0.59 µs direct vs
+3.62 µs with the stack (the stack's own cost, edit-time only).
+
+Open (13c+): command set beyond node CRUD (materials, effects, world edits,
+generate/regenerate with the world hash as the undo state), editor/Qt port
+(EDITOR_ROADMAP step 1), MCP world/terrain/weather/simulation API on top (phase 15),
+**async GPU upload** — blocked on the FuhCore shared-context/staging-buffer API
+(same dependency as A5 steps 1–2).
+
+## 9. Phase 16 — rendering 2.0
 
 ### 16a — Lighting quality (done)
 
@@ -584,7 +888,7 @@ decode; its visibility check is unchanged).
 Next (16b+): tiled/clustered light culling (today ≤ 64 lights, every pixel loops all of them),
 per-scene light/exposure retuning, temporal framework.
 
-## 9. Phase 17 groundwork — determinism
+## 10. Phase 17 groundwork — determinism
 
 The master plan requires: same seed + parameters ⇒ same world. Findings and fixes:
 
@@ -618,11 +922,17 @@ GitHub runner and the local container (same Ubuntu 24.04, GCC 13.3, glibc 2.39, 
 binary flags) disagree in **every** probe — glibc dispatches CPU-specific implementations at
 run time, which differ in the last bits — and the worlds diverge from the very first stage
 (terrain). Consequence today: world-generator screenshot references must come from the CI
-artifact. Fix (next Phase 17 step): the generator's transcendental functions go through an
-own deterministic math layer (polynomial `sin`/`cos`/`exp`/`log`/`pow`, no libm), so the
-same seed gives the same world on every machine.
+artifact.
 
-## 10. Order after Milestone C
+**Layer in place (P3):** `math/deterministic.hpp` provides the libm-free replacements
+(`dmath::sin/cos/tan/asin/acos/atan/atan2/exp/log/pow/sqrt` — argument reduction + fixed-
+order Horner polynomials in float, IEEE-exact reconstruction; accuracy ~2e-7, measured
+1.1–3.5x libm per call, tests `test_math_deterministic` + `test_worldgen_determinism`).
+Next Phase 17 step: wire the generator/simulation call sites (~180 in 21 files) to
+`dmath::` — that changes the world hashes (world version bump + reference re-render in
+one commit) and makes the same seed give the same world on every machine.
+
+## 11. Order after Milestone C
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/
   permutations, program cache + binary cache, hot reload, readable errors) → material

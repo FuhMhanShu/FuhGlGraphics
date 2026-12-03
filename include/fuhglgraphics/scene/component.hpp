@@ -84,6 +84,7 @@ struct MeshEntry {
     float roughness = 0.5f;
     float ao = 1.f;
     float subsurface = 0.f;                          ///< G33 subsurface scattering factor 0..1 (thin materials: leaves, skin, wax) -> G-buffer pbr.a
+    bool simTint = false;                            ///< 12d: sample the live simulation field atlas (DeferredRenderer::setSimFields) and apply the drought/burn-scar tint in the G-buffer pass (terrain)
 
     // --- culling: optional explicit local AABB (overrides the mesh bounding sphere) ---
     bool hasAabb = false;

@@ -60,8 +60,13 @@ enum class ChunkMeshKind {
     BuildingRoof,
     BuildingDetail,
     BuildingGlass,
+    CityGround,     ///< C4: city base plate (textured app-side)
+    CityRoads,      ///< C4: street slabs incl. gate aprons
+    CityPavements,  ///< C4: sidewalks, lots, park lawns
+    CityDistricts,  ///< C4: voronoi district plates
+    CityWalls,      ///< C4: era city wall + towers (vertex colors)
 };
-constexpr int kChunkMeshKindCount = 12;
+constexpr int kChunkMeshKindCount = 17;
 const char* chunkMeshKindName(ChunkMeshKind k);
 
 /// @brief Integer chunk coordinate (0..chunksPerSide-1 on both axes).
@@ -101,7 +106,8 @@ struct StreamParams {
         0.45f, // RoadProps
         0.f,   // Roads
         0.f,   // Bridges
-        0.f, 0.f, 0.5f, 0.6f}; // BuildingWalls, BuildingRoof, BuildingDetail, BuildingGlass
+        0.f, 0.f, 0.5f, 0.6f, // BuildingWalls, BuildingRoof, BuildingDetail, BuildingGlass
+        0.f, 0.f, 0.6f, 0.6f, 0.6f}; // CityGround, CityRoads, CityPavements, CityDistricts, CityWalls
     bool includeBuildingInteriors = false; ///< PlacedMesh::interiorMesh/doorMesh are skipped by default
     /// C3: GL-thread time budget for uploads per update() in ms. 0 = upload whole chunks
     /// (uploadsPerFrame). > 0: chunks are uploaded mesh by mesh across frames (at least one
@@ -114,6 +120,10 @@ struct StreamParams {
     /// baked into the chunk meshes but drawn as instances: one culled LOD render::InstanceBatch
     /// per prototype over all resident chunks (WorldStreamer::instanceBatches()).
     bool instancedVegetation = false;
+    /// C4: stream the cities (PlacedCity) chunk by chunk: the city's static slabs are cut
+    /// per chunk (triangle centroid), its buildings/bushes/landmarks placed by position.
+    /// Off by default: cities attach as before (city-local meshes at once).
+    bool streamCities = false;
 };
 
 /// @brief C3c: instances of one vegetation prototype inside a chunk (world transforms).
@@ -127,9 +137,37 @@ struct ChunkInstances {
 struct ChunkMeshData {
     ChunkMeshKind kind = ChunkMeshKind::Terrain;
     int building = -1;                          ///< building kinds: index into GeneratedWorld::buildings
+    int city = -1;                              ///< C4 city kinds: index into GeneratedWorld::cities
+    int cityBuilding = -1;                      ///< C4: index into PlacedCity::buildings/bushes/landmarks
     std::vector<fuhgl::render::MeshData> lods;  ///< level 0 = full detail (world space)
     std::vector<float> distances;               ///< lods.size()-1 ascending switch distances
 };
+
+/// @brief C4: the city parts of one chunk, pre-cut once at streamer setup (read-only for
+/// the workers): the city's static slabs (ground/roads/pavements/districts/walls) cut to
+/// the chunk rectangle by triangle centroid, and its buildings/bushes/landmarks (world
+/// position = city origin + city-local position).
+struct CityChunkParts {
+    struct Flat {
+        ChunkMeshKind kind = ChunkMeshKind::CityGround;
+        fuhgl::render::MeshData world; ///< city-local slab transformed to world space
+    };
+    struct Placed {
+        int city = -1;                  ///< index into GeneratedWorld::cities
+        int index = -1;                 ///< index into the PlacedCity list the pm lives in
+        const procedural::PlacedMesh* pm = nullptr;
+    };
+    std::vector<Flat> flats;
+    std::vector<Placed> buildings;
+    std::vector<Placed> bushes;
+    std::vector<Placed> landmarks;
+};
+
+/// @brief C4: cuts all cities into chunk parts (call once per streamer; the result is
+/// read-only afterwards, buildChunk()/update() read it from any thread). Chunks without
+/// city content have no entry.
+std::map<ChunkCoord, CityChunkParts> prepareCityChunks(const procedural::GeneratedWorld& world,
+                                                      const StreamParams& params);
 
 /// @brief Everything one chunk needs — built on a worker, uploaded on the GL thread.
 struct ChunkData {
@@ -186,7 +224,8 @@ void appendTransformed(fuhgl::render::MeshData& dst, const fuhgl::render::MeshDa
                        const fuhgl::math::Vec3& tint = {1.f, 1.f, 1.f});
 
 /// @brief Builds the complete ChunkData (terrain LODs + batched object LODs + buildings).
-ChunkData buildChunk(const procedural::GeneratedWorld& w, const StreamParams& p, ChunkCoord c);
+ChunkData buildChunk(const procedural::GeneratedWorld& w, const StreamParams& p, ChunkCoord c,
+                     const std::map<ChunkCoord, CityChunkParts>* cityParts = nullptr);
 
 /// @brief Chunks within `radius` of camera XZ (distance to the chunk rectangle), nearest first.
 std::vector<ChunkCoord> chunksInRadius(const procedural::GeneratedWorld& w, int chunksPerSide,
@@ -203,7 +242,8 @@ float chunkDistance(const procedural::GeneratedWorld& w, int chunksPerSide, Chun
 /// takeFinished(). No GL — usable/testable without a context.
 class ChunkScheduler {
 public:
-    ChunkScheduler(const procedural::GeneratedWorld& world, StreamParams params);
+    ChunkScheduler(const procedural::GeneratedWorld& world, StreamParams params,
+                   std::shared_ptr<const std::map<ChunkCoord, CityChunkParts>> cityParts = nullptr);
     ~ChunkScheduler(); ///< stops and joins the workers (pending jobs are dropped)
 
     ChunkScheduler(const ChunkScheduler&) = delete;
@@ -233,6 +273,7 @@ private:
 
     const procedural::GeneratedWorld& world_;
     StreamParams params_;
+    std::shared_ptr<const std::map<ChunkCoord, CityChunkParts>> cityParts_; ///< C4, read-only
     mutable std::mutex mutex_;
     std::condition_variable cv_, idleCv_;
     std::vector<ChunkCoord> queue_;
@@ -250,8 +291,10 @@ private:
 class WorldStreamer {
 public:
     /// @brief Called for every uploaded MeshEntry — set materials/textures here (terrain splat
-    /// textures, facade per building, glass material, ...). building = -1 for batched kinds.
-    using EntrySetup = std::function<void(scene::MeshEntry& entry, ChunkMeshKind kind, int building)>;
+    /// textures, facade per building, glass material, city slabs, ...). building = -1 for
+    /// batched kinds; city/cityBuilding = -1 outside streamed cities (C4).
+    using EntrySetup = std::function<void(scene::MeshEntry& entry, ChunkMeshKind kind, int building,
+                                          int city, int cityBuilding)>;
 
     WorldStreamer(const procedural::GeneratedWorld& world, scene::Node& parent,
                   StreamParams params = {});
@@ -270,7 +313,7 @@ public:
     bool isResident(ChunkCoord c) const { return resident_.count(c) != 0; }
     std::size_t residentCount() const { return resident_.size(); }
     std::size_t pendingCount() const {
-        return scheduler_.queuedCount() + scheduler_.finishedCount() + staging_.size();
+        return scheduler_->queuedCount() + scheduler_->finishedCount() + staging_.size();
     }
     /// @brief Uploaded meshes (LodMesh) over all resident chunks.
     std::size_t residentMeshCount() const;
@@ -290,7 +333,7 @@ public:
     void setBatchSetup(BatchSetup fn) { batchSetup_ = std::move(fn); }
     /// @brief C3: GPU registry the resident chunk meshes are reported to (default: shared).
     void setGpuRegistry(gpu::GpuResourceRegistry* registry);
-    const StreamParams& params() const { return scheduler_.params(); }
+    const StreamParams& params() const { return scheduler_->params(); }
 
 private:
     struct KindGroup {
@@ -327,7 +370,7 @@ private:
 
     const procedural::GeneratedWorld& world_;
     scene::Node& parent_;
-    ChunkScheduler scheduler_;
+    std::unique_ptr<ChunkScheduler> scheduler_; ///< C4: created after the city parts are cut
     EntrySetup setup_;
     std::map<ChunkCoord, Resident> resident_;
     std::set<ChunkCoord> requested_;

@@ -6,27 +6,17 @@
 
 namespace fuhglgraphics::scene {
 
-namespace {
-
-/// @brief First CameraComponent with a camera in the subtree (depth-first).
-const fuhgl::Camera* findCamera(const Node& node) {
-    if (const CameraComponent* cc = node.find<CameraComponent>())
-        if (cc->camera) return cc->camera;
-    for (const auto& ch : node.children())
-        if (const fuhgl::Camera* c = findCamera(*ch)) return c;
-    return nullptr;
-}
-
-} // namespace
-
 Scene::Scene() = default;
-
 void Scene::updateWorldTransforms() {
-    root_.updateWorld(fuhgl::math::Mat4{}); // identity root
+    // B3b: the flat runtime view replaces the recursion — pre-order world matrices +
+    // reverse pre-order AABBs over contiguous records; bit-identical to root_.updateWorld({}).
+    runtime_.sync(root_);
+    runtime_.update();
 }
 
 void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, int height, bool cull) {
-    if (!camera) camera = findCamera(root_);
+    runtime_.sync(root_); // B3b: flatten first, so the camera search walks the flat records
+    if (!camera) camera = findCameraFlat();
     updateWorldTransforms();
     // reset; tweak frame.view fields (env, fog, sun, ...) afterwards. B3: the per-item vectors
     // keep their capacity across frames (no reallocation of ~5 arrays per frame)
@@ -36,6 +26,7 @@ void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, 
     auto castShadow = std::move(frame.castShadow);
     auto skins = std::move(frame.skins);
     auto subsurface = std::move(frame.subsurface);
+    auto simTint = std::move(frame.simTint);
     auto batches = std::move(frame.instanceBatches);
     frame = FrameData{};
     batches.clear();
@@ -46,12 +37,14 @@ void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, 
     castShadow.clear();
     skins.clear();
     subsurface.clear();
+    simTint.clear();
     frame.view.items = std::move(items);
     frame.view.lights = std::move(lights);
     frame.materialIds = std::move(materialIds);
     frame.castShadow = std::move(castShadow);
     frame.skins = std::move(skins);
     frame.subsurface = std::move(subsurface);
+    frame.simTint = std::move(simTint);
     frame.view.camera = camera;
     frame.view.width = width;
     frame.view.height = height;
@@ -63,7 +56,7 @@ void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, 
         frustum = fuhgl::math::Frustum::fromViewProj(camera->viewProj(frame.view.aspect));
         frustumPtr = &frustum;
     }
-    fillNode(root_, frame, frustumPtr);
+    fillFlat(frame, frustumPtr);
 
     // G38: apply the weather state of the first WeatherComponent after the traversal, so
     // it wins over the merged node effect params (volumetric/wetness/exposure mapping)
@@ -73,11 +66,28 @@ void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, 
     }
 }
 
-void Scene::fillNode(const Node& node, FrameData& frame, const fuhgl::math::Frustum* frustum) const {
-    if (frustum && !node.visibleIn(*frustum)) return; // subtree outside the frustum
-    frame.effects.merge(node.effects);                // union; deeper/later nodes win the params
-    for (const auto& c : node.components()) c->fill(node, frame);
-    for (const auto& ch : node.children()) fillNode(*ch, frame, frustum);
+void Scene::fillFlat(FrameData& frame, const fuhgl::math::Frustum* frustum) const {
+    // B3b: the same pre-order walk as fillNode() — effects merged, components filled —
+    // but over the flat records: a culled node skips its whole subtree by depth.
+    const std::vector<RuntimeView::Record>& rec = runtime_.records();
+    for (std::size_t i = 0; i < rec.size();) {
+        const RuntimeView::Record& r = rec[i];
+        if (frustum && !r.node->visibleIn(*frustum)) {
+            const std::uint32_t depth = r.depth;
+            do { ++i; } while (i < rec.size() && rec[i].depth > depth); // skip the subtree
+            continue;
+        }
+        frame.effects.merge(r.node->effects); // union; deeper/later nodes win the params
+        for (const auto& c : r.node->components()) c->fill(*r.node, frame);
+        ++i;
+    }
+}
+
+const fuhgl::Camera* Scene::findCameraFlat() const {
+    for (const RuntimeView::Record& r : runtime_.records())
+        if (const CameraComponent* cc = r.node->find<CameraComponent>())
+            if (cc->camera) return cc->camera;
+    return nullptr;
 }
 
 } // namespace fuhglgraphics::scene

@@ -42,14 +42,19 @@ add_executable(fuhglgraphics_tests
     test_weather.cpp
     test_ui.cpp
     test_profiler.cpp
+    test_gpu_assets.cpp
     test_gpu_resources.cpp
     test_shader_library.cpp
     test_material_block.cpp
     test_scene_runtime.cpp
     test_asset_database.cpp
+    test_sim_fields.cpp
+    test_command.cpp
     test_instance_batch.cpp
     test_world_simulation.cpp
     test_procedural_landmarks.cpp
+    test_math_deterministic.cpp
+    test_worldgen_determinism.cpp
 )
 target_link_libraries(fuhglgraphics_tests PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_tests COMMAND fuhglgraphics_tests)
@@ -339,6 +344,21 @@ add_executable(fuhglgraphics_gl_smoke_shader_library gl_smoke_shader_library.cpp
 target_link_libraries(fuhglgraphics_gl_smoke_shader_library PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_shader_library COMMAND fuhglgraphics_gl_smoke_shader_library)
 set_tests_properties(fuhglgraphics_gl_smoke_shader_library PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# B4b GPU asset pipeline smoke test (label "gl_context"): derived bytes -> GL objects over
+# the AssetDatabase (async request -> update(), dedup by derived key, reload, registry).
+add_executable(fuhglgraphics_gl_smoke_gpu_assets gl_smoke_gpu_assets.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_gpu_assets PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_gpu_assets COMMAND fuhglgraphics_gl_smoke_gpu_assets)
+set_tests_properties(fuhglgraphics_gl_smoke_gpu_assets PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# 12d live simulation fields smoke test (label "gl_context"): the RGBA16F field atlas is
+# uploaded + re-uploaded when the sim advances, sampled in the G-buffer pass (simTint) —
+# the burnt frame is measurably darker.
+add_executable(fuhglgraphics_gl_smoke_sim_fields gl_smoke_sim_fields.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_sim_fields PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_sim_fields COMMAND fuhglgraphics_gl_smoke_sim_fields)
+set_tests_properties(fuhglgraphics_gl_smoke_sim_fields PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 
 # Milestone B2 material system smoke test (label "gl_context"): MaterialBlock UBO path in the
 # G-buffer pass — shared materials deduplicated, per-item MaterialInstance overrides visible in

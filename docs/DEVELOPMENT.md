@@ -197,6 +197,9 @@ nothing on some Qt6 qmake versions).
   B1: `test_shader_library.cpp` (unit: includes, line origins, defines, log mapping,
   overrides/export) and `gl_smoke_shader_library.cpp` (GL: renderer programs, resize reuse,
   mapped errors, disk binary cache incl. corrupted entry, hot reload incl. broken edit).
+  B4b: `test_gpu_assets.cpp` (unit: mesh-pack/texture derived formats, GpuAssets
+  bookkeeping) and `gl_smoke_gpu_assets.cpp` (GL: derived bytes -> GL meshes/textures over
+  the AssetDatabase, dedup by derived key, reload, registry).
 
 Shader workflow: `ShaderLibrary::shared().exportSources("shaders_dev")`, then
 `setSourceDirectory("shaders_dev")` and call `DeferredRenderer::reloadShadersIfChanged()` per

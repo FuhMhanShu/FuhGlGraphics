@@ -9,7 +9,8 @@ and REQUIREMENTS.md at this level are English-only)
 ---
 
 🇬🇧 **English:** [Tutorials](en/tutorials/README.md) · [User guide](USER_GUIDE.md) ·
-[Development](DEVELOPMENT.md) · [Requirements](REQUIREMENTS.md) ·
+[Development](DEVELOPMENT.md) · [Architecture & status](ARCHITECTURE.md) ·
+[Requirements](REQUIREMENTS.md) ·
 [Asset creator design (G12)](ASSET_CREATOR.md) ·
 [Creature generation design (G32)](CREATURE_GENERATION.md) ·
 [Weather system design (G38)](WEATHER_SYSTEM.md)

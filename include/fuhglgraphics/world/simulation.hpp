@@ -29,6 +29,7 @@
 #include <fuhgl/math.hpp>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace fuhglgraphics::procedural { struct GeneratedWorld; }
@@ -142,9 +143,22 @@ public:
     /// @brief FNV-1a over the quantized state (1e-4) — the determinism fingerprint.
     std::uint64_t hash() const;
 
+    // --- 12c: serialization (reproducible save/load) --------------------------------------
+    /// @brief Appends the complete state (params, grid geometry, static + dynamic fields,
+    /// step/counters, the state hash as a trailing checksum) as a versioned binary blob
+    /// ("FGSIM"). Randomness is derived from (seed, step, cell), so the restored
+    /// simulation evolves bit-identically to the saved one given the same inputs.
+    void serialize(std::vector<unsigned char>& out) const;
+    /// @brief Restores a serialize() blob (magic + version + trailing hash checked); false
+    /// + `err` on corrupt/incompatible input (the previous state is kept).
+    bool deserialize(const std::vector<unsigned char>& bytes, std::string* err = nullptr);
+
     int width() const { return w_; }
     int height() const { return h_; }
     float cellSize() const { return cell_; }
+    float originX() const { return originX_; } ///< world x of the cell-grid left edge
+    float originZ() const { return originZ_; } ///< world z of the cell-grid top edge
+    std::uint64_t stepCount() const { return steps_; } ///< fixed steps taken (12d: upload trigger)
     const SimParams& params() const { return p_; }
     /// @brief Raw fields (row-major, x + width * z) for upload as textures / debugging.
     const std::vector<float>& moisture() const { return moist_; }
@@ -175,5 +189,15 @@ private:
     std::vector<float> moist_, surf_, veg_, fire_, char_;
     std::vector<float> moistN_, surfN_, vegN_, fireN_, charN_;
 };
+
+/// @brief 12c: saves simulation + weather as one reproducible world-state file
+/// ("FGWS" container: sim blob + weather blob, both length-prefixed). The world itself
+/// is NOT stored — it is regenerated from seed + params and verified via the world hash.
+bool saveWorldState(const std::string& path, const WorldSimulation& sim,
+                    const weather::WeatherSystem& weather, std::string* err = nullptr);
+/// @brief Restores a saveWorldState() file into `sim` + `weather`; false + `err` on
+/// corrupt/incompatible input (neither object is modified then).
+bool loadWorldState(const std::string& path, WorldSimulation& sim,
+                    weather::WeatherSystem& weather, std::string* err = nullptr);
 
 } // namespace fuhglgraphics::world

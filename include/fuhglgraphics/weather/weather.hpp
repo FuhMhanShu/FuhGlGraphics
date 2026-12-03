@@ -15,6 +15,7 @@
 #include <fuhglgraphics/particles/particle_system.hpp>
 
 #include <cstdint>
+#include <string>
 
 namespace fuhgl::render { struct SceneView; }
 namespace fuhglgraphics::scene { struct EffectParams; }
@@ -99,6 +100,15 @@ public:
 
     /// @brief Advances transitions, time of day, wetness lag and lightning. dt in seconds.
     void update(float dtSeconds);
+
+    // --- 12c: serialization (reproducible save/load incl. the RNG state) --------------
+    /// @brief Appends the complete state (params + blend, sky time, auto-advance, lightning
+    /// schedule and the splitmix RNG state) as a versioned binary blob ("FGWX"); the
+    /// restored system continues bit-identically.
+    void serialize(std::vector<unsigned char>& out) const;
+    /// @brief Restores a serialize() blob (magic + version checked); false + `err` on
+    /// corrupt/incompatible input (the previous state is kept).
+    bool deserialize(const std::vector<unsigned char>& bytes, std::string* err = nullptr);
 
     // --- derived outputs (pure functions of the state) -------------------------------
     fuhgl::math::Vec3 sunDirection() const;  ///< direction TO the sun, normalized (y = sin elevation)

@@ -17,6 +17,19 @@ namespace {
 
 using namespace fuhglgraphics::procedural;
 
+/// @brief FNV-1a over the vertex bytes: cheap identity check without keeping two
+///        whole CityWorlds' meshes alive at once (each world is ~190 MB of meshes).
+std::size_t vertexHash(const fuhgl::render::MeshData& mesh) {
+    std::size_t h = 1469598103934665603ull;
+    const auto* bytes = reinterpret_cast<const unsigned char*>(mesh.vertices.data());
+    const std::size_t byteCount = mesh.vertices.size() * sizeof(mesh.vertices[0]);
+    for (std::size_t i = 0; i < byteCount; ++i) {
+        h ^= bytes[i];
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
 CityGenParams params() {
     CityGenParams p;
     p.seed = 777u;
@@ -139,36 +152,48 @@ void testLotsAndHouses() {
 
 void testCitygenRoads() {
     CityGenParams p = params();
-    const CityWorld w = generateCityWorld(p);
-    CHECK(w.roadSurface == p.roadSurface);
-    CHECK(w.wetRoads == p.wetRoads);
-    // default (allowPathCuts=false): no lot touching the road becomes a park, so no path
-    // interrupts the street frontage
-    for (const Lot& lot : w.lots) CHECK(!(lot.park && lot.hasAccess));
+    // Keep at most one or two CityWorlds alive at a time: every world owns ~190 MB of
+    // house/road meshes, and the whole suite already holds a generated landscape.
+    std::size_t baseRoadHash = 0;
+    {
+        const CityWorld w = generateCityWorld(p);
+        CHECK(w.roadSurface == p.roadSurface);
+        CHECK(w.wetRoads == p.wetRoads);
+        // default (allowPathCuts=false): no lot touching the road becomes a park, so no
+        // path interrupts the street frontage
+        for (const Lot& lot : w.lots) CHECK(!(lot.park && lot.hasAccess));
+        baseRoadHash = vertexHash(w.roadMesh);
+    }
 
     // road damage: damage=1 adds a pothole quad on every street edge -> more vertices
-    CityGenParams pd = params();
-    pd.roadDamage = 0.f;
-    const CityWorld wd0 = generateCityWorld(pd);
-    pd.roadDamage = 1.f;
-    const CityWorld wd1 = generateCityWorld(pd);
-    CHECK(wd1.roadMesh.vertexCount() > wd0.roadMesh.vertexCount());
+    {
+        CityGenParams pd = params();
+        pd.roadDamage = 0.f;
+        const CityWorld wd0 = generateCityWorld(pd);
+        pd.roadDamage = 1.f;
+        const CityWorld wd1 = generateCityWorld(pd);
+        CHECK(wd1.roadMesh.vertexCount() > wd0.roadMesh.vertexCount());
+    }
 
     // irregular street edges change the road mesh geometry
-    CityGenParams pi = params();
-    pi.roadIrregularity = 0.f;
-    const CityWorld wi0 = generateCityWorld(pi);
-    pi.roadIrregularity = 0.08f;
-    const CityWorld wi1 = generateCityWorld(pi);
-    CHECK(wi0.roadMesh.vertices != wi1.roadMesh.vertices);
+    {
+        CityGenParams pi = params();
+        pi.roadIrregularity = 0.f;
+        const CityWorld wi0 = generateCityWorld(pi);
+        pi.roadIrregularity = 0.08f;
+        const CityWorld wi1 = generateCityWorld(pi);
+        CHECK(vertexHash(wi0.roadMesh) != vertexHash(wi1.roadMesh));
+    }
 
     // surface + wet flags are echoed and change the per-vertex slab colors
-    CityGenParams ps = params();
-    ps.roadSurface = RoadSurface::Dirt;
-    ps.wetRoads = true;
-    const CityWorld ws = generateCityWorld(ps);
-    CHECK(ws.roadSurface == RoadSurface::Dirt && ws.wetRoads);
-    CHECK(ws.roadMesh.vertices != w.roadMesh.vertices);
+    {
+        CityGenParams ps = params();
+        ps.roadSurface = RoadSurface::Dirt;
+        ps.wetRoads = true;
+        const CityWorld ws = generateCityWorld(ps);
+        CHECK(ws.roadSurface == RoadSurface::Dirt && ws.wetRoads);
+        CHECK(vertexHash(ws.roadMesh) != baseRoadHash);
+    }
 }
 
 } // namespace

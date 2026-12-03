@@ -1,6 +1,7 @@
 #include "fuhglgraphics/render/deferred_renderer.hpp"
 #include "fuhglgraphics/render/sky.hpp"
 #include "fuhglgraphics/gpu/gpu_resources.hpp"
+#include "fuhglgraphics/gpu/sim_fields.hpp"
 #include "fuhglgraphics/shader/shader_library.hpp"
 #include "fuhglgraphics/render/material_block.hpp"
 
@@ -640,6 +641,25 @@ bool DeferredRenderer::buildPostGraph() {
         }
     } rg{*this, im.post};
 
+    // --- A5: frame pre-passes, declared in the same shape as graph passes (see FramePass).
+    // render() executes them outside the fuhgl::render::RenderGraph (own FBOs / the
+    // FuhGLCore shadow kit, whose depth maps are raw GL handles); frameGraphInfo() merges
+    // them with the post chain into one whole-frame snapshot.
+    framePasses_.clear();
+    auto framePass = [this](const char* name, std::vector<std::string> inputs,
+                            std::vector<std::string> outputs, std::function<bool()> active) {
+        RenderGraphInfo::Pass decl;
+        decl.name = name;
+        decl.inputs = std::move(inputs);
+        decl.outputs = std::move(outputs);
+        framePasses_.push_back({std::move(decl), std::move(active)});
+    };
+    framePass("reflection", {}, {"refl"}, [this] { return curWater_ != nullptr; });
+    framePass("shadows", {}, {"shadowMaps"},
+              [this] { return shadows_ || csmEnabled_ || pointShadows_; });
+    framePass("gbuffer", {"shadowMaps"},
+              {"gAlbedo", "gNormal", "gPbr", "gEmissive", "gMotion", "gMatId", "gDepth"}, {});
+
     // --- post graph: lighting -> TAA -> upscale -> tonemap -> [custom] -> comic -> present ---
     const fuhgl::Texture& gAlbedo = msaa_ > 0 ? im.rAlbedo : im.texAlbedo;
     const fuhgl::Texture& gNormal = msaa_ > 0 ? im.rNormal : im.texNormal;
@@ -653,6 +673,9 @@ bool DeferredRenderer::buildPostGraph() {
     rg.external("gMotion", &gMotion, iw, ih, fuhgl::gl::GL_RG16F);
     rg.external("gMatId", &(msaa_ > 0 ? im.rMatId : im.texMatId), iw, ih, fuhgl::gl::GL_RGBA8);
     rg.external("gDepth", &im.texDepth, iw, ih, fuhgl::gl::GL_DEPTH_COMPONENT24);
+    // A5: the planar-reflection target joins the snapshot — the "water" post pass reads it,
+    // so the declared input documents (and orders) the reflection -> water dependency.
+    rg.external("refl", &im.reflColor, im.reflW, im.reflH, fuhgl::gl::GL_RGBA16F);
     rg.resource("ssao", iw, ih, fuhgl::gl::GL_RG16F); // G15 AO factor in .r
     rg.resource("hbao", iw, ih, fuhgl::gl::GL_RG16F); // G31 horizon-based AO factor in .r
     rg.resource("hdr", iw, ih, fuhgl::gl::GL_RGBA16F);
@@ -682,7 +705,7 @@ bool DeferredRenderer::buildPostGraph() {
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawGi(ctx); });
     rg.pass("ssr", {"hdrG", "gNormal", "gDepth", "gPbr"}, {"hdrS"}, // G16, after GI
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawSsr(ctx); });
-    rg.pass("water", {"hdrS", "gDepth"}, {"hdrW"}, // G13 water shades the SSR result
+    rg.pass("water", {"hdrS", "gDepth", "refl"}, {"hdrW"}, // G13 water shades the SSR result
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawWater(ctx); });
     rg.pass("particles", {"hdrW", "gDepth"}, {"hdrP"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawParticles(ctx); });
@@ -812,7 +835,8 @@ bool DeferredRenderer::buildPostGraph() {
 void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
                                      const std::vector<std::uint32_t>* materialIds,
                                      const std::vector<const anim::GpuSkinner*>* skins,
-                                     const std::vector<float>* subsurface) {
+                                     const std::vector<float>* subsurface,
+                                     const std::vector<bool>* simTint) {
     Impl& im = *impl_;
     auto& f = fuhgl::gl::functions();
     fuhgl::gl::enable(fuhgl::gl::Cap::DepthTest);
@@ -876,18 +900,33 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     mats.upload();
     profiler_.counters().materialSlots = static_cast<std::uint32_t>(mats.slotCount());
     struct ItemLocs {
-        fuhgl::gl::GLint model, instanced, materialId, sss;
+        fuhgl::gl::GLint model, instanced, materialId, sss, simTint;
     };
-    auto locsOf = [](fuhgl::Program& p) {
+    // 12d: the live sim field atlas is bound once per G-buffer program (unit 2 is free in this
+    // pass: the material textures sit on units 3/4/5, shadow units are lighting-pass-only)
+    const bool simBound = simFields_ && simFields_->texture() != nullptr;
+    auto bindSimUniforms = [&](fuhgl::Program& p) {
         p.use();
+        p.setUniform(p.uniformLocation("uSimTex"), kTextureUnitSimFields);
+        p.setUniform("uSimTint", 0); // default; set per item below
+        if (simBound) {
+            p.setUniform("uSimGrid", simFields_->gridSize());
+            p.setUniform("uSimOriginCell", fuhgl::math::Vec3(simFields_->origin().x, simFields_->origin().y,
+                                                             simFields_->cellSize()));
+            fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + kTextureUnitSimFields);
+            f.glBindTexture(fuhgl::gl::GL_TEXTURE_2D, simFields_->texture()->id());
+        }
+    };
+    auto locsOf = [&](fuhgl::Program& p) {
+        bindSimUniforms(p);
         p.setUniform(p.uniformLocation("uMatTex"), fuhgl::render::kTextureUnitAlbedo);
         p.setUniform(p.uniformLocation("uNormalTex"), fuhgl::render::kTextureUnitNormalMap);
         p.setUniform(p.uniformLocation("uHeightTex"), fuhgl::render::kTextureUnitHeightMap);
         return ItemLocs{p.uniformLocation("uModel"), p.uniformLocation("uInstanced"), p.uniformLocation("uMaterialId"),
-                        p.uniformLocation("uSss")};
+                        p.uniformLocation("uSss"), p.uniformLocation("uSimTint")};
     };
     const bool skinAvailable = im.skinProgramReady && effectEnabled(Effect::GpuSkinning);
-    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1};
+    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1};
     const ItemLocs plainLocs = locsOf(prog); // leaves the plain program current
     fuhgl::gl::GLuint boundTex[3] = {~0u, ~0u, ~0u}; // albedo, normal, height units
     auto bindTex = [&](int k, int unit, const fuhgl::Texture* t) {
@@ -904,6 +943,8 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         // G33: per-item subsurface factor -> oPbr.a (parallel array, 0 when absent / no preset)
         const bool preset = item.material && item.material->builtinShader;
         p.setUniform(l.sss, preset && subsurface && i < subsurface->size() ? (*subsurface)[i] : 0.f);
+        // 12d: per-item sim-field tint opt-in (terrain)
+        p.setUniform(l.simTint, simBound && simTint && i < simTint->size() && (*simTint)[i] ? 1 : 0);
         mats.bind(itemSlot[i]);
         if (preset) {
             bindTex(0, fuhgl::render::kTextureUnitAlbedo, item.material->albedoTexture);
@@ -966,6 +1007,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             prog.setUniform(plainLocs.materialId, batch->materialId);
             const bool preset = batch->material && batch->material->builtinShader;
             prog.setUniform(plainLocs.sss, preset ? batch->subsurface : 0.f);
+            prog.setUniform(plainLocs.simTint, 0); // 12d: batches opt out (vegetation handles burns on the CPU)
             mats.bind(batchSlot[b]);
             if (preset) {
                 bindTex(0, fuhgl::render::kTextureUnitAlbedo, batch->material->albedoTexture);
@@ -1192,13 +1234,19 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
                               const water::WaterSurface* water,
                               const std::vector<const anim::GpuSkinner*>* skins,
                               const std::vector<float>* subsurface,
-                              const weather::WeatherSystem* weather) {
+                              const weather::WeatherSystem* weather,
+                              const std::vector<bool>* simTint) {
     if (!scene.camera || width_ <= 0) return;
     const auto t0 = std::chrono::steady_clock::now();
     fuhgl::render::SceneView s = scene;
     applyCapabilities();
     profiler_.beginFrame(); // Milestone A: frame scopes + counters
     for (RenderGraphInfo::Pass& p : graphDecl_.passes) p.ranLastFrame = false;
+    for (FramePass& fp : framePasses_) fp.decl.ranLastFrame = false;
+    auto frameRan = [this](const char* name) {
+        for (FramePass& fp : framePasses_)
+            if (fp.decl.name == name) { fp.decl.ranLastFrame = true; return; }
+    };
 
     // G38 weather: push the state onto the frame copy (sun/ambient/fog/directional light),
     // remember it for the passes below, and add the lightning flash as a temporary point
@@ -1239,6 +1287,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         const fuhgl::math::Vec4 reflEye = refl * fuhgl::math::Vec4{eye.x, eye.y, eye.z, 1.f};
         ProfileScopeGuard reflScope(&profiler_, "reflection");
         renderReflection(s, reflViewProj, waterClipPlane_, {reflEye.x, reflEye.y, reflEye.z});
+        frameRan("reflection");
     }
 
     if (s.env && !effectEnabled(Effect::Ibl)) {
@@ -1310,6 +1359,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         }
     }
 
+    if (s.cascades || s.shadowMap || activePointShadowLightIndex_ >= 0) frameRan("shadows");
+
     profiler_.pop(); // shadows
 
     // sky sun disk from the first directional light — unless a WeatherSystem drives the sky:
@@ -1338,7 +1389,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
 
     curScene_ = &s;
     profiler_.push("gbuffer");
-    renderGBuffer(s, materialIds, skins, subsurface); // G14 skins + G33 SSS factors forwarded to the G-buffer pass
+    renderGBuffer(s, materialIds, skins, subsurface, simTint); // G14 skins + G33 SSS + 12d sim tint
+    frameRan("gbuffer");
     profiler_.pop(); // gbuffer
     scene.lastLodLevel = s.lastLodLevel;  // G20: propagate the resolved LOD level (F41) to the caller
     // remember this frame's (jittered) viewProj for next frame's motion vectors
@@ -1361,7 +1413,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     refreshGpuTracking(); // A4: graph pool re-plans / shadow map (re)creation
     {
         FrameCounters& c = profiler_.counters();
-        const std::uint32_t total = static_cast<std::uint32_t>(graphDecl_.passes.size());
+        const std::uint32_t total =
+            static_cast<std::uint32_t>(graphDecl_.passes.size() + framePasses_.size()); // A5: whole frame
         c.passesSkipped = total > c.passesRun ? total - c.passesRun : 0u;
     }
     // G10 HUD: drawn after the post graph (into the output, over the tonemapped frame)
@@ -2363,6 +2416,43 @@ RenderGraphInfo DeferredRenderer::postGraphInfo() const {
             p.gpuMs = a->gpuMs;
         }
     }
+    return info;
+}
+
+RenderGraphInfo DeferredRenderer::frameGraphInfo() const {
+    RenderGraphInfo info = postGraphInfo();
+    if (!impl_) return info;
+    const Impl& im = *impl_;
+    const std::size_t preCount = framePasses_.size();
+    // frame resources in front: the reflection target and the shadow-map aggregate (raw GL
+    // handles of the FuhGLCore kit — declared, not owned; the post-graph resources follow).
+    RenderGraphInfo::Resource refl;
+    refl.name = "refl";
+    refl.width = im.reflW;
+    refl.height = im.reflH;
+    refl.format = 0x881A; // GL_RGBA16F (graph enum constants, see bytesPerTexel())
+    refl.external = true;
+    info.resources.insert(info.resources.begin(), std::move(refl));
+    RenderGraphInfo::Resource shadowMaps;
+    shadowMaps.name = "shadowMaps";
+    shadowMaps.width = shadowSize_;
+    shadowMaps.height = shadowSize_;
+    shadowMaps.format = 0x81A6; // GL_DEPTH_COMPONENT24 (moments RGBA32F not counted)
+    shadowMaps.external = true;
+    info.resources.insert(info.resources.begin() + 1, std::move(shadowMaps));
+    // frame passes in front (declaration order == frame order), timing from the scopes
+    std::vector<RenderGraphInfo::Pass> prePasses;
+    const ProfileAccumulator& preAvg = profiler_.averages();
+    for (const FramePass& fp : framePasses_) {
+        RenderGraphInfo::Pass p = fp.decl;
+        if (const ScopeAverage* a = preAvg.find(p.name)) { p.cpuMs = a->cpuMs; p.gpuMs = a->gpuMs; }
+        prePasses.push_back(std::move(p));
+    }
+    info.passes.insert(info.passes.begin(), prePasses.begin(), prePasses.end());
+    // combined execution order: frame pre-passes, then the post chain
+    info.order.clear();
+    for (std::size_t k = 0; k < preCount; ++k) info.order.push_back(static_cast<int>(k));
+    for (int pi : impl_->post.order()) info.order.push_back(pi + static_cast<int>(preCount));
     return info;
 }
 

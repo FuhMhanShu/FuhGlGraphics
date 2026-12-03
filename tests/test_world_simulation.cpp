@@ -12,6 +12,11 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -333,6 +338,100 @@ void testGeneratedWorld() {
     CHECK(s.hash() == s2.hash());
 }
 
+void testSerialization() {
+    using namespace fuhglgraphics::world;
+    using fuhglgraphics::weather::WeatherSystem;
+    using fuhglgraphics::weather::WeatherType;
+    // scenario: burning world with wind + sun, stepped a while
+    SimParams p;
+    p.seed = 7u;
+    WorldSimulation s;
+    s.initUniform(48, 48, 2.f, 0.15f, 0.7f, 0.5f, p);
+    CHECK(s.ignite(0.f, 0.f));
+    SimInputs in = calm();
+    in.windSpeed = 4.f;
+    in.windDirection = 0.6f;
+    in.sun = 0.7f;
+    for (int i = 0; i < 120; ++i) s.step(in, 0.5f);
+
+    // serialize / restore: identical state, queries, stats and hash
+    std::vector<unsigned char> blob;
+    s.serialize(blob);
+    WorldSimulation r;
+    r.initUniform(48, 48, 2.f, 0.99f, 0.1f, 0.5f, SimParams{}); // different state before load
+    std::string err;
+    CHECK(r.deserialize(blob, &err));
+    CHECK(r.hash() == s.hash());
+    CHECK(r.width() == s.width() && r.height() == s.height() && r.cellSize() == s.cellSize());
+    CHECK(r.moistureAt(1.f, 1.f) == s.moistureAt(1.f, 1.f));
+    CHECK(r.vegetationAt(10.f, 5.f) == s.vegetationAt(10.f, 5.f));
+    CHECK(r.charAt(1.f, 1.f) == s.charAt(1.f, 1.f));
+    CHECK(r.stats().steps == s.stats().steps);
+    CHECK(r.stats().burningCells == s.stats().burningCells);
+    CHECK(r.stats().strikes == s.stats().strikes);
+
+    // the restored simulation evolves bit-identically to the original
+    SimInputs rest = in;
+    for (int i = 0; i < 60; ++i) s.step(rest, 0.5f);
+    for (int i = 0; i < 60; ++i) r.step(rest, 0.5f);
+    CHECK(r.hash() == s.hash());
+    CHECK(r.stats().burntCells == s.stats().burntCells);
+
+    // corrupt blob rejected (flipped byte in the middle of the dynamic fields)
+    std::vector<unsigned char> broken = blob;
+    broken[broken.size() / 2] ^= 0xFF;
+    WorldSimulation brokenSim;
+    brokenSim.initUniform(48, 48, 2.f, 0.15f, 0.7f, 0.5f, p); // fresh state (steps 0)
+    CHECK(!brokenSim.deserialize(broken, &err));              // corrupt blob rejected
+    CHECK(brokenSim.stats().steps == 0);                      // state untouched by the failed load
+
+    // weather roundtrip: params + RNG continuation are identical
+    WeatherSystem w(3u);
+    w.setTarget(WeatherType::Rain, 5.f);
+    w.update(1.f);
+    w.update(1.f);
+    std::vector<unsigned char> wblob;
+    w.serialize(wblob);
+    WeatherSystem w2(99u); // different construction seed: state comes from the blob
+    CHECK(w2.deserialize(wblob, &err));
+    CHECK(w2.params().rainIntensity == w.params().rainIntensity);
+    CHECK(w2.timeOfDay() == w.timeOfDay());
+    for (int i = 0; i < 200; ++i) {
+        w.update(0.016f);
+        w2.update(0.016f);
+    }
+    CHECK(w2.params().rainIntensity == w.params().rainIntensity);
+    CHECK(w2.lightningFlash() == w.lightningFlash()); // the seeded flash schedule continues
+
+    // world-state file: sim + weather in one reproducible container
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "fgg_world_state_test.bin").string();
+    CHECK(saveWorldState(path, s, w, &err));
+    WorldSimulation fs;
+    fs.initUniform(48, 48, 2.f, 0.1f, 0.2f, 0.5f, SimParams{});
+    WeatherSystem fw(123u);
+    CHECK(loadWorldState(path, fs, fw, &err));
+    CHECK(fs.hash() == s.hash());
+    CHECK(fw.params().rainIntensity == w.params().rainIntensity);
+    // corrupt file rejected, neither object modified
+    std::string content;
+    {
+        std::ifstream in(path, std::ios::binary);
+        content.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    {
+        std::ofstream out(path, std::ios::binary);
+        std::string brokenContent = content;
+        brokenContent[brokenContent.size() / 2] ^= 0xFF;
+        out << brokenContent;
+    }
+    WorldSimulation fx;
+    fx.initUniform(48, 48, 2.f, 0.15f, 0.7f, 0.5f, p);
+    WeatherSystem wx(1u);
+    CHECK(!loadWorldState(path, fx, wx, &err)); // corrupt container rejected
+    CHECK(fx.stats().steps == 0);               // neither object modified
+}
+
 void testRenderOutputs() {
     using fuhgl::math::Vec3;
     WorldSimulation s;
@@ -391,6 +490,7 @@ void runWorldSimulationTests() {
     testWeatherCoupling();
     testFireSources();
     testDeterminism();
+    testSerialization();
     testGeneratedWorld();
     testRenderOutputs();
     testPerformance();

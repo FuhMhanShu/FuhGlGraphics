@@ -57,6 +57,10 @@ uniform int uSpecularAA;        // rendering 2.0: geometric specular AA on/off
 uniform int uSrgbAlbedo;        // rendering 2.0: decode sRGB albedo to linear
 uniform float uSpecularAAVariance;
 uniform float uSpecularAAMax;
+uniform sampler2D uSimTex;      // unit kTextureUnitSimFields (2): 12d RGBA16F sim fields (moisture, surfaceWet, vegetation, char)
+uniform int uSimTint;           // 12d: per-item opt-in (terrain) — apply the sim tint in-shader
+uniform vec2 uSimGrid;          // sim grid extent in cells (w, h)
+uniform vec3 uSimOriginCell;    // sim world origin x/z + cell size
 layout(location = 0) out vec4 oAlbedo;
 layout(location = 1) out vec4 oNormal;
 layout(location = 2) out vec4 oPbr;
@@ -111,6 +115,18 @@ void main() {
     }
     vec3 albedo = uAlbedo * vColor;
     if (uUseTex == 1) albedo *= texture(uMatTex, uv).rgb;
+    // 12d: live simulation tint — the same drought/ash math as WorldSimulation::surfaceTint(),
+    // applied in the same stage (authored sRGB space) as the CPU bake it replaces, so both
+    // paths render identically for an identical field state
+    if (uSimTint == 1) {
+        vec2 suv = clamp((vWorldPos.xz - uSimOriginCell.xy) / (uSimOriginCell.z * uSimGrid), 0.0, 1.0);
+        vec4 f = texture(uSimTex, suv); // r = moisture, g = surfaceWet, b = vegetation, a = char
+        float greenness = clamp((albedo.y - max(albedo.x, albedo.z)) * 6.0, 0.0, 1.0);
+        float dryness = clamp((0.25 - f.r) / 0.2, 0.0, 1.0) * greenness;
+        float lum = 0.3 * albedo.x + 0.59 * albedo.y + 0.11 * albedo.z;
+        albedo = mix(albedo, vec3(1.25, 1.0, 0.5) * lum, 0.75 * dryness);
+        albedo = mix(albedo, vec3(0.045, 0.040, 0.036), 0.9 * clamp(f.a, 0.0, 1.0));
+    }
     if (uUseNormalMap == 1) {
         vec3 nTS = texture(uNormalTex, uv).rgb * 2.0 - 1.0;
         N = normalize(T * nTS.x + B * nTS.y + N * nTS.z);
