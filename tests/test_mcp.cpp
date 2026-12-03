@@ -717,6 +717,62 @@ void testTerrainTools() {
                                                {"z", jsonNumber(100)}}), host, &err).isNull());
 }
 
+// --- material + per-node effect tools (13g: undoable over the command seam) -----------------
+
+void testMaterialEffectTools() {
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    fuhglgraphics::command::CommandStack stack;
+    host.commands = &stack;
+    std::string err;
+
+    scene::Node& box = scene.root().createChild("box");
+    scene::MeshEntry& e = box.attach<scene::MeshComponent>().addMesh(nullptr);
+    e.albedo = {0.5f, 0.5f, 0.5f};
+    e.metallic = 0.f;
+    e.roughness = 1.f;
+
+    // material subset: metallic + roughness (albedo untouched) — undoable
+    io::Json r = mcp::callTool("scene_set_material", obj({{"name", jsonString("box")},
+                                                          {"metallic", jsonNumber(0.9)},
+                                                          {"roughness", jsonNumber(0.2)}}), host, &err);
+    CHECK(r.isObject() && r.at("undoable").asBool() == true);
+    CHECK_NEAR(e.metallic, 0.9f, 1e-6f);
+    CHECK_NEAR(e.roughness, 0.2f, 1e-6f);
+    CHECK_NEAR(e.albedo.x, 0.5f, 1e-6f); // subset semantics
+    CHECK(stack.depth() == 1);
+    CHECK(stack.undo());
+    CHECK_NEAR(e.metallic, 0.f, 1e-6f); // the old values restored
+    CHECK_NEAR(e.roughness, 1.f, 1e-6f);
+    CHECK(stack.redo());
+    CHECK_NEAR(e.metallic, 0.9f, 1e-6f);
+    CHECK(mcp::callTool("scene_set_material", obj({{"name", jsonString("box")},
+                                                    {"mesh", jsonNumber(5)}, {"ao", jsonNumber(0.5)}}),
+                        host, &err).isNull()); // mesh index out of range
+
+    // per-node effect toggle + param, both undoable
+    r = mcp::callTool("scene_set_effect", obj({{"name", jsonString("box")},
+                                                {"effect", jsonString("bloom")},
+                                                {"enabled", jsonBool(true)}}), host, &err);
+    CHECK(r.isObject());
+    CHECK(box.effects.enabled(fuhglgraphics::render::Effect::Bloom));
+    CHECK(stack.undo());
+    CHECK(!box.effects.enabled(fuhglgraphics::render::Effect::Bloom));
+
+    const float exposureBefore = box.effects.params.exposure;
+    r = mcp::callTool("scene_set_effect_param", obj({{"name", jsonString("box")},
+                                                      {"param", jsonString("exposure")},
+                                                      {"value", jsonNumber(2.5)}}), host, &err);
+    CHECK(r.isObject());
+    CHECK_NEAR(box.effects.params.exposure, 2.5, 1e-6);
+    CHECK(stack.undo());
+    CHECK_NEAR(box.effects.params.exposure, exposureBefore, 1e-6);
+    CHECK(mcp::callTool("scene_set_effect_param", obj({{"name", jsonString("box")},
+                                                        {"param", jsonString("nope")},
+                                                        {"value", jsonNumber(1)}}), host, &err).isNull());
+    CHECK(mcp::callTool("scene_set_effect", obj({{"effect", jsonString("nope")}}), host, &err).isNull());
+}
+
 void testMcpServer() {
     scene::Scene scene;
     mcp::ToolHost host = makeHost(scene);
@@ -824,6 +880,7 @@ void runMcpTests() {
     testSimWeatherTools();
     testWorldCommandTools();
     testTerrainTools();
+    testMaterialEffectTools();
     testRenderTools();
     testWaterTools();
     testProceduralTools();

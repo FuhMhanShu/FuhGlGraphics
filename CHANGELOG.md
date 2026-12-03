@@ -7,6 +7,26 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (13g — material + effect command sets)
+
+- `command/scene_commands.hpp` grew the material/effect command sets (the editor
+  inspector and the MCP tools share them):
+  - `SetMaterialCommand`: one MeshEntry's material fields (albedo/metallic/roughness/ao/
+    emissive, any subset) — old values captured at construction, undo restores them;
+  - `SetEffectEnabledCommand`: one effect on a node's effect stack — undo restores the
+    previous enabled state;
+  - `SetEffectParamCommand`: one EffectParams field by name (the public
+    `scene::setEffectParam` mapping) — the old value captured via `effectParamToJson`,
+    undo writes it back, unknown names are rejected at construction.
+  All three serialize to the JSON replay format (`setMaterial`/`setEffectEnabled`/
+  `setEffectParam` records) and `createSceneCommand()` rebuilds them.
+- MCP tools: `scene_set_material` (out-of-range mesh index is an error, not a clamp),
+  `scene_set_effect`, `scene_set_effect_param` — undoable when the host has a command
+  stack, direct mutation without (backwards compatible). Cost: the command stack's own
+  ~3.6 µs/execute (measured 13b), no additional overhead per command type.
+- Tests: `testMaterialEffectTools` (subset semantics, undo/redo round trips, out-of-range
+  and unknown-name errors, per-node effect toggle distinct from the global root stack).
+
 ### Added (13f — terrain command set + MCP terrain tools)
 
 - `command/terrain_commands.hpp`: `TerrainBrushCommand` — brush edits on a

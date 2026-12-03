@@ -549,6 +549,84 @@ io::Json tWeatherSet(const io::Json& a, ToolHost& host, std::string* err) {
     return r;
 }
 
+// --- material + per-node effect tools (13g: undoable over the command seam) ----------------
+
+io::Json tSceneSetMaterial(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    scene::MeshComponent* mc = n->find<scene::MeshComponent>();
+    if (mc == nullptr || mc->meshes.empty()) {
+        if (err) *err = "node has no MeshComponent: " + argStr(a, "name");
+        return jsonNull();
+    }
+    const int meshIndex = argInt(a, "mesh", 0); // out of range is an error, not a clamp
+    if (meshIndex < 0 || meshIndex >= static_cast<int>(mc->meshes.size())) {
+        if (err) *err = "scene_set_material: mesh index out of range (0.." +
+                        std::to_string(mc->meshes.size() - 1) + ")";
+        return jsonNull();
+    }
+    const bool hasAlbedo = a.contains("albedo"), hasMetallic = a.contains("metallic"),
+               hasRoughness = a.contains("roughness"), hasAo = a.contains("ao"),
+               hasEmissive = a.contains("emissive");
+    if (!hasAlbedo && !hasMetallic && !hasRoughness && !hasAo && !hasEmissive) {
+        if (err) *err = "scene_set_material: no material field in arguments";
+        return jsonNull();
+    }
+    auto cmd = std::make_unique<command::SetMaterialCommand>(
+        *host.scene, n, static_cast<std::size_t>(meshIndex),
+        argVec3(a, "albedo", mc->meshes[static_cast<std::size_t>(meshIndex)].albedo),
+        static_cast<float>(argNum(a, "metallic", 0.0)),
+        static_cast<float>(argNum(a, "roughness", 0.5)),
+        static_cast<float>(argNum(a, "ao", 1.0)),
+        argVec3(a, "emissive", mc->meshes[static_cast<std::size_t>(meshIndex)].emissive),
+        hasAlbedo, hasMetallic, hasRoughness, hasAo, hasEmissive);
+    if (!host.commands) {
+        if (!cmd->execute(err)) return jsonNull(); // backwards compatible: no undo
+    } else if (!host.commands->execute(std::move(cmd), err)) {
+        return jsonNull();
+    }
+    return payload({{"node", jsonString(n->name())}, {"mesh", jsonNumber(meshIndex)},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
+io::Json tSceneSetEffect(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name", "root"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    fuhglgraphics::render::Effect e;
+    if (!fuhglgraphics::render::effectFromName(argStr(a, "effect"), e)) {
+        if (err) *err = "unknown effect: " + argStr(a, "effect");
+        return jsonNull();
+    }
+    auto cmd = std::make_unique<command::SetEffectEnabledCommand>(*host.scene, n, e,
+                                                                  argBool(a, "enabled", true));
+    if (!host.commands) {
+        if (!cmd->execute(err)) return jsonNull();
+    } else if (!host.commands->execute(std::move(cmd), err)) {
+        return jsonNull();
+    }
+    return payload({{"node", jsonString(n->name())}, {"effect", jsonString(argStr(a, "effect"))},
+                    {"enabled", jsonBool(argBool(a, "enabled", true))},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
+io::Json tSceneSetEffectParam(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name", "root"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    if (!a.contains("value")) { if (err) *err = "missing value"; return jsonNull(); }
+    auto cmd = std::make_unique<command::SetEffectParamCommand>(*host.scene, n, argStr(a, "param"),
+                                                                a.at("value"));
+    if (!host.commands) {
+        if (!cmd->execute(err)) return jsonNull();
+    } else if (!host.commands->execute(std::move(cmd), err)) {
+        return jsonNull();
+    }
+    return payload({{"node", jsonString(n->name())}, {"param", jsonString(argStr(a, "param"))},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
 // --- terrain tools (13f: query + undoable brush edits on a TerrainComponent heightmap) -----
 
 /// @brief Depth-first search for the first TerrainComponent in `n`'s subtree
@@ -697,6 +775,22 @@ const std::vector<ToolDef>& catalog() {
          tTerrainQuery, schema({{"name", prop("string", "node name (searches the subtree for a TerrainComponent)")},
                                 {"x", prop("number", "probe x, node-local")},
                                 {"z", prop("number", "probe z, node-local")}})},
+        {"scene_set_material", "Set material fields (albedo[r,g,b], metallic, roughness, ao, emissive[r,g,b] — any subset) of one mesh entry of a node. Undoable when the host has a command stack.",
+         tSceneSetMaterial, schema({{"name", prop("string", "node name")},
+                                    {"mesh", prop("integer", "mesh entry index (default 0)")},
+                                    {"albedo", arrProp("number", "[r,g,b] 0..1")},
+                                    {"metallic", prop("number", "0..1")},
+                                    {"roughness", prop("number", "0..1")},
+                                    {"ao", prop("number", "0..1")},
+                                    {"emissive", arrProp("number", "[r,g,b]")}}, {"name"})},
+        {"scene_set_effect", "Enable/disable a render effect on a node's effect stack (default: root). Undoable when the host has a command stack.",
+         tSceneSetEffect, schema({{"name", prop("string", "node name (default root)")},
+                                  {"effect", prop("string", "effect name (see render_list_effects)")},
+                                  {"enabled", prop("boolean", "true = enable (default)")}}, {"effect"})},
+        {"scene_set_effect_param", "Set one effect parameter by name on a node's effect stack (value: number, [x,y,z] array or operator name). Undoable when the host has a command stack.",
+         tSceneSetEffectParam, schema({{"name", prop("string", "node name (default root)")},
+                                       {"param", prop("string", "parameter name (e.g. bloomThreshold, see render_get_settings)")},
+                                       {"value", prop("number", "parameter value")}}, {"param"})},
         {"terrain_brush", "Brush edit on a terrain heightmap (disc at node-local x/z; modes raise|lower|flatten|set). Undoable when the host has a command stack.",
          tTerrainBrush, schema({{"name", prop("string", "terrain node name")},
                                 {"x", prop("number", "brush center x, node-local")},
