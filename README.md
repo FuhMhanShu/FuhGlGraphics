@@ -23,8 +23,9 @@ requirements [G1–G11](docs/REQUIREMENTS.md).
   `FUHGLGRAPHICS_WITH_QT=ON`, default). CMake: `find_package(Qt6 COMPONENTS Widgets
   OpenGLWidgets)`; qmake: `QT += widgets openglwidgets`. The library core stays Qt-free;
   build with `-DFUHGLGRAPHICS_WITH_QT=OFF` for headless use.
-- Otherwise only the C++17 standard library (own minimal JSON parser, own test fixtures —
-  no nlohmann, no vendored CC-BY sample assets).
+- Otherwise only the C++17 standard library (own minimal JSON parser, own DEFLATE/zlib +
+  PNG + baseline JPEG decoders for glTF textures, own test fixtures — no nlohmann, no
+  vendored CC-BY sample assets).
 
 ## Status
 

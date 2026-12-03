@@ -7,6 +7,43 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (G2b — PNG/JPEG decoding in the core; glTF textures without Qt)
+
+- `io/inflate.hpp` — one-shot DEFLATE (RFC 1951) + zlib (RFC 1950) decompressor:
+  stored/fixed/dynamic Huffman blocks, overlapping back-references, FCHECK + Adler-32
+  validation, FDICT rejected, explicit output limit as the decompression-bomb guard.
+- `io/png.hpp` — PNG decoder for the whole colour-type/bit-depth matrix glTF exporters
+  emit: gray/RGB/palette/gray+alpha/RGBA at 1/2/4/8/16 bit (16-bit samples reduced to the
+  high byte), all five row filters, tRNS as palette alpha or colour key, CRC-validated
+  chunks, unknown *critical* chunks and Adam7 rejected with a message instead of a wrong
+  image.
+- `io/jpeg.hpp` — baseline/extended-sequential JPEG: Huffman + float separable IDCT,
+  8/16-bit quantisation tables, 1 or 3 components, any H/V sampling factors (4:4:4 / 4:2:2
+  / 4:2:0 / 4:1:1), restart intervals, JFIF APP0 and the Adobe APP14 transform (0 = RGB,
+  1 = YCbCr). Progressive (SOF2), arithmetic coding, 12-bit precision and CMYK/YCCK are
+  rejected explicitly. The IDCT basis is built through `dmath::cos`, so a decoded image is
+  bit-identical on every platform.
+- `io/image.hpp` — `ImageData` (RGBA8, top-down, the one layout the renderer consumes),
+  `sniffImageFormat()` (magic bytes, not the file extension or glTF `mimeType`) and
+  `decodeImage()` as the single entry point; both decoders are pure CPU, need no GL context
+  and report `bool` + reason instead of throwing.
+- `GltfAsset::decodeImage` no longer needs Qt: the `QImage` branch is gone, glTF textures
+  now decode in every build (including `FUHGLGRAPHICS_WITH_QT=OFF`), and an undecodable
+  image logs the decoder's reason and falls back to the material's color factors as before.
+- `tests/test_io_image.cpp` (≈ 1 800 checks) covers the inflate matrix (stored/fixed/
+  dynamic blocks, output limit, corrupt Adler-32, truncated input), the PNG matrix (every
+  colour type and bit depth, all five filters, palette tRNS, gray/RGB/16-bit colour keys,
+  CRC damage, rejected interlace) and the JPEG path against fixtures written by independent
+  encoders (libjpeg via Pillow, zlib level 9): flat 4:4:4 to ±1 LSB, 4:2:0 gradient and a
+  grayscale ramp to ±3 LSB on reference sample tables, progressive/damaged input rejected.
+  All fixtures are generated (REQUIREMENTS N7) — `tests/png_fixture.hpp` encodes PNGs with
+  stored DEFLATE blocks and the expected RGBA8 expansion, so no third-party asset is
+  vendored.
+- Measured on the sandbox x86-64 (GCC 14, `-O2`, 1024×1024, 20 runs each): PNG RGB8
+  from 1.4 MB of zlib data 64.8 ms (16.2 MPix/s), PNG RGBA8 71.9 ms (14.6 MPix/s), JPEG
+  4:2:0 q85 65.1 ms (16.1 MPix/s) — a load-time cost per texture, and the reason the
+  decoders stay one-shot and allocation-light.
+
 ### Fixed (P3b — cross-machine world determinism: `std::hypot` **and** FMA-contracted header code)
 
 - CI on #84 exposed that the P3 wiring was incomplete: the golden world hash failed on

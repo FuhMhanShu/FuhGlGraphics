@@ -11,10 +11,11 @@ planned order; it is picked up after the current rendering / roads / world-era w
 |---|---|---|
 | `tools/asset_creator/` (G12 asset creator = today's editor) | Qt Widgets: main window, scene tree, inspector, asset browser, chat panel, thumbnailer, MCP client, undo commands, i18n | ~2 900 lines |
 | `editor/gl_viewport_widget.cpp`, `include/fuhglgraphics/editor/gl_viewport_widget.hpp` | `QOpenGLWidget` viewport | ~300 lines |
-| `src/io/gltf.cpp` `GltfAsset::decodeImage` | `QImage` decodes PNG/JPEG — **without Qt, glTF textures are not decoded** | 1 function |
 | Build | `FUHGLGRAPHICS_WITH_QT` option, `FuhGlGraphics.pro` / `asset_creator.pro` (qmake), CI Linux Qt job, Qt6 install for the glTF demo | — |
 
-Already Qt-free: the whole core (`src/`), the MCP server (`src/mcp/`, `tools/mcp_server/`).
+Already Qt-free: the whole core (`src/`), the MCP server (`src/mcp/`, `tools/mcp_server/`),
+and — since G2b — image decoding (`io/inflate`, `io/png`, `io/jpeg`, `io/image`, which
+`GltfAsset::decodeImage` now uses in every build).
 
 ## What the own stack already has
 
@@ -30,7 +31,6 @@ Already Qt-free: the whole core (`src/`), the MCP server (`src/mcp/`, `tools/mcp
 - UI widgets: TreeView, PropertyGrid (inspector), MenuBar / context menu, Tabs, Splitter /
   docking, multi-line TextArea (chat, logs), drag & drop, in-UI file browser (no native
   dialogs).
-- Image decoding: own PNG (zlib inflate) + baseline JPEG decoder in the core.
 - MCP client: child process + stdio pipes without `QProcess`.
 
 ## Planned order
@@ -39,7 +39,11 @@ Already Qt-free: the whole core (`src/`), the MCP server (`src/mcp/`, `tools/mcp
    `command/scene_commands.hpp`, `command/scene_editor.hpp`) and the MCP scene tools over
    commands (`ToolHost::commands`, `command_undo/redo/log`) — `AI → MCP → Command → Engine`
    is live; the editor and MCP use the same commands.
-2. **PNG/JPEG decoder in the core** — glTF textures without Qt. **Next up.**
+2. **DONE (G2b)** — PNG/JPEG decoder in the core: `io/inflate` (DEFLATE/zlib),
+   `io/png`, `io/jpeg`, `io/image`; `GltfAsset::decodeImage` uses them instead of `QImage`,
+   so glTF textures work without Qt. Limits kept on purpose (Adam7, progressive JPEG,
+   arithmetic coding, CMYK are rejected with a message), covered by `test_io_image`
+   (≈ 1 800 checks) against generated PNGs and independent-encoder JPEGs.
 3. **FuhGLCore window**: text input, clipboard, cursor shapes (FuhGLCore PR first, feature macro
    in FuhGlGraphics like F48/F49).
 4. **Missing UI widgets** (list above), each with unit tests + a screenshot.
