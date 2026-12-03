@@ -10,6 +10,7 @@ int main() {
     runSceneTests();
     runWorldStreamingTests();
     runIoTests();
+    runImageDecoderTests();
     runParticlesTests();
     runAnimTests();
     runProbesTests();

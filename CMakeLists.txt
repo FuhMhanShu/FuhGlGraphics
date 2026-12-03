@@ -81,6 +81,10 @@ add_library(fuhglgraphics STATIC
     src/io/gltf.cpp
     src/io/asset_cache.cpp
     src/io/glb_export.cpp
+    src/io/inflate.cpp
+    src/io/png.cpp
+    src/io/jpeg.cpp
+    src/io/image.cpp
     src/mcp/jsonrpc.cpp
     src/mcp/tool_catalog.cpp
     src/mcp/tool_catalog_procedural.cpp
