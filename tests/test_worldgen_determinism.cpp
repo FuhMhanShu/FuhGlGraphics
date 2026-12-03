@@ -101,7 +101,7 @@ void testGoldenWorldHash() {
     // otherwise "stale golden" and "non-deterministic math" cannot be told apart in the log
     std::printf("worldgen golden hash: quantized %s, exact %016llx\n", h.hex().c_str(),
                 static_cast<unsigned long long>(h.exact));
-    std::printf("worldgen stage hashes:");
+    std::printf("worldgen stage hashes (cumulative, quantized):");
     for (const WorldStageRecord& r : report.stages)
         std::printf(" %s=%016llx", worldStageName(r.stage),
                     static_cast<unsigned long long>(r.hash));
@@ -109,6 +109,18 @@ void testGoldenWorldHash() {
                 " bushes %zu, rocks %zu, clutter %zu\n",
                 world.settlements.size(), world.buildings.size(), world.roadProps.size(),
                 world.trees.size(), world.bushes.size(), world.rocks.size(), world.clutter.size());
+    // the quantized stage hashes above hide last-bit jitter; the exact hash after each stage
+    // (pipeline stopped there) is what tells "sub-quantum jitter" from "different layout"
+    const WorldStage kStages[] = {WorldStage::Terrain, WorldStage::Hydrology, WorldStage::Climate,
+                                  WorldStage::Settlements, WorldStage::Vegetation, WorldStage::Life};
+    std::printf("worldgen stage exact:");
+    for (const WorldStage s : kStages) {
+        WorldGenParams ps = p;
+        ps.stopAfter = s;
+        const WorldHash hs = worldHash(generateWorld(ps));
+        std::printf(" %s=%016llx", worldStageName(s), static_cast<unsigned long long>(hs.exact));
+    }
+    std::printf("\n");
     CHECK(h.hex() == "9777cdc95ce294fa"); // quantized: robust against last-bit jitter
     CHECK(h.exact == 0x226d377ce411262full); // bit-identical world (dmath + no contraction)
 }
