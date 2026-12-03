@@ -47,7 +47,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Qt-free editor 2.0 | TODO (planned) | Qt still required for the asset creator + glTF texture decode (EDITOR_ROADMAP) |
 | SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
 | FSR-like upscaling | DONE (FSR1-style EASU+RCAS after TAA) | — |
-| MCP simulation API | DONE (13d: `sim_stats`/`sim_get_cell`/`sim_set_params`/`sim_step`/`sim_ignite`/`sim_pause` + `weather_get`/`weather_set`; parameter + weather edits undoable over the command stack) | sim save/load over MCP (`saveWorldState` exists): TODO; render-graph tool (data exists via `postGraphInfo()`): TODO |
+| MCP simulation API | DONE (13d: `sim_stats`/`sim_get_cell`/`sim_set_params`/`sim_step`/`sim_ignite`/`sim_pause` + `weather_get`/`weather_set`; 13e: `sim_save`/`sim_load` with undoable load; parameter + weather edits undoable over the command stack) | render-graph tool (data exists via `postGraphInfo()`): TODO |
 
 ### Dependencies between the open points
 
@@ -856,9 +856,10 @@ deleting a subtree clears the selection when it points inside it; a cleared sele
 the scene root. Measured: 3.69 µs createNode / 3.21 µs setTransform through the editor
 (the stack's own cost dominates; path resolution + selection bookkeeping are noise).
 
-Open (13e+): command set beyond node CRUD (materials, effects, world edits,
-generate/regenerate with the world hash as the undo state), MCP world save/load +
-terrain API (sim + weather query/control are DONE — 13d), editor/Qt port
+Open (13f+): command set beyond node CRUD (materials, effects, terrain modify —
+generate/regenerate with the world hash as the undo state is DONE: 13e's
+`GenerateWorldCommand` undoes an O(subtree) detach/attach at ~0.001 ms vs 63 ms
+generation), MCP terrain API, editor/Qt port
 (EDITOR_ROADMAP step 1 — command system DONE there, next: PNG/JPEG decoder),
 **async GPU upload** — blocked on the FuhCore shared-context/staging-buffer API
 (same dependency as A5 steps 1–2).

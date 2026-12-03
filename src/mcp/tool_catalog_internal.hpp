@@ -262,6 +262,8 @@ io::Json tSimSetParams(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tSimStep(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tSimIgnite(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tSimPause(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSimSave(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSimLoad(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tWeatherGet(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tWeatherSet(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tRenderListEffects(const io::Json& a, ToolHost& host, std::string* err);

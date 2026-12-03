@@ -7,6 +7,25 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (13e — world-state tools + undoable world generation)
+
+- `sim_save` / `sim_load`: the 12c FGWS world-state files (simulation + weather, the
+  world itself is regenerated from seed + params and hash-verified) over MCP. `sim_load`
+  through a command stack is **undoable** — the pre-load state is kept as an in-memory
+  blob (the 12c `serialize`/`deserialize`) and restored on undo.
+- **`GenerateWorldCommand`** (13e): `procedural_worldgen` with `attach` runs generation +
+  attach as ONE undoable command when the host has a stack — the attach logic lives in
+  the shared `attachGeneratedWorld()` (direct path unchanged). Undo detaches the whole
+  world subtree keeping it alive; redo re-attaches it unchanged; the command log records
+  the edit. Not JSON-serializable yet (full-params replay record: TODO).
+- Measured (landscape 17×17 test world): generation + attach 63.4 ms, undo **0.001 ms**,
+  redo **0.000 ms** — undo/redo is an O(subtree) detach/attach, ~4 orders of magnitude
+  below regeneration; and with the dmath layer a RE-generation would be bit-identical
+  anyway.
+- Tests: `testWorldCommandTools` (save/step/load round trip with hash + step-count
+  identity, undoable load through the stack, attach/undo/redo of the world subtree,
+  same-params determinism of the world hash across two hosts).
+
 ### Added (13d — MCP simulation + weather API on the command seam)
 
 - New MCP tools over `ToolHost::simulation` / `ToolHost::weather`:

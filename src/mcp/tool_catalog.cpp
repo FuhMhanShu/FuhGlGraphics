@@ -440,6 +440,47 @@ io::Json tSimPause(const io::Json& a, ToolHost& host, std::string* err) {
     return payload({{"paused", jsonBool(host.simulation->paused())}});
 }
 
+io::Json tSimSave(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    if (!host.weather) { if (err) *err = "sim_save needs a weather system in host (FGWS stores both)"; return jsonNull(); }
+    const std::string path = argStr(a, "path");
+    if (path.empty()) { if (err) *err = "missing path"; return jsonNull(); }
+    if (!world::saveWorldState(path, *host.simulation, *host.weather, err)) return jsonNull();
+    const world::SimStats s = host.simulation->stats();
+    return payload({{"saved", jsonBool(true)}, {"path", jsonString(path)},
+                    {"steps", jsonNumber(static_cast<double>(s.steps))},
+                    {"hash", jsonNumber(static_cast<double>(host.simulation->hash()))}});
+}
+
+io::Json tSimLoad(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    if (!host.weather) { if (err) *err = "sim_load needs a weather system in host (FGWS stores both)"; return jsonNull(); }
+    const std::string path = argStr(a, "path");
+    if (path.empty()) { if (err) *err = "missing path"; return jsonNull(); }
+    world::WorldSimulation& sim = *host.simulation;
+    weather::WeatherSystem& weather = *host.weather;
+    if (host.commands) { // undoable: undo restores the state that was live before the load
+        std::vector<unsigned char> beforeBlob;
+        sim.serialize(beforeBlob);
+        host.commands->execute(std::make_unique<command::LambdaCommand>(
+            "simLoad",
+            [&sim, &weather, path](std::string* e) {
+                return world::loadWorldState(path, sim, weather, e);
+            },
+            [&sim, beforeBlob = std::move(beforeBlob)]() {
+                std::string e;
+                if (!sim.deserialize(beforeBlob, &e)) std::fprintf(stderr, "sim undo: %s\n", e.c_str());
+            }),
+            err);
+    } else if (!world::loadWorldState(path, sim, weather, err)) {
+        return jsonNull();
+    }
+    const world::SimStats s = sim.stats();
+    return payload({{"loaded", jsonBool(true)}, {"path", jsonString(path)},
+                    {"steps", jsonNumber(static_cast<double>(s.steps))},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
 io::Json tWeatherGet(const io::Json& /*a*/, ToolHost& host, std::string* err) {
     if (!host.weather) { if (err) *err = "no weather system in host"; return jsonNull(); }
     const weather::WeatherSystem& w = *host.weather;
@@ -586,6 +627,10 @@ const std::vector<ToolDef>& catalog() {
          tSimIgnite, schema({{"x", prop("number", "world x")}, {"z", prop("number", "world z")}}, {"x", "z"})},
         {"sim_pause", "Pause/resume the simulation (state is untouched; step() calls are ignored while paused).",
          tSimPause, schema({{"paused", prop("boolean", "true = pause (default), false = resume")}})},
+        {"sim_save", "Save the simulation + weather state as one reproducible FGWS file (the world itself is regenerated from seed + params and hash-verified).",
+         tSimSave, schema({{"path", prop("string", "file path for the .fgws world state")}}, {"path"})},
+        {"sim_load", "Restore a sim_save() FGWS file into the bound simulation + weather. Undoable when the host has a command stack (the pre-load state is kept as a blob).",
+         tSimLoad, schema({{"path", prop("string", "file path of the .fgws world state")}}, {"path"})},
         {"weather_get", "Current weather: target type, transitioning, time of day and the live parameters.",
          tWeatherGet, schema({})},
         {"weather_set", "Set weather parameters (any subset) and/or transition to a type. Undoable when the host has a command stack.",

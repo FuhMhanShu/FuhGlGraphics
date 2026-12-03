@@ -586,6 +586,92 @@ void testProceduralTools() {
     CHECK(mcp::callTool("procedural_worldgen", preview, host, &err).isNull() && err.find("stopAfter") != std::string::npos);
 }
 
+// --- world-state + undoable world generation (13d save/load, 13e GenerateWorldCommand) ------
+
+void testWorldCommandTools() {
+    using fuhglgraphics::command::CommandStack;
+    using fuhglgraphics::world::WorldSimulation;
+    using fuhglgraphics::weather::WeatherSystem;
+
+    WorldSimulation sim;
+    sim.initUniform(16, 16, 2.f, 0.3f, 0.6f);
+    WeatherSystem weather(7u);
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    host.simulation = &sim;
+    host.weather = &weather;
+    std::string err;
+
+    // save -> step away -> load restores the exact saved state
+    mcp::callTool("sim_step", obj({{"steps", jsonNumber(4)}}), host, &err);
+    const std::uint64_t savedSteps = sim.stepCount();
+    const std::uint64_t savedHash = static_cast<std::uint64_t>(sim.hash());
+    const std::string path = (std::filesystem::temp_directory_path() / "fuhgl_mcp_worldstate.fgws").string();
+    io::Json r = mcp::callTool("sim_save", obj({{"path", jsonString(path)}}), host, &err);
+    CHECK(r.isObject() && r.at("saved").asBool() == true);
+    mcp::callTool("sim_step", obj({{"steps", jsonNumber(9)}}), host, &err);
+    CHECK(sim.stepCount() == savedSteps + 9);
+    r = mcp::callTool("sim_load", obj({{"path", jsonString(path)}}), host, &err);
+    CHECK(r.isObject());
+    CHECK(sim.stepCount() == savedSteps);
+    CHECK(static_cast<std::uint64_t>(sim.hash()) == savedHash); // bit-identical continuation
+
+    // load through a command stack is undoable (the pre-load state returns as a blob)
+    CommandStack stack;
+    host.commands = &stack;
+    mcp::callTool("sim_step", obj({{"steps", jsonNumber(2)}}), host, &err);
+    const std::uint64_t preLoadSteps = sim.stepCount();
+    const std::uint64_t preLoadHash = static_cast<std::uint64_t>(sim.hash());
+    r = mcp::callTool("sim_load", obj({{"path", jsonString(path)}}), host, &err);
+    CHECK(r.at("undoable").asBool() == true);
+    CHECK(sim.stepCount() == savedSteps);
+    CHECK(stack.undo());
+    CHECK(sim.stepCount() == preLoadSteps);
+    CHECK(static_cast<std::uint64_t>(sim.hash()) == preLoadHash);
+    CHECK(stack.redo());
+    CHECK(sim.stepCount() == savedSteps);
+
+    // undoable world generation: attach -> undo -> gone -> redo -> back (same world)
+    scene::Scene ws;
+    mcp::ToolHost whost = makeHost(ws);
+    CommandStack wstack;
+    whost.commands = &wstack;
+    std::vector<std::unique_ptr<fuhgl::render::Mesh>> arena;
+    std::vector<std::unique_ptr<fuhgl::render::MeshData>> dataArena;
+    whost.meshArena = &arena;
+    whost.meshDataArena = &dataArena;
+    io::Json tiny = obj({{"mode", jsonString("landscape")}, {"seed", jsonNumber(42)},
+                         {"terrainGrid", jsonNumber(17)}, {"worldSize", jsonNumber(60)},
+                         {"treeCount", jsonNumber(3)}, {"bushCount", jsonNumber(2)},
+                         {"rockCount", jsonNumber(1)}, {"clutterCount", jsonNumber(5)},
+                         {"attach", jsonBool(true)}, {"name", jsonString("world")}});
+    io::Json gen = mcp::callTool("procedural_worldgen", tiny, whost, &err);
+    CHECK(gen.isObject() && gen.at("attachedNodes").asNumber() > 0);
+    const std::string worldHashHex = gen.at("worldHash").asString();
+    CHECK(worldHashHex.size() == 16);
+    scene::Node* worldNode = findByName(ws.root(), "world");
+    CHECK(worldNode != nullptr && worldNode->childCount() > 0);
+    CHECK(wstack.depth() == 1); // generation + attach = ONE undoable command
+
+    CHECK(wstack.undo());
+    CHECK(findByName(ws.root(), "world") == nullptr);
+    CHECK(wstack.redo());
+    worldNode = findByName(ws.root(), "world");
+    CHECK(worldNode != nullptr);
+
+    // determinism: the same params on a fresh host produce the same world hash
+    scene::Scene ws2;
+    mcp::ToolHost whost2 = makeHost(ws2);
+    CommandStack wstack2;
+    whost2.commands = &wstack2;
+    std::vector<std::unique_ptr<fuhgl::render::Mesh>> arena2;
+    std::vector<std::unique_ptr<fuhgl::render::MeshData>> dataArena2;
+    whost2.meshArena = &arena2;
+    whost2.meshDataArena = &dataArena2;
+    io::Json gen2 = mcp::callTool("procedural_worldgen", tiny, whost2, &err);
+    CHECK(gen2.at("worldHash").asString() == worldHashHex);
+}
+
 void testMcpServer() {
     scene::Scene scene;
     mcp::ToolHost host = makeHost(scene);
@@ -691,6 +777,7 @@ void runMcpTests() {
     testSceneTools();
     testCommandBackedSceneTools();
     testSimWeatherTools();
+    testWorldCommandTools();
     testRenderTools();
     testWaterTools();
     testProceduralTools();
