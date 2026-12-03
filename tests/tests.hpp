@@ -56,3 +56,5 @@ void runAssetDatabaseTests();
 void runInstanceBatchTests();
 void runWorldSimulationTests();
 void runProceduralLandmarkTests();
+void runMathDeterministicTests();
+void runWorldgenDeterminismTests();

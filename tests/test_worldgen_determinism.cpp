@@ -1,40 +1,96 @@
-// P3 — deterministic worldgen: the same seed + parameters must produce the same world
-// on every machine (the docs' "Determinismus" rule).
+// P3 — deterministic worldgen (label "unit", pure CPU, no GL): the same seed + parameters
+// must produce the very same world — bitwise heightmap/splatmap AND an equal per-stage
+// world hash (the docs' "Determinismus" rule). A different seed must change the hash.
+// (Cross-machine bit-identity is guaranteed by the dmath layer once the generators are
+// wired to it — ARCHITECTURE.md §10.)
 
 #include "test_framework.hpp"
+#include "tests.hpp"
 
-#include <fuhglgraphics/math/deterministic.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
 
-#include <cmath>
-#include <cstdio>
-#include <string>
-#include <vector>
+#include <cstring>
 
 namespace {
 
-void testDeterministicHeightmap() {
-    WorldGenParams params = worldgen::defaultParams();
-    params.seed = 42;
-    params.sizeX = params.sizeY = 256;
-    params.heightScale = 60.f;
-    GeneratedWorld w1 = procedural::generateWorld(params);
-    GeneratedWorld w2 = procedural::generateWorld(params);
-    CHECK(w1.heightmap.size() == w2.heightmap.size());
-    for (std::size_t i = 0; i < w1.heightmap.size(); ++i)
-        CHECK(std::fabs(w1.heightmap[i] - w2.heightmap[i]) <= 1e-6f);
+using namespace fuhglgraphics::procedural;
+
+WorldGenParams landscapeParams() {
+    WorldGenParams p;
+    p.mode = WorldGenParams::Mode::Landscape;
+    p.seed = 42u;
+    p.worldSize = 120.f;
+    p.terrainGrid = 65;
+    p.terrainHeight = 12.f;
+    p.waterLevel = 0.35f;
+    p.treeCount = 40;
+    p.bushCount = 25;
+    return p;
 }
 
-void testDeterministicSplatmap() {
-    WorldGenParams params = worldgen::defaultParams();
-    params.seed = 42;
-    params.sizeX = params.sizeY = 256;
-    params.heightScale = 60.f;
-    GeneratedWorld w1 = procedural::generateWorld(params);
-    GeneratedWorld w2 = procedural::generateWorld(params);
+void testSameSeedSameWorld() {
+    const WorldGenParams p = landscapeParams();
+    const GeneratedWorld w1 = generateWorld(p);
+    const GeneratedWorld w2 = generateWorld(p);
+    CHECK(w1.heightmap.size() == w2.heightmap.size());
+    CHECK(w1.heightmap.size() > 0);
+    CHECK(std::memcmp(w1.heightmap.data(), w2.heightmap.data(),
+                      w1.heightmap.size() * sizeof(float)) == 0);
     CHECK(w1.splatmap.size() == w2.splatmap.size());
-    for (std::size_t i = 0; i < w1.splatmap.size(); ++i)
-        CHECK(w1.splatmap[i] == w2.splatmap[i]);
+    CHECK(std::memcmp(w1.splatmap.data(), w2.splatmap.data(), w1.splatmap.size()) == 0);
+}
+
+void testSameSeedSameStageHashes() {
+    const WorldGenParams p = landscapeParams();
+    WorldGenReport r1, r2;
+    const GeneratedWorld w1 = generateWorld(p, &r1);
+    const GeneratedWorld w2 = generateWorld(p, &r2);
+    CHECK(r1.stages.size() == r2.stages.size());
+    CHECK(r1.stages.size() > 0);
+    for (std::size_t i = 0; i < r1.stages.size(); ++i) {
+        CHECK(r1.stages[i].stage == r2.stages[i].stage);
+        CHECK(r1.stages[i].hash == r2.stages[i].hash);
+    }
+    CHECK(r1.firstDivergence(r2) == WorldStage::Done); // no stage diverged
+    const WorldHash h1 = worldHash(w1);
+    const WorldHash h2 = worldHash(w2);
+    CHECK(h1.exact == h2.exact);
+    CHECK(h1.quantized == h2.quantized);
+    CHECK(h1.hex() == h2.hex());
+    CHECK(h1.hex().size() == 16);
+}
+
+void testSeedChangesTheWorld() {
+    WorldGenParams p = landscapeParams();
+    const GeneratedWorld w1 = generateWorld(p);
+    p.seed = p.seed + 1u;
+    const GeneratedWorld w2 = generateWorld(p);
+    const WorldHash h1 = worldHash(w1);
+    const WorldHash h2 = worldHash(w2);
+    CHECK(h1.quantized != h2.quantized);
+}
+
+void testStageHashesAreRecorded() {
+    const WorldGenParams p = landscapeParams();
+    WorldGenReport report;
+    const GeneratedWorld w = generateWorld(p, &report);
+    CHECK(report.stages.size() >= 5); // terrain..vegetation at least
+    CHECK(report.totalMs > 0.0);
+    bool allHashed = true;
+    for (const WorldStageRecord& stage : report.stages)
+        allHashed = allHashed && stage.hash != 0;
+    CHECK(allHashed);
+    // the last run stage's cumulative hash is the final world hash (the parts cover a
+    // fixed set of stages, not exactly the ones this mode ran)
+    CHECK(report.stages.back().hash == worldHash(w).quantized);
+    CHECK(worldHash(w).parts.size() >= 5);
 }
 
 } // namespace
+
+void runWorldgenDeterminismTests() {
+    testSameSeedSameWorld();
+    testSameSeedSameStageHashes();
+    testSeedChangesTheWorld();
+    testStageHashesAreRecorded();
+}

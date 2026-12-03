@@ -37,7 +37,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | — |
 | Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP sim query/control on top: P3 |
 | Live sim → GPU terrain (12d) | DONE (RGBA16F field atlas + G-buffer `simTint` sampling, opt-in `--live-sim`) | per-pixel wetness darkening via the G22 post effect stays global (camera sample): TODO |
-| World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) | libm-dependent transcendental functions diverge across machines (documented §9): deterministic math layer TODO (next 17 step) |
+| World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) + deterministic math layer (P3: `math/deterministic.hpp`, header-only `dmath::`, tested, measured 1.1–3.5x libm per call) | generators/simulation still call `std::` transcendentals (~180 sites in 21 files) — wiring changes world hashes (world version bump + reference re-render): next 17 step (finding §10) |
 | Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
 | Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
 | Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
@@ -912,9 +912,15 @@ GitHub runner and the local container (same Ubuntu 24.04, GCC 13.3, glibc 2.39, 
 binary flags) disagree in **every** probe — glibc dispatches CPU-specific implementations at
 run time, which differ in the last bits — and the worlds diverge from the very first stage
 (terrain). Consequence today: world-generator screenshot references must come from the CI
-artifact. Fix (next Phase 17 step): the generator's transcendental functions go through an
-own deterministic math layer (polynomial `sin`/`cos`/`exp`/`log`/`pow`, no libm), so the
-same seed gives the same world on every machine.
+artifact.
+
+**Layer in place (P3):** `math/deterministic.hpp` provides the libm-free replacements
+(`dmath::sin/cos/tan/asin/acos/atan/atan2/exp/log/pow/sqrt` — argument reduction + fixed-
+order Horner polynomials in float, IEEE-exact reconstruction; accuracy ~2e-7, measured
+1.1–3.5x libm per call, tests `test_math_deterministic` + `test_worldgen_determinism`).
+Next Phase 17 step: wire the generator/simulation call sites (~180 in 21 files) to
+`dmath::` — that changes the world hashes (world version bump + reference re-render in
+one commit) and makes the same seed give the same world on every machine.
 
 ## 11. Order after Milestone C
 

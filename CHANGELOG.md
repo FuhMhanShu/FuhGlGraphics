@@ -7,6 +7,31 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (P3 — deterministic math layer)
+
+- `math/deterministic.hpp`: the `fuhglgraphics::math::dmath` namespace — bit-identical
+  transcendentals (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`,
+  `pow`, `sqrt` + `bitsOf`/`fromBits`), header-only, pure CPU, no GL. Every function:
+  argument reduction to a small interval (IEEE-exact `fmod`/`frexp`/`ldexp`/`floor`),
+  a fixed-order Horner polynomial in float, exact reconstruction. No libm contributes
+  to the result bits — glibc's CPU-dispatched implementations were the documented source
+  of CI ≠ local world divergence (ARCHITECTURE.md §10). Accuracy: sin/cos ~2e-7,
+  tan ~2e-7 relative (pole branch via `cot(pi/2 - a)` with a double-precision pi/2
+  subtraction), exp/log ~1e-7, pow a few 1e-6. Cross-compiler bit-identity additionally
+  needs `-ffp-contract=off` (FMA contraction would change bits per compiler).
+- Tests: `test_math_deterministic` (accuracy vs libm ~1e-6 on the same machine,
+  identities, edge cases, monotonicity, bit-stable repeats) and
+  `test_worldgen_determinism` (same seed ⇒ bitwise-identical heightmap/splatmap + equal
+  per-stage world hashes, seed change ⇒ different hash) in the `fuhglgraphics_tests`
+  aggregate.
+- Measured (2M calls, -O2, single thread): dmath is 1.1–3.5x slower than glibc's libm
+  (sin 9.8 ns, exp 11.5 ns, log 5.6 ns, pow 20.5 ns, atan 7.3 ns per call) — generation-
+  time cost, acceptable for the determinism guarantee; the sinks of the benchmark agree
+  with libm to 7 digits as a cross-check.
+- Not yet wired: the worldgen/world/simulation call sites still use `std::` transcendentals
+  (~180 sites in 21 files); wiring them changes world hashes (world version bump + reference
+  shot re-render) and is the next Phase 17 step.
+
 ### Added (Phase 13a — command system core)
 
 - `command::Command` / `command::LambdaCommand` / `command::CommandStack`
