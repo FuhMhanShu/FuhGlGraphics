@@ -93,11 +93,22 @@ void testStageHashesAreRecorded() {
 // On divergence the stage report above names the first stage that flipped.
 void testGoldenWorldHash() {
     const WorldGenParams p = landscapeParams();
-    const WorldHash h = worldHash(generateWorld(p));
-    // printed unconditionally: a failure on ONE platform must show that platform's hash,
+    WorldGenReport report;
+    const GeneratedWorld world = generateWorld(p, &report);
+    const WorldHash h = worldHash(world);
+    // printed unconditionally: a failure on ONE platform must show that platform's hash and
+    // the per-stage hashes (the first differing entry names the stage where it diverges),
     // otherwise "stale golden" and "non-deterministic math" cannot be told apart in the log
     std::printf("worldgen golden hash: quantized %s, exact %016llx\n", h.hex().c_str(),
                 static_cast<unsigned long long>(h.exact));
+    std::printf("worldgen stage hashes:");
+    for (const WorldStageRecord& r : report.stages)
+        std::printf(" %s=%016llx", worldStageName(r.stage),
+                    static_cast<unsigned long long>(r.hash));
+    std::printf("\nworldgen counts: settlements %zu, buildings %zu, roadProps %zu, trees %zu,"
+                " bushes %zu, rocks %zu, clutter %zu\n",
+                world.settlements.size(), world.buildings.size(), world.roadProps.size(),
+                world.trees.size(), world.bushes.size(), world.rocks.size(), world.clutter.size());
     CHECK(h.hex() == "9777cdc95ce294fa"); // quantized: robust against last-bit jitter
     CHECK(h.exact == 0x226d377ce411262full); // bit-identical world (dmath + no contraction)
 }
