@@ -286,12 +286,22 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     float dLate = 1e9f, lateK = 0.f;  // carves after the overlays (eye fissures)
     // tissue bodies (TissueLayer nodes): bones, muscles, fat pads in their own channels
     float tBone = 1e9f, tMuscle = 1e9f, tFat = 1e9f, tSkin = 1e9f, tBoneHull = 1e9f, tBoneCarve = 1e9f;
+    // limb skin per side: blended into the trunk with a small radius, so hanging arms and
+    // the thighs do not web into the torso / each other
+    float tLimb[4] = {1e9f, 1e9f, 1e9f, 1e9f}; // armL, armR, legL, legR
     const bool skinView = an.view == AnatomyView::Skin;
     const float tissueK = an.tissueSkinK > 0.f ? an.tissueSkinK : 0.6f * an.skinBlendK;
     for (const Skeleton::Prim& prim : skel.prims()) {
-        if (p.x < prim.aabbMin.x - margin || p.x > prim.aabbMax.x + margin ||
-            p.y < prim.aabbMin.y - margin || p.y > prim.aabbMax.y + margin ||
-            p.z < prim.aabbMin.z - margin || p.z > prim.aabbMax.z + margin)
+        // the ellipsoid bound scales distances by its shortest axis: outside the box along a
+        // long axis the field grows slower, so the cull margin grows by the axis ratio (else
+        // the blend is cut off at the box faces -> straight seams in the skin)
+        // (tissue prims only: the classic blob creatures keep their tuned look)
+        const float pm = prim.capsule || prim.layer == TissueLayer::Body ? margin
+                                      : margin * std::fmax(prim.ell.x, std::fmax(prim.ell.y, prim.ell.z)) /
+                                            std::fmax(1e-3f, std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z)));
+        if (p.x < prim.aabbMin.x - pm || p.x > prim.aabbMax.x + pm ||
+            p.y < prim.aabbMin.y - pm || p.y > prim.aabbMax.y + pm ||
+            p.z < prim.aabbMin.z - pm || p.z > prim.aabbMax.z + pm)
             continue;
         if (prim.layer != TissueLayer::Body) {
             if (prim.carve) { // openings in the bones (orbits, nasal aperture): skeleton views only
@@ -319,7 +329,18 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
                     break;
                 case TissueLayer::Muscle:
                     tMuscle = sminK(tMuscle, pd, an.muscleBlendK * prim.blend * 0.5f);
-                    if (prim.part != BodyPart::Head) tSkin = sminK(tSkin, pd, tissueK * prim.blend);
+                    if (prim.part == BodyPart::Head) break;
+                    {
+                        const bool arm = prim.part == BodyPart::ArmUpper || prim.part == BodyPart::ArmLower;
+                        const bool leg = prim.part == BodyPart::LegUpper || prim.part == BodyPart::LegLower;
+                        const float cx = prim.capsule ? 0.5f * (prim.a.x + prim.b.x) : prim.a.x;
+                        if (arm || leg) {
+                            float& d = tLimb[(leg ? 2 : 0) + (cx > 0.f ? 1 : 0)];
+                            d = sminK(d, pd, tissueK * prim.blend);
+                        } else {
+                            tSkin = sminK(tSkin, pd, tissueK * prim.blend);
+                        }
+                    }
                     break;
                 case TissueLayer::Fat: tFat = sminK(tFat, pd, tissueK * prim.blend); break;
                 default: break;
@@ -400,6 +421,10 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
         if (an.view == AnatomyView::Muscles) d = sminK(tMuscle, tBone, 0.3f * an.muscleBlendK);
         return d;
     }
+    tSkin = sminK(tSkin, tLimb[2], 0.8f * tissueK);
+    tSkin = sminK(tSkin, tLimb[3], 0.8f * tissueK);
+    tSkin = sminK(tSkin, tLimb[0], 0.3f * tissueK);
+    tSkin = sminK(tSkin, tLimb[1], 0.3f * tissueK);
     if (tSkin < 1e8f || tBoneHull < 1e8f || tFat < 1e8f) {
         // skin over the tissue body: smooth hull of the muscles, subcutaneous bones (skull,
         // clavicles, iliac crest, knees, shins, ankles) and fat pads, plus the fat layer

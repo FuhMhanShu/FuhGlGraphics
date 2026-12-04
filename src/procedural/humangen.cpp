@@ -590,7 +590,7 @@ Anatomy deriveHumanAnatomy(const HumanBlueprint& bp) {
         // skin over the muscle layer: a moderate hull radius (overlapping bellies swell with a
         // large one) + subcutaneous fat (women more, smoother contours)
         const bool female = bp.sex == Sex::Female;
-        an.tissueSkinK = an.skinBlendK * (0.6f + 0.22f * bp.fat + (female ? 0.12f * bp.puberty : 0.f));
+        an.tissueSkinK = an.skinBlendK * (0.7f + 0.22f * bp.fat + (female ? 0.12f * bp.puberty : 0.f));
         an.fatThickness += 0.0025f * H * (female ? 1.f + 0.8f * bp.puberty : 1.f) * (0.6f + bp.fat);
     }
     return an;
@@ -734,6 +734,7 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
             case BodyPart::Bone: r = BoneR; break;
             default: r = Skin; break;
         }
+        if (look.nude && (r == Top || r == Bottom || r == Shoes)) r = Skin;
         if (nd.name == "earL" || nd.name == "earR" || nd.name.rfind("helix", 0) == 0 || nd.name.rfind("lobe", 0) == 0 ||
             nd.name.rfind("scapha", 0) == 0)
             r = Ear;

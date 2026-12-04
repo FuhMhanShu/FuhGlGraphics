@@ -132,6 +132,7 @@ struct HumanLook {
     fuhgl::math::Vec3 shoes{0.12f, 0.10f, 0.09f};
     Clothing clothing = Clothing::ShirtTrousers;
     bool longSleeves = false;
+    bool nude = false; ///< no clothing regions: the whole body is painted as skin (anatomy views)
     float hairDensity = 1.f;      ///< < 1 lets the scalp shine through (babies, elderly)
     float roughness = 0.6f;
     // zombie overlays (0 = alive)
