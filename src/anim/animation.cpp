@@ -100,9 +100,18 @@ void AnimationPlayer::applyTo(const std::map<std::string, scene::Node*>& nodes) 
         if (!ch.translations.empty()) t0 = tv;
         if (!ch.rotations.empty()) r0 = rv;
         if (!ch.scales.empty()) s0 = sv;
-        it->second->translation = t0;
-        it->second->rotation = r0;
-        it->second->scale = s0;
+        scene::Node& target = *it->second;
+        // B3c: report only real changes, so a paused/finished clip keeps the incremental
+        // runtime view idle
+        const bool moved = target.translation.x != t0.x || target.translation.y != t0.y ||
+                           target.translation.z != t0.z || target.rotation.x != r0.x ||
+                           target.rotation.y != r0.y || target.rotation.z != r0.z ||
+                           target.rotation.w != r0.w || target.scale.x != s0.x || target.scale.y != s0.y ||
+                           target.scale.z != s0.z;
+        target.translation = t0;
+        target.rotation = r0;
+        target.scale = s0;
+        if (moved) target.touch();
     }
 }
 

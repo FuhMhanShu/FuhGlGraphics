@@ -19,6 +19,17 @@ std::uint64_t graphStamp() { return graphStampCounter().load(std::memory_order_r
 
 void markGraphChanged() { graphStampCounter().fetch_add(1, std::memory_order_relaxed); }
 
+namespace {
+std::atomic<std::uint64_t>& contentStampCounter() {
+    static std::atomic<std::uint64_t> stamp{1};
+    return stamp;
+}
+} // namespace
+
+std::uint64_t contentStamp() { return contentStampCounter().load(std::memory_order_relaxed); }
+
+void markContentChanged() { contentStampCounter().fetch_add(1, std::memory_order_relaxed); }
+
 // --- Instancing -----------------------------------------------------------------------
 
 std::vector<fuhgl::math::Mat4> Instancing::makeLocalInstances() const {

@@ -27,7 +27,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Shader library (B1) | DONE | GLSL still embedded C++ literals; move to `shaders/*.glsl` build-embedded files + material permutations: TODO (next B step) |
 | Material blocks/instances (B2a) | DONE | special materials (water/glass/fire/terrain) not yet mapped onto blocks |
 | Scene runtime hot paths (B3a) | DONE (−56 % instructions) | — |
-| Runtime scene view (B3b) | DONE (flat pre-order records, linear update, flat fill) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
+| Runtime scene view (B3b/B3c) | DONE (flat pre-order records, linear update, flat fill; opt-in incremental update via revision stamp) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
 | Asset database (B4a) | DONE (source → derived, ids, dependency graph, incremental import) | — |
 | GPU asset pipeline (B4b) | DONE for meshes + raw textures (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | GpuMaterial/GpuAnimation kinds, editor asset browser, shader library reading through the database: TODO |
 | GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
@@ -471,6 +471,26 @@ Tests: `test_scene_runtime.cpp` extends the B3a checks with a 32-deep chain (wor
 composed local matrices, AABB propagated to the root), structure-stamp invalidation (a new
 child appears in the next fill without a manual rebuild), frustum-culling parity (culled
 subtree skipped by depth) and the printed 100k-node measurement.
+
+### B3c — Opt-in change tracking (done)
+
+`Scene::setChangeTracking(true)` makes `RuntimeView::update()` incremental; default is **off**
+(full recompute, bit-identical to before — `Node` fields are public, so edits can't be
+detected automatically):
+
+* writers report edits with `Node::touch()` (sets the node's dirty flag, bumps the global
+  `contentStamp()`); `markContentChanged()` bumps the stamp only. Already wired: scene
+  commands (create/set transform + undo), `AnimationPlayer::applyTo` (only on changed
+  values), scene deserialization, terrain commands (+ undo);
+* idle frame (stamp unchanged, no structure change): O(1), zero recomputation;
+* otherwise pass 1 (pre-order) recomputes world matrices of dirty nodes and their subtrees,
+  pass 2 (reverse) recomputes AABBs of changed nodes and propagates to ancestors;
+  structure change → full update;
+* contract: with tracking on, an edit without `touch()` is not picked up (tested).
+
+Measured (Release, llvmpipe container, 100 000 mesh nodes): idle 0.0000 ms, one moving leaf
+0.66 ms, full recompute 31.8 ms. Tests: incremental result == full result bit-for-bit
+(world matrices + AABBs) after leaf/inner/mesh-entry/structure edits, update counters.
 
 ### B4a — Asset database (done)
 
