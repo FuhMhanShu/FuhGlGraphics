@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (skeleton-first human anatomy, work in progress — see docs/CHARACTER_PIPELINE.md)
+
+- Humans are built from bones → muscles → fat → skin (`human_anatomy.cpp`); tissue nodes (`TissueLayer`) are non-joint nodes after `Skeleton::jointCount()`.
+- `Anatomy::view` (skin / muscles / skeleton), `paintAnatomyView()`, `HumanLook::nude`, anatomy triptych mode in the screenshot example (A-pose).
+- Fixed: SDF cull margin of long tissue ellipsoids (straight seams in the skin).
+- Open: torso shape, hip/thigh transition, hands/feet, ears.
+
 ### Added (character pipeline, step 4 — see docs/CHARACTER_PIPELINE.md)
 
 - `character/character_ssss.hpp`: separable screen-space subsurface scattering (sum-of-Gaussians skin profile kernel, depth/normal/non-skin aware 1D passes, GLSL + CPU reference) and the character LOD controller (distance bands with hysteresis, screen-size feature gating, vertex budget, SSSS pass skipping).

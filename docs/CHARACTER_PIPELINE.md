@@ -228,3 +228,32 @@ Before / after (same seeds):
 
 ![before](images/character_faces_before.png)
 ![after](images/character_faces.png)
+
+## Skeleton-first human anatomy (work in progress)
+
+Humans (`HumanBlueprint::anatomical = true`, default) are modelled like in a sculpting
+workflow: **skeleton → muscles → fat → skin** (`src/procedural/human_anatomy.cpp`,
+`addHumanAnatomy()`).
+
+- **Tissue nodes**: `SkeletonNode::layer` (`TissueLayer::Skeletal` subcutaneous bone,
+  `DeepBone`, `Muscle`, `Fat`). They are not rig joints: `Skeleton::finalize()` sorts them
+  after the joints, `Skeleton::jointCount()` bounds rig, skinning and glTF export, and
+  `prim.skinJoint` names the joint that skins them. `applyPose()` moves them rigidly with
+  their parent joint.
+- **Stage 1 bones**: S-curved spine (24 vertebrae), 10 rib pairs, sternum, clavicles,
+  scapulae, pelvis, limb bones, hand/foot bones, skull with orbits and nasal aperture.
+- **Stage 2 muscles**: fusiform capsules (`SkeletonNode::tendon` = end/belly radius ratio)
+  for deltoid, arm, chest, back, abdomen, hip, thigh, calf, neck and jaw muscles, plus core
+  volumes (rib cage, abdomen, pelvis) that hold the blueprint silhouette.
+- **Fat**: breasts, belly, female hip/buttock/thigh pads.
+- **Skin**: smooth hull over muscles + subcutaneous bones + fat (`Anatomy::tissueSkinK`),
+  limbs blended per side with a smaller radius, then `fatThickness`. The sculpted head
+  (face, ears, eyes) is unchanged.
+- **Views**: `Anatomy::view` = `Skin` / `Muscles` / `Skeleton`; `paintAnatomyView()` colors
+  bone/muscle/tendon; `HumanLook::nude` paints the whole skin. The screenshot example renders
+  triptychs: `fuhglgraphics_character_screenshot <prefix> anatomy`.
+
+**Open points (next steps)**: torso still box-like (waist taper, male V-shape, female
+curves), thigh-to-hip transition too narrow at the top, hands/feet still mitten/block
+shapes, ears beside the head too large, a bulge under the male chin, faint lines on the
+chest in the skin view.
