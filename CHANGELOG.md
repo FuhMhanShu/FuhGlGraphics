@@ -14,6 +14,22 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   Test world: chunk meshes 525 → 133, chunk GPU geometry 87.8 → 28.9 MiB. Needs C5 pools;
   unpooled houses and landmarks stay baked. Streamer `protoPlacements_` is now a map.
 
+### Added (G32 — human fantasy modes: robot, warrior, vampire)
+
+- `HumanModeParams { mode, strength, seed, boneArmor, exposedMechanics }` +
+  `HumanMode { Normal, Robot, Warrior, Vampire }` in `procedural/humangen.hpp`: four transforms
+  that replace the same stages the zombie mode replaces — `modeSkeleton` (robot: upright rigid
+  build, flat actuator housings at the joints, no hair; warrior: broader shoulders, +15 % limb
+  radii, appended bone plates for shoulder/forearm/shin; vampire: longer limbs and neck, high
+  cheekbones, pointed ears, fangs, feet kept on the floor), `modeAnatomy` (hard machined shell vs
+  crisp muscle grooves vs thin sinewy layers), `modeLook` (armor plating with seam lines and
+  exposed actuators vs bare scarred skin vs alabaster skin with visible veins; new
+  `Clothing::None` for the bare study) and `modeGait` (stiff/precise, heavy, gliding).
+  `strength` 0 is a plain human. MCP `procedural_creature` (`preset: "human"`) gained
+  `mode` + `modeStrength`. Unit test `testHumanModes`.
+- Fixed: the beard mask in `paintHuman()` had no head-local bound and painted the whole front of
+  the body in hair color once skin was visible (previously hidden by clothing).
+
 ### Added (C5 — city house pools, opt-in)
 
 - `WorldGenParams::cityHouseVariants` (default 0 = unchanged): city houses share quantized

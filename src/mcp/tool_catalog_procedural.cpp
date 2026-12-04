@@ -245,6 +245,24 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
     procedural::ZombieParams zp;
     zp.seed = seed;
     zp.decay = clampFloat(static_cast<float>(argNum(a, "decay", 0.7)), 0.f, 1.f);
+    // human fantasy modes (skeleton -> musculature -> skin replaced per mode); exclusive with
+    // the zombie mode, which rewrites the same stages
+    const std::string modeName = argStr(a, "mode", "none");
+    if (modeName != "none" && modeName != "robot" && modeName != "warrior" && modeName != "vampire") {
+        if (err) *err = "unknown mode: " + modeName + " (none|robot|warrior|vampire)";
+        return jsonNull();
+    }
+    procedural::HumanModeParams mp;
+    mp.mode = modeName == "robot" ? procedural::HumanMode::Robot
+              : modeName == "warrior" ? procedural::HumanMode::Warrior
+                                      : modeName == "vampire" ? procedural::HumanMode::Vampire
+                                                              : procedural::HumanMode::Normal;
+    mp.strength = clampFloat(static_cast<float>(argNum(a, "modeStrength", 0.7)), 0.f, 1.f);
+    mp.seed = seed;
+    if (zombie && mp.mode != procedural::HumanMode::Normal) {
+        if (err) *err = "zombie and mode are exclusive";
+        return jsonNull();
+    }
     if (preset == "quadruped" || preset == "reptile") {
         // G30 presets (zombie mode: posture/emaciation via the shared skeleton rules)
         procedural::Skeleton skel = preset == "reptile" ? procedural::makeReptile() : procedural::makeQuadruped();
@@ -311,17 +329,22 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
             procedural::zombifySkeleton(skel, zp);
             an = procedural::zombifyAnatomy(an, skel, zp);
             look = procedural::zombifyLook(look, zp);
+        } else {
+            procedural::modeSkeleton(skel, mp);
+            an = procedural::modeAnatomy(an, mp);
+            look = procedural::modeLook(look, mp);
         }
         surf = procedural::extractSurface(skel, an, res, Vec3{1.f, 1.f, 1.f});
         procedural::paintHuman(surf, skel, hb, look, an);
         extra["stature"] = jsonNumber(hb.stature);
-        if (argBool(a, "hair", true)) { // strand hair (+ full beard), part of the skinned mesh
+        if (argBool(a, "hair", true) && look.hairDensity > 0.f) { // strand hair (+ full beard)
             const fuhgl::render::MeshData hair = procedural::generateHair(skel, hb, look, an, {}, seed);
             extra["hairTriangles"] = jsonNumber(static_cast<double>(hair.indices.size() / 3));
             procedural::appendMesh(surf.mesh, hair);
         }
         procedural::Gait gait = procedural::deriveHumanGait(hb);
         if (zombie) gait = procedural::zombifyGait(gait, zp);
+        else gait = procedural::modeGait(gait, mp);
         rigSkel = skel;
         rigGait = gait;
         rigBlend = an.skinBlendK;
@@ -334,7 +357,8 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
     const std::string glbPath = argStr(a, "exportGlb", "");
     if (!glbPath.empty()) {
         const anim::SkinWeights sw = procedural::computeSkinWeights(surf.mesh, rigSkel, 0.35f * rigBlend);
-        const anim::AnimationClip clip = procedural::bakeGaitClip(rigSkel, rig, rigGait, 24, zombie ? "shamble" : "walk");
+        const std::string clipName = zombie ? "shamble" : (modeName == "none" ? "walk" : modeName);
+        const anim::AnimationClip clip = procedural::bakeGaitClip(rigSkel, rig, rigGait, 24, clipName);
         std::string e;
         if (!procedural::exportRiggedGlb(glbPath, surf.mesh, sw, rig, {clip}, {}, &e)) {
             if (err) *err = e;
@@ -346,6 +370,7 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
     io::Json r = meshResult(host, a, preset == "human" ? "human" : "creature_g32", surf.mesh);
     r.obj["preset"] = jsonString(preset);
     r.obj["zombie"] = jsonBool(zombie);
+    r.obj["mode"] = jsonString(modeName);
     for (const auto& kv : extra) r.obj[kv.first] = kv.second;
     return r;
 }

@@ -133,13 +133,14 @@ Nahaufnahme des Carnivoren im Profil — Turing-Flecken und Countershading im Fa
 - CI: `docs-screenshots` rendert `docs/images/ci/g32_creature_showcase_{wide,closeup}.png`,
   per PSNR gegen die eingecheckten Referenzen oben gegated.
 
-## G32-Korrekturen, Menschen und Zombie-Modus
+## G32-Korrekturen, Menschen, Zombie-Modus und Fantasy-Modi
 
 Der Generator wurde überarbeitet (Details: [docs/CREATURE_GENERATION.md](../../CREATURE_GENERATION.md)
 §10): realistische Allometrie, Füße auf dem Boden, Hinterbeine für Bipeden, sichtbare
 Augen/Ohren, größenabhängige Anatomie (`deriveAnatomy()`), korrekte Abwicklungsachse,
 lesbare Turing-Muster, Knie-IK in der Sagittalebene. Neu: Menschen jeden Geschlechts und
-Alters (`procedural/humangen.hpp`) und ein Zombie-Modus für Kreaturen und Menschen.
+Alters (`procedural/humangen.hpp`), ein Zombie-Modus für Kreaturen und Menschen und die
+Fantasy-Modi der Menschen (Roboter, Krieger, Vampir).
 
 ```cpp
 #include <fuhglgraphics/procedural/humangen.hpp>
@@ -189,6 +190,30 @@ Zombie-Modus auf einem Herbivoren, vier Menschen und einem Carnivoren:
 
 ![G32 Lineup: Zombies](../../images/g32_lineup_zombies.png)
 
+### Fantasy-Modi: Roboter, Krieger, Vampir
+
+`HumanModeParams` ersetzt die drei Modellier-Stufen (Skelett -> Muskulatur -> Haut) und den Gang
+— genauso, wie es `ZombieParams` für die Kreaturen tut; `strength` 0 lässt den Menschen
+unverändert. Designdetails: [docs/CREATURE_GENERATION.md](../../CREATURE_GENERATION.md) 9.1.
+
+```cpp
+HumanModeParams mp;                       // Normal (Standard) | Robot | Warrior | Vampire
+mp.mode = HumanMode::Robot;
+mp.strength = 0.7f;
+modeSkeleton(skel, mp);                   // aufrechter, starrer Bau, Aktuatorgehäuse, keine Haare
+an = modeAnatomy(an, mp);                 // Maschinenhülle: harte Blends, kein Fett, keine Falten
+look = modeLook(look, mp);                // Panzerung (Platten, Nähte, Gelenkspalten), kein Bart
+const Gait gait = modeGait(deriveHumanGait(bp), mp);   // steif, präzise, kaum Atmung
+// Krieger: Knochenplatten an Schulter/Unterarm/Schienbein, dichte Muskulatur, nackte
+//          vernarbte Haut, schwerer Schritt — Vampir: längere Gliedmaßen/Hals, hohe
+//          Wangenknochen, spitze Ohren, Fangzähne, Alabasterhaut mit sichtbaren Venen
+```
+
+Die Modi sind exklusiv zum Zombie-Modus (beide schreiben dieselben Stufen um) und nutzen den
+normalen Oberflächenpfad: `paintHuman()` zeichnet Panzerung/Narben/Venen, die angehängten
+Platten- und Fang-Knoten sind normale Gelenke — Rigging und `exportRiggedGlb()` bleiben
+unverändert.
+
 Großflächige Wunden (aufgerissene Brust mit Rippen, Halsbiss, aufgerissene Wange mit Zähnen,
 bis auf den Knochen abgenagte Gliedmaße) und Strähnen-Haare (`procedural/hairgen.hpp`, an das
 geskinnte Mesh angehängt):
@@ -223,7 +248,8 @@ Lauf-Clip auf der GPU verformt (gleiche Posen wie im neu vernetzten Lauf-Shot ob
 ![G32 Lineup: Skinning](../../images/g32_lineup_skinned.png)
 
 Das MCP-Tool `procedural_creature` kennt `preset: "g32" | "human"` (+ `massKg`, `locomotion`,
-`diet` / `sex`, `age`, `skinTone`, `hairTone`, `bodyFat`), `zombie: true` (+ `decay`) und
+`diet` / `sex`, `age`, `skinTone`, `hairTone`, `bodyFat`), `zombie: true` (+ `decay`),
+`mode: none|robot|warrior|vampire` (+ `modeStrength`, exklusiv zu `zombie`) und
 `exportGlb: "<Pfad>"` (geriggtes, geskinntes .glb mit gebackenem Lauf-Clip).
 
 ## Tests
