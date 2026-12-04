@@ -362,6 +362,49 @@ std::map<ChunkCoord, CityChunkParts> prepareCityChunks(const GeneratedWorld& wor
     return parts;
 }
 
+namespace {
+
+// C5b: the mesh and chunk kind of one house part (0 walls, 1 roof, 2 details, 3 glass, 4 interior, 5 doors)
+const MeshData& housePartMesh(const PlacedMesh& proto, int part, ChunkMeshKind& kind) {
+    switch (part) {
+    case 0: kind = ChunkMeshKind::BuildingWalls; return proto.mesh;
+    case 1: kind = ChunkMeshKind::BuildingRoof; return proto.roofMesh;
+    case 2: kind = ChunkMeshKind::BuildingDetail; return proto.detailMesh;
+    case 3: kind = ChunkMeshKind::BuildingGlass; return proto.glassMesh;
+    case 4: kind = ChunkMeshKind::BuildingDetail; return proto.interiorMesh;
+    default: kind = ChunkMeshKind::BuildingDetail; return proto.doorMesh;
+    }
+}
+
+/// C5b: records one house as instances of its prototype parts (same transform as appendTransformed).
+void addHouseInstances(ChunkData& out, const GeneratedWorld& w, const PlacedMesh& pm, const Vec3& worldPos,
+                       bool interiors) {
+    const PlacedMesh& proto = w.houseOf(pm);
+    const fuhgl::math::Mat4 xf = fuhgl::math::translate(worldPos) * fuhgl::math::rotateY(pm.rotY) *
+                                 fuhgl::math::scale(Vec3{pm.scale, pm.scale, pm.scale});
+    for (int part = 0; part < kHousePartCount; ++part) {
+        if (part >= 4 && !interiors) break;
+        ChunkMeshKind kind;
+        if (housePartMesh(proto, part, kind).vertexCount() == 0) continue;
+        const int key = houseProtoKey(pm.housePrototype, part);
+        ChunkInstances* ci = nullptr;
+        for (ChunkInstances& e : out.instances)
+            if (e.prototype == key) ci = &e;
+        if (!ci) {
+            out.instances.push_back({key, kind, {}});
+            ci = &out.instances.back();
+        }
+        ci->world.push_back(xf);
+    }
+    // the chunk bounds follow the house position (the batches are culled per instance)
+    out.boundsMin = {std::min(out.boundsMin.x, worldPos.x), std::min(out.boundsMin.y, worldPos.y),
+                     std::min(out.boundsMin.z, worldPos.z)};
+    out.boundsMax = {std::max(out.boundsMax.x, worldPos.x), std::max(out.boundsMax.y, worldPos.y),
+                     std::max(out.boundsMax.z, worldPos.z)};
+}
+
+} // namespace
+
 ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord c,
                      const std::map<ChunkCoord, CityChunkParts>* cityParts) {
     ChunkData out;
@@ -457,6 +500,10 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
     for (std::size_t b = 0; b < w.buildings.size(); ++b) {
         const PlacedMesh& pm = w.buildings[b];
         if (!inChunk(pm.position)) continue;
+        if (p.instancedHouses && pm.housePrototype >= 0) { // C5b: instance of the shared prototype
+            addHouseInstances(out, w, pm, pm.position, p.includeBuildingInteriors);
+            continue;
+        }
         const PlacedMesh& hs = w.houseOf(pm); // C5: own or shared prototype meshes
         auto part = [&](const MeshData& src, ChunkMeshKind kind) {
             if (src.vertexCount() == 0) return;
@@ -497,6 +544,10 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
                     if (m.indices.empty()) return;
                     growBounds(m, out.boundsMin, out.boundsMax);
                     out.meshes.push_back(objectLods(std::move(m), ChunkMeshKind::Bushes, -1, p, unit));
+                    return;
+                }
+                if (p.instancedHouses && pm.housePrototype >= 0) { // C5b: instance of the shared prototype
+                    addHouseInstances(out, w, pm, worldPos, false);
                     return;
                 }
                 auto part = [&](const MeshData& src, ChunkMeshKind kind) {
@@ -691,15 +742,26 @@ WorldStreamer::WorldStreamer(const GeneratedWorld& world, scene::Node& parent, S
         cityParts = std::make_shared<const std::map<ChunkCoord, CityChunkParts>>(
             prepareCityChunks(world, sp));
     scheduler_ = std::make_unique<ChunkScheduler>(world, std::move(sp), std::move(cityParts));
-    // C3c: placements per prototype (sizes the batches once) + the default vegetation preset
-    protoPlacements_.assign(world.vegetationPrototypes.size(), 0);
+    // C3c/C5b: placements per batch key (sizes the batches once) + the default preset
     for (const auto* list : {&world.trees, &world.bushes})
         for (const procedural::PlacedMesh& pm : *list)
-            if (pm.prototype >= 0 && pm.prototype < static_cast<int>(protoPlacements_.size()))
-                ++protoPlacements_[static_cast<std::size_t>(pm.prototype)];
+            if (pm.prototype >= 0 && pm.prototype < static_cast<int>(world.vegetationPrototypes.size()))
+                ++protoPlacements_[pm.prototype];
+    auto countHouse = [&](const procedural::PlacedMesh& pm) {
+        if (pm.housePrototype < 0 || pm.housePrototype >= static_cast<int>(world.housePrototypes.size())) return;
+        const procedural::PlacedMesh& proto = world.housePrototypes[static_cast<std::size_t>(pm.housePrototype)];
+        for (int part = 0; part < kHousePartCount; ++part) {
+            ChunkMeshKind kind;
+            if (housePartMesh(proto, part, kind).vertexCount() > 0) ++protoPlacements_[houseProtoKey(pm.housePrototype, part)];
+        }
+    };
+    for (const procedural::PlacedMesh& pm : world.buildings) countHouse(pm);
+    for (const procedural::PlacedCity& city : world.cities)
+        for (const procedural::PlacedMesh& pm : city.buildings) countHouse(pm);
     vegMaterial_.builtinShader = true;
     vegMaterial_.roughness = 0.9f;
-    if (scheduler_->params().instancedVegetation && !world.vegetationPrototypes.empty())
+    if ((scheduler_->params().instancedVegetation && !world.vegetationPrototypes.empty()) ||
+        (scheduler_->params().instancedHouses && !world.housePrototypes.empty()))
         protoWorker_ = std::thread([this] { protoWorkerLoop(); });
 }
 
@@ -719,7 +781,15 @@ void WorldStreamer::protoWorkerLoop() {
             protoQueue_.pop_front();
         }
         // same LOD policy as the batched objects
-        ChunkMeshData md = objectLods(MeshData(world_.vegetationPrototypes[static_cast<std::size_t>(id)]), kind, -1, p, unit);
+        MeshData src;
+        if (isHouseProtoKey(id)) { // C5b: one part of a shared house prototype
+            const int hp = housePrototypeOfKey(id);
+            if (hp >= 0 && hp < static_cast<int>(world_.housePrototypes.size()))
+                src = housePartMesh(world_.housePrototypes[static_cast<std::size_t>(hp)], housePartOfKey(id), kind);
+        } else {
+            src = world_.vegetationPrototypes[static_cast<std::size_t>(id)];
+        }
+        ChunkMeshData md = objectLods(std::move(src), kind, -1, p, unit);
         std::lock_guard<std::mutex> lk(protoMutex_);
         protoReady_[id] = std::move(md);
     }
@@ -1018,7 +1088,8 @@ void WorldStreamer::syncInstanceBatches() {
                 levels.push_back(std::move(m));
             }
             if (levels.size() != md.lods.size() || !pr.lod.create(std::move(levels), md.distances)) continue;
-            pr.maxInstances = std::max(1, protoPlacements_[static_cast<std::size_t>(id)]);
+            const auto pit = protoPlacements_.find(id);
+            pr.maxInstances = std::max(1, pit == protoPlacements_.end() ? 0 : pit->second);
             pr.batch = std::make_unique<render::InstanceBatch>();
             const bool ok = pr.lod.levelCount() > 1 ? pr.batch->create(pr.lod, pr.maxInstances)
                                                     : pr.batch->create(const_cast<fuhgl::render::Mesh&>(pr.lod.level(0)),
@@ -1028,7 +1099,7 @@ void WorldStreamer::syncInstanceBatches() {
                 continue;
             }
             pr.batch->material = &vegMaterial_;
-            pr.batch->castShadow = true; // like the batched trees/bushes
+            pr.batch->castShadow = pr.kind != ChunkMeshKind::BuildingGlass; // like the batched trees/bushes (glass casts none)
             if (batchSetup_) batchSetup_(*pr.batch, pr.kind, id);
         }
         if (pr.batch) pr.batch->setTransforms(all.data(), static_cast<int>(all.size()));

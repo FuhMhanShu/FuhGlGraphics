@@ -240,6 +240,81 @@ int main() {
         for (const fuhglgraphics::render::InstanceBatch* b : streamer.instanceBatches()) inst2 += static_cast<std::size_t>(b->instanceCount());
         expect(inst2 == afterA, "batches follow unloads/loads");
     }
+    // C5b: pooled city houses streamed as instances (one culled LOD batch per prototype part)
+    {
+        procedural::WorldGenParams cp;
+        cp.mode = procedural::WorldGenParams::Mode::World;
+        cp.seed = 7u;
+        cp.worldSize = 200.f;
+        cp.terrainGrid = 65;
+        cp.erosionDroplets = 200;
+        cp.thermalPasses = 1;
+        cp.treeCount = cp.bushCount = cp.rockCount = cp.clutterCount = 0;
+        cp.settlementCount = 0;
+        cp.cityCount = 1;
+        cp.cityHouseVariants = 2;
+        cp.stopAfter = procedural::WorldStage::Settlements;
+        const procedural::GeneratedWorld cw = procedural::generateWorld(cp);
+        if (!cw.cities.empty() && !cw.housePrototypes.empty()) {
+            world::StreamParams hp = sp;
+            hp.chunksPerSide = 8;
+            hp.streamCities = true;
+            hp.instancedHouses = true;
+            hp.includeBuildingInteriors = false;
+            hp.loadRadius = 400.f; // the whole small world
+            const fuhgl::math::Vec3 camC{cw.cities[0].origin.x, cw.cities[0].origin.y + 10.f, cw.cities[0].origin.z};
+            world::WorldStreamer streamer(cw, worldNode, hp);
+            int setups = 0;
+            streamer.setBatchSetup([&](fuhglgraphics::render::InstanceBatch&, world::ChunkMeshKind kind, int key) {
+                ++setups;
+                expect(world::isHouseProtoKey(key) && kind >= world::ChunkMeshKind::BuildingWalls, "house batch key/kind");
+            });
+            streamer.preload(camC);
+            std::size_t expected = 0;
+            for (const auto& pm : cw.cities[0].buildings) {
+                const world::ChunkCoord c = world::chunkAt(cw, hp.chunksPerSide, cw.cities[0].origin.x + pm.position.x,
+                                                           cw.cities[0].origin.z + pm.position.z);
+                if (!streamer.isResident(c)) continue;
+                const procedural::PlacedMesh& pr = cw.houseOf(pm);
+                for (const fuhgl::render::MeshData* d : {&pr.mesh, &pr.roofMesh, &pr.detailMesh, &pr.glassMesh})
+                    if (d->vertexCount() > 0) ++expected;
+            }
+            std::size_t instances = 0;
+            for (const fuhglgraphics::render::InstanceBatch* b : streamer.instanceBatches())
+                instances += static_cast<std::size_t>(b->instanceCount());
+            std::fprintf(stderr, "gl_smoke_streaming: C5b %zu house batches, %zu instances (expected %zu), %zu prototypes\n",
+                         streamer.instanceBatches().size(), instances, expected, cw.housePrototypes.size());
+            // baked reference (same world, houses merged into the chunk meshes)
+            std::size_t bakedMeshes = 0, bakedBytes = 0;
+            {
+                world::StreamParams bp = hp;
+                bp.instancedHouses = false;
+                world::WorldStreamer baked(cw, worldNode, bp);
+                baked.preload(camC);
+                bakedMeshes = baked.residentMeshCount();
+                bakedBytes = baked.stats().residentGpuBytes;
+                expect(baked.instanceBatches().empty(), "baked houses: no batches");
+            }
+            std::fprintf(stderr, "gl_smoke_streaming: C5b chunk meshes %zu (baked %zu), chunk GPU %.2f MiB (baked %.2f MiB)\n",
+                         streamer.residentMeshCount(), bakedMeshes, streamer.stats().residentGpuBytes / 1048576.0,
+                         bakedBytes / 1048576.0);
+            expect(streamer.residentMeshCount() < bakedMeshes && streamer.stats().residentGpuBytes < bakedBytes,
+                   "pooled houses left the chunk meshes");
+            expect(expected > 0 && instances == expected, "every resident pooled house part is one batch instance");
+            expect(setups == static_cast<int>(streamer.instanceBatches().size()) && setups > 0, "batch setup once per batch");
+            fuhglgraphics::render::DeferredRenderer r;
+            expect(r.create(128, 72, 0), "renderer (houses)");
+            fuhgl::FirstPersonCamera c;
+            c.position = camC;
+            c.pitch = -0.3f;
+            scene::FrameData f;
+            scene.fillFrame(f, &c, 128, 72, false);
+            f.view.lights.push_back(fuhgl::render::Light::directional({-0.4f, -0.9f, -0.3f}, {1.f, 0.95f, 0.9f}, 2.5f));
+            r.setInstanceBatches(&streamer.instanceBatches());
+            r.render(f.view, &f.materialIds, &f.castShadow);
+            expect(r.profiler().counters().instanceBatches == streamer.instanceBatches().size(), "all house batches drawn");
+        }
+    }
     expect(fuhgl::gl::lastError() == fuhgl::gl::Error::NoError, "no GL errors");
 
     if (g_failures) {

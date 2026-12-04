@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (C5b — instanced house prototypes, opt-in)
+
+- `StreamParams::instancedHouses`: pooled city houses are drawn as culled LOD instance batches
+  per (house prototype, part) instead of baked chunk meshes (batch keys `houseProtoKey()`).
+  Test world: chunk meshes 525 → 133, chunk GPU geometry 87.8 → 28.9 MiB. Needs C5 pools;
+  unpooled houses and landmarks stay baked. Streamer `protoPlacements_` is now a map.
+
 ### Added (G32 — human fantasy modes: robot, warrior, vampire)
 
 - `HumanModeParams { mode, strength, seed, boneArmor, exposedMechanics }` +

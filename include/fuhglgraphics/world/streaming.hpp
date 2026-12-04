@@ -120,15 +120,31 @@ struct StreamParams {
     /// baked into the chunk meshes but drawn as instances: one culled LOD render::InstanceBatch
     /// per prototype over all resident chunks (WorldStreamer::instanceBatches()).
     bool instancedVegetation = false;
+    /// C5b: pooled city houses (WorldGenParams::cityHouseVariants) are drawn as instances too:
+    /// per house prototype and mesh part (walls / roof / details / glass, + interior and doors with
+    /// includeBuildingInteriors) one culled LOD render::InstanceBatch over all resident chunks.
+    /// Houses without a prototype stay baked. Per-house tint is not applied to instances.
+    /// Batch materials come from BatchSetup (kind + house key, see houseProtoKey()).
+    bool instancedHouses = false;
     /// C4: stream the cities (PlacedCity) chunk by chunk: the city's static slabs are cut
     /// per chunk (triangle centroid), its buildings/bushes/landmarks placed by position.
     /// Off by default: cities attach as before (city-local meshes at once).
     bool streamCities = false;
 };
 
+/// @brief C5b: batch keys >= kHouseProtoKeyBase address one mesh part of one house prototype
+/// (below: GeneratedWorld::vegetationPrototypes indices).
+constexpr int kHouseProtoKeyBase = 1 << 24;
+/// @brief House part indices: 0 walls, 1 roof, 2 details, 3 glass, 4 interior, 5 doors.
+constexpr int kHousePartCount = 6;
+inline int houseProtoKey(int housePrototype, int part) { return kHouseProtoKeyBase + housePrototype * 8 + part; }
+inline bool isHouseProtoKey(int key) { return key >= kHouseProtoKeyBase; }
+inline int housePrototypeOfKey(int key) { return (key - kHouseProtoKeyBase) / 8; }
+inline int housePartOfKey(int key) { return (key - kHouseProtoKeyBase) % 8; }
+
 /// @brief C3c: instances of one vegetation prototype inside a chunk (world transforms).
 struct ChunkInstances {
-    int prototype = -1; ///< index into GeneratedWorld::vegetationPrototypes
+    int prototype = -1; ///< index into GeneratedWorld::vegetationPrototypes, or a houseProtoKey() (C5b)
     ChunkMeshKind kind = ChunkMeshKind::Trees;
     std::vector<fuhgl::math::Mat4> world;
 };
@@ -400,7 +416,7 @@ private:
     bool protoStop_ = false;
     std::map<int, Proto> protos_;
     std::vector<render::InstanceBatch*> batchList_;
-    std::vector<int> protoPlacements_;      ///< placements per prototype in the whole world
+    std::map<int, int> protoPlacements_;    ///< placements per batch key (vegetation prototype / house part) in the whole world
     fuhgl::render::Material vegMaterial_;   ///< default preset for vegetation batches
     BatchSetup batchSetup_;
 };
