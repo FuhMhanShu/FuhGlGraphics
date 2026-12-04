@@ -7,6 +7,17 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (B4d — asset browser MCP tools)
+
+- `asset_list`, `asset_info`, `asset_import` over `ToolHost::assets` (AssetDatabase): list/filter,
+  detail with dependencies/dependents, incremental scan + import. Qt-free.
+
+### Added (B4c — PNG/JPEG textures in the asset database)
+
+- `.png`/`.jpg`/`.jpeg` importer (v1): decodes via `io::decodeImage` into the `FGGT` RGBA8
+  derived format (`assets::packTextureRGBA8`); `GpuAssets::requestTexture()` works on image
+  sources directly. Raw `FGGT` sources pass through. Docs: stale B4b "images not decoded" note fixed.
+
 ### Added (B3c — runtime view change tracking)
 
 - Opt-in incremental `RuntimeView::update()` via `Scene::setChangeTracking(true)` and

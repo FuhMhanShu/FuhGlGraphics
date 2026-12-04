@@ -30,6 +30,7 @@
 #include <vector>
 
 namespace fuhglgraphics::world { class WorldSimulation; }
+namespace fuhglgraphics::assets { class AssetDatabase; }
 namespace fuhglgraphics::weather { class WeatherSystem; }
 
 namespace fuhglgraphics::mcp {
@@ -50,6 +51,8 @@ struct ToolHost {
     world::WorldSimulation* simulation = nullptr;
     /// @brief Optional weather system (13d weather_* tools: state + parameters).
     weather::WeatherSystem* weather = nullptr;
+    /// @brief Optional asset database (asset_list / asset_info / asset_import tools).
+    assets::AssetDatabase* assets = nullptr;
     /// @brief Shape-spec -> GL mesh (like scene::defaultShapeResolver); empty = data-only.
     scene::MeshResolver meshResolver;
     /// @brief MeshData -> GL mesh (procedural attach); empty = data-only.
