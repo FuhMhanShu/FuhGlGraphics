@@ -117,10 +117,11 @@ void paintAnatomyView(SurfaceMasks& surf, const Skeleton& skel, AnatomyView view
 /// defined face), no scales, wrinkles that grow with age, belly sag with fat.
 Anatomy deriveHumanAnatomy(const HumanBlueprint& bp);
 
-/// @brief Clothing styles (chosen by age unless set explicitly).
-enum class Clothing { Auto, Onesie, ShirtShorts, ShirtTrousers, Cardigan };
+/// @brief Clothing styles (chosen by age unless set explicitly); `None` is the bare anatomy
+/// study of the fantasy modes (no cloth, no shoes).
+enum class Clothing { Auto, Onesie, ShirtShorts, ShirtTrousers, Cardigan, None };
 
-/// @brief Colors of a human: skin/hair/eyes plus clothing, and zombie overlays.
+/// @brief Colors of a human: skin/hair/eyes plus clothing, zombie and fantasy-mode overlays.
 struct HumanLook {
     fuhgl::math::Vec3 skin{0.80f, 0.62f, 0.50f};
     fuhgl::math::Vec3 lips{0.70f, 0.42f, 0.40f};
@@ -143,6 +144,16 @@ struct HumanLook {
     fuhgl::math::Vec3 rotColor{0.25f, 0.27f, 0.15f};
     fuhgl::math::Vec3 bloodColor{0.30f, 0.03f, 0.03f};
     fuhgl::math::Vec3 woundColor{0.36f, 0.09f, 0.08f};
+    // fantasy mode overlays (see HumanModeParams; 0 = plain human)
+    float facialHair = 1.f;       ///< scale of the blueprint's beard (robot: 0)
+    float plating = 0.f;          ///< robot: armor shell instead of skin and clothes
+    float scar = 0.f;             ///< warrior: scarred, weather-beaten skin
+    float vein = 0.f;             ///< vampire: translucent pallor with visible veins
+    fuhgl::math::Vec3 plateColor{0.11f, 0.12f, 0.14f};  ///< matte black armor panels
+    fuhgl::math::Vec3 seamColor{0.60f, 0.63f, 0.68f};   ///< polished silver panel edges
+    fuhgl::math::Vec3 mechColor{0.30f, 0.32f, 0.36f};   ///< actuators in the joint gaps
+    fuhgl::math::Vec3 scarColor{0.68f, 0.50f, 0.46f};   ///< pale scar tissue
+    fuhgl::math::Vec3 veinColor{0.36f, 0.42f, 0.55f};   ///< blue veins under the skin
 };
 
 /// @brief Traits -> look: skin tone (light..dark ramp), hair color (blond..black, greying
@@ -163,5 +174,48 @@ Gait deriveHumanGait(const HumanBlueprint& bp);
 /// @brief Zombie look: grey-green desaturated skin, dark lips, milky eyes, thinned hair,
 /// dirty, torn, bloody, desaturated clothes.
 HumanLook zombifyLook(const HumanLook& look, const ZombieParams& zp);
+
+// --- 9. fantasy modes (robot, warrior, vampire) ------------------------------------------
+
+/// @brief Fantasy modes on the human pipeline. Each one replaces the rules of the three
+/// stages (skeleton -> musculature -> skin) and of the locomotion, the way `ZombieParams`
+/// replaces them for the creature pipeline.
+enum class HumanMode {
+    Normal,   ///< plain human (every `mode*()` call is a no-op)
+    Robot,    ///< stage 1 = endoskeleton, 2 = actuators, 3 = armor plating
+    Warrior,  ///< dense musculature, scars and bone plates growing out of the skin
+    Vampire   ///< elongated graceful skeleton, lean sinewy muscles, alabaster skin
+};
+
+/// @brief Mode switches and how strongly the mode shows (`strength` 0 leaves the human
+/// untouched, 1 is its full expression).
+struct HumanModeParams {
+    HumanMode mode = HumanMode::Normal;
+    float strength = 0.7f;         ///< 0 = plain human .. 1 = full mode expression
+    unsigned seed = 1u;            ///< which side carries a detail, scar/plate placement
+    bool boneArmor = true;         ///< warrior: shoulder/forearm/shin bone plates
+    bool exposedMechanics = true;  ///< robot: open joint gaps with visible actuators
+};
+
+/// @brief Stage 1 - build of the mode, applied to the finalized skeleton and re-finalized:
+/// robot (upright rigid posture, flat actuator housings at the joints, no hair), warrior
+/// (broader shoulders, thicker muscle bodies, bone plates on shoulder/forearm/shin), vampire
+/// (longer limbs and neck, narrow trunk, high cheekbones, pointed ears, fangs). New nodes are
+/// appended, so indices of the human skeleton stay valid.
+void modeSkeleton(Skeleton& skel, const HumanModeParams& mp);
+
+/// @brief Stage 2 - layered anatomy of the mode: robot (hard machined blend radii, no fat, no
+/// sag, almost no folds), warrior (crisper muscle grooves, more folds, little fat), vampire
+/// (thin and sinewy, no fat, more tendon detail).
+Anatomy modeAnatomy(const Anatomy& an, const HumanModeParams& mp);
+
+/// @brief Stage 3 - surface of the mode: robot (matte black/silver plating, no hair or beard),
+/// warrior (bare, weathered skin with pale scars), vampire (bare, alabaster pallor, dark lips,
+/// visible veins).
+HumanLook modeLook(const HumanLook& look, const HumanModeParams& mp);
+
+/// @brief Locomotion of the mode: robot (stiff, precise, barely breathing), warrior (heavy,
+/// long strides), vampire (long, gliding, low lift).
+Gait modeGait(const Gait& gait, const HumanModeParams& mp);
 
 } // namespace fuhglgraphics::procedural

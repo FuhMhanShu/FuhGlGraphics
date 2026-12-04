@@ -465,6 +465,69 @@ any skeleton/palette/gait from §1–§8:
 - `zombifyGait`: slower cadence, short shuffling steps (low lift), limp (late, short right
   steps), more sway, stiff arms, no breathing.
 
+## 9.1 Fantasy modes: robot, warrior, vampire (humans)
+
+`HumanModeParams { mode, strength, seed, boneArmor, exposedMechanics }` in
+`procedural/humangen.hpp` mirrors the zombie mode as four transforms on the human pipeline, and
+it maps 1:1 onto the three-layer modeling workflow *skeleton -> musculature -> skin*:
+`strength` 0 leaves the figure untouched (every function returns early), 1 is the full
+expression, values in between fade the details in.
+
+- `modeSkeleton` (stage 1, re-finalized):
+  - **Robot**: the ageing stoop is straightened out (neck/head z-offset), shoulder/elbow/wrist/
+    hip/knee/ankle nodes become flat, wide actuator housings (radius +12 %, ellipsoid
+    `{1.30, 0.72, 1.30}` instead of a ball joint) and the scalp hair collapses to a 4 % nub.
+  - **Warrior**: broader shoulders (offset +7 %, joint radius +10 %), thicker neck, +15 %
+    limb radii (dense musculature) and — `boneArmor` — three appended `BodyPart::Bone`
+    plates per side: shoulder cap, forearm greave, shin plate. Bone nodes are unioned *outside*
+    the skin layer (`d = fmin(d, dBoneX)`), so they read as separate hard-edged plates.
+  - **Vampire**: limbs +5 %, hands +12 % and neck +35 % longer, narrow trunk/shoulders, −10 %
+    limb radii, raised cheekbones, pointed ears (`ellipsoid {0.34, 1.55, 0.72}`) and two fangs
+    appended at the upper lip. The longer legs would push the feet below the floor, so the
+    skeleton is re-finalized and the root shifted until the lowest surface point sits on `y = 0`.
+- `modeAnatomy` (stage 2): robot = machined shell (blend radii −80/−70/−60 %, no fat,
+  no sag, folds −80 %); warrior = crisp muscle grooves (`k_muscle` −35 %, folds +150 %,
+  fat −60 %); vampire = lean and sinewy (`k_skin` −30 %, `k_muscle` −40 %, folds +80 %,
+  fat −85 %). The noise seed is re-mixed so scar/vein fields do not repeat the zombie pattern.
+- `modeLook` (stage 3): robot = `plating` (matte black panels, silver seam rings + a vertical
+  seam grid, exposed actuators in the joint gaps, no hair or beard); warrior = `Clothing::None`
+  (bare anatomy study), weather-beaten darker skin, 65 %-strength pale scar ridges from the
+  zero-crossing field of a warped fBm; vampire = bare, alabaster (saturation × 0.22,
+  value → 0.94), dark lips, amber iris, blue veins on neck/temples/wrists/backs of the hands.
+- `modeGait`: robot = stiff and precise (cadence +15 %, arm swing −25 %, breathing −75 %);
+  warrior = heavy (cadence −10 %, stride +20 %, lift +15 %); vampire = gliding (cadence −15 %,
+  stride +30 %, lift −45 %, arm swing −50 %).
+
+`paintHuman` applies the mode overlays per vertex (plating shell, scar lines, vein cords) and
+understands `Clothing::None` (no cloth, no shoes) for the bare warrior/vampire study. Fixed with
+it: the beard mask (lower face + moustache + sideburns) had no head-local bound, so as soon as
+skin was visible it painted the whole front of the body in hair color; it is now limited to a
+head band (`smoothstep(-0.62, -0.45, q.y)`).
+
+```cpp
+HumanTraits t;
+t.sex = Sex::Female;
+const HumanBlueprint bp = deriveHumanBlueprint(t, 7u);
+Skeleton skel = buildHumanSkeleton(bp);
+Anatomy an = deriveHumanAnatomy(bp);
+HumanLook look = deriveHumanLook(t, 7u);
+
+HumanModeParams mp;            // Normal | Robot | Warrior | Vampire
+mp.mode = HumanMode::Warrior;
+mp.strength = 0.8f;
+modeSkeleton(skel, mp);        // + bone plates (appended nodes)
+an = modeAnatomy(an, mp);      // crisp muscle grooves, little fat
+look = modeLook(look, mp);     // bare, scarred skin
+const Gait gait = modeGait(deriveHumanGait(bp), mp);
+
+SurfaceMasks surf = extractSurface(skel, an, 200);
+paintHuman(surf, skel, bp, look, an);
+```
+
+MCP: `procedural_creature` (`preset: "human"`) takes `mode: none|robot|warrior|vampire` +
+`modeStrength` (default 0.7); the mode is exclusive with `zombie`, and a mode figure exports its
+clip under the mode name (`robot`/`warrior`/`vampire` instead of `walk`).
+
 ## 10. Fixed defects of the first implementation
 
 | Defect | Fix |
@@ -487,9 +550,10 @@ any skeleton/palette/gait from §1–§8:
 - Demo: `examples/creature_lineup` renders the fixed creatures, humans of different sex and
   age, a faces closeup, the zombie mode and re-meshed walk-cycle poses on a daylight meadow
   (`docs/images/g32_lineup_{creatures,humans,faces,zombies,walk}.png`, CI-gated).
-- Unit tests: `testCreatureFixes`, `testGaitFixes`, `testHumans`, `testZombie` in
+- Unit tests: `testCreatureFixes`, `testGaitFixes`, `testHumans`, `testZombie`,
+  `testHumanModes` (§9.1) in
   `tests/test_procedural_creaturegen.cpp`; MCP `procedural_creature` presets `g32` / `human`
-  + `zombie`.
+  + `zombie` / `mode`.
 
 ## 11. Rigging, skinning & animation export
 
