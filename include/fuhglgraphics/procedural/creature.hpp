@@ -48,6 +48,10 @@ struct SkeletonNode {
     bool carve = false;
     /// @brief carve node that is a large open zombie wound (ragged edge, flesh coloring).
     bool wound = false;
+    /// @brief true: an unlinked node (`linkToParent == false`) that is still part of the base
+    /// body (blended with the skin radius, carved by sockets) instead of a surface overlay
+    /// united after the carving. Used for skull/face volumes that must not get a link capsule.
+    bool structural = false;
 };
 
 /// @brief Skeleton graph; `finalize()` computes world positions and the primitive list.

@@ -43,6 +43,19 @@ VolumeGrid sampleField(const std::function<float(const fuhgl::math::Vec3&)>& fie
                        const fuhgl::math::Vec3& min, const fuhgl::math::Vec3& max,
                        int nx, int ny, int nz);
 
+/// @brief Narrow-band, multi-threaded variant of `sampleField()` for signed distance-like
+/// fields: a coarse lattice (every `block`-th point) is evaluated first; only coarse cells
+/// whose smallest corner |value| is below `safety` x the cell diagonal (the surface may pass
+/// through them; `safety` > 1 covers fields that over-estimate the distance, e.g. flattened
+/// ellipsoids) are evaluated exactly at every lattice point, all other points get the
+/// trilinear interpolation of the coarse corners (correct sign, which is all marching cubes
+/// needs away from the surface). Deterministic; identical marching-cubes output to the
+/// dense sampling wherever the safety bound holds. `threads` 0 = hardware concurrency.
+VolumeGrid sampleFieldAdaptive(const std::function<float(const fuhgl::math::Vec3&)>& field,
+                               const fuhgl::math::Vec3& min, const fuhgl::math::Vec3& max,
+                               int nx, int ny, int nz, int block = 4, float safety = 2.5f,
+                               unsigned threads = 0);
+
 /// @brief Classic marching cubes over `grid` at `isolevel` (a point is "inside" when its
 /// value < isolevel). Vertices on crossing edges are linearly interpolated; normals come
 /// from the field gradient (central differences) interpolated the same way. Vertices are

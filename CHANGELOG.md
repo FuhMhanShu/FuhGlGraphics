@@ -13,6 +13,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - Skin/eye/hair pixel shaders write the scatter width in the diffuse alpha and the world normal to a third target.
 - `examples/character_screenshot`: SSSS passes and the LOD controller; with/without SSSS portraits.
 
+### Added / Changed (head region at fine resolution)
+
+- `refineHeadRegion()` / `stitchRegionMesh()`: the head is meshed separately at ~1.2 mm (LOD0) / ~2 mm (LOD1) and stitched into the body along a neck plane (exact clipping + zipper, closed 2-manifold); `CharacterBakeOptions::headResolutions`.
+- `procedural::sampleFieldAdaptive()`: narrow-band, multi-threaded field sampling for marching cubes (identical mesh, ~3x faster); used by `extractSurface()`.
+- `SkeletonNode::structural`: unlinked nodes that stay body volumes (not overlays).
+- Human heads: no head->child link capsules (they put a half-head-height sphere into every head: egg shape, cheek crease lines), `faceMass` volume, distance-weighted overlay blending, anatomical mouth (tubercle, tapering lips, mouth slit), auricle with helix/scapha/lobe/concha standing off the head, linked nose wings; tapered, thinner strand hair (4200/2000/800 strands).
+
 ### Changed (more photo references: profiles, passport photo)
 
 - Ears on the measured skull side (ray-marched, they were buried in the wider skull), top at the brow line and lobe at the nose base (front and profile photos); jaw angle below / slightly in front of the ear lobe.

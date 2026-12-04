@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <thread>
 #include <unordered_map>
 
 namespace fuhglgraphics::procedural {
@@ -298,6 +299,107 @@ VolumeGrid sampleField(const std::function<float(const fuhgl::math::Vec3&)>& fie
         for (int y = 0; y < ny; ++y)
             for (int x = 0; x < nx; ++x)
                 g.values[g.index(x, y, z)] = field(g.pos(x, y, z));
+    return g;
+}
+
+VolumeGrid sampleFieldAdaptive(const std::function<float(const fuhgl::math::Vec3&)>& field,
+                               const fuhgl::math::Vec3& min, const fuhgl::math::Vec3& max,
+                               int nx, int ny, int nz, int block, float safety, unsigned threads) {
+    VolumeGrid g;
+    g.nx = nx; g.ny = ny; g.nz = nz;
+    g.min = min; g.max = max;
+    if (nx < 2 || ny < 2 || nz < 2) return g;
+    g.values.assign(g.size(), 0.f);
+    block = std::max(1, block);
+    unsigned nt = threads ? threads : std::max(1u, std::thread::hardware_concurrency());
+    nt = std::min(nt, 64u);
+    // parallel for over [0, n) in contiguous chunks
+    const auto parallel = [nt](int n, const std::function<void(int, int)>& fn) {
+        const int t = std::max(1, std::min(static_cast<int>(nt), n));
+        if (t == 1) { fn(0, n); return; }
+        std::vector<std::thread> pool;
+        for (int i = 0; i < t; ++i) {
+            const int b = n * i / t, e = n * (i + 1) / t;
+            if (b < e) pool.emplace_back(fn, b, e);
+        }
+        for (std::thread& th : pool) th.join();
+    };
+    // coarse lattice: every block-th index plus the last one
+    const auto coarseIdx = [block](int n) {
+        std::vector<int> v;
+        for (int i = 0; i < n - 1; i += block) v.push_back(i);
+        v.push_back(n - 1);
+        return v;
+    };
+    const std::vector<int> cx = coarseIdx(nx), cy = coarseIdx(ny), cz = coarseIdx(nz);
+    const int mx = static_cast<int>(cx.size()), my = static_cast<int>(cy.size()), mz = static_cast<int>(cz.size());
+    std::vector<float> coarse(static_cast<std::size_t>(mx) * my * mz);
+    const auto ci = [mx, my](int x, int y, int z) {
+        return static_cast<std::size_t>(x) + static_cast<std::size_t>(mx) * (static_cast<std::size_t>(y) + static_cast<std::size_t>(my) * z);
+    };
+    parallel(mz, [&](int z0, int z1) {
+        for (int z = z0; z < z1; ++z)
+            for (int y = 0; y < my; ++y)
+                for (int x = 0; x < mx; ++x) coarse[ci(x, y, z)] = field(g.pos(cx[x], cy[y], cz[z]));
+    });
+    // cells near the surface (one flag per coarse cell: no shared writes between threads)
+    std::vector<char> cellExact(static_cast<std::size_t>(std::max(1, mx - 1)) * std::max(1, my - 1) * std::max(1, mz - 1), 0);
+    const auto cellIdx = [mx, my](int x, int y, int z) {
+        return static_cast<std::size_t>(x) + static_cast<std::size_t>(mx - 1) * (static_cast<std::size_t>(y) + static_cast<std::size_t>(my - 1) * z);
+    };
+    const fuhgl::math::Vec3 h{(max.x - min.x) / (nx - 1), (max.y - min.y) / (ny - 1), (max.z - min.z) / (nz - 1)};
+    parallel(mz - 1, [&](int z0, int z1) {
+        for (int z = z0; z < z1; ++z)
+            for (int y = 0; y < my - 1; ++y)
+                for (int x = 0; x < mx - 1; ++x) {
+                    float mn = 1e30f;
+                    for (int k = 0; k < 8; ++k)
+                        mn = std::min(mn, std::fabs(coarse[ci(x + (k & 1), y + ((k >> 1) & 1), z + ((k >> 2) & 1))]));
+                    const float dx = h.x * (cx[x + 1] - cx[x]), dy = h.y * (cy[y + 1] - cy[y]), dz = h.z * (cz[z + 1] - cz[z]);
+                    const float diag = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    cellExact[cellIdx(x, y, z)] = mn < safety * diag ? 1 : 0;
+                }
+    });
+    // values: exact where marked, else trilinear from the coarse corners
+    std::vector<int> ox(static_cast<std::size_t>(nx)), oy(static_cast<std::size_t>(ny)), oz(static_cast<std::size_t>(nz));
+    const auto cell = [](const std::vector<int>& c, int n, std::vector<int>& o) {
+        int k = 0;
+        for (int i = 0; i < n; ++i) {
+            while (k + 1 < static_cast<int>(c.size()) - 1 && i >= c[static_cast<std::size_t>(k + 1)]) ++k;
+            o[static_cast<std::size_t>(i)] = k;
+        }
+    };
+    cell(cx, nx, ox); cell(cy, ny, oy); cell(cz, nz, oz);
+    parallel(nz, [&](int z0, int z1) {
+        for (int z = z0; z < z1; ++z)
+            for (int y = 0; y < ny; ++y)
+                for (int x = 0; x < nx; ++x) {
+                    const std::size_t i = g.index(x, y, z);
+                    const int a = ox[static_cast<std::size_t>(x)], b = oy[static_cast<std::size_t>(y)], c = oz[static_cast<std::size_t>(z)];
+                    // a lattice point on a coarse cell face belongs to the neighbor cell too
+                    const int a0 = (x == cx[a] && a > 0) ? a - 1 : a, b0 = (y == cy[b] && b > 0) ? b - 1 : b;
+                    const int c0 = (z == cz[c] && c > 0) ? c - 1 : c;
+                    bool isExact = false;
+                    for (int zz = c0; zz <= c && !isExact; ++zz)
+                        for (int yy = b0; yy <= b && !isExact; ++yy)
+                            for (int xx = a0; xx <= a && !isExact; ++xx) isExact = cellExact[cellIdx(xx, yy, zz)] != 0;
+                    // the last lattice point of an axis also closes the previous cell
+                    if (!isExact && (x == nx - 1 || y == ny - 1 || z == nz - 1)) {
+                        const int ax = std::min(a, mx - 2), by = std::min(b, my - 2), cz2 = std::min(c, mz - 2);
+                        isExact = cellExact[cellIdx(ax, by, cz2)] != 0;
+                    }
+                    if (isExact) { g.values[i] = field(g.pos(x, y, z)); continue; }
+                    const float tx = static_cast<float>(x - cx[a]) / static_cast<float>(std::max(1, cx[a + 1] - cx[a]));
+                    const float ty = static_cast<float>(y - cy[b]) / static_cast<float>(std::max(1, cy[b + 1] - cy[b]));
+                    const float tz = static_cast<float>(z - cz[c]) / static_cast<float>(std::max(1, cz[c + 1] - cz[c]));
+                    const auto lerp = [](float p, float q, float t) { return p + (q - p) * t; };
+                    const float c00 = lerp(coarse[ci(a, b, c)], coarse[ci(a + 1, b, c)], tx);
+                    const float c10 = lerp(coarse[ci(a, b + 1, c)], coarse[ci(a + 1, b + 1, c)], tx);
+                    const float c01 = lerp(coarse[ci(a, b, c + 1)], coarse[ci(a + 1, b, c + 1)], tx);
+                    const float c11 = lerp(coarse[ci(a, b + 1, c + 1)], coarse[ci(a + 1, b + 1, c + 1)], tx);
+                    g.values[i] = lerp(lerp(c00, c10, ty), lerp(c01, c11, ty), tz);
+                }
+    });
     return g;
 }
 

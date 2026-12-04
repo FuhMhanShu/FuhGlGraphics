@@ -280,7 +280,8 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     const float margin = an.skinBlendK + an.fatThickness + an.sagAmp +
                          2.f * (an.detailAmp + an.scaleAmp) + 0.05f;
     float dBone = 1e9f, dMuscle = 1e9f, dSkin = 1e9f;
-    float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, dBoneX = 1e9f, carveK = 0.f, eyeK = 0.f, overK = 0.f;
+    float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, dBoneX = 1e9f, carveK = 0.f, eyeK = 0.f;
+    float overKw = 0.f, overW = 0.f; // distance-weighted overlay blend radius (continuous)
     for (const Skeleton::Prim& prim : skel.prims()) {
         if (p.x < prim.aabbMin.x - margin || p.x > prim.aabbMax.x + margin ||
             p.y < prim.aabbMin.y - margin || p.y > prim.aabbMax.y + margin ||
@@ -312,7 +313,13 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
             // body's skin blend radius and would melt into a featureless blob otherwise
             const float rf = prim.ra * std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z));
             const float df = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
-            if (df < dOver) overK = 0.9f * rf;
+            // the union radius with the body follows the node's blend factor and is weighted
+            // smoothly over all nearby features: taking the nearest feature's radius made the
+            // field kink where two features are equally far (visible crease lines)
+            const float ki = rf * (0.9f + 2.f * std::fmax(0.f, prim.blend - 0.2f));
+            const float w = std::exp(-std::fmax(df, 0.f) / (0.5f * rf + 1e-6f));
+            overKw += w * ki;
+            overW += w;
             dOver = sminK(dOver, df, 0.5f * rf);
             continue;
         }
@@ -349,7 +356,10 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     float d = sminK(dBone, dFlesh, an.skinBlendK * 0.5f);
     // carved features (smooth subtraction), then the eyeballs on top
     if (dCarve < 1e8f) d = -sminK(-d, dCarve, carveK);
-    if (dOver < 1e8f) d = sminK(d, dOver, std::fmin(overK, 0.3f * an.skinBlendK));
+    if (dOver < 1e8f) {
+        const float overK = overW > 1e-30f ? overKw / overW : 0.f;
+        d = sminK(d, dOver, std::fmin(overK, 0.3f * an.skinBlendK));
+    }
     if (dEye < 1e8f) d = sminK(d, dEye, std::fmin(eyeK, 0.1f * an.skinBlendK));
     if (dBoneX < 1e8f) d = std::fmin(d, dBoneX);
     // fine detail modulated directly into the field: simplex fBm folds + worley scale cones
@@ -418,7 +428,7 @@ SurfaceMasks extractSurfaceImpl(const Skeleton& skel, const Anatomy& an, int res
         return std::max(8, static_cast<int>(std::ceil(resolution * e / maxExt)));
     };
     const VolumeGrid grid =
-        sampleField(field, gmin, gmax, cells(ext.x), cells(ext.y), cells(ext.z));
+        sampleFieldAdaptive(field, gmin, gmax, cells(ext.x), cells(ext.y), cells(ext.z));
     out.mesh = marchingCubes(grid, 0.f, baseColor);
     if (out.mesh.indices.empty()) return out;
 

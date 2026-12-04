@@ -88,7 +88,7 @@ void ribbon(fuhgl::render::MeshData& m, const Strand& s, const Vec3& hc) {
         if (fuhgl::math::length(side) < 1e-5f) side = fuhgl::math::cross(t, Vec3{0.f, 0.f, 1.f});
         side = fuhgl::math::normalize(side);
         const float u = static_cast<float>(i) / static_cast<float>(n - 1);
-        const float w = s.width * (1.f - 0.75f * u);                // taper toward the tip
+        const float w = s.width * (1.f - 0.92f * u * u);            // tapers to a point (no cut ends)
         const Vec3 col = s.color * (0.72f + 0.33f * u);             // darker roots, lighter tips
         for (int k = 0; k < 2; ++k) {
             const Vec3 v = p + side * ((k == 0 ? -0.5f : 0.5f) * w);
@@ -189,7 +189,7 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
         if (age < 2.f || bald) comb = Vec3{0.f, -0.6f, -0.4f};
         comb = fuhgl::math::normalize(comb);
         std::vector<Vec3> gp{root};
-        Vec3 dir = fuhgl::math::normalize(n * 0.35f + comb);
+        Vec3 dir = fuhgl::math::normalize(n * (longHair ? 0.35f : 0.12f) + comb); // short hair lies down
         // short styles: short back and sides, longer swept-back top (most short cuts)
         float Lg = L;
         if (!longHair && !bald && age >= 2.f)

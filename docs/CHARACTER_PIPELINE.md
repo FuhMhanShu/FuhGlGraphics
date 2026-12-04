@@ -191,3 +191,40 @@ characters are coarsened first) and the resulting feature mask that selects the 
 permutations. `LodFrame::ssssPassNeeded` skips both SSSS passes when no visible character
 scatters. Default bands: LOD0 < 4 m, LOD1 < 10 m (all features), LOD2 < 25 m (no SSSS /
 detail / wrinkles / POM), LOD3 < 60 m (DQS only), LOD4 beyond (LBS, base shading).
+
+## Head region at fine resolution
+
+Faces need ~1 mm geometry (lid margins, lip contour, alar rims, auricle), the body does not.
+`refineHeadRegion()` meshes the head region separately (`CharacterBakeOptions::headResolutions`,
+default 220 / 120 / 0 / 0 / 0 → ~1.2 mm voxels on LOD0) and `stitchRegionMesh()` sews it into
+the body: both meshes are clipped exactly at a plane through the neck (0.2 head heights below
+the chin, new vertices on the cut edges, attributes interpolated), each side must then have
+exactly one boundary loop on the plane, and the two loops are zippered with shortest-diagonal
+triangles into one closed, consistently oriented 2-manifold (tested: no boundary edges, no
+duplicated directed edges). Everything downstream (skin weights, morph targets, correctives,
+regressor, masks) works on the stitched topology unchanged.
+
+`sampleFieldAdaptive()` (marching cubes input) evaluates a coarse lattice first and samples
+exactly only the coarse cells the surface may pass through (|d| < 2.5 × cell diagonal),
+trilinear elsewhere — identical signs (identical mesh) at ~1/3 of the time; the head region
+at 1.2 mm stays affordable (adult human with head refinement: ~4 s per LOD0 surface).
+
+Face construction fixes found with the fine mesh:
+
+- every child of the head used to get a link capsule starting at the head center with the
+  full head radius — a sphere of half a head height inside every head (the egg/ball look and
+  the crease lines across the cheeks). Head children are never linked now; former link
+  children are marked `SkeletonNode::structural` (unlinked, but still a body volume carved by
+  the sockets instead of an overlay united after the carving — as overlays they had closed
+  the eye openings with a 2 mm skin film);
+- a `faceMass` volume (soft tissue between brows and jaw) replaces that sphere;
+- overlays blend with a distance-weighted radius (no kinks where two features meet);
+- anatomical mouth (central tubercle + tapering lateral parts, fuller two-lobed lower lip,
+  carved mouth slit), auricle with helix rim, scapha, lobe and concha, standing off ~25°;
+  nose wings linked to the tip (alar rim);
+- strand hair: tapered tips, thinner, more strands; short hair lies down.
+
+Before / after (same seeds):
+
+![before](images/character_faces_before.png)
+![after](images/character_faces.png)

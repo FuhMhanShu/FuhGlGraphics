@@ -11,12 +11,14 @@
 #include "test_framework.hpp"
 
 #include <fuhglgraphics/character/character_bake.hpp>
+#include <fuhglgraphics/procedural/marching_cubes.hpp>
 #include <fuhglgraphics/character/character_shading.hpp>
 #include <fuhglgraphics/character/character_skinning.hpp>
 #include <fuhglgraphics/character/character_ssss.hpp>
 #include <fuhglgraphics/character/character_textures.hpp>
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 
 namespace {
@@ -615,6 +617,60 @@ void testLodController(const ch::CharacterAsset& a) {
     CHECK(r.decisions[1].vertices == a.lods[1].mesh.vertexCount);
 }
 
+void testHeadRefinement() {
+    // adaptive narrow-band sampling == dense sampling (same signs -> same marching cubes mesh)
+    pg::HumanTraits t;
+    t.sex = pg::Sex::Male;
+    pg::HumanBlueprint bp = pg::deriveHumanBlueprint(t, 2u);
+    bp.strandHair = true;
+    const pg::Skeleton s = pg::buildHumanSkeleton(bp);
+    const pg::Anatomy an = pg::deriveHumanAnatomy(bp);
+    const pg::AnatomyField f(s, an);
+    const auto fn = [&](const Vec3& p) { return f(p); };
+    Vec3 mn, mx;
+    s.bounds(mn, mx);
+    const pg::VolumeGrid dense = pg::sampleField(fn, mn, mx, 24, 64, 20);
+    const pg::VolumeGrid adapt = pg::sampleFieldAdaptive(fn, mn, mx, 24, 64, 20);
+    std::size_t signDiff = 0;
+    for (std::size_t i = 0; i < dense.values.size(); ++i) signDiff += (dense.values[i] < 0.f) != (adapt.values[i] < 0.f);
+    CHECK(signDiff == 0);
+    // head children are never linked (no full-radius link capsules -> no egg/ball skull);
+    // former link children stay body volumes, not overlays
+    int head = -1;
+    for (std::size_t i = 0; i < s.nodes.size(); ++i)
+        if (s.nodes[i].name == "head") head = static_cast<int>(i);
+    bool linked = false, faceMassStructural = false;
+    for (const pg::SkeletonNode& nd : s.nodes) {
+        if (nd.parent == head && nd.linkToParent && !nd.carve) linked = true; // carves never link
+        if (nd.name == "faceMass") faceMassStructural = nd.structural;
+    }
+    CHECK(!linked);
+    CHECK(faceMassStructural);
+    // head region refinement: stitched mesh is closed and 2-manifold, much denser on the head
+    pg::SurfaceMasks surf = pg::extractSurface(s, an, 72);
+    const std::size_t before = surf.mesh.vertexCount();
+    CHECK(ch::refineHeadRegion(surf, s, an, 90));
+    CHECK(surf.mesh.vertexCount() > before);
+    CHECK(surf.curvature.size() == surf.mesh.vertexCount() && surf.material.size() == surf.mesh.vertexCount());
+    std::map<std::pair<unsigned, unsigned>, int> edges;
+    for (std::size_t k = 0; k + 2 < surf.mesh.indices.size(); k += 3)
+        for (int e = 0; e < 3; ++e) ++edges[{surf.mesh.indices[k + static_cast<std::size_t>(e)], surf.mesh.indices[k + static_cast<std::size_t>((e + 1) % 3)]}];
+    std::size_t boundary = 0, dup = 0;
+    for (const auto& kv : edges) {
+        if (kv.second > 1) ++dup;
+        if (!edges.count({kv.first.second, kv.first.first})) ++boundary;
+    }
+    CHECK(boundary == 0);
+    CHECK(dup == 0);
+    // the eye opening is free: the surface right in front of the eyeball is the eyeball
+    int eye = -1;
+    for (std::size_t i = 0; i < s.nodes.size(); ++i)
+        if (s.nodes[i].name == "eyeR") eye = static_cast<int>(i);
+    const Vec3 ec = s.worldPos(eye);
+    const float er = s.nodes[static_cast<std::size_t>(eye)].radius;
+    CHECK(std::fabs(f(ec + Vec3{0.f, 0.f, er})) < 0.1f * er);
+}
+
 void testZombieHuman() {
     pg::HumanTraits t;
     t.sex = pg::Sex::Male;
@@ -724,6 +780,7 @@ void runCharacterTests() {
     testBrdfMirrors();
     testTextures(a);
     testSsss();
+    testHeadRefinement();
     testLodController(a);
     testZombieHuman();
     testCreatures();

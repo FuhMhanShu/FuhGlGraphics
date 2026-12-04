@@ -10,7 +10,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
+#include <unordered_map>
+#include <unordered_set>
 #include <thread>
 
 namespace fuhglgraphics::character {
@@ -131,6 +134,8 @@ struct BakeInput {
     std::function<void(procedural::SurfaceMasks&)> paint;
     /// @brief Wrinkle masks (8 channels) + roughness offset (-1 = none) of a bind point.
     std::function<void(const Vec3& p, const Vec3& n, std::uint8_t material, float masks[8], float& rough)> face;
+    /// @brief Head region resolution of a LOD (0 = no refinement).
+    std::function<int(std::size_t lod)> headResolution;
     /// @brief Strand hair ribbons of a LOD (MeshData, 11 floats/vertex), empty = none.
     std::function<fuhgl::render::MeshData(std::size_t lod)> hair;
     std::vector<ShapeVariant> variants;
@@ -140,6 +145,220 @@ struct BakeInput {
     procedural::Gait gait;
     CharacterMaterials materials;
 };
+
+// --- head region refinement (clip + zipper stitching) ------------------------------------
+
+namespace {
+
+/// @brief Keeps the part of `s` on one side of y = c (exact clipping: new vertices on the
+/// cut edges, shared between neighbor triangles), compacts unused vertices.
+procedural::SurfaceMasks clipAtY(const procedural::SurfaceMasks& s, float c, bool keepAbove) {
+    constexpr int F = 11;
+    const std::uint32_t n = static_cast<std::uint32_t>(s.mesh.vertexCount());
+    std::vector<float> side(n);
+    for (std::uint32_t v = 0; v < n; ++v) {
+        const float y = s.mesh.vertices[static_cast<std::size_t>(v) * F + 1];
+        side[v] = keepAbove ? y - c : c - y;
+    }
+    procedural::SurfaceMasks o;
+    o.bmin = s.bmin;
+    o.bmax = s.bmax;
+    o.mesh.vertices = s.mesh.vertices;
+    o.curvature = s.curvature;
+    o.material = s.material;
+    o.curvature.resize(n, 0.f);
+    o.material.resize(n, 0);
+    std::unordered_map<std::uint64_t, std::uint32_t> cuts;
+    const auto cutVertex = [&](std::uint32_t a, std::uint32_t b) {
+        const std::uint64_t key = (static_cast<std::uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
+        const auto it = cuts.find(key);
+        if (it != cuts.end()) return it->second;
+        const float t = side[a] / (side[a] - side[b]);
+        const std::uint32_t id = static_cast<std::uint32_t>(o.mesh.vertices.size() / F);
+        for (int k = 0; k < F; ++k) {
+            const float va = s.mesh.vertices[static_cast<std::size_t>(a) * F + static_cast<std::size_t>(k)];
+            const float vb = s.mesh.vertices[static_cast<std::size_t>(b) * F + static_cast<std::size_t>(k)];
+            o.mesh.vertices.push_back(va + (vb - va) * t);
+        }
+        float* nv = &o.mesh.vertices[static_cast<std::size_t>(id) * F];
+        nv[1] = c; // exactly on the plane
+        const float nl = std::sqrt(nv[3] * nv[3] + nv[4] * nv[4] + nv[5] * nv[5]);
+        if (nl > 1e-12f) { nv[3] /= nl; nv[4] /= nl; nv[5] /= nl; }
+        o.curvature.push_back(o.curvature[a] + (o.curvature[b] - o.curvature[a]) * t);
+        o.material.push_back(t < 0.5f ? o.material[a] : o.material[b]);
+        cuts.emplace(key, id);
+        return id;
+    };
+    for (std::size_t t = 0; t + 2 < s.mesh.indices.size(); t += 3) {
+        const std::uint32_t tri[3] = {s.mesh.indices[t], s.mesh.indices[t + 1], s.mesh.indices[t + 2]};
+        const bool keep[3] = {side[tri[0]] >= 0.f, side[tri[1]] >= 0.f, side[tri[2]] >= 0.f};
+        const int kept = int(keep[0]) + int(keep[1]) + int(keep[2]);
+        if (kept == 0) continue;
+        if (kept == 3) {
+            o.mesh.indices.insert(o.mesh.indices.end(), tri, tri + 3);
+            continue;
+        }
+        std::uint32_t poly[4];
+        int np = 0;
+        for (int e = 0; e < 3; ++e) {
+            const std::uint32_t a = tri[e], b = tri[(e + 1) % 3];
+            if (keep[e]) poly[np++] = a;
+            if (keep[e] != keep[(e + 1) % 3]) poly[np++] = cutVertex(a, b);
+        }
+        for (int k = 1; k + 1 < np; ++k) o.mesh.indices.insert(o.mesh.indices.end(), {poly[0], poly[k], poly[k + 1]});
+    }
+    // compact
+    const std::uint32_t total = static_cast<std::uint32_t>(o.mesh.vertices.size() / F);
+    std::vector<std::uint32_t> remap(total, 0xFFFFFFFFu);
+    procedural::SurfaceMasks c2;
+    c2.bmin = o.bmin;
+    c2.bmax = o.bmax;
+    for (std::uint32_t& i : o.mesh.indices) {
+        if (remap[i] == 0xFFFFFFFFu) {
+            remap[i] = static_cast<std::uint32_t>(c2.mesh.vertices.size() / F);
+            c2.mesh.vertices.insert(c2.mesh.vertices.end(), o.mesh.vertices.begin() + static_cast<std::ptrdiff_t>(i) * F,
+                                    o.mesh.vertices.begin() + static_cast<std::ptrdiff_t>(i + 1) * F);
+            c2.curvature.push_back(o.curvature[i]);
+            c2.material.push_back(o.material[i]);
+        }
+        c2.mesh.indices.push_back(remap[i]);
+    }
+    return c2;
+}
+
+/// @brief Boundary loops (directed edges without their reverse), each following the edge
+/// direction of its triangles. false on a non-manifold boundary vertex.
+bool boundaryLoops(const fuhgl::render::MeshData& m, std::vector<std::vector<std::uint32_t>>& loops) {
+    loops.clear();
+    std::unordered_set<std::uint64_t> edges;
+    edges.reserve(m.indices.size() * 2);
+    const auto key = [](std::uint32_t a, std::uint32_t b) { return (static_cast<std::uint64_t>(a) << 32) | b; };
+    for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3)
+        for (int e = 0; e < 3; ++e) edges.insert(key(m.indices[t + static_cast<std::size_t>(e)], m.indices[t + static_cast<std::size_t>((e + 1) % 3)]));
+    std::unordered_map<std::uint32_t, std::uint32_t> next;
+    for (std::uint64_t e : edges) {
+        const std::uint32_t a = static_cast<std::uint32_t>(e >> 32), b = static_cast<std::uint32_t>(e & 0xFFFFFFFFu);
+        if (edges.count(key(b, a))) continue;
+        if (!next.emplace(a, b).second) return false; // two boundary edges leave one vertex
+    }
+    std::unordered_set<std::uint32_t> done;
+    // deterministic start order
+    std::vector<std::uint32_t> starts;
+    starts.reserve(next.size());
+    for (const auto& kv : next) starts.push_back(kv.first);
+    std::sort(starts.begin(), starts.end());
+    for (std::uint32_t s0 : starts) {
+        if (done.count(s0)) continue;
+        std::vector<std::uint32_t> loop;
+        std::uint32_t v = s0;
+        while (!done.count(v)) {
+            done.insert(v);
+            loop.push_back(v);
+            const auto it = next.find(v);
+            if (it == next.end()) return false; // open chain
+            v = it->second;
+        }
+        if (v != s0) return false;
+        loops.push_back(std::move(loop));
+    }
+    return true;
+}
+
+} // namespace
+
+} // namespace (public stitching API below)
+
+bool stitchRegionMesh(procedural::SurfaceMasks& body, const procedural::SurfaceMasks& head, float cutY) {
+    constexpr int F = 11;
+    procedural::SurfaceMasks lower = clipAtY(body, cutY, false);
+    const procedural::SurfaceMasks upper = clipAtY(head, cutY, true);
+    std::vector<std::vector<std::uint32_t>> lb, ub;
+    if (!boundaryLoops(lower.mesh, lb) || !boundaryLoops(upper.mesh, ub)) return false;
+    if (lb.size() != 1 || ub.size() != 1) return false;
+    const auto onPlane = [&](const procedural::SurfaceMasks& s, const std::vector<std::uint32_t>& loop) {
+        for (std::uint32_t v : loop)
+            if (std::fabs(s.mesh.vertices[static_cast<std::size_t>(v) * F + 1] - cutY) > 1e-5f) return false;
+        return true;
+    };
+    if (!onPlane(lower, lb[0]) || !onPlane(upper, ub[0]) || lb[0].size() < 3 || ub[0].size() < 3) return false;
+    const std::vector<std::uint32_t>& B = lb[0];
+    // the upper loop runs the other way round in a manifold; reversed, both run alike
+    std::vector<std::uint32_t> H(ub[0].rbegin(), ub[0].rend());
+    const auto P = [&](const procedural::SurfaceMasks& s, std::uint32_t v) {
+        const float* f = &s.mesh.vertices[static_cast<std::size_t>(v) * F];
+        return Vec3{f[0], f[1], f[2]};
+    };
+    const auto area = [&](const procedural::SurfaceMasks& s, const std::vector<std::uint32_t>& L) {
+        double a = 0.0;
+        for (std::size_t i = 0; i < L.size(); ++i) {
+            const Vec3 p = P(s, L[i]), q = P(s, L[(i + 1) % L.size()]);
+            a += static_cast<double>(p.x) * q.z - static_cast<double>(q.x) * p.z;
+        }
+        return a;
+    };
+    if ((area(lower, B) > 0.0) != (area(upper, H) > 0.0)) return false;
+    // merge: append the upper part
+    const std::uint32_t base = static_cast<std::uint32_t>(lower.mesh.vertexCount());
+    lower.mesh.vertices.insert(lower.mesh.vertices.end(), upper.mesh.vertices.begin(), upper.mesh.vertices.end());
+    lower.curvature.insert(lower.curvature.end(), upper.curvature.begin(), upper.curvature.end());
+    lower.material.insert(lower.material.end(), upper.material.begin(), upper.material.end());
+    for (std::uint32_t i : upper.mesh.indices) lower.mesh.indices.push_back(base + i);
+    // zipper: start at the upper vertex closest to B[0], always take the shorter diagonal
+    const std::size_t nb = B.size(), nh = H.size();
+    std::size_t j0 = 0;
+    float best = 1e30f;
+    for (std::size_t j = 0; j < nh; ++j) {
+        const float d = fuhgl::math::length(P(upper, H[j]) - P(lower, B[0]));
+        if (d < best) { best = d; j0 = j; }
+    }
+    const auto b = [&](std::size_t i) { return B[i % nb]; };
+    const auto h = [&](std::size_t j) { return H[(j0 + j) % nh]; };
+    std::size_t i = 0, j = 0;
+    while (i < nb || j < nh) {
+        bool stepB;
+        if (i >= nb) stepB = false;
+        else if (j >= nh) stepB = true;
+        else {
+            const float dB = fuhgl::math::length(P(lower, b(i + 1)) - P(upper, h(j)));
+            const float dH = fuhgl::math::length(P(lower, b(i)) - P(upper, h(j + 1)));
+            stepB = dB <= dH;
+        }
+        if (stepB) {
+            lower.mesh.indices.insert(lower.mesh.indices.end(), {b(i + 1), b(i), base + h(j)});
+            ++i;
+        } else {
+            lower.mesh.indices.insert(lower.mesh.indices.end(), {b(i), base + h(j), base + h(j + 1)});
+            ++j;
+        }
+    }
+    body = std::move(lower);
+    return true;
+}
+
+bool refineHeadRegion(procedural::SurfaceMasks& surf, const Skeleton& skel, const Anatomy& an, int resolution) {
+    const int head = findNode(skel, "head"), chin = findNode(skel, "chin");
+    if (head < 0 || chin < 0 || resolution < 16) return false;
+    const float hh = 2.f * skel.nodes[static_cast<std::size_t>(head)].radius;
+    const float cutY = skel.worldPos(chin).y - 0.2f * hh;
+    const std::vector<char> inHead = subtreeMask(skel, head);
+    Vec3 mn{1e9f, 1e9f, 1e9f}, mx{-1e9f, -1e9f, -1e9f};
+    for (const Skeleton::Prim& pr : skel.prims()) {
+        if (pr.carve || pr.node < 0 || !inHead[static_cast<std::size_t>(pr.node)]) continue;
+        mn = Vec3{std::fmin(mn.x, pr.aabbMin.x), std::fmin(mn.y, pr.aabbMin.y), std::fmin(mn.z, pr.aabbMin.z)};
+        mx = Vec3{std::fmax(mx.x, pr.aabbMax.x), std::fmax(mx.y, pr.aabbMax.y), std::fmax(mx.z, pr.aabbMax.z)};
+    }
+    if (mx.x < mn.x) return false;
+    const float margin = 0.05f * hh + an.fatThickness + 2.f * (an.detailAmp + an.scaleAmp);
+    mn = mn - Vec3{margin, margin, margin};
+    mx = mx + Vec3{margin, margin, margin};
+    mn.y = cutY - 0.06f * hh; // the region only has to reach just below the cut
+    if (mx.y <= cutY) return false;
+    const procedural::SurfaceMasks headSurf = procedural::extractSurfaceRegion(skel, an, resolution, mn, mx);
+    if (headSurf.mesh.indices.empty()) return false;
+    return stitchRegionMesh(surf, headSurf, cutY);
+}
+
+namespace {
 
 // --- LOD streams ------------------------------------------------------------------------
 
@@ -282,6 +501,11 @@ void hairTangents(MeshStreams& m) {
 
 MeshStreams buildStreams(const BakeInput& in, int resolution, std::size_t lodIndex, unsigned threads) {
     procedural::SurfaceMasks surf = procedural::extractSurface(in.base.skel, in.base.anatomy, resolution);
+    if (in.headResolution) {
+        const int hr = in.headResolution(lodIndex);
+        if (hr > 0 && !refineHeadRegion(surf, in.base.skel, in.base.anatomy, hr))
+            std::fprintf(stderr, "character bake: head refinement skipped (LOD %zu, stitch topology)\n", lodIndex);
+    }
     if (in.paint) in.paint(surf);
     MeshStreams m;
     const std::uint32_t n = static_cast<std::uint32_t>(surf.mesh.vertexCount());
@@ -1437,6 +1661,10 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
     const Skeleton* baseSkel = &in.base.skel;
     const Anatomy* baseAn = &in.base.anatomy;
     in.paint = [=](SurfaceMasks& surf) { paintHuman(surf, *baseSkel, bpPaint, look, *baseAn); };
+    {
+        const std::vector<int> heads = opt.headResolutions;
+        in.headResolution = [heads](std::size_t lod) { return lod < heads.size() ? heads[lod] : 0; };
+    }
     if (strands && bp0.hair != HairStyle::Bald) {
         const std::vector<int> budget = opt.hairStrands;
         in.hair = [=](std::size_t lod) {
@@ -1447,8 +1675,8 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
             // keep the coverage with fewer, wider ribbons
             hp.strandsPerClump = 10;
             hp.clump = 0.82f;
-            const float cover = std::sqrt(3000.f / static_cast<float>(hp.strands));
-            hp.width = (bpPaint.hair == HairStyle::Long ? 0.012f : 0.0055f) * (bpPaint.stature / 1.7f) * cover;
+            const float cover = std::sqrt(4200.f / static_cast<float>(hp.strands));
+            hp.width = (bpPaint.hair == HairStyle::Long ? 0.0085f : 0.0045f) * (bpPaint.stature / 1.7f) * cover;
             return generateHair(*baseSkel, bpPaint, look, *baseAn, hp, seed);
         };
     }

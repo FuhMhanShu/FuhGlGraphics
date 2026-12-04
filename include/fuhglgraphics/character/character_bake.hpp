@@ -46,7 +46,11 @@ struct CharacterBakeOptions {
     int regressorClusterSize = 48;   ///< vertices per joint in the joint regressor
     bool correctives = true;         ///< bake pose-space correctives + drivers (LODs with LodPsd)
     /// @brief Strand budget per LOD for human hair (0 = scalp layer only); empty = no strands
-    std::vector<int> hairStrands{3000, 1600, 700, 0, 0};
+    std::vector<int> hairStrands{4200, 2000, 800, 0, 0};
+    /// @brief Human heads: marching-cubes resolution of a separate head region per LOD (across
+    /// its longest side, ~1.2 head heights: 220 ~ 1.2 mm voxels), stitched into the body mesh
+    /// along a plane through the neck; 0 = the head keeps the body resolution
+    std::vector<int> headResolutions{220, 120, 0, 0, 0};
     std::uint32_t textureSize = 512; ///< detail / wrinkle / iris map resolution (tiling maps)
 };
 
@@ -86,6 +90,20 @@ JointRegressor buildJointRegressor(const MeshStreams& mesh, const SkeletonData& 
 void transferToShape(const MeshStreams& base, const procedural::Skeleton& baseSkel,
                      const procedural::Skeleton& targetSkel, const procedural::Anatomy& targetAnatomy,
                      int iterations, unsigned threads, MorphedMesh& out);
+
+/// @brief Replaces the part of `body` above the plane y = `cutY` by `head` (a finer mesh of
+/// the same surface covering that part): both are clipped exactly at the plane, the two
+/// boundary loops on the plane are zippered into one closed, consistently oriented mesh.
+/// Returns false (and leaves `body` unchanged) unless each side has exactly one boundary
+/// loop on the plane and no other boundary. Vertex attributes (11 floats, curvature,
+/// material) are interpolated at the cut.
+bool stitchRegionMesh(procedural::SurfaceMasks& body, const procedural::SurfaceMasks& head, float cutY);
+
+/// @brief Human heads at a finer resolution: meshes the head region (all head prims, down
+/// to a cut plane 0.2 head heights below the chin center) at `resolution` and stitches it
+/// into `surf`. Returns false when the skeleton has no head/chin or the stitch failed.
+bool refineHeadRegion(procedural::SurfaceMasks& surf, const procedural::Skeleton& skel,
+                      const procedural::Anatomy& anatomy, int resolution);
 
 /// @brief Interleaved MeshData (pos/normal/color/uv) of a LOD, optionally with morphed
 /// positions/normals (existing renderer, GPU skinner, glTF export).
