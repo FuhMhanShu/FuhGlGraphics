@@ -539,20 +539,19 @@ public:
     float lastFrameMs() const { return lastFrameMs_; }
 
     // --- Milestone A: profiling + render-graph introspection ------------------------------
-    /// @brief Frame profiler: scopes "reflection", "shadows", "gbuffer", "post" (one child per
+    /// @brief Frame profiler: top-level scopes "reflection", "shadows", "gbuffer", "post" (one child per
     /// executed post-graph pass) and "hud", GPU times via timestamp queries when available,
     /// draw/triangle/pass counters. Created by create(); enabled by default (setEnabled(false)
     /// turns it into a no-op). Results lag up to two frames (non-blocking readback).
     GpuProfiler& profiler() { return profiler_; }
     const GpuProfiler& profiler() const { return profiler_; }
-    /// @brief Snapshot of the post graph: declared resources (size/format/VRAM), passes with
+    /// @brief Snapshot of the render graph (A5: the whole frame — reflection, shadows, gbuffer
+    /// and the post chain are passes of one graph): declared resources (size/format/VRAM), passes with
     /// inputs/outputs, whether they ran last frame and their averaged CPU/GPU time, plus the
     /// compiled execution order. See renderGraphToDot()/renderGraphToJson().
     RenderGraphInfo postGraphInfo() const;
-    /// @brief A5: snapshot of the WHOLE frame — the pre-graph passes (reflection, shadows,
-    /// gbuffer) merged in front of the post graph, with the frame resources (reflection
-    /// target, shadow maps) and the combined execution order. Same data model as
-    /// postGraphInfo(); pass timing comes from the profiler scopes of the same names.
+    /// @brief A5: identical to postGraphInfo() (kept for API compatibility) — the frame passes
+    /// are part of the graph, so there is only one snapshot.
     RenderGraphInfo frameGraphInfo() const;
     /// @brief A3: share post-graph textures between resources whose lifetimes in the frame
     /// do not overlap (FuhGLCore F48 transient aliasing; default on). Only hdrTexture(),
@@ -601,6 +600,8 @@ private:
     /// @brief G40: (re)declares all post-graph resources + passes (built-in chain + custom
     /// passes + comic + present) and compiles the graph. Called from createInternal().
     bool buildPostGraph();
+    void renderShadows();     ///< A5: body of the "shadows" graph pass (uses frame_)
+    void renderGBufferPass(); ///< A5: body of the "gbuffer" graph pass (sun disk, jitter, G-buffer)
     void renderGBuffer(const fuhgl::render::SceneView& scene,
                        const std::vector<std::uint32_t>* materialIds,
                        const std::vector<const anim::GpuSkinner*>* skins,
@@ -711,15 +712,21 @@ private:
     float lastFrameMs_ = 0.f;    ///< measured render() duration (HUD)
     GpuProfiler profiler_;       ///< Milestone A frame profiler (survives createInternal)
     RenderGraphInfo graphDecl_;  ///< post-graph declarations recorded by buildPostGraph()
-    /// @brief A5: one frame pre-pass (reflection/shadows/gbuffer) — declared like a graph
-    /// pass so frameGraphInfo() covers the whole frame; executed by render() outside the
-    /// fuhgl::render::RenderGraph until the graph supports external-output passes (the
-    /// G-buffer is MSAA + depth, the shadow maps are raw handles of the FuhGLCore kit).
-    struct FramePass {
-        RenderGraphInfo::Pass decl;
-        std::function<bool()> active; ///< empty = always runs
+    /// @brief A5: per-frame inputs of the frame passes (reflection/shadows/gbuffer). They are
+    /// self-targeted passes of the render graph (FuhGLCore F50); render() fills this before
+    /// executing the graph and clears it afterwards (the pointers refer to render()'s locals).
+    struct FrameData {
+        fuhgl::render::SceneView* scene = nullptr;            ///< frame copy (the shadow pass publishes on it)
+        const fuhgl::render::SceneView* shadowView = nullptr; ///< shadow casters only
+        fuhgl::math::Mat4 reflViewProj{};
+        fuhgl::math::Vec3 reflEye{};
+        const std::vector<std::uint32_t>* materialIds = nullptr;
+        const std::vector<const anim::GpuSkinner*>* skins = nullptr;
+        const std::vector<float>* subsurface = nullptr;
+        const std::vector<bool>* simTint = nullptr;
     };
-    std::vector<FramePass> framePasses_; ///< frame order: reflection, shadows, gbuffer
+    FrameData frame_;
+    bool postScopeOpen_ = false; ///< the profiler "post" scope is open (first post-chain pass opened it)
     /// @brief A2 routing rule of one post pass (parallel to graphDecl_.passes): `active`
     /// empty = always runs; `passthrough` = its off-path is an exact copy of input 0.
     struct PassRule {
