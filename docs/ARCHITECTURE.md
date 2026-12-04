@@ -21,8 +21,8 @@ system counts as DONE only when it ships with tests and a measurement.
 | Water, wetness, volumetric fog, weather, GPU particles, GPU skinning, light probes | DONE | `gl_smoke_water`/`_wetness`/`_volumetric`/`_weather`/`_particles`/`_gpu_skin`/`_probes` |
 | Frame profiler + graph introspection (A1) | DONE | `test_profiler`, `gl_smoke_profiler` |
 | Post-graph pass-through routing (A2) | DONE | `test_postpass` |
-| Transient aliasing + read validation (A3) | DONE (post chain) | G-buffer/shadows/reflection still outside the graph → **Full frame render graph: PARTIAL** |
-| Whole-frame graph introspection (A5 step 1) | DONE (`frameGraphInfo()`, `gl_smoke_profiler`) | graph *execution* of the pre-passes needs the FuhGLCore external-output pass (A5 steps 1–2) |
+| Transient aliasing + read validation (A3) | DONE (whole graph) | G-buffer (MSAA + depth), shadow maps and the reflection target stay dedicated external resources |
+| Full frame render graph (A5) | DONE (`reflection`, `shadows`, `gbuffer` are self-targeted passes of the one graph, executed + culled + timed with the post chain; FuhGLCore F50 + stable pass order; 7 reference scenes byte-identical) | HUD/UI overlay is still drawn after the graph (TODO); G-buffer/shadow maps are not aliasing candidates |
 | GPU resource registry (A4) | DONE for renderer-owned resources | scene-owned systems (meshes, particle/probe/skin buffers) migrate as touched |
 | Shader library (B1) | DONE | GLSL still embedded C++ literals; move to `shaders/*.glsl` build-embedded files + material permutations: TODO (next B step) |
 | Material blocks/instances (B2a) | DONE | special materials (water/glass/fire/terrain) not yet mapped onto blocks |
@@ -304,43 +304,54 @@ error and a matching centre pixel on every driver.
 Milestone A (A1–A4) complete: profiling, generic pass bypass, transient aliasing with read
 validation, resource registry. Images unchanged except the MSAA fix.
 
-### A5 — Full frame render graph (P0; step 1 done)
+### A5 — Full frame render graph (P0; done)
 
-Goal: the G-buffer, shadow maps and the water reflection join the graph, so the planner
-sees and times the *whole* frame (today they own FBOs in `DeferredRenderer::Impl`:
-`gbuffer`/`resolve`/`output` and `reflFbo`; shadow maps live in the FuhGLCore shadow kit).
-Minimal-invasive plan, no pass rewrite:
+The G-buffer, the shadow maps and the water reflection are passes of the render graph, so
+the planner sees, orders, culls and times the *whole* frame:
 
-1. **FuhGLCore first** (as with F48/F49): an "external FBO pass" — a graph pass whose
-   execution binds a caller-owned `Framebuffer` instead of a pooled texture (the G-buffer
-   is MSAA-attached and has a depth attachment; both exceed the current graph's plain-
-   colour-texture model; the graph's `attachPass` would also attach a multisample texture
-   via `glFramebufferTexture2D` → `GL_INVALID_OPERATION`). Persistent, non-aliased,
-   declared like any resource so `RenderGraphInfo`/DOT/JSON and pass timing see it.
-   **Blocked on a FuhGLCore PR** — FuhGlGraphics cannot add this alone.
-2. **Renderer**: declare `reflection`, `shadows`, `gbuffer` (and the MSAA `resolve` blit)
-   as external passes ahead of the post chain; `updatePassRouting()` culls them by their
-   existing enable rules (shadows off, water without a surface, …) — today that culling is
-   hand-written at the call sites.
-3. **Introspection (done)**: `DeferredRenderer::frameGraphInfo()` returns the whole-frame
-   snapshot — the pre-graph passes (`reflection` → `refl`, `shadows` → `shadowMaps`,
-   `gbuffer` reads `shadowMaps`, writes the G-buffer textures) merged in front of the post
-   chain, one combined execution order, per-pass timing from the profiler scopes of the
-   same names; the frame resources are declared (external). The `refl` dependency is
-   declared in the post graph itself (the `water` pass reads `refl`), so DOT/JSON show the
-   reflection → water edge. `postGraphInfo()` keeps returning the post chain unchanged.
-4. **Aliasing later**: MSAA + depth attachments stay dedicated; only the reflection target
-   (plain RGBA16F) is a candidate for the existing transient planner.
+```
+reflection -> shadows -> gbuffer -> ssao/hbao -> lighting -> gi -> ssr -> water -> particles
+  -> fire -> haze -> glass -> volumetric -> bloom -> flare -> taa -> upscale -> ca -> dof
+  -> tonemap -> [custom passes] -> comic -> present          (HUD: drawn after the graph)
+```
 
-Status: step 3 done (FuhGlGraphics-only, no image change, `gl_smoke_profiler` asserts the
-frame snapshot + order). Steps 1–2 need the FuhGLCore external-output pass; the shadow maps
-additionally need the kit to expose `const Texture*` handles (today only `textureId()`),
-otherwise they stay declared aggregates.
+Implementation (no pass rewrite, bodies unchanged):
 
-Acceptance when 1–2 land: identical images (PSNR gate), the graph *executes* the pre-passes
-(culling via pass rules), per-pass timing covers `reflection`/`shadows`/`gbuffer`/`post`/
-`hud` in one graph snapshot; no new VRAM (the planner must not duplicate the external
-targets).
+1. **FuhGLCore F50** — `RenderGraph::setPassSelfTargeted()`: the pass is ordered / culled /
+   introspected through its declared inputs/outputs, but the graph creates and binds no FBO;
+   outputs may be declare-only externals (`addExternal(name, nullptr, w, h)`), which is what
+   the raw-handle shadow kit (`shadowMaps`) needs. Plus a stable `resolvePassOrder()` (lowest
+   declaration index first among ready passes) so independent passes keep their order —
+   with LIFO the reflection slipped behind the shadows → gbuffer chain and ran mid post chain.
+2. **Renderer** — `buildPostGraph()` declares `reflection` (→ `refl`), `shadows`
+   (→ `shadowMaps`) and `gbuffer` (reads `shadowMaps`, writes the G-buffer textures) first.
+   Their bodies are the former `render()` blocks (`renderReflection`, `renderShadows()`,
+   `renderGBufferPass()`); the per-frame inputs reach them through `frame_` (filled by
+   `render()`, cleared afterwards). Culling uses the same rule mechanism as the post passes
+   (`reflection` only with a water surface, `shadows` only when a shadow mode is on).
+3. **Introspection / timing** — `postGraphInfo()` and `frameGraphInfo()` are the same
+   snapshot now (whole frame, one execution order, per-pass CPU/GPU time). The profiler tree
+   is unchanged: `reflection`, `shadows`, `gbuffer`, `post` are top-level scopes, the post
+   passes are children of `post` (opened lazily by the first post pass).
+4. **Order-sensitive state kept exactly**: the sky sun disk and the TAA jitter are applied at
+   the start of the `gbuffer` pass (after the reflection, as before), `prevViewProj_` is
+   updated at its end.
+
+Verification: identical images — 7 scenes (G3 deferred ×3 incl. upscale/no-fx, scene graph,
+landscape with CSM, landscape with PCSS + point shadows, sea state with planar reflection)
+are byte-identical to the pre-change renderer (PSNR 99 dB, `cmp` equal); all 41 unit + GL
+smoke tests pass, `gl_smoke_profiler` asserts the self-targeted frame passes, the leading
+order `reflection → shadows → gbuffer` and one-graph consistency. No new VRAM: the frame
+targets stay the renderer's own (external) resources.
+
+Measured (llvmpipe, 320x180 `gl_smoke_profiler`, frame 40, 9 runs each): median CPU frame
+10.5 ms before vs 10.5 / 12.6 ms after (two series) — no difference beyond the run-to-run
+noise of the software rasterizer (min..max 10..16 ms); draw calls, triangles and output are
+identical, the structural cost is three more graph passes (a few `std::function` calls per
+frame), far below the noise floor.
+
+Remaining (not part of A5): the HUD/UI pass stays outside the graph (a no-output pass must
+run last); G-buffer/shadow/reflection targets are dedicated, not aliasing candidates.
 
 ## 4. Milestone B — shaders, materials, scene runtime, assets
 

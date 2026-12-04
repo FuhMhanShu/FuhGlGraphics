@@ -7,6 +7,15 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (A5 — full frame render graph)
+
+- `reflection`, `shadows` and `gbuffer` are self-targeted passes of the render graph
+  (FuhGLCore F50 `setPassSelfTargeted()` + stable `resolvePassOrder()`), executed, culled and
+  timed together with the post chain; `render()` shrank by the three inlined blocks
+  (`renderShadows()`, `renderGBufferPass()`, per-frame inputs in `frame_`). Images are
+  byte-identical (7 reference scenes), profiler scopes unchanged, `postGraphInfo()` ==
+  `frameGraphInfo()` (whole frame). Requires FuhGLCore with F50 (`#error` otherwise).
+
 ### Added (G2b — PNG/JPEG decoding in the core; glTF textures without Qt)
 
 - `io/inflate.hpp` — one-shot DEFLATE (RFC 1951) + zlib (RFC 1950) decompressor:
