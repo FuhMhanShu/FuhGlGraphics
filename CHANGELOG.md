@@ -7,6 +7,14 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (C5 — city house pools, opt-in)
+
+- `WorldGenParams::cityHouseVariants` (default 0 = unchanged): city houses share quantized
+  prototype meshes (`GeneratedWorld::housePrototypes`, `PlacedMesh::housePrototype`,
+  `GeneratedWorld::houseOf()`). 240 m city: 462 → 108 MiB, 5.3 → 1.7 s generation
+  (`cityHouseVariants = 1`). Resolved by streaming, MCP `procedural_worldgen`
+  (`cityHouseVariants`) and `worldgen_screenshot` (`--city-house-variants`).
+
 ### Added (B3c — runtime view change tracking)
 
 - Opt-in incremental `RuntimeView::update()` via `Scene::setChangeTracking(true)` and

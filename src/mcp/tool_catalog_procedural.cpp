@@ -373,7 +373,9 @@ scene::Node* attachGeneratedWorld(ToolHost& host, scene::Node* parent, const std
         for (const procedural::PlacedMesh& pm : v) {
             if (cap-- <= 0) break;
             scene::Node* n = attachMeshData(host, std::string(prefix) + "_" + std::to_string(attached),
-                                            w.meshOf(pm), into ? into : wnode, pm.position);
+                                            w.housePrototypes.empty() || pm.housePrototype < 0
+                                                ? w.meshOf(pm) : w.houseOf(pm).mesh,
+                                            into ? into : wnode, pm.position);
             if (n) {
                 n->rotation = fuhgl::math::fromEuler(pm.rotY, 0.f, 0.f);
                 n->scale = Vec3{pm.scale, pm.scale, pm.scale};
@@ -518,6 +520,7 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
     p.housesPerVillage = clampInt(argInt(a, "housesPerVillage", p.housesPerVillage), 0, 40);
     p.clutterCount = clampInt(argInt(a, "clutterCount", 1200), 0, 4000); // G39a causal clutter
     p.vegetationVariants = clampInt(argInt(a, "vegetationVariants", 0), 0, 32); // C3b prototype pools
+    p.cityHouseVariants = clampInt(argInt(a, "cityHouseVariants", 0), 0, 32);   // C5 house pools
     // Phase 11: stop after a pipeline stage (fast previews: "terrain", "climate", ...)
     const std::string stopAfter = argStr(a, "stopAfter", "");
     if (!stopAfter.empty()) {

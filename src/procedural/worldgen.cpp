@@ -16,6 +16,7 @@
 #include <fuhgl/render.hpp>
 
 #include <algorithm>
+#include <array>
 #include <thread>
 #include <atomic>
 #include <chrono>
@@ -1058,6 +1059,13 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             pc.roads = std::move(cw.roads);
             pc.pavements = std::move(cw.pavements);
             pc.districts = std::move(cw.districts);
+            {
+                // C5: the city's prototypes join the world pool (indices shift by the pool size so far)
+                const int base = static_cast<int>(w.housePrototypes.size());
+                for (PlacedMesh& b : cw.buildings)
+                    if (b.housePrototype >= 0) b.housePrototype += base;
+                for (PlacedMesh& proto : cw.housePrototypes) w.housePrototypes.push_back(std::move(proto));
+            }
             pc.buildings = std::move(cw.buildings);
             pc.bushes = std::move(cw.bushes);
             pc.landmarks = std::move(cw.landmarks);
@@ -1920,6 +1928,7 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                      const std::vector<int>& gateCells) {
     HouseGenerator houseGen;
     VegetationGenerator vegGen;
+    std::map<std::array<int, 11>, int> housePool; // C5: quantized house key -> w.housePrototypes index
     const int gw = w.cityW;
     const float size = gw * p.cellSize;
     w.cityGround = fuhgl::render::shapes::boxData({size * 0.5f, 0.1f, size * 0.5f}, {0.32f, 0.33f, 0.35f});
@@ -2086,17 +2095,71 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                     hp.width = std::min(hp.width, p.cellSize * (0.5f + 0.1f * n));
                     hp.depth = std::min(hp.depth, p.cellSize * 0.66f);
                 }
-                const HouseMesh hm = houseGen.generate(hp);
                 PlacedMesh pm;
-                pm.mesh = hm.walls;
-                pm.detailMesh = hm.details;
-                pm.roofMesh = hm.roof;
-                pm.glassMesh = hm.glass;
-                pm.interiorMesh = hm.interior;
-                pm.doorMesh = hm.doors;
-                pm.roofType = static_cast<int>(hm.spec.roofType);
-                pm.facade = static_cast<int>(hm.spec.facade);
-                pm.roofMaterial = static_cast<int>(hm.spec.roofMaterial);
+                if (p.cityHouseVariants > 0) {
+                    // C5: pooled house. The prototype is built from the QUANTIZED key only (canonical
+                    // context + key-derived seed), so it does not depend on which lot asks first.
+                    // coarse buckets: footprint rounds DOWN to cellSize/4 (the house never outgrows its
+                    // lot), climate/wealth to 3 levels; the style already encodes the density zone
+                    const float stepWD = p.cellSize / 4.f;
+                    auto qi = [](float v, float step) { return static_cast<int>(std::floor(v / step + 0.5f)); };
+                    auto qf = [](float v, float step) { return static_cast<int>(std::floor(v / step)); };
+                    const int slot = static_cast<int>(((houseSeed * 2654435761u) >> 8) %
+                                                      static_cast<unsigned>(p.cityHouseVariants));
+                    const std::array<int, 11> key = {
+                        static_cast<int>(style), hp.floors, std::max(1, qf(hp.width, stepWD)),
+                        std::max(1, qf(hp.depth, stepWD)), ctx.biome, qi(ctx.wealth, 0.5f),
+                        qi(ctx.temperature, 0.5f), qi(ctx.humidity, 0.5f), 0, 0, slot};
+                    auto found = housePool.find(key);
+                    if (found == housePool.end()) {
+                        std::uint32_t ks = p.seed ^ 0x5EEDu;
+                        for (int v : key) ks = (ks ^ static_cast<std::uint32_t>(v + 1000)) * 16777619u;
+                        BuildingContext qctx;
+                        qctx.era = p.era;
+                        qctx.biome = ctx.biome;
+                        qctx.density = style == HouseStyle::Village ? 0.2f : style == HouseStyle::Town ? 0.5f : 0.85f;
+                        qctx.wealth = static_cast<float>(key[5]) * 0.5f;
+                        qctx.temperature = static_cast<float>(key[6]) * 0.5f;
+                        qctx.humidity = static_cast<float>(key[7]) * 0.5f;
+                        qctx.precipitation = std::min(1.f, qctx.humidity * 0.95f);
+                        HouseGenerator::Params gp = HouseGenerator::randomParams(style, p.cellSize, ks, qctx);
+                        gp.seed = ks;
+                        gp.floors = hp.floors;
+                        gp.width = static_cast<float>(key[2]) * stepWD;
+                        gp.depth = static_cast<float>(key[3]) * stepWD;
+                        const HouseMesh hm = houseGen.generate(gp);
+                        PlacedMesh proto;
+                        proto.mesh = hm.walls;
+                        proto.detailMesh = hm.details;
+                        proto.roofMesh = hm.roof;
+                        proto.glassMesh = hm.glass;
+                        proto.interiorMesh = hm.interior;
+                        proto.doorMesh = hm.doors;
+                        proto.roofType = static_cast<int>(hm.spec.roofType);
+                        proto.facade = static_cast<int>(hm.spec.facade);
+                        proto.roofMaterial = static_cast<int>(hm.spec.roofMaterial);
+                        w.housePrototypes.push_back(std::move(proto));
+                        found = housePool.emplace(key, static_cast<int>(w.housePrototypes.size()) - 1).first;
+                    }
+                    const PlacedMesh& proto = w.housePrototypes[static_cast<std::size_t>(found->second)];
+                    pm.housePrototype = found->second;
+                    pm.roofType = proto.roofType;
+                    pm.facade = proto.facade;
+                    pm.roofMaterial = proto.roofMaterial;
+                    const float tj = 0.94f + 0.12f * static_cast<float>((houseSeed * 2246822519u) >> 16 & 0xFFu) / 255.f;
+                    pm.tint = {tj, tj, tj};
+                } else {
+                    const HouseMesh hm = houseGen.generate(hp);
+                    pm.mesh = hm.walls;
+                    pm.detailMesh = hm.details;
+                    pm.roofMesh = hm.roof;
+                    pm.glassMesh = hm.glass;
+                    pm.interiorMesh = hm.interior;
+                    pm.doorMesh = hm.doors;
+                    pm.roofType = static_cast<int>(hm.spec.roofType);
+                    pm.facade = static_cast<int>(hm.spec.facade);
+                    pm.roofMaterial = static_cast<int>(hm.spec.roofMaterial);
+                }
                 pm.position = {wx, 0.05f, wz};
                 pm.rotY = -c.rot * fuhgl::math::kPi * 0.5f;
                 // street-facing: turn the front door (local +z) towards an adjacent road cell
@@ -2453,6 +2516,7 @@ struct DualHash {
             f(pm.position.x); f(pm.position.y); f(pm.position.z);
             f(pm.rotY); f(pm.scale);
             i(pm.prototype);
+            if (pm.housePrototype >= 0) { i(pm.housePrototype); f(pm.tint.x); } // C5 (absent when unpooled: old hashes unchanged)
             if (meshes) mesh(pm.mesh);
         }
     }
@@ -2494,7 +2558,20 @@ WorldHash worldHash(const GeneratedWorld& w, float quantum) {
         h.i(static_cast<long long>(w.cities.size()));
         for (const PlacedCity& c : w.cities) { h.f(c.origin.x); h.f(c.origin.z); h.i(c.grid); }
     });
-    stage("buildings", [&](DualHash& h) { h.placed(w.buildings, true); });
+    stage("buildings", [&](DualHash& h) {
+        h.placed(w.buildings, true);
+        if (!w.housePrototypes.empty()) { // C5 pooled houses (absent otherwise: old hashes unchanged)
+            h.i(static_cast<long long>(w.housePrototypes.size()));
+            for (const PlacedMesh& proto : w.housePrototypes) {
+                h.mesh(proto.mesh);
+                h.mesh(proto.roofMesh);
+                h.mesh(proto.detailMesh);
+                h.mesh(proto.glassMesh);
+                h.mesh(proto.interiorMesh);
+                h.mesh(proto.doorMesh);
+            }
+        }
+    });
     stage("city", [&](DualHash& h) {
         h.i(w.cityW); h.i(w.cityH);
         h.i(static_cast<long long>(w.cells.size()));

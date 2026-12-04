@@ -942,6 +942,7 @@ const std::vector<ToolDef>& catalog() {
                                       {"stopAfter", prop("string", "phase 11: stop after this pipeline stage (preview)",
                                                          {"terrain", "hydrology", "climate", "settlements", "vegetation", "life", "city", "done"})},
                                       {"vegetationVariants", prop("integer", "C3b: shared vegetation prototypes per bucket (0 = unique meshes)")},
+                                      {"cityHouseVariants", prop("integer", "C5: shared city-house prototypes per quantized type/size/climate bucket (0 = unique houses)")},
                                       {"worldSize", prop("number", "world extent X/Z")},
                                       {"terrainGrid", prop("integer", "heightmap resolution")},
                                       {"terrainHeight", prop("number", "height scale")},

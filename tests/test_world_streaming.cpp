@@ -128,6 +128,79 @@ void testCityStreaming() {
     }
 }
 
+// C5: opt-in house pools — same placement, shared meshes, deterministic, streamable.
+void testHousePooling() {
+    auto make = [](int variants) {
+        procedural::WorldGenParams wp;
+        wp.mode = procedural::WorldGenParams::Mode::World;
+        wp.seed = 7u;
+        wp.worldSize = 200.f;
+        wp.terrainGrid = 65;
+        wp.erosionDroplets = 200;
+        wp.thermalPasses = 1;
+        wp.treeCount = 0;
+        wp.bushCount = 0;
+        wp.rockCount = 0;
+        wp.clutterCount = 0;
+        wp.settlementCount = 0;
+        wp.cityCount = 1;
+        wp.cityHouseVariants = variants;
+        wp.stopAfter = procedural::WorldStage::Settlements;
+        return procedural::generateWorld(wp);
+    };
+    const procedural::GeneratedWorld plain = make(0), pooled = make(2), pooled2 = make(2);
+    if (plain.cities.empty() || pooled.cities.empty()) return; // seed with no city
+    CHECK(plain.housePrototypes.empty()); // default: nothing pooled (old hashes unchanged)
+    const auto& pb = pooled.cities[0].buildings;
+    const auto& ub = plain.cities[0].buildings;
+    CHECK(pb.size() == ub.size() && !pb.empty());
+    CHECK(!pooled.housePrototypes.empty() && pooled.housePrototypes.size() < pb.size());
+
+    std::size_t pooledBytes = 0, plainBytes = 0;
+    auto bytesOf = [](const procedural::PlacedMesh& m) {
+        std::size_t b = 0;
+        for (const fuhgl::render::MeshData* d : {&m.mesh, &m.roofMesh, &m.detailMesh, &m.glassMesh,
+                                                 &m.interiorMesh, &m.doorMesh})
+            b += d->vertices.size() * 4 + d->indices.size() * 4;
+        return b;
+    };
+    for (std::size_t i = 0; i < pb.size(); ++i) {
+        CHECK(pb[i].housePrototype >= 0 && pb[i].housePrototype < static_cast<int>(pooled.housePrototypes.size()));
+        CHECK(pb[i].mesh.vertexCount() == 0); // meshes live in the prototype
+        CHECK(&pooled.houseOf(pb[i]) == &pooled.housePrototypes[static_cast<std::size_t>(pb[i].housePrototype)]);
+        CHECK(pooled.houseOf(pb[i]).mesh.vertexCount() > 0);
+        CHECK(pb[i].position.x == ub[i].position.x && pb[i].position.z == ub[i].position.z); // placement unchanged
+        CHECK(plain.houseOf(ub[i]).mesh.vertexCount() > 0 && &plain.houseOf(ub[i]) == &ub[i]);
+        pooledBytes += bytesOf(pb[i]);
+        plainBytes += bytesOf(ub[i]);
+    }
+    for (const auto& proto : pooled.housePrototypes) pooledBytes += bytesOf(proto);
+    CHECK(pooledBytes < plainBytes);
+    std::fprintf(stderr, "house pooling: %zu houses, %zu prototypes, %.1f -> %.1f MiB\n", pb.size(),
+                 pooled.housePrototypes.size(), plainBytes / 1048576.0, pooledBytes / 1048576.0);
+
+    // deterministic (same seed + params -> same world) and different from the unpooled world
+    CHECK(procedural::worldHash(pooled).hex() == procedural::worldHash(pooled2).hex());
+    CHECK(procedural::worldHash(pooled).hex() != procedural::worldHash(plain).hex());
+
+    // streaming: every house still yields its wall mesh (resolved through the prototype)
+    world::StreamParams sp;
+    sp.chunksPerSide = 8;
+    sp.streamCities = true;
+    auto wallMeshes = [&](const procedural::GeneratedWorld& w) {
+        const auto parts = world::prepareCityChunks(w, sp);
+        std::size_t n = 0;
+        for (const auto& kv : parts) {
+            const world::ChunkData d = world::buildChunk(w, sp, kv.first, &parts);
+            for (const auto& m : d.meshes)
+                if (m.kind == world::ChunkMeshKind::BuildingWalls && m.city >= 0) ++n;
+        }
+        return n;
+    };
+    const std::size_t walls = wallMeshes(pooled);
+    CHECK(walls == wallMeshes(plain) && walls > 0);
+}
+
 } // namespace
 
 void runWorldStreamingTests() {
@@ -274,4 +347,5 @@ void runWorldStreamingTests() {
         CHECK(s.finishedCount() == 0);
     }
     testCityStreaming();
+    testHousePooling();
 }
