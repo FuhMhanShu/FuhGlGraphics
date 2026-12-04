@@ -38,6 +38,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -113,6 +114,11 @@ struct StreamParams {
     /// (uploadsPerFrame). > 0: chunks are uploaded mesh by mesh across frames (at least one
     /// mesh per update) and attached to the scene only when complete (no partial pop-in).
     float uploadBudgetMs = 0.f;
+    /// F51: with uploadBudgetMs > 0, copy at most this many bytes of one buffer per upload step
+    /// (glBufferSubData slices, FuhGLCore Mesh::beginMeshData/continueMeshData) instead of one
+    /// whole LOD level — a 7 MiB terrain level no longer blows the frame budget in one call.
+    /// 0 = whole levels (default). The bounding spheres are always precomputed on the workers.
+    std::size_t uploadSliceBytes = 0;
     /// C3: CPU region cache in bytes (0 = off). The CPU data of resident chunks is kept and
     /// moved into an LRU cache on unload; re-entering a cached chunk skips the rebuild.
     std::size_t cacheBytes = 0;
@@ -157,6 +163,9 @@ struct ChunkMeshData {
     int cityBuilding = -1;                      ///< C4: index into PlacedCity::buildings/bushes/landmarks
     std::vector<fuhgl::render::MeshData> lods;  ///< level 0 = full detail (world space)
     std::vector<float> distances;               ///< lods.size()-1 ascending switch distances
+    /// F51: bounding sphere (xyz center, w radius) per LOD level, computed on the worker so the
+    /// GL thread skips the vertex scan (filled by buildChunk / the prototype worker).
+    std::vector<fuhgl::math::Vec4> spheres;
 };
 
 /// @brief C4: the city parts of one chunk, pre-cut once at streamer setup (read-only for
@@ -375,6 +384,7 @@ private:
         ChunkData data;
         std::size_t next = 0;                                  ///< next ChunkMeshData to upload
         bool levelFailed = false;
+        std::optional<fuhgl::render::Mesh> cur;                ///< F51: level being uploaded in slices
         std::vector<std::vector<fuhgl::render::Mesh>> meshes;  ///< uploaded levels per ChunkMeshData
     };
     void attach(ChunkData&& data, std::vector<std::vector<fuhgl::render::Mesh>>&& meshes);

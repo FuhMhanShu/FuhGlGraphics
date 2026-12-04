@@ -180,6 +180,33 @@ int main() {
                "registry follows unloads");
     }
     expect(worldNode.childCount() == 0, "C3 streamer removed its chunk nodes");
+    // F51: sliced uploads (tiny slices) end in the same resident set as whole-level uploads
+    {
+        const fuhgl::math::Vec3 camA{-60.f, 10.f, -60.f};
+        auto run = [&](std::size_t slice, std::size_t& meshes, std::size_t& bytes, std::size_t& res) {
+            world::StreamParams p2 = sp;
+            p2.uploadBudgetMs = 0.2f;
+            p2.uploadSliceBytes = slice;
+            world::WorldStreamer st(world, worldNode, p2);
+            bool partial = false;
+            for (int f = 0; f < 4000; ++f) {
+                st.update(camA);
+                if (st.incompleteResidentCount() != 0) partial = true;
+                if (st.pendingCount() == 0 && f > 2) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            meshes = st.residentMeshCount();
+            bytes = st.stats().residentGpuBytes;
+            res = st.residentCount();
+            expect(!partial, "F51: chunks attached only when complete");
+        };
+        std::size_t m0 = 0, b0 = 0, r0 = 0, m1 = 0, b1 = 0, r1 = 0;
+        run(0, m0, b0, r0);
+        run(4096, m1, b1, r1);
+        expect(r0 > 0 && r0 == r1 && m0 == m1 && b0 == b1, "F51: sliced upload yields the same resident set");
+        std::fprintf(stderr, "gl_smoke_streaming: F51 resident %zu chunks, %zu meshes, %.1f MiB (sliced == whole)\n",
+                     r1, m1, b1 / 1048576.0);
+    }
     // C3c: vegetation prototypes streamed as instances (one culled LOD batch per prototype)
     {
         procedural::WorldGenParams vp = wp;

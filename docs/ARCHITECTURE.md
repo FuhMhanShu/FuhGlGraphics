@@ -33,7 +33,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
 | Scene instancing through batches (C2a), LOD batches (C2b) | DONE | — |
 | World streaming (G42 + C3a + C4) | DONE for terrain/vegetation/props/buildings/cities (cities opt-in via `streamCities`) | upload budget, LRU region cache, telemetry (`stats()`), registry done; no async *GPU* upload (GL-thread copy only): PARTIAL |
-| Instanced vegetation streaming (C3b/C3c) | DONE | city house pools (C5 `cityHouseVariants` + C5b `instancedHouses`, both opt-in): DONE incl. GPU instancing; async GPU upload still TODO |
+| Instanced vegetation streaming (C3b/C3c) | DONE | city house pools (C5 `cityHouseVariants` + C5b `instancedHouses`, both opt-in): DONE incl. GPU instancing; GPU upload: worker-side bounding spheres + sliced `glBufferSubData` (F51, `uploadSliceBytes`) DONE — truly parallel upload (shared context / mapped staging) still TODO |
 | World pipeline stages + parallel vegetation (11a/11b) | DONE | — |
 | Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | — |
 | Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP sim query/control on top: P3 |
@@ -625,6 +625,13 @@ per chunk on a worker, 11.6 MiB CPU data, upload 5–9 ms per chunk *at once* on
 
 * `uploadBudgetMs` — chunks are uploaded one LOD level per step until the GL-thread budget is
   spent and attached to the scene only when complete (no partial pop-in);
+* `uploadSliceBytes` (F51, needs FuhGLCore `FUHGL_MESH_UPLOAD_F51`) — with a budget, copy at
+  most N bytes of one buffer per step (`Mesh::beginMeshData/continueMeshData`) instead of a
+  whole LOD level; the bounding spheres of all levels are always computed on the workers
+  (`ChunkMeshData::spheres`), so the GL thread no longer scans vertices. Measured (llvmpipe,
+  194 meshes / 113 MiB, largest level 7 MiB): `setMeshData` 21.2 ms total / 1.65 ms worst →
+  15.5 ms / 1.06 ms with the precomputed sphere; sliced 256 KiB: worst single step 0.06 ms.
+  The resident set is identical with and without slices (gl_smoke_streaming);
 * `cacheBytes` — the CPU data of resident chunks is kept and moved (no copy) into an LRU
   region cache on unload; re-entering a cached chunk skips the worker rebuild;
 * resident chunk geometry is reported to the GPU registry (A4, category geometry;
@@ -962,8 +969,8 @@ generation; terrain modify is DONE: 13f's `TerrainBrushCommand` +
 MCP tools (all three JSON-serializable for the replay). Remaining: world edit
 commands beyond generation (climate/weather-region sets already exist as
 `weather_set`/`sim_set_params`), editor/Qt port (EDITOR_ROADMAP step 1 — command
-system DONE there, next: PNG/JPEG decoder), **async GPU upload** — blocked on the
-FuhCore shared-context/staging-buffer API (same dependency as A5 steps 1–2).
+system DONE there, next: PNG/JPEG decoder), **async GPU upload** — sliced upload + worker-side spheres DONE (F51); a real
+shared-context/mapped-staging upload stays blocked on the FuhCore API (same dependency as A5 steps 1–2).
 
 ## 9. Phase 16 — rendering 2.0
 
