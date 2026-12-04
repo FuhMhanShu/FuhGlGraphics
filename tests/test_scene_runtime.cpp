@@ -15,12 +15,181 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 using namespace fuhglgraphics::scene;
 namespace m = fuhgl::math;
 
+namespace {
+
+/// Deterministic tree (fanout 3, depth 4 = 121 nodes), every node carrying an explicit-AABB
+/// mesh entry so the AABB union is exercised at every level.
+void buildTrackingTree(Scene& sc) {
+    std::vector<Node*> level{&sc.root()};
+    for (int d = 0; d < 4; ++d) {
+        std::vector<Node*> next;
+        for (Node* p : level)
+            for (int i = 0; i < 3; ++i) {
+                Node& c = p->createChild("n");
+                c.translation = {float(i) * 1.5f, float(d), float(i + d) * 0.25f};
+                c.rotation = m::fromAxisAngle(0.1f * float(i + 1), m::Vec3{0.f, 1.f, 0.f});
+                MeshEntry e;
+                e.hasAabb = true;
+                e.aabbMin = {-0.5f, -0.5f, -0.5f};
+                e.aabbMax = {0.5f, 1.f + float(i), 0.5f};
+                c.attach<MeshComponent>().meshes.push_back(e);
+                next.push_back(&c);
+            }
+        level = std::move(next);
+    }
+}
+
+/// Bit-exact comparison of every record's world matrix and world AABB between two scenes.
+bool sameWorld(const Scene& a, const Scene& b) {
+    const auto& ra = a.runtimeView().records();
+    const auto& rb = b.runtimeView().records();
+    if (ra.size() != rb.size()) return false;
+    for (std::size_t i = 0; i < ra.size(); ++i) {
+        if (std::memcmp(ra[i].world.m, rb[i].world.m, sizeof(ra[i].world.m)) != 0) return false;
+        if (std::memcmp(ra[i].node->worldMatrix().m, rb[i].node->worldMatrix().m, sizeof(float) * 16) != 0)
+            return false;
+        m::Vec3 amin, amax, bmin, bmax;
+        ra[i].node->worldAabb(amin, amax);
+        rb[i].node->worldAabb(bmin, bmax);
+        if (ra[i].node->hasAabb() != rb[i].node->hasAabb()) return false;
+        if (std::memcmp(&amin, &bmin, sizeof amin) != 0 || std::memcmp(&amax, &bmax, sizeof amax) != 0) return false;
+    }
+    return true;
+}
+
+Node* nthRecordNode(Scene& sc, std::size_t i) { return sc.runtimeView().records()[i].node; }
+
+/// B3c: opt-in incremental runtime view — bit-identical to a full update, O(1) when idle,
+/// O(touched subtree + ancestors) otherwise.
+void testChangeTracking() {
+    Scene full, inc;
+    buildTrackingTree(full);
+    buildTrackingTree(inc);
+    inc.setChangeTracking(true);
+    CHECK(!full.changeTracking() && inc.changeTracking());
+    full.updateWorldTransforms();
+    inc.updateWorldTransforms();
+    const std::size_t total = inc.runtimeView().size();
+    CHECK(total == 1 + 3 + 9 + 27 + 81);
+    CHECK(inc.runtimeView().lastWorldUpdates() == total); // first update after the build is full
+    CHECK(sameWorld(full, inc));
+
+    // idle frame: nothing touched -> nothing recomputed
+    inc.updateWorldTransforms();
+    CHECK(inc.runtimeView().lastWorldUpdates() == 0 && inc.runtimeView().lastAabbUpdates() == 0);
+    CHECK(sameWorld(full, inc));
+
+    // one leaf touched: itself + the depth-4 chain of ancestor AABBs
+    const std::size_t leaf = total - 1;
+    for (Scene* sc : {&full, &inc}) {
+        Node* n = nthRecordNode(*sc, leaf);
+        n->translation = {9.f, 8.f, 7.f};
+        n->touch();
+    }
+    full.updateWorldTransforms();
+    inc.updateWorldTransforms();
+    CHECK(inc.runtimeView().lastWorldUpdates() == 1);
+    CHECK(inc.runtimeView().lastAabbUpdates() == 5); // leaf + 4 ancestors up to the root
+    CHECK(sameWorld(full, inc));
+    CHECK(!nthRecordNode(inc, leaf)->dirty()); // consumed
+
+    // an inner node touched: its whole subtree gets new world matrices
+    const std::size_t inner = 1; // first child of the root (subtree: 1 + 3 + 9 + 27 nodes)
+    for (Scene* sc : {&full, &inc}) {
+        Node* n = nthRecordNode(*sc, inner);
+        n->scale = {2.f, 2.f, 2.f};
+        n->rotation = m::fromAxisAngle(0.9f, m::Vec3{1.f, 0.f, 0.f});
+        n->touch();
+    }
+    full.updateWorldTransforms();
+    inc.updateWorldTransforms();
+    CHECK(inc.runtimeView().lastWorldUpdates() == 1 + 3 + 9 + 27);
+    CHECK(sameWorld(full, inc));
+
+    // a mesh-entry edit reported through touch() moves the AABBs up the chain
+    for (Scene* sc : {&full, &inc}) {
+        Node* n = nthRecordNode(*sc, leaf);
+        n->find<MeshComponent>()->meshes[0].aabbMax = m::Vec3{5.f, 5.f, 5.f};
+        n->touch();
+    }
+    full.updateWorldTransforms();
+    inc.updateWorldTransforms();
+    CHECK(sameWorld(full, inc));
+
+    // structural change -> rebuilt records -> full recompute, still identical
+    for (Scene* sc : {&full, &inc}) {
+        Node& extra = nthRecordNode(*sc, 4)->createChild("extra");
+        extra.translation = {1.f, 2.f, 3.f};
+    }
+    full.updateWorldTransforms();
+    inc.updateWorldTransforms();
+    CHECK(inc.runtimeView().lastWorldUpdates() == inc.runtimeView().size());
+    CHECK(sameWorld(full, inc));
+
+    // the contract: an UNREPORTED edit is not picked up while tracking is on ...
+    Node* silent = nthRecordNode(inc, 7);
+    const float before = silent->worldMatrix().m[12];
+    silent->translation.x += 10.f;
+    inc.updateWorldTransforms();
+    CHECK(silent->worldMatrix().m[12] == before);
+    // ... and tracking off recomputes everything again (the default behaviour)
+    inc.setChangeTracking(false);
+    inc.updateWorldTransforms();
+    CHECK(inc.runtimeView().lastWorldUpdates() == inc.runtimeView().size());
+    CHECK(silent->worldMatrix().m[12] != before);
+
+    // measurement: 100k nodes with meshes — static frame, one moving leaf, full recompute
+    {
+        Scene big;
+        std::vector<Node*> level{&big.root()};
+        std::size_t built = 1;
+        while (built < 100000) {
+            std::vector<Node*> next;
+            for (Node* p : level)
+                for (int i = 0; i < 10 && built < 100000; ++i) {
+                    Node& c = p->createChild("n");
+                    c.translation = {float(i), 0.f, float(built % 7)};
+                    MeshEntry e;
+                    e.hasAabb = true;
+                    e.aabbMin = {-1.f, -1.f, -1.f};
+                    e.aabbMax = {1.f, 1.f, 1.f};
+                    c.attach<MeshComponent>().meshes.push_back(e);
+                    next.push_back(&c);
+                    ++built;
+                }
+            level = std::move(next);
+        }
+        big.setChangeTracking(true);
+        big.updateWorldTransforms(); // build + first full update
+        auto time = [&](auto&& fn) {
+            double best = 1e9;
+            for (int r = 0; r < 5; ++r) {
+                const auto t0 = std::chrono::steady_clock::now();
+                fn();
+                best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            }
+            return best;
+        };
+        const double idleMs = time([&] { big.updateWorldTransforms(); });
+        Node* mover = big.runtimeView().records().back().node;
+        const double oneMs = time([&] { mover->translation.x += 0.01f; mover->touch(); big.updateWorldTransforms(); });
+        big.setChangeTracking(false);
+        const double fullMs = time([&] { big.updateWorldTransforms(); });
+        std::fprintf(stderr, "scene change tracking: %zu mesh nodes — idle %.4f ms, 1 moving leaf %.4f ms, full %.2f ms\n",
+                     big.runtimeView().size(), idleMs, oneMs, fullMs);
+    }
+}
+
+} // namespace
+
 void runSceneRuntimeTests() {
+    testChangeTracking();
     // --- localMatrix == translate * rotate * scale (the former formula) ---
     Node n("trs");
     n.translation = {1.5f, -2.f, 3.25f};

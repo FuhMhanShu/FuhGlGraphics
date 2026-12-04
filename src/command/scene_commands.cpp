@@ -132,6 +132,7 @@ bool CreateNodeCommand::execute(std::string* err) {
         created_->translation = translation_;
         created_->rotation = rotation_;
         created_->scale = scale_;
+        created_->touch();
     }
     return true;
 }
@@ -229,6 +230,7 @@ bool SetTransformCommand::execute(std::string* err) {
     node_->translation = translation_;
     node_->rotation = rotation_;
     node_->scale = scale_;
+    node_->touch(); // B3c: incremental runtime view
     applied_ = true;
     return true;
 }
@@ -238,6 +240,7 @@ void SetTransformCommand::undo() {
     node_->translation = beforeTranslation_;
     node_->rotation = beforeRotation_;
     node_->scale = beforeScale_;
+    node_->touch();
     applied_ = false;
 }
 

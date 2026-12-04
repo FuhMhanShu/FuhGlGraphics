@@ -38,7 +38,13 @@ public:
     /// @brief Linear update: pass 1 (pre-order — parents before children) composes the
     /// world matrices, pass 2 (reverse pre-order — children before parents) recomputes the
     /// world AABBs. Values identical to the former recursive Node::updateWorld() path.
-    void update();
+    void update(bool incremental = false);
+
+    /// @brief World matrices / AABBs recomputed by the last update() (telemetry + tests): all
+    /// nodes after a full update, only the touched ones (and their subtrees / ancestors)
+    /// after an incremental one, 0 when nothing changed.
+    std::size_t lastWorldUpdates() const { return lastWorldUpdates_; }
+    std::size_t lastAabbUpdates() const { return lastAabbUpdates_; }
 
     const std::vector<Record>& records() const { return records_; }
     std::size_t size() const { return records_.size(); }
@@ -48,6 +54,12 @@ private:
 
     std::vector<Record> records_;
     std::uint64_t stamp_ = 0; ///< graphStamp() at the last sync() (0 = never synced)
+    std::uint64_t contentSeen_ = 0; ///< contentStamp() at the last update()
+    bool rebuilt_ = true;     ///< records rebuilt since the last update(): next update is full
+    std::vector<std::uint8_t> changed_;   ///< incremental scratch: world matrix recomputed
+    std::vector<std::uint8_t> aabbDirty_; ///< incremental scratch: AABB must be recomputed
+    std::size_t lastWorldUpdates_ = 0;
+    std::size_t lastAabbUpdates_ = 0;
 };
 
 } // namespace fuhglgraphics::scene
