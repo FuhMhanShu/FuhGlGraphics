@@ -25,6 +25,14 @@ std::uint64_t graphStamp();
 /// @brief Marks the graph structure changed (called by the Node mutators).
 void markGraphChanged();
 
+/// @brief Monotonic stamp of non-structural content edits (transform, mesh entries,
+/// instancing) reported through Node::touch(). With Scene::setChangeTracking(true) the
+/// runtime view skips its world-matrix/AABB update entirely while this stamp is unchanged and
+/// recomputes only the touched nodes (and what depends on them) otherwise.
+std::uint64_t contentStamp();
+/// @brief Bumps contentStamp() (called by Node::touch()).
+void markContentChanged();
+
 /// @brief How instance transforms of an instanced node are laid out.
 enum class InstanceLayout {
     Grid,   ///< regular grid in the local XZ plane over `extent`
@@ -78,6 +86,19 @@ public:
     fuhgl::math::Vec3 translation{0.f, 0.f, 0.f};
     fuhgl::math::Quat rotation{};   ///< identity by default
     fuhgl::math::Vec3 scale{1.f, 1.f, 1.f};
+
+    /// @brief Reports that this node's transform, mesh entries or instancing were edited, so
+    /// an incremental runtime view (Scene::setChangeTracking) recomputes it. The engine's own
+    /// writers (commands, animation, serialization) call it; code that edits the public fields
+    /// directly must call it too when change tracking is on — without tracking (the default)
+    /// every update recomputes everything and touch() is not needed.
+    void touch() {
+        dirty_ = true;
+        markContentChanged();
+    }
+    /// @brief True while a touch() has not been consumed by a runtime-view update yet
+    /// (new nodes start dirty).
+    bool dirty() const { return dirty_; }
 
     /// @brief Local model matrix = translate * rotate * scale.
     fuhgl::math::Mat4 localMatrix() const;
@@ -165,6 +186,7 @@ private:
     fuhgl::math::Vec3 aabbMin_{0.f, 0.f, 0.f};
     fuhgl::math::Vec3 aabbMax_{0.f, 0.f, 0.f};
     bool hasAabb_ = false;
+    bool dirty_ = true; ///< touch() pending: world matrix + AABB must be recomputed
 };
 
 } // namespace fuhglgraphics::scene

@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (B3c — runtime view change tracking)
+
+- Opt-in incremental `RuntimeView::update()` via `Scene::setChangeTracking(true)` and
+  `Node::touch()` / `markContentChanged()` (revision stamp). Default off: behaviour and
+  output unchanged. Idle frame O(1); one moving leaf at 100k nodes 0.66 ms vs 31.8 ms full.
+  `touch()` wired into scene/terrain commands, animation playback and deserialization.
+
 ### Changed (A5 — full frame render graph)
 
 - `reflection`, `shadows` and `gbuffer` are self-targeted passes of the render graph

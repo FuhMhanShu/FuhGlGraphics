@@ -98,6 +98,15 @@ public:
     /// world matrices + node AABBs valid after updateWorldTransforms()/fillFrame()). Tests
     /// and future GPU-culling consumers read it; do not mutate the graph through it.
     const RuntimeView& runtimeView() const { return runtime_; }
+    /// @brief B3c: opt-in incremental world-matrix/AABB updates. Off (default): every
+    /// updateWorldTransforms()/fillFrame() recomputes all nodes, exactly as before. On: a
+    /// frame without any Node::touch() costs O(1) and a touched node recomputes only itself,
+    /// its subtree and its ancestors' AABBs — results are bit-identical to a full update
+    /// **provided every edit of a node's transform / mesh entries / instancing is reported**
+    /// with Node::touch() (the engine's commands, animation player and serializer do; code
+    /// editing the public fields directly must).
+    void setChangeTracking(bool on) { changeTracking_ = on; }
+    bool changeTracking() const { return changeTracking_; }
 
 private:
     void fillFlat(FrameData& frame, const fuhgl::math::Frustum* frustum) const; ///< B3b
@@ -105,6 +114,7 @@ private:
 
     Node root_{"root"};
     RuntimeView runtime_; ///< B3b: flat pre-order cache, kept in sync via graphStamp()
+    bool changeTracking_ = false; ///< B3c: incremental runtime-view updates (opt-in)
 };
 
 } // namespace fuhglgraphics::scene
