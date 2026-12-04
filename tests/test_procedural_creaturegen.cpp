@@ -854,6 +854,150 @@ void testZombie() {
 }
 
 
+void testHumanModes() {
+    using namespace fuhglgraphics::procedural;
+    HumanTraits t;
+    t.sex = Sex::Male;
+    t.ageYears = 32.f;
+    t.bodyFat = 0.3f;
+    const HumanBlueprint hb = deriveHumanBlueprint(t, 11u);
+    const Skeleton base = buildHumanSkeleton(hb);
+    const Anatomy baseAn = deriveHumanAnatomy(hb);
+    const HumanLook baseLook = deriveHumanLook(t, 11u);
+    const Gait baseGait = deriveHumanGait(hb);
+    const auto params = [](HumanMode m) {
+        HumanModeParams mp;
+        mp.mode = m;
+        mp.strength = 0.8f;
+        mp.seed = 5u;
+        return mp;
+    };
+    const HumanMode modes[3] = {HumanMode::Robot, HumanMode::Warrior, HumanMode::Vampire};
+
+    // strength 0 -> plain human: all four transforms are no-ops
+    for (HumanMode m : modes) {
+        HumanModeParams off = params(m);
+        off.strength = 0.f;
+        Skeleton s = base;
+        modeSkeleton(s, off);
+        CHECK(s.nodes.size() == base.nodes.size());
+        for (std::size_t i = 0; i < s.nodes.size(); ++i)
+            CHECK_NEAR(fuhgl::math::length(s.nodes[i].offset - base.nodes[i].offset), 0.f, 1e-6f);
+        CHECK(modeLook(baseLook, off).plating == baseLook.plating);
+        CHECK(modeLook(baseLook, off).scar == 0.f && modeLook(baseLook, off).vein == 0.f);
+        CHECK(modeAnatomy(baseAn, off).skinBlendK == baseAn.skinBlendK);
+        CHECK(modeGait(baseGait, off).cycleHz == baseGait.cycleHz);
+    }
+
+    // --- robot: no hair, flat actuator housings at the joints, armor shell, stiff gait
+    const HumanModeParams rob = params(HumanMode::Robot);
+    Skeleton rs = base;
+    modeSkeleton(rs, rob);
+    CHECK(rs.finalized() && rs.nodes.size() == base.nodes.size());
+    const int hair = nodeIndex(rs, "hair"), kneeR = nodeIndex(rs, "kneeL");
+    CHECK(hair >= 0 && rs.nodes[hair].radius < 0.2f * base.nodes[hair].radius);
+    CHECK(rs.nodes[kneeR].radius > base.nodes[kneeR].radius);
+    CHECK(rs.nodes[kneeR].ellipsoid.y < base.nodes[kneeR].ellipsoid.y); // flattened ring
+    CHECK(rs.nodes[kneeR].ellipsoid.x > base.nodes[kneeR].ellipsoid.x);
+    const HumanLook rl = modeLook(baseLook, rob);
+    CHECK(rl.plating > 0.5f && rl.hairDensity == 0.f && rl.facialHair == 0.f);
+    const Anatomy ra = modeAnatomy(baseAn, rob);
+    CHECK(ra.skinBlendK < baseAn.skinBlendK && ra.fatThickness < baseAn.fatThickness);
+    CHECK(ra.detailAmp < baseAn.detailAmp);
+    CHECK(modeGait(baseGait, rob).cycleHz > baseGait.cycleHz); // brisk, machine-like
+    CHECK(modeGait(baseGait, rob).breathAmp < baseGait.breathAmp);
+    // black plating is much darker than skin (and the category is replaced, not just tinted)
+    SurfaceMasks rsurf = extractSurface(rs, ra, 48);
+    CHECK(!rsurf.mesh.indices.empty());
+    SurfaceMasks rsurf2 = rsurf;
+    paintHuman(rsurf, rs, hb, rl, ra);
+    paintHuman(rsurf2, rs, hb, rl, ra);
+    CHECK(rsurf.mesh.vertices == rsurf2.mesh.vertices); // deterministic
+    double sum = 0.0;
+    for (unsigned i = 0; i < rsurf.mesh.vertexCount(); ++i)
+        sum += 0.2126 * rsurf.mesh.vertices[i * 11 + 6] + 0.7152 * rsurf.mesh.vertices[i * 11 + 7] +
+               0.0722 * rsurf.mesh.vertices[i * 11 + 8];
+    CHECK(sum / static_cast<double>(rsurf.mesh.vertexCount()) < 0.2);
+
+    // --- warrior: bone plates, denser musculature, bare scarred skin, heavy stride
+    const HumanModeParams war = params(HumanMode::Warrior);
+    Skeleton ws = base;
+    modeSkeleton(ws, war);
+    CHECK(ws.nodes.size() == base.nodes.size() + 6); // shoulder/forearm/shin plate per side
+    const int plate = nodeIndex(ws, "shoulderPlateL");
+    CHECK(plate >= 0 && ws.nodes[plate].part == BodyPart::Bone);
+    CHECK(nodeIndex(ws, "forearmPlateR") >= 0 && nodeIndex(ws, "shinPlateR") >= 0);
+    CHECK(std::fabs(lowestBottom(ws)) < 1e-3f);
+    const int hipL = nodeIndex(ws, "hipL"), baseHip = nodeIndex(base, "hipL");
+    CHECK(ws.nodes[hipL].radius > base.nodes[baseHip].radius); // thicker muscle bodies
+    const int shoulderL = nodeIndex(ws, "shoulderL"), baseShoulder = nodeIndex(base, "shoulderL");
+    CHECK(std::fabs(ws.nodes[shoulderL].offset.x) > std::fabs(base.nodes[baseShoulder].offset.x));
+    HumanModeParams noArmor = war;
+    noArmor.boneArmor = false;
+    Skeleton bare = base;
+    modeSkeleton(bare, noArmor);
+    CHECK(bare.nodes.size() == base.nodes.size());
+    const HumanLook wl = modeLook(baseLook, war);
+    CHECK(wl.clothing == Clothing::None && wl.scar > 0.5f);
+    CHECK(lum(wl.skin) < lum(baseLook.skin)); // weather-beaten
+    const Anatomy wa = modeAnatomy(baseAn, war);
+    CHECK(wa.detailAmp > baseAn.detailAmp && wa.muscleBlendK < baseAn.muscleBlendK);
+    CHECK(modeGait(baseGait, war).strideLength > baseGait.strideLength);
+    CHECK(modeGait(baseGait, war).cycleHz < baseGait.cycleHz);
+    // the plates really widen the silhouette: same figure without them is narrower
+    SurfaceMasks wsurf = extractSurface(ws, wa, 48);
+    CHECK(!wsurf.mesh.indices.empty());
+    paintHuman(wsurf, ws, hb, wl, wa);
+    SurfaceMasks bsurf = extractSurface(bare, wa, 48);
+    paintHuman(bsurf, bare, hb, wl, wa);
+    const auto maxAbsX = [](const SurfaceMasks& s) {
+        float m = 0.f;
+        for (unsigned i = 0; i < s.mesh.vertexCount(); ++i)
+            m = std::fmax(m, std::fabs(s.mesh.vertices[i * 11]));
+        return m;
+    };
+    CHECK(maxAbsX(wsurf) > maxAbsX(bsurf) + 0.005f);
+
+    // --- vampire: elongated but still standing on the floor, fangs, alabaster skin
+    const HumanModeParams vam = params(HumanMode::Vampire);
+    Skeleton vs = base;
+    modeSkeleton(vs, vam);
+    Vec3 mnB, mxB, mnV, mxV;
+    base.bounds(mnB, mxB);
+    vs.bounds(mnV, mxV);
+    CHECK(mxV.y > mxB.y); // longer limbs + neck -> taller figure
+    CHECK(std::fabs(lowestBottom(vs)) < 1e-3f);
+    const int fang = nodeIndex(vs, "fangL");
+    CHECK(fang >= 0 && vs.nodes[fang].part == BodyPart::Bone && nodeIndex(vs, "fangR") >= 0);
+    CHECK(vs.nodes[nodeIndex(vs, "neck")].offset.y > base.nodes[nodeIndex(base, "neck")].offset.y);
+    const int vHip = nodeIndex(vs, "hipL");
+    CHECK(vs.nodes[vHip].radius < base.nodes[baseHip].radius); // lean, sinewy
+    const HumanLook vl = modeLook(baseLook, vam);
+    CHECK(vl.clothing == Clothing::None && vl.vein > 0.5f);
+    CHECK(satOf(vl.skin) < satOf(baseLook.skin) && lum(vl.skin) > lum(baseLook.skin));
+    CHECK(lum(vl.lips) < lum(baseLook.lips)); // dark lips
+    const Anatomy va = modeAnatomy(baseAn, vam);
+    CHECK(va.fatThickness < baseAn.fatThickness);
+    CHECK(modeGait(baseGait, vam).liftHeight < baseGait.liftHeight); // gliding
+    SurfaceMasks vsurf = extractSurface(vs, va, 48);
+    CHECK(!vsurf.mesh.indices.empty());
+    paintHuman(vsurf, vs, hb, vl, va);
+
+    // every mode really changes the painted surface (not just the parameters)
+    SurfaceMasks plain = extractSurface(base, baseAn, 48);
+    paintHuman(plain, base, hb, baseLook, baseAn);
+    const auto avgLum = [](const SurfaceMasks& s) {
+        double sum = 0.0;
+        for (unsigned i = 0; i < s.mesh.vertexCount(); ++i)
+            sum += lum(Vec3{s.mesh.vertices[i * 11 + 6], s.mesh.vertices[i * 11 + 7],
+                             s.mesh.vertices[i * 11 + 8]});
+        return sum / static_cast<double>(s.mesh.vertexCount());
+    };
+    CHECK(avgLum(rsurf) < avgLum(plain) - 0.15);
+    CHECK(std::fabs(avgLum(wsurf) - avgLum(plain)) > 0.01);
+    CHECK(std::fabs(avgLum(vsurf) - avgLum(plain)) > 0.01);
+}
+
 void testRig() {
     using namespace fuhglgraphics::procedural;
     HumanTraits t;
@@ -1092,6 +1236,7 @@ void runProceduralCreaturegenTests() {
     testGaitFixes();
     testHumans();
     testZombie();
+    testHumanModes();
     testRig();
     testHairAndBigWounds();
 }
