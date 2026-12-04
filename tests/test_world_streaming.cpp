@@ -199,6 +199,47 @@ void testHousePooling() {
     };
     const std::size_t walls = wallMeshes(pooled);
     CHECK(walls == wallMeshes(plain) && walls > 0);
+
+    // C5b: instancedHouses — pooled houses leave the chunk meshes and become part instances
+    world::StreamParams ip = sp;
+    ip.instancedHouses = true;
+    {
+        const auto parts = world::prepareCityChunks(pooled, ip);
+        std::size_t instances = 0, bakedWalls = 0;
+        std::size_t expected = 0; // non-empty parts over all pooled houses (interiors off)
+        for (const auto& pm : pb) {
+            const procedural::PlacedMesh& pr = pooled.houseOf(pm);
+            for (const fuhgl::render::MeshData* d : {&pr.mesh, &pr.roofMesh, &pr.detailMesh, &pr.glassMesh})
+                if (d->vertexCount() > 0) ++expected;
+        }
+        for (const auto& kv : parts) {
+            const world::ChunkData d = world::buildChunk(pooled, ip, kv.first, &parts);
+            for (const world::ChunkInstances& ci : d.instances) {
+                CHECK(world::isHouseProtoKey(ci.prototype));
+                CHECK(world::housePrototypeOfKey(ci.prototype) < static_cast<int>(pooled.housePrototypes.size()));
+                CHECK(world::housePartOfKey(ci.prototype) < 4);
+                instances += ci.world.size();
+            }
+            for (const auto& m : d.meshes)
+                if (m.kind == world::ChunkMeshKind::BuildingWalls && m.city >= 0) ++bakedWalls;
+        }
+        CHECK(instances == expected && instances > 0);
+        // no baked house walls left: only the (never pooled) landmarks keep their baked walls
+        std::size_t landmarkWalls = 0;
+        for (const auto& lm : pooled.cities[0].landmarks)
+            if (lm.mesh.vertexCount() > 0) ++landmarkWalls;
+        CHECK(bakedWalls == landmarkWalls);
+        // unpooled houses have no prototype: instancedHouses leaves them baked
+        CHECK(wallMeshes(plain) > 0);
+        const auto plainParts = world::prepareCityChunks(plain, ip);
+        std::size_t plainInstances = 0;
+        for (const auto& kv : plainParts)
+            plainInstances += world::buildChunk(plain, ip, kv.first, &plainParts).instances.size();
+        CHECK(plainInstances == 0);
+        // key helpers round-trip
+        CHECK(world::housePrototypeOfKey(world::houseProtoKey(5, 3)) == 5 &&
+              world::housePartOfKey(world::houseProtoKey(5, 3)) == 3 && !world::isHouseProtoKey(12));
+    }
 }
 
 } // namespace

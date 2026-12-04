@@ -33,7 +33,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
 | Scene instancing through batches (C2a), LOD batches (C2b) | DONE | — |
 | World streaming (G42 + C3a + C4) | DONE for terrain/vegetation/props/buildings/cities (cities opt-in via `streamCities`) | upload budget, LRU region cache, telemetry (`stats()`), registry done; no async *GPU* upload (GL-thread copy only): PARTIAL |
-| Instanced vegetation streaming (C3b/C3c) | DONE | city house pools (C5, opt-in `cityHouseVariants`): DONE for generation + streaming data; GPU instancing of house prototypes: TODO |
+| Instanced vegetation streaming (C3b/C3c) | DONE | city house pools (C5 `cityHouseVariants` + C5b `instancedHouses`, both opt-in): DONE incl. GPU instancing; async GPU upload still TODO |
 | World pipeline stages + parallel vegetation (11a/11b) | DONE | — |
 | Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | — |
 | Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP sim query/control on top: P3 |
@@ -727,9 +727,32 @@ Measured on a 240 m city (30×30 cells, 507 houses): every house was a unique me
 | world generation | 5.3 s | **1.7 s** | 2.1 s |
 
 Tests: `testHousePooling` (placement unchanged, meshes live in prototypes, deterministic
-hash, bytes shrink, every house still streams its wall mesh). Streaming still bakes each
-house into its chunk (GPU memory unchanged); instancing the prototypes (like C3c) is the
-next step.
+hash, bytes shrink, every house still streams its wall mesh).
+
+### C5b — Instanced house prototypes (done, opt-in)
+
+`StreamParams::instancedHouses` (needs a pooled world): houses with a `housePrototype` are no
+longer baked into the chunk meshes; `buildChunk` records one world transform per house and
+mesh part (walls / roof / details / glass, + interior and doors with
+`includeBuildingInteriors`) in `ChunkData::instances`. The C3c machinery is generalized:
+batch keys `>= kHouseProtoKeyBase` address (house prototype, part) — `houseProtoKey()` /
+`housePrototypeOfKey()` / `housePartOfKey()` — the prototype LOD chains are simplified on the
+prototype worker, one culled LOD `InstanceBatch` per key follows loads/unloads, and
+`BatchSetup(batch, kind, key)` sets the material (the app maps the key to
+`housePrototypes[i].facade/roofMaterial`; glass defaults to no shadow). Unpooled houses and
+the landmarks stay baked; the per-house tint does not apply to instances.
+
+Small test world (200 m, 98 houses, 53 prototypes, `gl_smoke_streaming`):
+
+| | baked | instanced |
+|---|---|---|
+| resident chunk meshes | 525 | **133** |
+| chunk GPU geometry | 87.8 MiB | **28.9 MiB** (+ 212 shared prototype-part batches) |
+
+The batch count is prototypes × parts (53 × 4), the instance count equals the resident
+house parts exactly (asserted). Tests: `testHousePooling` (instances == non-empty parts, no baked
+house walls, unpooled worlds untouched), `gl_smoke_streaming` (batches, setup once per batch,
+draw, baked comparison).
 
 ## 6. Phase 11 — procedural world pipeline
 
