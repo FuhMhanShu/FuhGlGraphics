@@ -195,6 +195,9 @@ layout(binding = 1) uniform sampler2D uWrinkleNormal;
 void shadeHair(vec3 N, vec3 albedo) {
     // split the ribbon into tapered fibers of random length (no flat bands, no cut ends);
     // the per-ribbon seed comes from the strand's color tint
+    if (vColor.a < 0.5) { // eyelash: one tapered dark fiber, no splitting
+        if (abs(vUv.x - 0.5) > mix(0.5, 0.08, vUv.y)) discard;
+    } else {
     float seed = fract(vColor.r * 91.7 + vColor.g * 37.13 + vColor.b * 11.9);
     const float FIBERS = 7.0;
     float t = vUv.x * FIBERS + seed * 3.0;
@@ -204,6 +207,7 @@ void shadeHair(vec3 N, vec3 albedo) {
     float len = 0.7 + 0.3 * r2;
     if (abs(fract(t) - 0.5) > halfW || vUv.y > len || r1 < 0.1) discard;
     albedo *= 0.85 + 0.3 * r2;
+    }
     vec3 T = normalize(vTangent.xyz);
     vec3 V = normalize(cameraPos.xyz - vWorldPos);
     if (dot(N, V) < 0.0) N = -N;                         // double-sided ribbons

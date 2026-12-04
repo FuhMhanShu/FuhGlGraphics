@@ -792,7 +792,8 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                 const float recess = (bp.sex == Sex::Male ? (0.05f + 0.06f * bp.elderly) * bp.puberty : 0.f) *
                                      fuhgl::math::smoothstep(0.08f, 0.22f, std::fabs(q.x)) * front; // temples
                 const float line = lerpF(hairBack, 0.30f, front) + recess; // hairline (photos: +0.32)
-                hairMix = fuhgl::math::smoothstep(line - 0.02f, line + 0.02f, q.y + 0.02f * fine);
+                // soft hairline: a wide, noisy gradient (thinning hairs) instead of a cut edge
+                hairMix = fuhgl::math::smoothstep(line - 0.04f, line + 0.015f, q.y + 0.025f * fine + 0.015f * coarse);
                 if (reg == Skin && (q.y < -0.75f || std::fabs(q.x) > 0.7f)) hairMix = 0.f; // body skin
                 if (reg == HairR && skel.nodes[prim.node].name != "hair") hairMix = 1.f;  // long strands
             }
@@ -931,7 +932,8 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                         col = col * (1.f - 0.25f * bp.elderly * (1.f - fuhgl::math::smoothstep(0.05f, 0.12f, w)));
                     }
                 }
-                col = fuhgl::math::lerp(col, look.hair * (0.85f + 0.3f * fine), hairMix);
+                // scalp under the strands: darker hair color (depth), so gaps read as hair
+                col = fuhgl::math::lerp(col, look.hair * ((bp.strandHair ? 0.55f : 0.85f) + 0.3f * fine), hairMix);
                 break;
             }
         }

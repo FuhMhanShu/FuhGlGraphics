@@ -243,6 +243,44 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
         }
     }
 
+    // hairline: fine, short wisps in a band around the hairline (a real hairline is a soft
+    // gradient of thinner, shorter hairs, not a cut edge where the long strands start)
+    if (!bald && age >= 2.f) {
+        const int wisps = std::max(0, hp.strands / 5);
+        for (int g = 0; g < wisps; ++g) {
+            const float y = 1.f - 1.4f * (static_cast<float>(g) + 0.5f) / static_cast<float>(wisps);
+            const float r = std::sqrt(std::fmax(0.f, 1.f - y * y));
+            const float ang = 2.39996323f * static_cast<float>(g) + 0.7f;
+            const Vec3 d{r * std::cos(ang), y, r * std::sin(ang)};
+            Vec3 root;
+            if (!surfaceAlong(c, c.hc, d, 0.9f * c.hh, root)) continue;
+            const Vec3 q = (root - c.hc) / c.hh;
+            if (q.z < -0.05f) continue; // front and temples only
+            // just outside / at the hairline: lower density further out
+            const Vec3 qIn = q + Vec3{0.f, 0.035f, 0.f};
+            if (inScalp(q) || !inScalp(qIn)) continue;
+            const Vec3 qOut = q + Vec3{0.f, 0.018f, 0.f};
+            if (!inScalp(qOut) && hash01(seed, 30000u + static_cast<unsigned>(g)) > 0.4f) continue;
+            if (hash01(seed, 31000u + static_cast<unsigned>(g)) > density) continue;
+            const Vec3 nn = gradient(c, root, 0.003f * c.hh);
+            Vec3 comb = longHair ? Vec3{(q.x >= 0.f ? 1.f : -1.f) * 0.5f, 0.2f, -0.8f} : Vec3{0.f, 0.35f, -1.f};
+            comb = fuhgl::math::normalize(comb - nn * fuhgl::math::dot(comb, nn));
+            Strand s;
+            s.width = width * 0.55f;
+            s.color = look.hair * (0.9f + 0.2f * hash01(seed, 32000u + static_cast<unsigned>(g)));
+            const float wl = (0.012f + 0.02f * hash01(seed, 33000u + static_cast<unsigned>(g))) * (H / 1.7f);
+            Vec3 p = root, dir = fuhgl::math::normalize(nn * 0.25f + comb);
+            s.pts.push_back(p);
+            for (int k = 1; k <= 4; ++k) {
+                dir = fuhgl::math::normalize(dir * 0.7f + comb * 0.3f);
+                p += dir * (wl / 4.f);
+                collide(c, p, 0.5f * clear);
+                s.pts.push_back(p);
+            }
+            strands.push_back(std::move(s));
+        }
+    }
+
     // full beard: short strands on the lower face growing down/forward
     if (hp.beard && bp.facialHair >= 0.99f) {
         const int n = 260;

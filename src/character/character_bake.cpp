@@ -136,6 +136,8 @@ struct BakeInput {
     std::function<void(const Vec3& p, const Vec3& n, std::uint8_t material, float masks[8], float& rough)> face;
     /// @brief Head region resolution of a LOD (0 = no refinement).
     std::function<int(std::size_t lod)> headResolution;
+    /// @brief Eyelash ribbons of a LOD (MeshData), empty = none; marked with color alpha 0.
+    std::function<fuhgl::render::MeshData(std::size_t lod)> lashes;
     /// @brief Strand hair ribbons of a LOD (MeshData, 11 floats/vertex), empty = none.
     std::function<fuhgl::render::MeshData(std::size_t lod)> hair;
     std::vector<ShapeVariant> variants;
@@ -535,6 +537,11 @@ MeshStreams buildStreams(const BakeInput& in, int resolution, std::size_t lodInd
     // opening): radius 1.03 x the eye node, rigidly bound to the eye joint, spherical uv
     appendEyeballs(m, in.base.skel, resolution);
     if (in.hair) appendHair(m, in.hair(lodIndex), in.base.skel, 0.35f * in.base.anatomy.skinBlendK);
+    if (in.lashes) {
+        const std::uint32_t first = m.vertexCount;
+        appendHair(m, in.lashes(lodIndex), in.base.skel, 0.35f * in.base.anatomy.skinBlendK);
+        for (std::uint32_t v = first; v < m.vertexCount; ++v) m.color[v] &= 0x00FFFFFFu; // alpha 0 = lash
+    }
     const std::uint32_t nAll = m.vertexCount;
     // surface terms: cavity (curvature), SDF cone AO, translucency (inward thickness),
     // roughness offset per region / face feature, wrinkle zone masks
@@ -1056,10 +1063,72 @@ void setupHumanFace(BakeInput& in) {
         m[4] = side * ell(p, eL + Vec3{-2.0f * er, -0.2f * er, -1.0f * er}, Vec3{1.1f * er, 1.5f * er, 3.f * er});
         m[5] = side * ell(p, eR + Vec3{2.0f * er, -0.2f * er, -1.0f * er}, Vec3{1.1f * er, 1.5f * er, 3.f * er});
         m[6] = front * ell(p, chinC, Vec3{0.12f, 0.06f, 0.2f} * hh);
+        // moist lid margins / waterline right at the eyeball
+        const float dEyeS = std::fmin(fuhgl::math::length(p - eL), fuhgl::math::length(p - eR)) - 1.08f * er;
+        if (dEyeS < 0.25f * er) rough = 0.12f + 0.38f * fuhgl::math::smoothstep(0.f, 0.25f * er, dEyeS);
         // lips: glossier (thin, moist)
         const float lip = ell(p, lipC, Vec3{0.11f, 0.045f, 0.12f} * hh) * front;
         if (lip > 0.f) rough = 0.5f - 0.25f * lip;
     };
+}
+
+// --- eyelashes ------------------------------------------------------------------------------
+
+/// @brief Eyelash ribbons along the fissure margins: ~30 long lashes on the upper lid curving
+/// up and out (longest at the outer third), ~16 short ones on the lower lid; each lash is a
+/// tapered 5-point ribbon rooted on the lid margin just in front of the eyeball.
+fuhgl::render::MeshData makeLashes(const Skeleton& s, const Vec3& color, unsigned seed) {
+    fuhgl::render::MeshData md;
+    for (const char* suf : {"L", "R"}) {
+        const int fi = findNode(s, std::string("fissure") + suf), ei = findNode(s, std::string("eye") + suf);
+        if (fi < 0 || ei < 0) continue;
+        const Vec3 F = s.worldPos(fi), E = s.worldPos(ei);
+        const procedural::SkeletonNode& fn = s.nodes[static_cast<std::size_t>(fi)];
+        const Vec3 R = fn.ellipsoid * fn.radius;
+        const float er = s.nodes[static_cast<std::size_t>(ei)].radius;
+        const float lateral = F.x < 0.f ? -1.f : 1.f;
+        for (int lid = 0; lid < 2; ++lid) {
+            const bool upper = lid == 0;
+            const int n = upper ? 30 : 16;
+            for (int i = 0; i < n; ++i) {
+                const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(n);
+                const float t = -0.92f + 1.84f * u; // across the fissure (inner -> outer)
+                const float jitter = pd::hash01(seed, 900u + static_cast<unsigned>(lid * 64 + i) + (lateral > 0.f ? 400u : 0u));
+                const float x = F.x + lateral * R.x * 0.95f * t;
+                const float yy = R.y * std::sqrt(std::fmax(0.f, 1.f - t * t)) * 0.92f;
+                const float y = F.y + (upper ? yy : -yy);
+                const float rr = 1.1f * er;
+                const float dz2 = rr * rr - (x - E.x) * (x - E.x) - (y - E.y) * (y - E.y);
+                if (dz2 <= 0.f) continue;
+                const Vec3 root{x, y, E.z + std::sqrt(dz2)};
+                const Vec3 out = fuhgl::math::normalize(root - E);
+                const Vec3 up{0.f, upper ? 1.f : -1.f, 0.f};
+                const float outerBias = fuhgl::math::smoothstep(-0.3f, 0.7f, t);
+                const float len = 0.62f * er * (upper ? (0.55f + 0.45f * outerBias) * (1.f - 0.35f * t * t) : 0.32f + 0.1f * outerBias) *
+                                  (0.85f + 0.3f * jitter);
+                const Vec3 dir = fuhgl::math::normalize(out * 0.9f + up * 0.22f + Vec3{lateral * 0.25f * t, 0.f, 0.f});
+                const float width = er * (upper ? 0.05f : 0.035f);
+                const auto base = static_cast<unsigned int>(md.vertexCount());
+                const int segs = 4;
+                for (int k = 0; k <= segs; ++k) {
+                    const float sk = static_cast<float>(k) / segs;
+                    // curl: the lash bends toward `up` along its length
+                    const Vec3 p = root + dir * (sk * len) + up * (0.35f * sk * sk * len);
+                    const Vec3 side = fuhgl::math::normalize(fuhgl::math::cross(dir, out));
+                    for (int e = 0; e < 2; ++e) {
+                        const Vec3 v = p + side * ((e == 0 ? -0.5f : 0.5f) * width);
+                        md.vertices.insert(md.vertices.end(), {v.x, v.y, v.z, out.x, out.y, out.z, color.x, color.y,
+                                                               color.z, static_cast<float>(e), sk});
+                    }
+                }
+                for (int k = 0; k < segs; ++k) {
+                    const unsigned int a = base + static_cast<unsigned int>(2 * k);
+                    md.indices.insert(md.indices.end(), {a, a + 1, a + 2, a + 1, a + 3, a + 2, a, a + 2, a + 1, a + 1, a + 2, a + 3});
+                }
+            }
+        }
+    }
+    return md;
 }
 
 // --- generic bake -----------------------------------------------------------------------
@@ -1112,8 +1181,12 @@ CharacterAsset bakeGeneric(const BakeInput& in, const CharacterBakeOptions& opt)
             }
             tgt.resize(m.vertexCount);
             for (std::uint32_t i = 0; i < m.vertexCount; ++i) {
-                const Vec3 d = m.region[i] == BodyRegion::Hair ? Vec3{0.f, 0.f, 0.f}
-                                                               : v.displacement(m.position(i), m.material[i]);
+                const bool scalpHair = m.region[i] == BodyRegion::Hair && (m.color[i] >> 24) != 0u;
+                const Vec3 d = scalpHair ? Vec3{0.f, 0.f, 0.f}
+                                         : v.displacement(m.position(i), m.material[i] == static_cast<std::uint8_t>(
+                                                                              procedural::SurfaceMaterial::Hair)
+                                                                              ? std::uint8_t{0}
+                                                                              : m.material[i]);
                 tgt.px[i] = m.px[i] + d.x; tgt.py[i] = m.py[i] + d.y; tgt.pz[i] = m.pz[i] + d.z;
             }
             FloatStream enx, eny, enz;
@@ -1665,6 +1738,13 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
     {
         const std::vector<int> heads = opt.headResolutions;
         in.headResolution = [heads](std::size_t lod) { return lod < heads.size() ? heads[lod] : 0; };
+    }
+    {
+        const Vec3 lashColor = fuhgl::math::lerp(look.hair, Vec3{0.03f, 0.025f, 0.02f}, 0.75f);
+        const Skeleton* ls = &in.base.skel;
+        in.lashes = [=](std::size_t lod) {
+            return lod < 2 && bpPaint.age >= 1.f ? makeLashes(*ls, lashColor, seed) : fuhgl::render::MeshData{};
+        };
     }
     if (strands && bp0.hair != HairStyle::Bald) {
         const std::vector<int> budget = opt.hairStrands;
