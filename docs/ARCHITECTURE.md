@@ -44,7 +44,8 @@ system counts as DONE only when it ships with tests and a measurement.
 | Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
 | Command system + undo/redo (core) | DONE (13a core + scene CRUD with JSON replay; 13b MCP scene tools over commands; 13c `SceneEditor`; 13e undoable `GenerateWorldCommand` + `sim_save/load`; 13f `TerrainBrushCommand`; 13g material/effect command sets — all with tests + measurements) | command replay records for world generation (full-params): TODO |
 | MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; no simulation query/control; no render-graph tool (data exists via `postGraphInfo()`) |
-| Qt-free editor 2.0 | TODO (planned) | Qt still required for the asset creator + glTF texture decode (EDITOR_ROADMAP) |
+| Image decoding (PNG/JPEG) in the core (G2b) | DONE (`io/inflate` + `io/png` + `io/jpeg` + `io/image`; `test_io_image`, ~1 800 checks, measured 14.6–16.2 MPix/s) | Adam7 interlace, progressive JPEG, arithmetic coding and CMYK rejected by design; 16-bit PNG samples reduce to the high byte |
+| Qt-free editor 2.0 | PARTIAL (image decoding done, G2b) | Qt still required for the asset creator + the `QOpenGLWidget` viewport (EDITOR_ROADMAP) |
 | SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
 | FSR-like upscaling | DONE (FSR1-style EASU+RCAS after TAA) | — |
 | MCP simulation API | DONE (13d: `sim_stats`/`sim_get_cell`/`sim_set_params`/`sim_step`/`sim_ignite`/`sim_pause` + `weather_get`/`weather_set`; 13e: `sim_save`/`sim_load` with undoable load; parameter + weather edits undoable over the command stack) | render-graph tool (data exists via `postGraphInfo()`): TODO |
@@ -991,7 +992,34 @@ Remaining: the creature asset generators (43 sites - asset-level, not part of th
 hash) wire in the same mechanical way; the procedural reference shots are re-rendered from
 the CI artifact of this change, because the vegetation layout is chaotic by design.
 
-## 11. Order after Milestone C
+## 11. G2b — image decoding without Qt (done)
+
+glTF references textures as PNG or JPEG, and until now the core delegated that to
+`QImage` — so a Qt-free build logged "image not decoded" and every textured asset fell
+back to its material's color factor. Three decoders close the gap, each a class with a
+`bool` + `error()` API and no exception, no GL context and no dependency outside C++17:
+
+| File | Job | Notes |
+|---|---|---|
+| `io/inflate.hpp` | DEFLATE + zlib (RFC 1951/1950) | stored/fixed/dynamic blocks, overlapping copies, FCHECK + Adler-32, FDICT rejected, `setOutputLimit()` as the bomb guard |
+| `io/png.hpp` | PNG → RGBA8 | colour types 0/2/3/4/6 at 1/2/4/8/16 bit, all five filters, tRNS (palette alpha *and* gray/RGB colour key), CRC-checked chunks; Adam7 + unknown critical chunks rejected |
+| `io/jpeg.hpp` | baseline JPEG → RGBA8 | SOF0/SOF1, any H/V sampling (4:4:4 … 4:1:1), restarts, 8/16-bit quant tables, APP14 transform; IDCT basis via `dmath::cos` ⇒ decoded pixels are bit-identical across platforms |
+| `io/image.hpp` | dispatch | `ImageData` (RGBA8 top-down), `sniffImageFormat()` on magic bytes (not the file name or `mimeType`), `decodeImage()` |
+
+`GltfAsset::decodeImage` now calls `io::decodeImage()` in every build, so the glTF texture
+path no longer depends on `FUHGLGRAPHICS_WITH_QT`; a failed decode still logs the decoder's
+reason and the material keeps its factors.
+
+Verification: `tests/test_io_image.cpp` runs the inflate edge cases, the full PNG
+colour-type/bit-depth/filter matrix against a generated writer (`tests/png_fixture.hpp`,
+stored DEFLATE blocks — no vendored assets, REQUIREMENTS N7) and the JPEG path against
+fixtures from independent encoders (libjpeg via Pillow, zlib level 9) with a ±3 LSB
+tolerance on reference sample tables; progressive, interlaced and damaged input must fail
+*with a reason* instead of decoding to garbage. Measured (sandbox x86-64, GCC 14, `-O2`,
+1024×1024, 20 runs): PNG RGB8 64.8 ms / 16.2 MPix/s, PNG RGBA8 71.9 ms / 14.6 MPix/s,
+JPEG 4:2:0 q85 65.1 ms / 16.1 MPix/s — load time per texture, not per frame.
+
+## 12. Order after Milestone C
 
 * **B** shader system (GLSL out of C++ literals into assets with `#include`, defines/
   permutations, program cache + binary cache, hot reload, readable errors) → material
@@ -1000,8 +1028,8 @@ the CI artifact of this change, because the vegetation layout is chaotic by desi
   (world → region → cell) → streaming with async upload queue.
 * **Editor 2.0 + MCP overhaul without Qt** (decided 2026-11, planned after the lighting /
   roads / world-era work): see [EDITOR_ROADMAP.md](EDITOR_ROADMAP.md) — inventory of all Qt
-  uses, gaps of the own window/UI stack, order (commands/undo → PNG/JPEG decoder → window
-  text input → widgets → `tools/editor` → MCP → remove Qt).
+  uses, gaps of the own window/UI stack, order (commands/undo → PNG/JPEG decoder **done** →
+  window text input → widgets → `tools/editor` → MCP → remove Qt).
 * Then world pipeline, simulation coupling, editor 2.0, command system/undo, MCP scene/world
   API (`AI → MCP → Command → Engine`), rendering 2.0 (clustered lighting, temporal
   framework), docs/SDK.

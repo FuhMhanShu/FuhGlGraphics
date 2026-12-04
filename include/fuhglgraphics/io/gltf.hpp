@@ -12,8 +12,9 @@
 /// TEXCOORD_0, COLOR_0 + indices; materials via KHR_materials_pbrMetallicRoughness
 /// (baseColor/emissive/normal/occlusion/metallicRoughness factors + textures, alphaMode,
 /// doubleSided); textures/images (external files or GLB-embedded; PNG/JPEG decoded to
-/// RGBA8 via Qt QImage when built WITH_QT, otherwise skipped with a log and the material
-/// falls back to its color factors); samplers; nodes (TRS or matrix); scenes.
+/// RGBA8 by the in-tree decoders of `io/image.hpp` — no Qt needed — and skipped with a log
+/// plus a fallback to the material's color factors when the bytes cannot be decoded);
+/// samplers; nodes (TRS or matrix); scenes.
 /// Not supported (skipped with a log): skins, animations, morph targets, Draco/meshopt
 /// compression, points/lines primitives, alpha BLEND (rendered opaque).
 ///
@@ -139,8 +140,9 @@ struct GltfAsset {
     std::string generator;
     std::string baseDir; ///< directory of the .gltf/.glb file (external buffers/images resolve against it)
 
-    /// @brief Decodes image bytes (PNG/JPEG) to RGBA8 into `img`. Only available when the
-    /// library is built WITH_QT (Qt QImage); otherwise returns false (caller keeps factors).
+    /// @brief Decodes image bytes (PNG/JPEG) to RGBA8 into `img` via `io::decodeImage()`.
+    /// Returns false and describes the reason for containers/subsets outside the decoders'
+    /// scope (the caller keeps the material's color factors in that case).
     static bool decodeImage(const std::vector<unsigned char>& bytes, GltfImage& img,
                             std::string* err = nullptr);
 };
