@@ -1,9 +1,9 @@
-# Editor 2.0 + MCP overhaul — Qt-free roadmap (planned, not started)
+# Editor 2.0 + MCP overhaul — Qt-free roadmap (in progress: commands/MCP + image decoding done; window/UI/editor not started)
 
 Decision (2026-11): the editor and the MCP tooling are rebuilt on the engine's own stack —
 `fuhgl::Window` (FuhGLCore) + the G41 2D UI (`include/fuhglgraphics/ui/`) + the deferred
 renderer. **All Qt bindings are removed.** This document records the inventory and the
-planned order; it is picked up after the current rendering / roads / world-era work.
+planned order; the infrastructure steps (1, 2, partly 6) are done, the window/UI/editor steps (3–5, 7) are open.
 
 ## Where Qt is used today
 
@@ -49,7 +49,10 @@ and — since G2b — image decoding (`io/inflate`, `io/png`, `io/jpeg`, `io/ima
 4. **Missing UI widgets** (list above), each with unit tests + a screenshot.
 5. **New editor `tools/editor`** on Window + UI + renderer: viewport, scene tree, inspector,
    asset browser (AssetDatabase), chat/MCP panel, profiler/graph views (A1).
-6. **MCP overhaul** (phase 15): scene / world / simulation API on the commands (incl. phase 12c:
-   simulation state save + control), MCP client inside the editor.
+6. **MCP overhaul** (phase 15) — **PARTIAL**: scene / simulation / terrain / weather API on
+   the commands is done (13b–13g: `scene_*`, `command_*`, `sim_*` incl. save/load,
+   `terrain_query/brush`, `weather_get/set`, 41 tools). Open: `world_*` namespace,
+   `scene_find/select/inspect/query`, `editor_*`, render-graph tool, MCP client inside the
+   editor.
 7. **Remove Qt**: asset creator, Qt viewport, `FUHGLGRAPHICS_WITH_QT`, `.pro` files, CI Qt job;
    docs (ASSET_CREATOR.md → editor docs).

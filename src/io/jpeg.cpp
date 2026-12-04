@@ -287,6 +287,10 @@ bool JpegDecoder::startOfFrame(const unsigned char* payload, int payloadLength) 
     width_ = (payload[3] << 8) | payload[4];
     componentCount_ = payload[5];
     if (width_ <= 0 || height_ <= 0) return fail("jpeg: zero image size");
+    if (!imageSizeAllowed(static_cast<std::size_t>(width_), static_cast<std::size_t>(height_)))
+        return fail("jpeg: image too large (" + std::to_string(width_) + "x" + std::to_string(height_) +
+                    ", limit " + std::to_string(kMaxImageSide) + " per side / " +
+                    std::to_string(kMaxImagePixels) + " pixels)");
     if (componentCount_ != 1 && componentCount_ != 3)
         return fail("jpeg: only 1 (gray) or 3 (YCbCr/RGB) components are supported");
     if (payloadLength < 6 + componentCount_ * 3) return fail("jpeg: truncated SOF component list");
