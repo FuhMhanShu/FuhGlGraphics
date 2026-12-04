@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (streaming upload, F51)
+
+- `ChunkMeshData::spheres`: bounding spheres of all LOD levels are computed on the worker threads; the GL thread no longer scans vertices (needs FuhGLCore `FUHGL_MESH_UPLOAD_F51`).
+- `StreamParams::uploadSliceBytes` (opt-in, with `uploadBudgetMs`): sliced `glBufferSubData` upload, worst single step ~0.06 ms instead of ~1.6 ms for the largest level. Same resident set as before (test in `gl_smoke_streaming`).
+
 ### Added (skeleton-first human anatomy, work in progress — see docs/CHARACTER_PIPELINE.md)
 
 - Humans are built from bones → muscles → fat → skin (`human_anatomy.cpp`); tissue nodes (`TissueLayer`) are non-joint nodes after `Skeleton::jointCount()`.

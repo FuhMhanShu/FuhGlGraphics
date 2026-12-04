@@ -1,5 +1,9 @@
 #include "fuhglgraphics/world/streaming.hpp"
 
+#ifndef FUHGL_MESH_UPLOAD_F51
+#error "FuhGLCore with F51 (precomputed bounding sphere + sliced mesh upload) is required"
+#endif
+
 #include <fuhgl/render/simplify.hpp>
 
 #include <algorithm>
@@ -52,6 +56,13 @@ void growBounds(const MeshData& m, Vec3& mn, Vec3& mx) {
     }
 }
 
+/// F51: per-level bounding spheres, computed on the worker (the GL thread then skips the scan).
+void fillSpheres(ChunkMeshData& md) {
+    md.spheres.clear();
+    md.spheres.reserve(md.lods.size());
+    for (const MeshData& l : md.lods) md.spheres.push_back(fuhgl::render::computeBoundingSphere(l));
+}
+
 /// LOD chain for a batched / building mesh; coarsest level optionally faceted.
 ChunkMeshData objectLods(MeshData&& base, ChunkMeshKind kind, int building, const StreamParams& p,
                          float unit) {
@@ -77,6 +88,7 @@ ChunkMeshData objectLods(MeshData&& base, ChunkMeshKind kind, int building, cons
     if (p.lowPolyFarObjects && out.lods.size() > 1)
         out.lods.back() = fuhgl::render::flatShaded(out.lods.back(), true);
     out.distances = distancesFrom(p.objectLodSteps, out.lods.size() - 1, unit);
+    fillSpheres(out);
     return out;
 }
 
@@ -572,6 +584,8 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
         }
     }
     if (out.boundsMin.y > out.boundsMax.y) out.boundsMin.y = out.boundsMax.y = 0.f;
+    for (ChunkMeshData& m : out.meshes) // F51: spheres for the meshes that skipped objectLods (terrain, ...)
+        if (m.spheres.size() != m.lods.size()) fillSpheres(m);
     return out;
 }
 
@@ -822,7 +836,8 @@ std::size_t WorldStreamer::incompleteResidentCount() const {
 void WorldStreamer::setGpuRegistry(gpu::GpuResourceRegistry* registry) { registry_ = registry; }
 
 bool WorldStreamer::uploadPiece(Staging& st) {
-    // one LOD level of one ChunkMeshData per call (finest granularity for the time budget)
+    // one LOD level of one ChunkMeshData per call (finest granularity for the time budget);
+    // with uploadSliceBytes one slice of a level's buffers per call (F51)
     while (st.next < st.data.meshes.size() && st.data.meshes[st.next].lods.empty()) {
         st.meshes.emplace_back();
         ++st.next;
@@ -832,16 +847,38 @@ bool WorldStreamer::uploadPiece(Staging& st) {
     if (st.meshes.size() <= st.next) st.meshes.emplace_back();
     std::vector<fuhgl::render::Mesh>& levels = st.meshes[st.next];
     const std::size_t level = levels.size();
-    fuhgl::render::Mesh m;
-    if (m.create()) {
-        m.setMeshData(md.lods[level]);
-        levels.push_back(std::move(m));
+    const MeshData& src = md.lods[level];
+    const fuhgl::math::Vec4* sphere = level < md.spheres.size() ? &md.spheres[level] : nullptr;
+    const std::size_t slice = scheduler_->params().uploadSliceBytes;
+    bool levelDone = false;
+    if (slice > 0 && scheduler_->params().uploadBudgetMs > 0.f) {
+        if (!st.cur) {
+            st.cur.emplace();
+            if (!st.cur->beginMeshData(src, sphere)) {
+                st.cur.reset();
+                levels.clear(); // skipped in attach()
+                st.levelFailed = true;
+            }
+        }
+        if (st.cur && st.cur->continueMeshData(src, slice)) {
+            levels.push_back(std::move(*st.cur));
+            st.cur.reset();
+            levelDone = true;
+        }
     } else {
-        levels.clear(); // skipped in attach()
-        st.levelFailed = true;
+        fuhgl::render::Mesh m;
+        if (m.create()) {
+            m.setMeshData(src, fuhgl::Buffer::Usage::StaticDraw, sphere);
+            levels.push_back(std::move(m));
+            levelDone = true;
+        } else {
+            levels.clear(); // skipped in attach()
+            st.levelFailed = true;
+        }
     }
-    if (levels.size() >= md.lods.size() || st.levelFailed) {
+    if (st.levelFailed || (levelDone && levels.size() >= md.lods.size())) {
         st.levelFailed = false;
+        st.cur.reset();
         ++st.next;
     }
     return st.next < st.data.meshes.size();
@@ -1081,10 +1118,11 @@ void WorldStreamer::syncInstanceBatches() {
                 continue;
             }
             std::vector<fuhgl::render::Mesh> levels;
-            for (const MeshData& l : md.lods) {
+            for (std::size_t li = 0; li < md.lods.size(); ++li) {
                 fuhgl::render::Mesh m;
                 if (!m.create()) break;
-                m.setMeshData(l);
+                m.setMeshData(md.lods[li], fuhgl::Buffer::Usage::StaticDraw,
+                              li < md.spheres.size() ? &md.spheres[li] : nullptr);
                 levels.push_back(std::move(m));
             }
             if (levels.size() != md.lods.size() || !pr.lod.create(std::move(levels), md.distances)) continue;
