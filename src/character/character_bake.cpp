@@ -400,7 +400,7 @@ SkinInfluence toInfluence(const anim::SkinWeights& sw, std::size_t v) {
 }
 
 /// @brief Number of latitude rings of the eyeball sphere for a LOD resolution.
-int eyeRings(int resolution) { return std::clamp(resolution / 20, 4, 16); }
+int eyeRings(int resolution) { return std::clamp(resolution / 10, 6, 32); }
 
 void appendEyeballs(MeshStreams& m, const Skeleton& skel, int resolution) {
     const int rings = eyeRings(resolution), segs = 2 * rings;
@@ -408,7 +408,7 @@ void appendEyeballs(MeshStreams& m, const Skeleton& skel, int resolution) {
         const int j = findNode(skel, name);
         if (j < 0) continue;
         const Vec3 c = skel.worldPos(j);
-        const float r = 1.03f * skel.nodes[static_cast<std::size_t>(j)].radius;
+        const float r = 1.08f * skel.nodes[static_cast<std::size_t>(j)].radius; // over the blended body eye
         const std::uint32_t base = m.vertexCount;
         const std::uint32_t add = static_cast<std::uint32_t>((rings + 1) * (segs + 1));
         const std::uint32_t total = base + add;
@@ -437,8 +437,9 @@ void appendEyeballs(MeshStreams& m, const Skeleton& skel, int resolution) {
             for (int k = 0; k < segs; ++k) {
                 const std::uint32_t a = base + static_cast<std::uint32_t>(i * (segs + 1) + k);
                 const std::uint32_t b = a + static_cast<std::uint32_t>(segs + 1);
-                // outward-facing CCW
-                m.indices.insert(m.indices.end(), {a, a + 1, b, a + 1, b + 1, b});
+                // outward-facing CCW: e_theta x e_phi = e_r (the former order faced inward
+                // and was culled, the painted body eye showed instead)
+                m.indices.insert(m.indices.end(), {a, b, a + 1, a + 1, b, b + 1});
             }
         m.boundsMin = Vec3{std::fmin(m.boundsMin.x, c.x - r), std::fmin(m.boundsMin.y, c.y - r), std::fmin(m.boundsMin.z, c.z - r)};
         m.boundsMax = Vec3{std::fmax(m.boundsMax.x, c.x + r), std::fmax(m.boundsMax.y, c.y + r), std::fmax(m.boundsMax.z, c.z + r)};
@@ -1735,6 +1736,8 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
 
     addBaseTextures(in.materials, in.name, opt.textureSize, true, true, in.materials.skin.detailTiling);
     in.materials.eye.irisColor = look.iris;
+    in.materials.eye.irisRadius = 0.58f;  // visible iris incl. the corneal magnification (sheet)
+    in.materials.eye.pupilRadius = 0.24f;
     in.materials.eye.scleraColor = look.sclera;
     if (zombie) {
         const float d = pd::clamp01(zombie->decay);

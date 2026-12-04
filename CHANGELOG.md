@@ -13,6 +13,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - Skin/eye/hair pixel shaders write the scatter width in the diffuse alpha and the world normal to a third target.
 - `examples/character_screenshot`: SSSS passes and the LOD controller; with/without SSSS portraits.
 
+### Changed (proportion sheet as the ideal, eyes, ears)
+
+- The frontal thirds sheet is now the reference ideal: brows +0.111, eyes +0.033, nose base -0.172, mouth line -0.298 head heights; interpupillary 0.30, mouth width 0.25.
+- Fixed: the eyeball meshes had inward winding and were back-face culled, so the coarse painted body eye showed instead of the eye shader. Eyeball radius 1.08 x the eye node; finer tessellation; test for outward winding.
+- Almond eye fissure as a `SkeletonNode::lateCarve` (cut after the lids are united, before the eyeballs): wide opening with lid margins; larger visible iris (0.58), smaller pupil, weaker amber pupillary zone; darker, fuller brows.
+- Ears ~22 % smaller and close to the head (stand-off ~12°), round attached lobe; slimmer nose; women's lower face tapers to the chin; full lips; portraits rendered frontally.
+
 ### Changed (frontal proportion sheet)
 
 - Vertical layout = 60 % photo measurements + 40 % a frontal thirds sheet (its eyes sit higher than in all photos and the classical canon, so it is not taken alone): brows +0.084, eyes +0.008, nose base -0.197, mouth line -0.307 head heights; interpupillary distance 0.29, mouth width 0.24.

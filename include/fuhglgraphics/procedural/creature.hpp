@@ -52,6 +52,9 @@ struct SkeletonNode {
     /// body (blended with the skin radius, carved by sockets) instead of a surface overlay
     /// united after the carving. Used for skull/face volumes that must not get a link capsule.
     bool structural = false;
+    /// @brief carve node subtracted AFTER the overlays (lids, lips) and before the eyeballs:
+    /// openings cut through surface features, e.g. the almond eye fissure between the lids.
+    bool lateCarve = false;
 };
 
 /// @brief Skeleton graph; `finalize()` computes world positions and the primitive list.
@@ -79,6 +82,7 @@ public:
         bool carve = false; ///< subtractive feature (see SkeletonNode::carve)
         bool overlay = false; ///< unlinked surface feature: united AFTER the carving (lids, lips)
         bool wound = false;   ///< carve prim of a large open wound (SkeletonNode::wound)
+        bool lateCarve = false; ///< carve after the overlays (SkeletonNode::lateCarve)
         fuhgl::math::Vec3 aabbMin{0.f, 0.f, 0.f}, aabbMax{0.f, 0.f, 0.f};
     };
 

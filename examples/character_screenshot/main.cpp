@@ -464,7 +464,7 @@ int main(int argc, char** argv) {
         const std::vector<AssetGpu> g = {uploadAsset(aWoman)};
         for (const bool sss : {true, false})
             if (!render((prefix + (sss ? "_portrait.png" : "_portrait_nosss.png")).c_str(), 1100, 1100, {i}, g,
-                        head + m::Vec3{0.35f, 0.04f, 1.25f}, head + m::Vec3{0.f, -0.04f, 0.f}, 15.f, sss))
+                        head + m::Vec3{0.f, 0.02f, 1.3f}, head + m::Vec3{0.f, -0.04f, 0.f}, 15.f, sss)) // frontal
                 return 1;
     }
     // male portrait (receding temples, short back and sides), LOD0, neutral
@@ -473,7 +473,7 @@ int main(int argc, char** argv) {
         Instance i{&aMan, "idle", 0.f, {}, m::Mat4{}};
         std::printf("male portrait:\n");
         const std::vector<AssetGpu> g = {uploadAsset(aMan)};
-        if (!render((prefix + "_portrait_male.png").c_str(), 1100, 1100, {i}, g, head + m::Vec3{-0.45f, 0.06f, 1.2f},
+        if (!render((prefix + "_portrait_male.png").c_str(), 1100, 1100, {i}, g, head + m::Vec3{0.f, 0.02f, 1.3f},
                     head + m::Vec3{0.f, -0.03f, 0.f}, 15.f, true))
             return 1;
     }

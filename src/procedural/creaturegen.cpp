@@ -282,11 +282,17 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     float dBone = 1e9f, dMuscle = 1e9f, dSkin = 1e9f;
     float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, dBoneX = 1e9f, carveK = 0.f, eyeK = 0.f;
     float overKw = 0.f, overW = 0.f; // distance-weighted overlay blend radius (continuous)
+    float dLate = 1e9f, lateK = 0.f;  // carves after the overlays (eye fissures)
     for (const Skeleton::Prim& prim : skel.prims()) {
         if (p.x < prim.aabbMin.x - margin || p.x > prim.aabbMax.x + margin ||
             p.y < prim.aabbMin.y - margin || p.y > prim.aabbMax.y + margin ||
             p.z < prim.aabbMin.z - margin || p.z > prim.aabbMax.z + margin)
             continue;
+        if (prim.carve && prim.lateCarve) {
+            dLate = std::fmin(dLate, ellipsoidSdf(p, prim.a, prim.ra, prim.ell));
+            lateK = std::fmax(lateK, 0.25f * prim.ra * std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z)));
+            continue;
+        }
         if (prim.carve) { // sockets/slits/wounds: subtracted after the union (below)
             float dc = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
             if (prim.wound) { // ragged, torn edge
@@ -360,6 +366,7 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
         const float overK = overW > 1e-30f ? overKw / overW : 0.f;
         d = sminK(d, dOver, std::fmin(overK, 0.3f * an.skinBlendK));
     }
+    if (dLate < 1e8f) d = -sminK(-d, dLate, lateK);
     if (dEye < 1e8f) d = sminK(d, dEye, std::fmin(eyeK, 0.1f * an.skinBlendK));
     if (dBoneX < 1e8f) d = std::fmin(d, dBoneX);
     // fine detail modulated directly into the field: simplex fBm folds + worley scale cones

@@ -377,7 +377,7 @@ TextureImage generateIrisAlbedo(std::uint32_t size, const EyeMaterial& eye, unsi
             float c[3];
             for (int k = 0; k < 3; ++k) {
                 float v = base[k] * (0.72f + 0.55f * fib);
-                v = v + (amber[k] - v) * (0.45f * inner);                                     // pupillary zone
+                v = v + (amber[k] - v) * (0.18f * inner);                                     // pupillary zone
                 v *= 1.f + 0.3f * std::exp(-((r - rc) / 0.035f) * ((r - rc) / 0.035f));      // collarette
                 v *= 1.f - 0.35f * (1.f - smooth01(0.05f, 0.25f, crypt)) * smooth01(rc, rc + 0.1f, r); // crypts
                 v *= 1.f - 0.65f * smooth01(0.8f, 1.f, r);                                     // limbal ring

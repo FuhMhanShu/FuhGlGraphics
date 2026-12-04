@@ -96,6 +96,18 @@ void testEyeballs(const ch::CharacterAsset& a) {
             d.push_back(Vec3{lod.morphs.dpx[k], lod.morphs.dpy[k], lod.morphs.dpz[k]});
     }
     CHECK(d.size() > 30);
+    // eyeball triangles face outward (an inward winding gets back-face culled)
+    const Vec3 ecen = a.skeleton.bindPos[static_cast<std::size_t>(eyeL)];
+    int outward = 0, inward = 0;
+    for (std::size_t k = 0; k + 2 < lod.mesh.indices.size(); k += 3) {
+        const std::uint32_t i0 = lod.mesh.indices[k], i1 = lod.mesh.indices[k + 1], i2 = lod.mesh.indices[k + 2];
+        if (lod.mesh.region[i0] != ch::BodyRegion::Eye || lod.mesh.skin[i0].joint[0] != eyeL) continue;
+        const Vec3 p0 = lod.mesh.position(i0);
+        const Vec3 nrm = fuhgl::math::cross(lod.mesh.position(i1) - p0, lod.mesh.position(i2) - p0);
+        if (fuhgl::math::length(nrm) < 1e-12f) continue;
+        (fuhgl::math::dot(nrm, p0 - ecen) > 0.f ? outward : inward) += 1;
+    }
+    CHECK(outward > 20 && inward == 0);
     float spread = 0.f;
     for (const Vec3& x : d) spread = std::fmax(spread, fuhgl::math::length(x - d.front()));
     CHECK(spread < 1e-5f);
