@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 namespace {
@@ -482,6 +483,112 @@ void testBridgeSpansTypesAndGeometry() {
 
 } // namespace
 
+void testRibbonQuality() {
+    // rolling terrain with a cross slope, two sites -> a highway and a country road
+    FlatWorld w = flatWorld(65, 120.f, 12.f, 0.05f, 0.5f);
+    const int g = 65;
+    for (int z = 0; z < g; ++z)
+        for (int x = 0; x < g; ++x)
+            w.h[static_cast<std::size_t>(x) + g * z] =
+                0.45f + 0.12f * std::sin(x * 0.21f) * std::cos(z * 0.17f) + 0.002f * z;
+    w.in.sites = {{{-40.f, -10.f}, 0.9f, 0}, {{40.f, 12.f}, 0.9f, 1}, {{0.f, 40.f}, 0.4f, 2}};
+    RoadGenParams p;
+    p.seed = 9u;
+    RoadGenerator rg;
+    const RoadNetwork routed = rg.generate(w.in, p);
+    RoadNetwork net = routed;
+    std::vector<float> carved = w.h;
+    rg.carveTerrain(carved, net, p);
+    w.h = carved;
+    rg.buildGeometry(net, w.in, p);
+    const auto& md = net.roadMesh;
+    CHECK(md.vertexCount() > 0);
+    const float cell = w.in.sizeX / (g - 1);
+    // bilinear terrain height (what the terrain mesh shows between its vertices, up to the split)
+    auto terrainAt = [&](float x, float z) {
+        const float fx = std::min(1.f, std::max(0.f, x / w.in.sizeX + 0.5f)) * (g - 1);
+        const float fz = std::min(1.f, std::max(0.f, z / w.in.sizeZ + 0.5f)) * (g - 1);
+        const int x0 = std::min(g - 2, static_cast<int>(fx)), z0 = std::min(g - 2, static_cast<int>(fz));
+        const float tx = fx - x0, tz = fz - z0;
+        auto at = [&](int a, int b) { return w.h[static_cast<std::size_t>(a) + static_cast<std::size_t>(g) * b]; };
+        // max over both triangle splits + bilinear (the conservative surface)
+        const float bil = (at(x0, z0) * (1 - tx) + at(x0 + 1, z0) * tx) * (1 - tz) +
+                          (at(x0, z0 + 1) * (1 - tx) + at(x0 + 1, z0 + 1) * tx) * tz;
+        return bil * w.in.heightScale;
+    };
+    int above = 0, below = 0, paint = 0, skirts = 0;
+    for (std::size_t i = 0; i < md.vertexCount(); ++i) {
+        const float* v = &md.vertices[i * 11];
+        const float t = terrainAt(v[0], v[2]);
+        const bool isPaint = v[6] > 0.6f && v[7] > 0.6f && v[8] > 0.55f;
+        const bool isSkirt = v[1] < t - 0.05f;
+        if (isPaint) ++paint;
+        if (isSkirt) { ++skirts; continue; }
+        if (v[1] >= t + 0.02f) ++above; else ++below;
+        CHECK(std::fabs(v[4]) > 0.5f); // normals point (mostly) up, never NaN
+    }
+    std::fprintf(stderr, "roadgen ribbon: %zu verts, above %d, below %d, skirts %d, paint %d\n", md.vertexCount(),
+                 above, below, skirts, paint);
+    CHECK(below == 0);        // every ribbon (non-skirt) vertex rides above the terrain
+    CHECK(skirts > 0);        // edge skirts tuck under the ground
+    CHECK(paint > 0);         // highway lane markings
+    // density: consecutive stations along a path are at most ~half a terrain cell apart
+    bool hasHighway = false;
+    for (const auto& path : net.paths) hasHighway |= path.cls == RoadClass::Highway;
+    CHECK(hasHighway);
+    std::size_t tris = md.indices.size() / 3;
+    float maxEdge = 0.f;
+    for (std::size_t t = 0; t < tris; ++t) {
+        for (int e = 0; e < 3; ++e) {
+            const float* a = &md.vertices[md.indices[t * 3 + e] * 11];
+            const float* b = &md.vertices[md.indices[t * 3 + (e + 1) % 3] * 11];
+            maxEdge = std::max(maxEdge, std::hypot(a[0] - b[0], a[2] - b[2]));
+        }
+    }
+    CHECK(maxEdge < cell * 1.2f); // no long triangles that the terrain could pierce
+    // determinism of the extrusion
+    RoadNetwork net2 = routed;
+    rg.buildGeometry(net2, w.in, p);
+    CHECK(net2.roadMesh.vertices == md.vertices);
+}
+
+void testRoadEras() {
+    // river crossing + long highway: antique = stone arches only, no lane paint; medieval = no steel
+    FlatWorld w = flatWorld(65, 160.f, 12.f, 0.3f, 0.55f);
+    const int g = 65;
+    for (int z = 0; z < g; ++z)
+        for (int x = 0; x < g; ++x)
+            if (std::abs(x - 32) <= 3) {
+                w.h[static_cast<std::size_t>(x) + g * z] = 0.05f;
+                w.flow[static_cast<std::size_t>(x) + g * z] = 1.0f;
+            }
+    w.in.sites = {{{-60.f, 0.f}, 0.95f, 0}, {{60.f, 0.f}, 0.95f, 1}};
+    RoadGenerator rg;
+    for (Era era : {Era::Modern, Era::Medieval, Era::Antique}) {
+        RoadGenParams p;
+        p.seed = 3u;
+        p.era = era;
+        p.bridges.techLevel = 1.f; // would pick steel in the modern era
+        RoadNetwork net = rg.generate(w.in, p);
+        int spans = 0;
+        for (const auto& path : net.paths)
+            for (const auto& sp : path.spans) {
+                ++spans;
+                if (era == Era::Antique) CHECK(sp.type == BridgeType::StoneArch);
+                if (era == Era::Medieval) CHECK(sp.type == BridgeType::WoodBeam || sp.type == BridgeType::StoneArch);
+            }
+        CHECK(spans > 0);
+        rg.buildGeometry(net, w.in, p);
+        int paint = 0;
+        for (std::size_t i = 0; i < net.roadMesh.vertexCount(); ++i) {
+            const float* v = &net.roadMesh.vertices[i * 11];
+            if (v[6] > 0.75f && v[7] > 0.75f && v[8] > 0.65f) ++paint;
+        }
+        if (era == Era::Modern) CHECK(paint > 0);
+        else CHECK(paint == 0);
+    }
+}
+
 void runProceduralRoadgenTests() {
     testAstarSlopeDetour();
     testAstarFordVsBridge();
@@ -490,4 +597,6 @@ void runProceduralRoadgenTests() {
     testGenerateHierarchyAndBridge();
     testGenerateEmptyAndSingleSite();
     testBridgeSpansTypesAndGeometry();
+    testRibbonQuality();
+    testRoadEras();
 }

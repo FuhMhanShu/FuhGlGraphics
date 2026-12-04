@@ -10,6 +10,7 @@ int main() {
     runSceneTests();
     runWorldStreamingTests();
     runIoTests();
+    runImageDecoderTests();
     runParticlesTests();
     runAnimTests();
     runProbesTests();
@@ -47,6 +48,12 @@ int main() {
     runWeatherTests();
     runUiTests();
     runProfilerTests();
+    runGpuAssetsTests();
+    runSimFieldsTests();
+    runCommandTests();
+    runSceneCommandTests();
+    runSceneEditorTests();
+    runTerrainCommandTests();
     runGpuResourceTests();
     runShaderLibraryTests();
     runMaterialBlockTests();
@@ -54,6 +61,9 @@ int main() {
     runAssetDatabaseTests();
     runInstanceBatchTests();
     runWorldSimulationTests();
+    runProceduralLandmarkTests();
+    runMathDeterministicTests();
+    runWorldgenDeterminismTests();
     std::fprintf(stderr, "fuhglgraphics_tests: %d checks, %d failures\n",
                  fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
     return fuhglgraphicstest::failures() == 0 ? 0 : 1;

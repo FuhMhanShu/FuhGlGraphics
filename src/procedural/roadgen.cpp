@@ -19,6 +19,10 @@
 #include <utility>
 #include <vector>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace {
@@ -75,6 +79,44 @@ float heightWorld(const RoadInput& in, float x, float z) {
     const float h11 = h[static_cast<std::size_t>(x1) + in.gridW * z1];
     return ((h00 * (1.f - tx) + h10 * tx) * (1.f - tz) + (h01 * (1.f - tx) + h11 * tx) * tz) *
            in.heightScale;
+}
+
+/// @brief Terrain height that is never below the rendered terrain surface: the max of the
+/// bilinear sample and both triangle splits of the grid cell (apps triangulate the heightmap
+/// either way) — road ribbons placed on it cannot be pierced by the terrain mesh.
+float heightConservative(const RoadInput& in, float x, float z) {
+    if (!in.heightmap || in.gridW < 2 || in.gridH < 2) return 0.f;
+    const fuhgl::math::Vec2 g = worldToGrid(in, x, z);
+    const int x0 = std::min(in.gridW - 2, std::max(0, static_cast<int>(g.x)));
+    const int z0 = std::min(in.gridH - 2, std::max(0, static_cast<int>(g.y)));
+    const float tx = std::min(1.f, std::max(0.f, g.x - x0)), tz = std::min(1.f, std::max(0.f, g.y - z0));
+    const auto& h = *in.heightmap;
+    const float h00 = h[static_cast<std::size_t>(x0) + in.gridW * z0];
+    const float h10 = h[static_cast<std::size_t>(x0 + 1) + in.gridW * z0];
+    const float h01 = h[static_cast<std::size_t>(x0) + in.gridW * (z0 + 1)];
+    const float h11 = h[static_cast<std::size_t>(x0 + 1) + in.gridW * (z0 + 1)];
+    const float bil = (h00 * (1.f - tx) + h10 * tx) * (1.f - tz) + (h01 * (1.f - tx) + h11 * tx) * tz;
+    // diagonal 00-11
+    const float d1 = tx >= tz ? h00 + (h10 - h00) * tx + (h11 - h10) * tz : h00 + (h01 - h00) * tz + (h11 - h01) * tx;
+    // diagonal 10-01
+    const float d2 = tx + tz <= 1.f ? h00 + (h10 - h00) * tx + (h01 - h00) * tz
+                                    : h11 + (h01 - h11) * (1.f - tx) + (h10 - h11) * (1.f - tz);
+    return std::max(bil, std::max(d1, d2)) * in.heightScale;
+}
+
+/// @brief Small deterministic value noise in [0, 1) at world (x, z) (road surface variation).
+float roadNoise(float x, float z, std::uint32_t salt) {
+    auto hash = [&](int ix, int iz) {
+        std::uint32_t h = static_cast<std::uint32_t>(ix) * 0x8DA6B343u ^ static_cast<std::uint32_t>(iz) * 0xD8163841u ^ salt;
+        h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+        return static_cast<float>(h & 0xffffu) / 65536.f;
+    };
+    const float fx = std::floor(x), fz = std::floor(z);
+    const int ix = static_cast<int>(fx), iz = static_cast<int>(fz);
+    const float tx = x - fx, tz = z - fz;
+    const float sx = tx * tx * (3.f - 2.f * tx), sz = tz * tz * (3.f - 2.f * tz);
+    const float a = hash(ix, iz), b = hash(ix + 1, iz), c = hash(ix, iz + 1), d = hash(ix + 1, iz + 1);
+    return (a * (1.f - sx) + b * sx) * (1.f - sz) + (c * (1.f - sx) + d * sx) * sz;
 }
 
 /// @brief Per-cell world slope (dh/dx) of the input heightmap — the A* slope cost reads it.
@@ -169,9 +211,9 @@ void pushVertex(fuhgl::render::MeshData& md, const fuhgl::math::Vec3& p, const f
 /// @brief Circumradius of the triangle (a, b, c) — the curve radius through three points.
 float circumRadius(const fuhgl::math::Vec2& a, const fuhgl::math::Vec2& b,
                    const fuhgl::math::Vec2& c) {
-    const float la = std::hypot(b.x - c.x, b.y - c.y);
-    const float lb = std::hypot(a.x - c.x, a.y - c.y);
-    const float lc = std::hypot(a.x - b.x, a.y - b.y);
+    const float la = dmath::hypot(b.x - c.x, b.y - c.y);
+    const float lb = dmath::hypot(a.x - c.x, a.y - c.y);
+    const float lc = dmath::hypot(a.x - b.x, a.y - b.y);
     const float area2 = std::fabs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
     if (area2 < 1e-9f) return 1e9f; // collinear -> straight
     return la * lb * lc / (2.f * area2);
@@ -191,7 +233,15 @@ int biomeAt(const RoadInput& in, float x, float z) {
 /// @brief Surface color + uv scale per road class, modulated by the local biome
 /// (mountains -> stone slabs, forest -> dirt, rich flatland highway -> asphalt/cobble).
 /// `rut` darkens the wheel-rut vertices (wet mud / puddles after rain).
-void roadClassStyle(RoadClass cls, int biome, bool rut, fuhgl::math::Vec3& color, float& uvScale) {
+void roadClassStyle(RoadClass cls, int biome, bool rut, fuhgl::math::Vec3& color, float& uvScale,
+                    Era era = Era::Modern) {
+    if (cls == RoadClass::Highway && era != Era::Modern) {
+        // medieval: cobbled stone; antique: Roman via of large pale stone slabs
+        if (era == Era::Medieval) { color = {0.40f, 0.38f, 0.34f}; uvScale = 0.6f; }
+        else                      { color = {0.58f, 0.55f, 0.48f}; uvScale = 0.35f; }
+        if (rut) color = color * 0.5f;
+        return;
+    }
     switch (cls) {
         case RoadClass::Highway:
             if (biome == 8 || biome == 9) { color = {0.42f, 0.41f, 0.38f}; uvScale = 0.5f; } // stone slabs
@@ -215,7 +265,7 @@ void roadClassStyle(RoadClass cls, int biome, bool rut, fuhgl::math::Vec3& color
 float RoadPath::length() const {
     float len = 0.f;
     for (std::size_t i = 1; i < points.size(); ++i)
-        len += std::hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z);
+        len += dmath::hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z);
     return len;
 }
 
@@ -258,7 +308,7 @@ std::vector<int> RoadGenerator::leastCostPath(const RoadInput& in, const RoadGen
     auto heuristic = [&](int idx) {
         const int x = idx % gw, z = idx / gw;
         const int gx = goal % gw, gz = goal / gw;
-        return std::hypot(static_cast<float>(x - gx), static_cast<float>(z - gz)) * cell * disc;
+        return dmath::hypot(static_cast<float>(x - gx), static_cast<float>(z - gz)) * cell * disc;
     };
 
     std::vector<float> gScore(n, std::numeric_limits<float>::infinity());
@@ -336,7 +386,7 @@ std::vector<fuhgl::math::Vec2> RoadGenerator::smoothPath(
         const fuhgl::math::Vec2 p1 = raw[i];
         const fuhgl::math::Vec2 p2 = raw[i + 1];
         const fuhgl::math::Vec2 p3 = raw[std::min(raw.size() - 1, i + 2)];
-        const float segLen = std::hypot(p2.x - p1.x, p2.y - p1.y);
+        const float segLen = dmath::hypot(p2.x - p1.x, p2.y - p1.y);
         const int slices = std::max(1, static_cast<int>(std::ceil(segLen / std::max(0.1f, step))));
         for (int s = 0; s < slices; ++s) {
             const float t = static_cast<float>(s) / slices;
@@ -418,8 +468,8 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
             path.points.push_back({s.x, heightWorld(in, s.x, s.y) + 0.02f, s.y});
             // nearest raw cell (the resample walks the raw polyline monotonically)
             while (rawIdx + 1 < raw.size() &&
-                   std::hypot(s.x - raw[rawIdx + 1].x, s.y - raw[rawIdx + 1].y) <
-                       std::hypot(s.x - raw[rawIdx].x, s.y - raw[rawIdx].y))
+                   dmath::hypot(s.x - raw[rawIdx + 1].x, s.y - raw[rawIdx + 1].y) <
+                       dmath::hypot(s.x - raw[rawIdx].x, s.y - raw[rawIdx].y))
                 ++rawIdx;
             path.bridge.push_back(isBridgeCell(cells[rawIdx]) ? 1 : 0);
         }
@@ -437,7 +487,7 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
                     if (x < 0 || z < 0 || x >= in.gridW || z >= in.gridH) continue;
                     const std::size_t idx = static_cast<std::size_t>(x) + in.gridW * z;
                     const fuhgl::math::Vec2 w = gridToWorld(in, x, z);
-                    const float d = std::hypot(w.x - pt.x, w.y - pt.z);
+                    const float d = dmath::hypot(w.x - pt.x, w.y - pt.z);
                     float m = 1.f - smoothstep(hw * 0.8f, radius, d);
                     if (m <= 0.f) continue;
                     if (m <= 0.85f) {
@@ -457,7 +507,7 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
                 const fuhgl::math::Vec3& a = path.points[i];
                 const fuhgl::math::Vec3& b = path.points[std::min(i + 1, path.points.size() - 1)];
                 float tx = b.x - a.x, tz = b.z - a.z;
-                const float tl = std::hypot(tx, tz);
+                const float tl = dmath::hypot(tx, tz);
                 if (tl < 1e-4f) continue;
                 tx /= tl;
                 tz /= tl;
@@ -472,7 +522,7 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
                             if (x < 0 || z < 0 || x >= in.gridW || z >= in.gridH) continue;
                             const std::size_t idx = static_cast<std::size_t>(x) + in.gridW * z;
                             const fuhgl::math::Vec2 w = gridToWorld(in, x, z);
-                            const float d = std::hypot(w.x - ox, w.y - oz);
+                            const float d = dmath::hypot(w.x - ox, w.y - oz);
                             net.rutMask[idx] =
                                 std::max(net.rutMask[idx], 1.f - smoothstep(0.f, rutR, d));
                         }
@@ -507,8 +557,8 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
                 float runLen = 0.f;
                 for (std::size_t k = a; k < i2; ++k) {
                     if (k > a)
-                        runLen += std::hypot(path.points[k].x - path.points[k - 1].x,
-                                             path.points[k].z - path.points[k - 1].z);
+                        runLen += dmath::hypot(path.points[k].x - path.points[k - 1].x,
+                                                path.points[k].z - path.points[k - 1].z);
                     if (heightWorld(in, path.points[k].x, path.points[k].z) < waterWorld)
                         hasWater = true;
                 }
@@ -562,8 +612,8 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
                 if (done[static_cast<std::size_t>(m)])
                     for (const int m2 : majors)
                         if (!done[static_cast<std::size_t>(m2)]) {
-                            const float d = std::hypot(sites[m].pos.x - sites[m2].pos.x,
-                                                       sites[m].pos.y - sites[m2].pos.y);
+                            const float d = dmath::hypot(sites[m].pos.x - sites[m2].pos.x,
+                                                          sites[m].pos.y - sites[m2].pos.y);
                             if (d < bestD) { bestD = d; bestFrom = m; bestTo = m2; }
                         }
             if (bestFrom < 0) break;
@@ -581,8 +631,8 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
         float bestD = 1e9f;
         for (std::size_t j = 0; j < sites.size(); ++j) {
             if (!inNet[j] || j == i) continue;
-            const float d = std::hypot(sites[i].pos.x - sites[j].pos.x,
-                                       sites[i].pos.y - sites[j].pos.y);
+            const float d = dmath::hypot(sites[i].pos.x - sites[j].pos.x,
+                                          sites[i].pos.y - sites[j].pos.y);
             if (d < bestD) { bestD = d; bestTo = static_cast<int>(j); }
         }
         if (bestTo < 0 && sites.size() >= 2) bestTo = static_cast<int>(i == 0 ? 1 : 0);
@@ -598,8 +648,8 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
             const float ang = rng.nextf() * 2.f * fuhgl::math::kPi;
             const float len = p.desirePathMinLen +
                               rng.nextf() * (p.desirePathMaxLen - p.desirePathMinLen);
-            const fuhgl::math::Vec2 target{s.pos.x + std::cos(ang) * len,
-                                           s.pos.y + std::sin(ang) * len};
+            const fuhgl::math::Vec2 target{s.pos.x + dmath::cos(ang) * len,
+                                           s.pos.y + dmath::sin(ang) * len};
             const fuhgl::math::Vec2 g = worldToGrid(in, target.x, target.y);
             if (g.x < 1.f || g.y < 1.f || g.x > in.gridW - 2.f || g.y > in.gridH - 2.f) continue;
             const std::size_t ti =
@@ -675,8 +725,10 @@ void RoadGenerator::carveTerrain(std::vector<float>& heightmap, const RoadNetwor
                     if (h < net.waterLevel) continue;
                     const float wx = (static_cast<float>(x) / (gw - 1) - 0.5f) * net.sizeX;
                     const float wz = (static_cast<float>(z) / (gh - 1) - 0.5f) * net.sizeZ;
-                    const float d = std::hypot(wx - pt.x, wz - pt.z);
-                    const float m = 1.f - smoothstep(hw * 0.85f, radius, d);
+                    const float d = dmath::hypot(wx - pt.x, wz - pt.z);
+                    // full bench under the whole ribbon (+0.3 m), soft blend beyond: the road
+                    // sits on a level cross-section instead of fighting the slope at its edges
+                    const float m = 1.f - smoothstep(hw + 0.3f, radius, d);
                     if (m <= 0.f) continue;
                     const float dh = h - roadH;
                     if (dh > 0.002f) {
@@ -732,7 +784,7 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
     for (RoadPath& path : net.paths) {
         if (path.points.size() < 2) continue;
         const std::vector<ProfPt> prof = profileOf(path.cls);
-        const float hw = roadHalfWidth(p, path.cls);
+        const float hw = halfWidth(p, path.cls); // highway: carriageway + shoulders (profile fractions)
         // refresh the path heights to the (possibly carved) terrain so the road sits on the bench
         for (auto& pt : path.points) pt.y = heightWorld(in, pt.x, pt.z) + 0.07f; // ribbon rides above the terrain mesh (no z-fighting)
         // points inside an analyzed bridge span [first..last] are built by BridgeGenerator
@@ -741,45 +793,136 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
         for (const BridgeSpan& span : path.spans)
             for (std::size_t k = span.first; k <= span.last && k < path.points.size(); ++k)
                 inSpan[k] = 1;
-        // extrude the profile along the spline (road points only)
-        std::vector<std::uint32_t> baseRoad(path.points.size(), 0);
-        for (std::size_t i = 0; i < path.points.size(); ++i) {
-            if (inSpan[i]) continue; // bridge deck comes from BridgeGenerator::buildSpan
-            const fuhgl::math::Vec3& c = path.points[i];
-            const fuhgl::math::Vec3& prev = path.points[(i > 0 ? i - 1 : 0)];
-            const fuhgl::math::Vec3& next =
-                path.points[std::min(i + 1, path.points.size() - 1)];
-            float tx = next.x - prev.x, tz = next.z - prev.z;
-            const float tl = std::hypot(tx, tz);
-            if (tl > 1e-4f) { tx /= tl; tz /= tl; }
-            const float nx = -tz, nz = tx; // left normal in XZ
-            baseRoad[i] = static_cast<std::uint32_t>(net.roadMesh.vertexCount());
-            const int b = biomeAt(in, c.x, c.z);
-            for (const ProfPt& pp : prof) {
-                fuhgl::math::Vec3 col;
-                float uvScale = 0.4f;
-                roadClassStyle(path.cls, b, pp.rut, col, uvScale);
-                const float off = pp.t * hw;
-                const float px = c.x + nx * off, pz = c.z + nz * off;
-                // per-vertex terrain sampling: on a cross-slope the uphill ribbon edge must
-                // not sink below the terrain surface
-                const float y = heightWorld(in, px, pz) + 0.07f + pp.y;
-                const fuhgl::math::Vec3 pos{px, y, pz};
-                pushVertex(net.roadMesh, pos, up, col, pos.x * uvScale, pos.z * uvScale);
+        // --- extrusion (quality pass): dense stations along the spline (<= half a terrain
+        // cell), dense columns across (<= 0.5 m), every vertex on the conservative terrain
+        // height (never pierced by the terrain mesh), skirts that tuck the ribbon edges under
+        // the ground, terrain-following normals, along/across UVs and per-vertex wear noise.
+        const float cellW = std::min(cellX(in), cellZ(in));
+        const float maxStep = std::max(0.35f, cellW * 0.5f);
+        // class bias above the terrain: crossing ribbons of different classes never z-fight
+        const float lift = path.cls == RoadClass::Highway ? 0.10f : (path.cls == RoadClass::Country ? 0.085f : 0.07f);
+        // dense cross columns (t, y, rut) + skirt columns at both sides
+        struct Col { float t, y; bool rut; bool skirt; };
+        std::vector<Col> cols;
+        // skirts hang straight down from the ribbon edges (same XZ): they close the gap to the
+        // terrain on cross slopes but never reach outward (over water they would show as aprons)
+        const float skirtT = 1.f;
+        cols.push_back({-skirtT, 0.f, false, true});
+        for (std::size_t k = 0; k + 1 < prof.size(); ++k) {
+            const ProfPt& a = prof[k];
+            const ProfPt& b = prof[k + 1];
+            const int sub = std::max(1, static_cast<int>(std::ceil((b.t - a.t) * hw / 0.5f)));
+            for (int j = 0; j < sub; ++j) {
+                const float f = static_cast<float>(j) / sub;
+                cols.push_back({a.t + (b.t - a.t) * f, a.y + (b.y - a.y) * f, f < 0.5f ? a.rut : b.rut, false});
             }
         }
-        for (std::size_t i = 0; i + 1 < path.points.size(); ++i) {
-            if (inSpan[i] || inSpan[i + 1]) continue; // seam is covered by the abutment block
-            const std::uint32_t a = baseRoad[i];
-            const std::uint32_t b2 = baseRoad[i + 1];
-            for (std::size_t k = 0; k + 1 < prof.size(); ++k) {
-                net.roadMesh.indices.push_back(a + static_cast<std::uint32_t>(k));
-                net.roadMesh.indices.push_back(a + static_cast<std::uint32_t>(k) + 1);
-                net.roadMesh.indices.push_back(b2 + static_cast<std::uint32_t>(k));
-                net.roadMesh.indices.push_back(a + static_cast<std::uint32_t>(k) + 1);
-                net.roadMesh.indices.push_back(b2 + static_cast<std::uint32_t>(k) + 1);
-                net.roadMesh.indices.push_back(b2 + static_cast<std::uint32_t>(k));
+        cols.push_back({prof.back().t, prof.back().y, prof.back().rut, false});
+        cols.push_back({skirtT, 0.f, false, true});
+        const std::uint32_t ncols = static_cast<std::uint32_t>(cols.size());
+        // stations: subdivide every road segment (span points excluded)
+        struct Station { fuhgl::math::Vec3 c; float tx, tz, s; bool link; };
+        std::vector<Station> st;
+        float arc = 0.f;
+        auto tangentAt = [&](std::size_t i, float& tx, float& tz) {
+            const fuhgl::math::Vec3& prev = path.points[(i > 0 ? i - 1 : 0)];
+            const fuhgl::math::Vec3& next = path.points[std::min(i + 1, path.points.size() - 1)];
+            tx = next.x - prev.x;
+            tz = next.z - prev.z;
+            const float tl = dmath::hypot(tx, tz);
+            if (tl > 1e-4f) { tx /= tl; tz /= tl; }
+        };
+        for (std::size_t i = 0; i < path.points.size(); ++i) {
+            if (inSpan[i]) continue;
+            float tx0, tz0;
+            tangentAt(i, tx0, tz0);
+            const bool linkPrev = !st.empty() && i > 0 && !inSpan[i - 1];
+            st.push_back({path.points[i], tx0, tz0, arc, linkPrev});
+            if (i + 1 >= path.points.size() || inSpan[i + 1]) continue;
+            const fuhgl::math::Vec3& a = path.points[i];
+            const fuhgl::math::Vec3& b = path.points[i + 1];
+            const float len = dmath::hypot(b.x - a.x, b.z - a.z);
+            float tx1, tz1;
+            tangentAt(i + 1, tx1, tz1);
+            const int sub = std::max(1, static_cast<int>(std::ceil(len / maxStep)));
+            for (int j = 1; j < sub; ++j) {
+                const float f = static_cast<float>(j) / sub;
+                float tx = tx0 + (tx1 - tx0) * f, tz = tz0 + (tz1 - tz0) * f;
+                const float tl = dmath::hypot(tx, tz);
+                if (tl > 1e-4f) { tx /= tl; tz /= tl; }
+                st.push_back({a + (b - a) * f, tx, tz, arc + len * f, true});
             }
+            arc += len;
+        }
+        const fuhgl::math::Vec3 verge{0.24f, 0.21f, 0.15f}; // worn earth under the skirt
+        std::uint32_t prevBase = 0;
+        for (std::size_t si = 0; si < st.size(); ++si) {
+            const Station& sta = st[si];
+            const float nx = -sta.tz, nz = sta.tx; // left normal in XZ
+            const std::uint32_t base = static_cast<std::uint32_t>(net.roadMesh.vertexCount());
+            const int b = biomeAt(in, sta.c.x, sta.c.z);
+            for (const Col& cc : cols) {
+                fuhgl::math::Vec3 col;
+                float uvScale = 0.4f;
+                roadClassStyle(path.cls, b, cc.rut, col, uvScale, p.era);
+                // highway shoulders (beyond the carriageway): gravel
+                if (path.cls == RoadClass::Highway && std::fabs(cc.t) > p.highwayWidth * 0.5f / hw + 1e-3f && !cc.skirt)
+                    col = {0.36f, 0.34f, 0.30f};
+                const float off = cc.t * hw;
+                const float px = sta.c.x + nx * off, pz = sta.c.z + nz * off;
+                // wear: low-frequency patches + fine grain (deterministic in world space)
+                const float n = roadNoise(px * 0.45f, pz * 0.45f, 0x51u) * 0.6f + roadNoise(px * 2.3f, pz * 2.3f, 0x77u) * 0.4f;
+                col = col * (0.86f + 0.28f * n);
+                float y;
+                if (cc.skirt) {
+                    const float edgeY = heightConservative(in, px, pz) + lift;
+                    y = std::min(heightWorld(in, px, pz) - 0.1f, edgeY - 0.3f); // tuck under the terrain
+                    col = verge;
+                } else {
+                    // ruts/ditches dip into the ribbon but never below the terrain surface
+                    y = heightConservative(in, px, pz) + std::max(lift + cc.y, 0.03f);
+                }
+                // terrain-following normal (central differences of the terrain)
+                const float e = 0.5f;
+                const float dx = heightWorld(in, px + e, pz) - heightWorld(in, px - e, pz);
+                const float dz = heightWorld(in, px, pz + e) - heightWorld(in, px, pz - e);
+                const fuhgl::math::Vec3 nrm = fuhgl::math::normalize({-dx, 2.f * e, -dz});
+                pushVertex(net.roadMesh, {px, y, pz}, nrm, col, off * uvScale, sta.s * uvScale);
+            }
+            if (sta.link && si > 0)
+                for (std::uint32_t k = 0; k + 1 < ncols; ++k) {
+                    const std::uint32_t a0 = prevBase + k, a1 = prevBase + k + 1, b0 = base + k, b1 = base + k + 1;
+                    net.roadMesh.indices.insert(net.roadMesh.indices.end(), {a0, a1, b0, a1, b1, b0});
+                }
+            prevBase = base;
+        }
+        // highway lane markings: dashed centre line + continuous edge lines (thin raised strips)
+        if (path.cls == RoadClass::Highway && p.era == Era::Modern && st.size() > 1) {
+            const float carHalf = p.highwayWidth * 0.5f;
+            const fuhgl::math::Vec3 paint{0.82f, 0.80f, 0.72f};
+            auto strip = [&](float offC, float halfW, bool dashed) {
+                for (std::size_t si = 1; si < st.size(); ++si) {
+                    if (!st[si].link) continue;
+                    const Station& a = st[si - 1];
+                    const Station& c = st[si];
+                    if (dashed && std::fmod(0.5f * (a.s + c.s), 6.f) > 3.f) continue; // 3 m dash, 3 m gap
+                    const std::uint32_t base = static_cast<std::uint32_t>(net.roadMesh.vertexCount());
+                    for (const Station* q : {&a, &c})
+                        for (int sgn = -1; sgn <= 1; sgn += 2) {
+                            const float off = offC + sgn * halfW;
+                            const float px = q->c.x - q->tz * off, pz = q->c.z + q->tx * off;
+                            // centre of the crowned carriageway is p.crownHeight higher
+                            const float crown = p.crownHeight * (1.f - std::min(1.f, std::fabs(off) / carHalf));
+                            const float y = heightConservative(in, px, pz) + lift + crown + 0.012f;
+                            pushVertex(net.roadMesh, {px, y, pz}, up, paint, 0.f, 0.f);
+                        }
+                    net.roadMesh.indices.insert(net.roadMesh.indices.end(),
+                                                {base, base + 1, base + 2, base + 1, base + 3, base + 2});
+                }
+            };
+            strip(0.f, 0.07f, true);
+            strip(carHalf - 0.25f, 0.06f, false);
+            strip(-(carHalf - 0.25f), 0.06f, false);
         }
         // bridge spans: deck (Bordsteine/Rinnen/Brüstungen) + Unterbau (Bögen/Fachwerk/Kettenlinie)
         // + Pfeiler per Raycast bis auf den Grund + Widerlager + Eingangs-Props
@@ -798,13 +941,13 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
             const fuhgl::math::Vec3& next =
                 path.points[std::min(i + 1, path.points.size() - 1)];
             float tx = next.x - prev.x, tz = next.z - prev.z;
-            const float tl = std::hypot(tx, tz);
+            const float tl = dmath::hypot(tx, tz);
             if (tl > 1e-4f) { tx /= tl; tz /= tl; }
             const float nx = -tz, nz = tx;
-            const float segLen = std::hypot(c.x - prev.x, c.z - prev.z);
+            const float segLen = dmath::hypot(c.x - prev.x, c.z - prev.z);
             const bool nearSite = std::any_of(
                 in.sites.begin(), in.sites.end(), [&](const RoadSite& s) {
-                    return std::hypot(s.pos.x - c.x, s.pos.y - c.z) < p.lanternRadius;
+                    return dmath::hypot(s.pos.x - c.x, s.pos.y - c.z) < p.lanternRadius;
                 });
             const float hwFull = halfWidth(p, path.cls);
             const bool onBridge = inSpan[i] != 0; // bridge entrances get their own props (buildSpan)
@@ -820,7 +963,7 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                     const float ox = c.x + nx * side * (hwFull + 0.5f) * j;
                     const float oz = c.z + nz * side * (hwFull + 0.5f) * j;
                     prop.position = {ox, heightWorld(in, ox, oz), oz};
-                    prop.rotY = std::atan2(tx, tz);
+                    prop.rotY = dmath::atan2(tx, tz);
                     fuhgl::render::MeshData body =
                         fuhgl::render::shapes::boxData({0.13f, 0.45f, 0.13f}, {0.55f, 0.54f, 0.50f});
                     shiftY(body, 0.45f);
@@ -844,13 +987,24 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                     const float ox = c.x + nx * side * (hwFull + 0.4f) * j;
                     const float oz = c.z + nz * side * (hwFull + 0.4f) * j;
                     prop.position = {ox, heightWorld(in, ox, oz), oz};
-                    prop.rotY = std::atan2(tx, tz);
-                    fuhgl::render::MeshData pole =
-                        fuhgl::render::shapes::boxData({0.05f, 1.15f, 0.05f}, {0.12f, 0.12f, 0.13f});
-                    shiftY(pole, 1.15f);
-                    fuhgl::render::MeshData head =
-                        fuhgl::render::shapes::boxData({0.13f, 0.09f, 0.13f}, {0.95f, 0.82f, 0.45f});
-                    shiftY(head, 2.34f);
+                    prop.rotY = dmath::atan2(tx, tz);
+                    // modern: steel lamp post; medieval / antique: wooden torch post with an
+                    // iron basket (no street lighting before the modern era)
+                    const bool torch = p.era != Era::Modern;
+                    fuhgl::render::MeshData pole = torch
+                        ? fuhgl::render::shapes::boxData({0.07f, 0.9f, 0.07f}, {0.30f, 0.21f, 0.13f})
+                        : fuhgl::render::shapes::boxData({0.05f, 1.15f, 0.05f}, {0.12f, 0.12f, 0.13f});
+                    shiftY(pole, torch ? 0.9f : 1.15f);
+                    fuhgl::render::MeshData head = torch
+                        ? fuhgl::render::shapes::boxData({0.11f, 0.12f, 0.11f}, {0.18f, 0.17f, 0.16f})
+                        : fuhgl::render::shapes::boxData({0.13f, 0.09f, 0.13f}, {0.95f, 0.82f, 0.45f});
+                    shiftY(head, torch ? 1.86f : 2.34f);
+                    if (torch) {
+                        fuhgl::render::MeshData flame =
+                            fuhgl::render::shapes::boxData({0.07f, 0.12f, 0.07f}, {1.0f, 0.55f, 0.15f});
+                        shiftY(flame, 2.05f);
+                        appendTransformed(prop.mesh, flame, fuhgl::math::Mat4());
+                    }
                     appendTransformed(prop.mesh, pole, fuhgl::math::Mat4());
                     appendTransformed(prop.mesh, head, fuhgl::math::Mat4());
                     net.props.push_back(std::move(prop));
@@ -870,7 +1024,7 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                         prop.position = {c.x + nx * side * (hwFull + 0.45f),
                                          std::min(hEdge, c.y) + 0.15f,
                                          c.z + nz * side * (hwFull + 0.45f)};
-                        prop.rotY = std::atan2(tx, tz);
+                        prop.rotY = dmath::atan2(tx, tz);
                         const float len = std::max(0.8f, segLen * 3.f);
                         fuhgl::render::MeshData wall =
                             fuhgl::render::shapes::boxData({0.16f, 0.18f, len * 0.5f},
@@ -895,7 +1049,7 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                 bool found = false;
                 for (const auto& pa : net.paths[a].points)
                     for (const auto& pb : net.paths[b].points) {
-                        const float d = std::hypot(pa.x - pb.x, pa.z - pb.z);
+                        const float d = dmath::hypot(pa.x - pb.x, pa.z - pb.z);
                         if (d < bestD) {
                             bestD = d;
                             best = {(pa.x + pb.x) * 0.5f, std::max(pa.y, pb.y), (pa.z + pb.z) * 0.5f};

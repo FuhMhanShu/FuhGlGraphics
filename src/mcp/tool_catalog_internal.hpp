@@ -5,6 +5,7 @@
 
 #include "fuhglgraphics/mcp/tool_catalog.hpp"
 
+#include "fuhglgraphics/command/scene_commands.hpp"
 #include "fuhglgraphics/mcp/jsonrpc.hpp"
 #include "fuhglgraphics/scene/component.hpp"
 #include "fuhglgraphics/scene/node.hpp"
@@ -119,6 +120,62 @@ inline io::Json nodeToJson(const scene::Node& n) {
                     {"children", jsonArray(std::move(children))}});
 }
 
+// --- command-routed scene edits (the AI -> MCP -> Command -> Engine seam, phase 13a) ----
+
+/// @brief Creates a child node: through the host's command stack when bound (undoable,
+/// logged — CreateNodeCommand keeps the subtree alive for undo/redo), else directly.
+/// Nullptr + `err` when execution failed.
+inline scene::Node* createChildTracked(ToolHost& host, scene::Node* parent,
+                                       const std::string& name, std::string* err) {
+    if (!host.commands) return &parent->createChild(name);
+    auto cmd = std::make_unique<command::CreateNodeCommand>(*host.scene, parent, name);
+    command::CreateNodeCommand* raw = cmd.get(); // the stack keeps the command alive
+    if (!host.commands->execute(std::move(cmd), err)) return nullptr;
+    return raw->node();
+}
+
+/// @brief Removes `node`: through the command stack when bound (DeleteNodeCommand keeps
+/// the whole subtree alive inside the command — undo re-attaches it unchanged), else
+/// destroys it directly. False + `err` on failure.
+inline bool removeNodeTracked(ToolHost& host, scene::Node* node, std::string* err) {
+    if (!host.commands) {
+        scene::Node* parent = node->parent();
+        return parent != nullptr && parent->removeChild(node);
+    }
+    return host.commands->execute(
+        std::make_unique<command::DeleteNodeCommand>(*host.scene, node), err);
+}
+
+/// @brief Applies the optional translation/rotation[quat xyzw]/scale members of `a` onto
+/// `node` (any subset — missing members keep the current value): via one undoable
+/// SetTransformCommand when the host has a command stack, else directly.
+inline void applyTrsTracked(ToolHost& host, scene::Node& node, const io::Json& a,
+                            std::string* err) {
+    const bool hasT = a.contains("translation");
+    const bool hasR = a.contains("rotation");
+    const bool hasS = a.contains("scale");
+    if (!hasT && !hasR && !hasS) return;
+    const Vec3 t = hasT ? argVec3(a, "translation", node.translation) : node.translation;
+    const Vec3 s = hasS ? argVec3(a, "scale", node.scale) : node.scale;
+    fuhgl::math::Quat r = node.rotation;
+    if (hasR) {
+        const io::Json& rj = a.at("rotation");
+        if (rj.isArray() && rj.arr.size() >= 4)
+            r = fuhgl::math::Quat{static_cast<float>(rj.arr[0].asNumber(0)),
+                                  static_cast<float>(rj.arr[1].asNumber(0)),
+                                  static_cast<float>(rj.arr[2].asNumber(0)),
+                                  static_cast<float>(rj.arr[3].asNumber(1))};
+    }
+    if (!host.commands) {
+        node.translation = t;
+        node.rotation = r;
+        node.scale = s;
+        return;
+    }
+    host.commands->execute(std::make_unique<command::SetTransformCommand>(
+        *host.scene, &node, t, r, s), err);
+}
+
 /// @brief Attaches `md` as a new child node (GL mesh via host.meshDataResolver when set).
 /// `materialId` (when non-zero) is stored on the entry — e.g. 10 for G38 bridge meshes so the
 /// lighting pass can apply the waterline band to them. Returns nullptr when attaching is
@@ -196,6 +253,24 @@ io::Json tSceneRemoveNode(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tSceneSetTrs(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tSceneAddShape(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tSceneAddLight(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tCommandUndo(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tCommandRedo(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tCommandLog(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSimStats(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSimGetCell(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSimSetParams(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSimStep(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSimIgnite(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSimPause(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSimSave(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSimLoad(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tTerrainQuery(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tTerrainBrush(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSceneSetMaterial(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSceneSetEffect(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSceneSetEffectParam(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tWeatherGet(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tWeatherSet(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tRenderListEffects(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tRenderSetEffect(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tRenderGetSettings(const io::Json& a, ToolHost& host, std::string* err);

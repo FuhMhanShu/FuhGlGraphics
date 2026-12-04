@@ -17,6 +17,22 @@
 
 namespace fuhglgraphics::scene {
 
+/// @brief Monotonic stamp of the graph structure: bumped whenever nodes or components are
+/// added/removed anywhere (single global counter — scene edits are edit-time events, not
+/// per-frame). The runtime view (RuntimeView, B3b) rebuilds its flat arrays when it changes.
+std::uint64_t graphStamp();
+
+/// @brief Marks the graph structure changed (called by the Node mutators).
+void markGraphChanged();
+
+/// @brief Monotonic stamp of non-structural content edits (transform, mesh entries,
+/// instancing) reported through Node::touch(). With Scene::setChangeTracking(true) the
+/// runtime view skips its world-matrix/AABB update entirely while this stamp is unchanged and
+/// recomputes only the touched nodes (and what depends on them) otherwise.
+std::uint64_t contentStamp();
+/// @brief Bumps contentStamp() (called by Node::touch()).
+void markContentChanged();
+
 /// @brief How instance transforms of an instanced node are laid out.
 enum class InstanceLayout {
     Grid,   ///< regular grid in the local XZ plane over `extent`
@@ -71,6 +87,19 @@ public:
     fuhgl::math::Quat rotation{};   ///< identity by default
     fuhgl::math::Vec3 scale{1.f, 1.f, 1.f};
 
+    /// @brief Reports that this node's transform, mesh entries or instancing were edited, so
+    /// an incremental runtime view (Scene::setChangeTracking) recomputes it. The engine's own
+    /// writers (commands, animation, serialization) call it; code that edits the public fields
+    /// directly must call it too when change tracking is on — without tracking (the default)
+    /// every update recomputes everything and touch() is not needed.
+    void touch() {
+        dirty_ = true;
+        markContentChanged();
+    }
+    /// @brief True while a touch() has not been consumed by a runtime-view update yet
+    /// (new nodes start dirty).
+    bool dirty() const { return dirty_; }
+
     /// @brief Local model matrix = translate * rotate * scale.
     fuhgl::math::Mat4 localMatrix() const;
     /// @brief World matrix (valid after Scene::updateWorldTransforms() / fillFrame()).
@@ -89,7 +118,10 @@ public:
     /// in the G12 asset creator). Returns nullptr when `child` is not a direct child.
     std::unique_ptr<Node> takeChild(Node* child);
     /// @brief Destroys all children (G19: sceneFromJson rebuilds the root in place).
-    void clearChildren() { children_.clear(); }
+    void clearChildren() {
+        if (!children_.empty()) markGraphChanged();
+        children_.clear();
+    }
     const std::vector<std::unique_ptr<Node>>& children() const { return children_; }
     std::size_t childCount() const { return children_.size(); }
 
@@ -102,6 +134,7 @@ public:
         T& ref = *c;
         ref.setNode(this);
         components_.push_back(std::move(c));
+        markGraphChanged();
         return ref;
     }
     /// @brief Detaches (and destroys) the given component. Returns true when found.
@@ -140,9 +173,10 @@ public:
 
 private:
     friend class Scene;
+    friend class RuntimeView;
     void setParent(Node* p) { parent_ = p; }
-    void updateWorld(const fuhgl::math::Mat4& parentWorld);
-    void computeAabb(); ///< recursive: own mesh components + children
+    void computeAabb(); ///< own mesh components + children (called post-order by RuntimeView)
+    void setWorldMatrix(const fuhgl::math::Mat4& world) { worldMatrix_ = world; } ///< RuntimeView
 
     std::string name_;
     Node* parent_ = nullptr;
@@ -152,6 +186,7 @@ private:
     fuhgl::math::Vec3 aabbMin_{0.f, 0.f, 0.f};
     fuhgl::math::Vec3 aabbMax_{0.f, 0.f, 0.f};
     bool hasAabb_ = false;
+    bool dirty_ = true; ///< touch() pending: world matrix + AABB must be recomputed
 };
 
 } // namespace fuhglgraphics::scene

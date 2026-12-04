@@ -48,6 +48,200 @@ std::size_t sumTris(const std::vector<procedural::PlacedMesh>& v) {
     return n;
 }
 
+// C4: cities stream through the same chunk pipeline — prepareCityChunks cuts the city slabs
+// per chunk (triangle centroid: lossless + disjoint), buildings/bushes/landmarks place by
+// position; buildChunk() turns them into City* / Building* meshes; all deterministic.
+void testCityStreaming() {
+    // a world WITH a city: mode World, cityCount 1, no vegetation (fast, stopAfter settlements)
+    procedural::WorldGenParams wp;
+    wp.mode = procedural::WorldGenParams::Mode::World;
+    wp.seed = 7u;
+    wp.worldSize = 200.f;
+    wp.terrainGrid = 65;
+    wp.erosionDroplets = 200;
+    wp.thermalPasses = 1;
+    wp.treeCount = 0;
+    wp.bushCount = 0;
+    wp.rockCount = 0;
+    wp.clutterCount = 0;
+    wp.settlementCount = 0;
+    wp.cityCount = 1;
+    wp.stopAfter = procedural::WorldStage::Settlements;
+    const procedural::GeneratedWorld w = procedural::generateWorld(wp);
+    if (w.cities.empty()) return; // seed with no city: nothing to stream
+    world::StreamParams sp;
+    sp.chunksPerSide = 8;
+    sp.streamCities = true;
+    const auto parts = world::prepareCityChunks(w, sp);
+
+    // conservation: every city slab triangle lands in exactly one chunk, buildings too
+    std::size_t flats[5] = {};
+    const world::ChunkMeshKind slabKinds[5] = {
+        world::ChunkMeshKind::CityGround, world::ChunkMeshKind::CityRoads,
+        world::ChunkMeshKind::CityPavements, world::ChunkMeshKind::CityDistricts,
+        world::ChunkMeshKind::CityWalls};
+    const MeshData* citySlabs[5] = {
+        &w.cities[0].ground, &w.cities[0].roads, &w.cities[0].pavements,
+        &w.cities[0].districts, &w.cities[0].walls};
+    std::size_t placedSeen[3] = {};
+    std::map<world::ChunkCoord, world::CityChunkParts> again = world::prepareCityChunks(w, sp);
+    for (const auto& kv : parts) {
+        for (const world::CityChunkParts::Flat& f : kv.second.flats)
+            for (int k = 0; k < 5; ++k)
+                if (f.kind == slabKinds[k]) flats[k] += fuhgl::render::triangleCount(f.world);
+        placedSeen[0] += kv.second.buildings.size();
+        placedSeen[1] += kv.second.bushes.size();
+        placedSeen[2] += kv.second.landmarks.size();
+        // determinism: the second preparation is identical (same chunks, same parts)
+        const auto it = again.find(kv.first);
+        CHECK(it != again.end());
+        if (it != again.end()) {
+            CHECK(it->second.buildings.size() == kv.second.buildings.size());
+            CHECK(it->second.flats.size() == kv.second.flats.size());
+        }
+    }
+    for (int k = 0; k < 5; ++k)
+        CHECK(flats[k] == fuhgl::render::triangleCount(*citySlabs[k]));
+    CHECK(placedSeen[0] == w.cities[0].buildings.size());
+    CHECK(placedSeen[1] == w.cities[0].bushes.size());
+    CHECK(placedSeen[2] == w.cities[0].landmarks.size());
+
+    // buildChunk: City* meshes appear across chunks, tagged Building* meshes somewhere
+    bool builtCity = false;
+    bool anyBuildingMesh = false;
+    for (const auto& kv : parts) {
+        const world::ChunkData d = world::buildChunk(w, sp, kv.first, &parts);
+        for (const auto& m : d.meshes) {
+            CHECK(m.city >= 0 && m.city < static_cast<int>(w.cities.size()) || m.city == -1);
+            builtCity = builtCity || m.kind >= world::ChunkMeshKind::CityGround;
+            anyBuildingMesh = anyBuildingMesh || (m.city >= 0 && m.cityBuilding >= 0);
+        }
+    }
+    CHECK(builtCity); // the small world's city spans at least one chunk
+    CHECK(anyBuildingMesh); // at least one chunk carries tagged placed objects
+
+    // without the city parts map: no city meshes (the opt-in is the caller's decision)
+    for (const auto& kv : parts) {
+        const world::ChunkData d = world::buildChunk(w, sp, kv.first);
+        for (const auto& m : d.meshes) CHECK(m.kind < world::ChunkMeshKind::CityGround);
+        break;
+    }
+}
+
+// C5: opt-in house pools — same placement, shared meshes, deterministic, streamable.
+void testHousePooling() {
+    auto make = [](int variants) {
+        procedural::WorldGenParams wp;
+        wp.mode = procedural::WorldGenParams::Mode::World;
+        wp.seed = 7u;
+        wp.worldSize = 200.f;
+        wp.terrainGrid = 65;
+        wp.erosionDroplets = 200;
+        wp.thermalPasses = 1;
+        wp.treeCount = 0;
+        wp.bushCount = 0;
+        wp.rockCount = 0;
+        wp.clutterCount = 0;
+        wp.settlementCount = 0;
+        wp.cityCount = 1;
+        wp.cityHouseVariants = variants;
+        wp.stopAfter = procedural::WorldStage::Settlements;
+        return procedural::generateWorld(wp);
+    };
+    const procedural::GeneratedWorld plain = make(0), pooled = make(2), pooled2 = make(2);
+    if (plain.cities.empty() || pooled.cities.empty()) return; // seed with no city
+    CHECK(plain.housePrototypes.empty()); // default: nothing pooled (old hashes unchanged)
+    const auto& pb = pooled.cities[0].buildings;
+    const auto& ub = plain.cities[0].buildings;
+    CHECK(pb.size() == ub.size() && !pb.empty());
+    CHECK(!pooled.housePrototypes.empty() && pooled.housePrototypes.size() < pb.size());
+
+    std::size_t pooledBytes = 0, plainBytes = 0;
+    auto bytesOf = [](const procedural::PlacedMesh& m) {
+        std::size_t b = 0;
+        for (const fuhgl::render::MeshData* d : {&m.mesh, &m.roofMesh, &m.detailMesh, &m.glassMesh,
+                                                 &m.interiorMesh, &m.doorMesh})
+            b += d->vertices.size() * 4 + d->indices.size() * 4;
+        return b;
+    };
+    for (std::size_t i = 0; i < pb.size(); ++i) {
+        CHECK(pb[i].housePrototype >= 0 && pb[i].housePrototype < static_cast<int>(pooled.housePrototypes.size()));
+        CHECK(pb[i].mesh.vertexCount() == 0); // meshes live in the prototype
+        CHECK(&pooled.houseOf(pb[i]) == &pooled.housePrototypes[static_cast<std::size_t>(pb[i].housePrototype)]);
+        CHECK(pooled.houseOf(pb[i]).mesh.vertexCount() > 0);
+        CHECK(pb[i].position.x == ub[i].position.x && pb[i].position.z == ub[i].position.z); // placement unchanged
+        CHECK(plain.houseOf(ub[i]).mesh.vertexCount() > 0 && &plain.houseOf(ub[i]) == &ub[i]);
+        pooledBytes += bytesOf(pb[i]);
+        plainBytes += bytesOf(ub[i]);
+    }
+    for (const auto& proto : pooled.housePrototypes) pooledBytes += bytesOf(proto);
+    CHECK(pooledBytes < plainBytes);
+    std::fprintf(stderr, "house pooling: %zu houses, %zu prototypes, %.1f -> %.1f MiB\n", pb.size(),
+                 pooled.housePrototypes.size(), plainBytes / 1048576.0, pooledBytes / 1048576.0);
+
+    // deterministic (same seed + params -> same world) and different from the unpooled world
+    CHECK(procedural::worldHash(pooled).hex() == procedural::worldHash(pooled2).hex());
+    CHECK(procedural::worldHash(pooled).hex() != procedural::worldHash(plain).hex());
+
+    // streaming: every house still yields its wall mesh (resolved through the prototype)
+    world::StreamParams sp;
+    sp.chunksPerSide = 8;
+    sp.streamCities = true;
+    auto wallMeshes = [&](const procedural::GeneratedWorld& w) {
+        const auto parts = world::prepareCityChunks(w, sp);
+        std::size_t n = 0;
+        for (const auto& kv : parts) {
+            const world::ChunkData d = world::buildChunk(w, sp, kv.first, &parts);
+            for (const auto& m : d.meshes)
+                if (m.kind == world::ChunkMeshKind::BuildingWalls && m.city >= 0) ++n;
+        }
+        return n;
+    };
+    const std::size_t walls = wallMeshes(pooled);
+    CHECK(walls == wallMeshes(plain) && walls > 0);
+
+    // C5b: instancedHouses — pooled houses leave the chunk meshes and become part instances
+    world::StreamParams ip = sp;
+    ip.instancedHouses = true;
+    {
+        const auto parts = world::prepareCityChunks(pooled, ip);
+        std::size_t instances = 0, bakedWalls = 0;
+        std::size_t expected = 0; // non-empty parts over all pooled houses (interiors off)
+        for (const auto& pm : pb) {
+            const procedural::PlacedMesh& pr = pooled.houseOf(pm);
+            for (const fuhgl::render::MeshData* d : {&pr.mesh, &pr.roofMesh, &pr.detailMesh, &pr.glassMesh})
+                if (d->vertexCount() > 0) ++expected;
+        }
+        for (const auto& kv : parts) {
+            const world::ChunkData d = world::buildChunk(pooled, ip, kv.first, &parts);
+            for (const world::ChunkInstances& ci : d.instances) {
+                CHECK(world::isHouseProtoKey(ci.prototype));
+                CHECK(world::housePrototypeOfKey(ci.prototype) < static_cast<int>(pooled.housePrototypes.size()));
+                CHECK(world::housePartOfKey(ci.prototype) < 4);
+                instances += ci.world.size();
+            }
+            for (const auto& m : d.meshes)
+                if (m.kind == world::ChunkMeshKind::BuildingWalls && m.city >= 0) ++bakedWalls;
+        }
+        CHECK(instances == expected && instances > 0);
+        // no baked house walls left: only the (never pooled) landmarks keep their baked walls
+        std::size_t landmarkWalls = 0;
+        for (const auto& lm : pooled.cities[0].landmarks)
+            if (lm.mesh.vertexCount() > 0) ++landmarkWalls;
+        CHECK(bakedWalls == landmarkWalls);
+        // unpooled houses have no prototype: instancedHouses leaves them baked
+        CHECK(wallMeshes(plain) > 0);
+        const auto plainParts = world::prepareCityChunks(plain, ip);
+        std::size_t plainInstances = 0;
+        for (const auto& kv : plainParts)
+            plainInstances += world::buildChunk(plain, ip, kv.first, &plainParts).instances.size();
+        CHECK(plainInstances == 0);
+        // key helpers round-trip
+        CHECK(world::housePrototypeOfKey(world::houseProtoKey(5, 3)) == 5 &&
+              world::housePartOfKey(world::houseProtoKey(5, 3)) == 3 && !world::isHouseProtoKey(12));
+    }
+}
+
 } // namespace
 
 void runWorldStreamingTests() {
@@ -193,4 +387,6 @@ void runWorldStreamingTests() {
         CHECK(rest.size() == static_cast<std::size_t>(N * N - 3));
         CHECK(s.finishedCount() == 0);
     }
+    testCityStreaming();
+    testHousePooling();
 }

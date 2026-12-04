@@ -57,6 +57,10 @@ uniform int uSpecularAA;        // rendering 2.0: geometric specular AA on/off
 uniform int uSrgbAlbedo;        // rendering 2.0: decode sRGB albedo to linear
 uniform float uSpecularAAVariance;
 uniform float uSpecularAAMax;
+uniform sampler2D uSimTex;      // unit kTextureUnitSimFields (2): 12d RGBA16F sim fields (moisture, surfaceWet, vegetation, char)
+uniform int uSimTint;           // 12d: per-item opt-in (terrain) — apply the sim tint in-shader
+uniform vec2 uSimGrid;          // sim grid extent in cells (w, h)
+uniform vec3 uSimOriginCell;    // sim world origin x/z + cell size
 layout(location = 0) out vec4 oAlbedo;
 layout(location = 1) out vec4 oNormal;
 layout(location = 2) out vec4 oPbr;
@@ -111,6 +115,18 @@ void main() {
     }
     vec3 albedo = uAlbedo * vColor;
     if (uUseTex == 1) albedo *= texture(uMatTex, uv).rgb;
+    // 12d: live simulation tint — the same drought/ash math as WorldSimulation::surfaceTint(),
+    // applied in the same stage (authored sRGB space) as the CPU bake it replaces, so both
+    // paths render identically for an identical field state
+    if (uSimTint == 1) {
+        vec2 suv = clamp((vWorldPos.xz - uSimOriginCell.xy) / (uSimOriginCell.z * uSimGrid), 0.0, 1.0);
+        vec4 f = texture(uSimTex, suv); // r = moisture, g = surfaceWet, b = vegetation, a = char
+        float greenness = clamp((albedo.y - max(albedo.x, albedo.z)) * 6.0, 0.0, 1.0);
+        float dryness = clamp((0.25 - f.r) / 0.2, 0.0, 1.0) * greenness;
+        float lum = 0.3 * albedo.x + 0.59 * albedo.y + 0.11 * albedo.z;
+        albedo = mix(albedo, vec3(1.25, 1.0, 0.5) * lum, 0.75 * dryness);
+        albedo = mix(albedo, vec3(0.045, 0.040, 0.036), 0.9 * clamp(f.a, 0.0, 1.0));
+    }
     if (uUseNormalMap == 1) {
         vec3 nTS = texture(uNormalTex, uv).rgb * 2.0 - 1.0;
         N = normalize(T * nTS.x + B * nTS.y + N * nTS.z);
@@ -1847,12 +1863,13 @@ uniform vec3 uSkyBottom;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform float uSunCos;
+uniform float uSkyScale;        // weather: the static (daytime) sky dims at night / under clouds
 out vec4 FragColor;
 void main() {
     vec4 fp = uInvViewProj * vec4(vUV * 2.0 - 1.0, 1.0, 1.0);
     vec3 ray = normalize(fp.xyz / fp.w - uCamPos);
-    vec3 sky = (uUseSkyCube == 1) ? texture(uSkyCube, ray).rgb
-                                  : mix(uSkyBottom, uSkyTop, clamp(vUV.y, 0.0, 1.0));
+    vec3 sky = ((uUseSkyCube == 1) ? texture(uSkyCube, ray).rgb
+                                   : mix(uSkyBottom, uSkyTop, clamp(vUV.y, 0.0, 1.0))) * uSkyScale;
     sky += uSunColor * smoothstep(uSunCos, 1.0, dot(ray, uSunDir));
     FragColor = vec4(sky, 1.0);
 }
@@ -2000,6 +2017,8 @@ uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
+uniform float uSkyScale;  // weather: static sky reflection scale (night / clouds)
+uniform float uFoamLight; // light on the foam (1 = full day)
 out vec4 FragColor;
 // procedural ripple heightfield (two scrolling directional sines + one diagonal)
 float rippleH(vec2 p, float t) {
@@ -2066,8 +2085,9 @@ void main() {
     vec3 refl = texture(uReflTex, reflUV).rgb * uReflectionStrength;
     // ... plus a sharp sky mirror sampled by the reflected ray (the planar target is
     // half-res and distorted, the cubemap gives the crisp sky/sun reflection on top)
-    vec3 skyRefl = (uUseSkyCube == 1) ? texture(uSkyCube, R).rgb
-                                      : mix(uSkyBottom, uSkyTop, clamp(R.y, 0.0, 1.0));
+    // the static (daytime) sky is scaled like the IBL (weather: night / clouds -> darker)
+    vec3 skyRefl = ((uUseSkyCube == 1) ? texture(uSkyCube, R).rgb
+                                       : mix(uSkyBottom, uSkyTop, clamp(R.y, 0.0, 1.0))) * uSkyScale;
     skyRefl += uSunColor * smoothstep(uSunCos, 1.0, dot(R, uSunDir));
     refl += skyRefl * clamp(fres, 0.0, 1.0);
     // refraction: scene HDR distorted by the normal, absorbed with depth, tinted by the body color
@@ -2075,7 +2095,8 @@ void main() {
     vec3 refr = texture(uSceneHdr, refrUV).rgb;
     vec3 absorb = exp(-vec3(1.8, 0.60, 0.40) * waterDepth);
     vec3 body = mix(uShallowColor, uDeepColor, clamp(waterDepth * 0.25, 0.0, 1.0));
-    vec3 refrCol = refr * absorb + body * (1.0 - absorb) * 0.8;
+    // the in-scattered body color is lit by the sky/sun (it glowed unlit at night before)
+    vec3 refrCol = refr * absorb + body * (1.0 - absorb) * 0.8 * uFoamLight;
     vec3 col = mix(refrCol, refl, clamp(fres, 0.0, 1.0));
     // sun glint on the wave normals
     col += uSunColor * pow(max(dot(R, uSunDir), 0.0), uGlintPower) * 2.0;
@@ -2097,7 +2118,7 @@ void main() {
         col += uPointCol[i] * spec / (1.0 + 0.35 * dist + 0.12 * dist * dist);
     }
     // foam on top ("Gicht" at the crests + shore foam)
-    col = mix(col, uFoamColor, foam);
+    col = mix(col, uFoamColor * uFoamLight, foam); // foam is lit, not emissive (dark at night)
     // distance fog
     if (uFogDensity > 0.0)
         col = mix(col, uFogColor, 1.0 - exp(-uFogDensity * length(vWorldPos - uCamPos)));

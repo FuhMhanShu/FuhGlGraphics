@@ -38,6 +38,8 @@
 
 #include "noise.hpp"
 
+#include "era.hpp"
+
 #include <fuhgl/math.hpp>
 #include <fuhgl/render/mesh.hpp>
 
@@ -144,6 +146,10 @@ struct BridgeSpan {
 /// @brief Knobs of RoadGenerator::generate() — all with sensible defaults.
 struct RoadGenParams {
     unsigned seed = 1;
+    /// Era of the road network: Medieval = cobbled stone highways, Antique = Roman paved
+    /// roads (large pale stone slabs); neither has lane markings. Bridges: Medieval = wood beam or
+    /// stone arch only, Antique = stone arch only (no truss / suspension bridges).
+    Era era = Era::Modern;
 
     BridgeParams bridges;           ///< G38 bridge generation knobs (ankerpoints, types, geometry, blending)
 

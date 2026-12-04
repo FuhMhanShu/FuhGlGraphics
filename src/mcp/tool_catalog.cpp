@@ -1,8 +1,15 @@
 #include "tool_catalog_internal.hpp"
 
+#include "fuhglgraphics/assets/asset_database.hpp"
+#include "fuhglgraphics/command/terrain_commands.hpp"
+#include "fuhglgraphics/math/deterministic.hpp"
+#include "fuhglgraphics/weather/weather.hpp"
+#include "fuhglgraphics/world/simulation.hpp"
 #include "fuhglgraphics/water/sea_state.hpp"
 
 #include <fuhgl/render/light.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3 constants (kTwoPi) without libm
 
 namespace fuhglgraphics::mcp {
 namespace tc {
@@ -20,28 +27,22 @@ io::Json tSceneAddNode(const io::Json& a, ToolHost& host, std::string* err) {
     if (!parent) { if (err) *err = "parent not found: " + argStr(a, "parent"); return jsonNull(); }
     std::string name = argStr(a, "name");
     if (name.empty()) name = "node" + std::to_string(parent->childCount() + 1);
-    scene::Node& n = parent->createChild(name);
-    if (a.contains("translation")) n.translation = argVec3(a, "translation", n.translation);
-    if (a.contains("scale")) n.scale = argVec3(a, "scale", n.scale);
-    if (a.contains("rotation")) {
-        const io::Json& r = a.at("rotation");
-        if (r.isArray() && r.arr.size() >= 4)
-            n.rotation = fuhgl::math::Quat{static_cast<float>(r.arr[0].asNumber(0)),
-                                           static_cast<float>(r.arr[1].asNumber(0)),
-                                           static_cast<float>(r.arr[2].asNumber(0)),
-                                           static_cast<float>(r.arr[3].asNumber(1))};
-    }
-    return payload({{"node", jsonString(n.name())}, {"parent", jsonString(parent->name())}});
+    scene::Node* n = createChildTracked(host, parent, name, err); // undoable via host.commands
+    if (!n) return jsonNull();
+    applyTrsTracked(host, *n, a, err);
+    return payload({{"node", jsonString(n->name())}, {"parent", jsonString(parent->name())}});
 }
 
 io::Json tSceneRemoveNode(const io::Json& a, ToolHost& host, std::string* err) {
     if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
     const std::string name = argStr(a, "name");
     if (name.empty() || name == "root") { if (err) *err = "cannot remove root"; return jsonNull(); }
-    scene::Node* child = nullptr;
-    scene::Node* parent = findParentOf(*host.scene, name, &child);
-    if (!parent) { if (err) *err = "node not found: " + name; return jsonNull(); }
-    parent->removeChild(child);
+    scene::Node* node = findNode(*host.scene, name);
+    if (!node || node == &host.scene->root()) {
+        if (err) *err = "node not found: " + name;
+        return jsonNull();
+    }
+    if (!removeNodeTracked(host, node, err)) return jsonNull(); // undoable via host.commands
     return payload({{"removed", jsonString(name)}});
 }
 
@@ -49,16 +50,7 @@ io::Json tSceneSetTrs(const io::Json& a, ToolHost& host, std::string* err) {
     if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
     scene::Node* n = findNode(*host.scene, argStr(a, "name"));
     if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
-    if (a.contains("translation")) n->translation = argVec3(a, "translation", n->translation);
-    if (a.contains("scale")) n->scale = argVec3(a, "scale", n->scale);
-    if (a.contains("rotation")) {
-        const io::Json& r = a.at("rotation");
-        if (r.isArray() && r.arr.size() >= 4)
-            n->rotation = fuhgl::math::Quat{static_cast<float>(r.arr[0].asNumber(0)),
-                                            static_cast<float>(r.arr[1].asNumber(0)),
-                                            static_cast<float>(r.arr[2].asNumber(0)),
-                                            static_cast<float>(r.arr[3].asNumber(1))};
-    }
+    applyTrsTracked(host, *n, a, err); // one undoable SetTransformCommand via host.commands
     const io::Json j = nodeToJson(*n);
     return payload({{"node", jsonString(n->name())},
                     {"translation", j.at("translation")},
@@ -88,8 +80,10 @@ io::Json tSceneAddShape(const io::Json& a, ToolHost& host, std::string* err) {
     }
     std::string name = argStr(a, "name");
     if (name.empty()) name = shape + std::to_string(parent->childCount() + 1);
-    scene::Node& node = parent->createChild(name);
-    if (a.contains("translation")) node.translation = argVec3(a, "translation", node.translation);
+    scene::Node* nodePtr = createChildTracked(host, parent, name, err); // undoable via host.commands
+    if (!nodePtr) return jsonNull();
+    scene::Node& node = *nodePtr;
+    applyTrsTracked(host, node, a, err);
     io::Json r = payload({{"node", jsonString(name)}});
     if (host.meshResolver && host.meshArena) {
         auto mesh = host.meshResolver(spec);
@@ -121,8 +115,10 @@ io::Json tSceneAddLight(const io::Json& a, ToolHost& host, std::string* err) {
     if (!parent) { if (err) *err = "parent not found: " + argStr(a, "parent"); return jsonNull(); }
     std::string name = argStr(a, "name");
     if (name.empty()) name = "light" + std::to_string(parent->childCount() + 1);
-    scene::Node& node = parent->createChild(name);
-    if (a.contains("translation")) node.translation = argVec3(a, "translation", node.translation);
+    scene::Node* nodePtr = createChildTracked(host, parent, name, err); // undoable via host.commands
+    if (!nodePtr) return jsonNull();
+    scene::Node& node = *nodePtr;
+    applyTrsTracked(host, node, a, err);
     scene::LightComponent& lc = node.attach<scene::LightComponent>();
     if (type == "directional")
         lc.light = fuhgl::render::Light::directional(dir, color, intensity);
@@ -299,6 +295,465 @@ io::Json tWaterAddToScene(const io::Json& a, ToolHost& host, std::string* err) {
                     {"note", jsonString(ready ? "GL surface created" : "no waterCreate in host — surface not uploaded yet")}});
 }
 
+// --- command history tools (undo/redo over the AI -> MCP -> Command -> Engine seam) -------
+
+io::Json tCommandUndo(const io::Json& /*a*/, ToolHost& host, std::string* err) {
+    if (!host.commands) { if (err) *err = "no command stack in host"; return jsonNull(); }
+    if (!host.commands->undo(err)) return jsonNull();
+    return payload({{"undone", jsonBool(true)},
+                    {"depth", jsonNumber(static_cast<double>(host.commands->depth()))},
+                    {"canRedo", jsonBool(host.commands->canRedo())}});
+}
+
+io::Json tCommandRedo(const io::Json& /*a*/, ToolHost& host, std::string* err) {
+    if (!host.commands) { if (err) *err = "no command stack in host"; return jsonNull(); }
+    if (!host.commands->redo(err)) return jsonNull();
+    return payload({{"redone", jsonBool(true)},
+                    {"depth", jsonNumber(static_cast<double>(host.commands->depth()))},
+                    {"canUndo", jsonBool(host.commands->canUndo())}});
+}
+
+io::Json tCommandLog(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.commands) { if (err) *err = "no command stack in host"; return jsonNull(); }
+    const std::size_t limit = static_cast<std::size_t>(clampInt(static_cast<int>(argNum(a, "limit", 32)), 1, 1024));
+    const std::vector<command::LogEntry>& log = host.commands->log();
+    const std::size_t first = log.size() > limit ? log.size() - limit : 0;
+    std::vector<io::Json> entries;
+    for (std::size_t i = first; i < log.size(); ++i) {
+        const command::LogEntry& e = log[i];
+        entries.push_back(payload({{"sequence", jsonNumber(static_cast<double>(e.sequence))},
+                                   {"command", jsonString(e.command)},
+                                   {"action", jsonString(e.action == command::LogEntry::Action::Undo
+                                                             ? "undo"
+                                                             : e.action == command::LogEntry::Action::Redo
+                                                                 ? "redo"
+                                                                 : "execute")},
+                                   {"ok", jsonBool(e.ok)},
+                                   {"err", jsonString(e.err)}}));
+    }
+    return payload({{"entries", jsonArray(std::move(entries))},
+                    {"depth", jsonNumber(static_cast<double>(host.commands->depth()))},
+                    {"canUndo", jsonBool(host.commands->canUndo())},
+                    {"canRedo", jsonBool(host.commands->canRedo())}});
+}
+
+// --- world simulation + weather tools (13d: MCP query/control on the command seam) ---------
+
+io::Json tSimStats(const io::Json& /*a*/, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    const world::SimStats s = host.simulation->stats();
+    return payload({{"steps", jsonNumber(static_cast<double>(s.steps))},
+                    {"cells", jsonNumber(s.cells)},
+                    {"waterCells", jsonNumber(s.waterCells)},
+                    {"burningCells", jsonNumber(s.burningCells)},
+                    {"burntCells", jsonNumber(s.burntCells)},
+                    {"strikes", jsonNumber(s.strikes)},
+                    {"ignitions", jsonNumber(s.ignitions)},
+                    {"meanMoisture", jsonNumber(s.meanMoisture)},
+                    {"meanSurfaceWet", jsonNumber(s.meanSurfaceWet)},
+                    {"meanVegetation", jsonNumber(s.meanVegetation)},
+                    {"paused", jsonBool(host.simulation->paused())},
+                    {"hash", jsonNumber(static_cast<double>(host.simulation->hash()))}});
+}
+
+io::Json tSimGetCell(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    const float x = static_cast<float>(argNum(a, "x", 0.0));
+    const float z = static_cast<float>(argNum(a, "z", 0.0));
+    return payload({{"x", jsonNumber(x)}, {"z", jsonNumber(z)},
+                    {"moisture", jsonNumber(host.simulation->fieldAt(host.simulation->moisture(), x, z))},
+                    {"surfaceWet", jsonNumber(host.simulation->fieldAt(host.simulation->surfaceWet(), x, z))},
+                    {"vegetation", jsonNumber(host.simulation->fieldAt(host.simulation->vegetation(), x, z))},
+                    {"fire", jsonNumber(host.simulation->fieldAt(host.simulation->fire(), x, z))},
+                    {"char", jsonNumber(host.simulation->fieldAt(host.simulation->charMap(), x, z))}});
+}
+
+/// @brief Applies the provided SimParams subset of `a` onto `p` (missing members keep
+/// their value). Returns true when at least one member was present.
+bool applySimParams(const io::Json& a, world::SimParams& p) {
+    bool any = false;
+    const auto num = [&](const char* k, float& v) {
+        if (a.contains(k)) { v = static_cast<float>(argNum(a, k, v)); any = true; }
+    };
+    num("rainSoak", p.rainSoak); num("surfaceWetRate", p.surfaceWetRate);
+    num("surfaceDryRate", p.surfaceDryRate); num("evaporation", p.evaporation);
+    num("fieldCapacity", p.fieldCapacity); num("runoffRate", p.runoffRate);
+    num("channelMoisture", p.channelMoisture); num("canopyShade", p.canopyShade);
+    num("growthRate", p.growthRate); num("wiltMoisture", p.wiltMoisture);
+    num("wiltRate", p.wiltRate); num("ignitionMoisture", p.ignitionMoisture);
+    num("spreadRate", p.spreadRate); num("windSpread", p.windSpread);
+    num("burnRate", p.burnRate); num("heatDrying", p.heatDrying);
+    num("minFuel", p.minFuel);
+    return any;
+}
+
+io::Json tSimSetParams(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    world::WorldSimulation& sim = *host.simulation;
+    const world::SimParams before = sim.params(); // captured BEFORE the live mutation
+    world::SimParams p = before;
+    if (!applySimParams(a, p)) { if (err) *err = "no known parameter in arguments"; return jsonNull(); }
+    if (host.commands) { // undoable: redo applies `p`, undo restores `before`
+        host.commands->execute(std::make_unique<command::LambdaCommand>(
+            "simSetParams", [&sim, p](std::string*) { sim.setParams(p); return true; },
+            [&sim, before]() { sim.setParams(before); }), err);
+    } else {
+        sim.setParams(p); // backwards compatible: direct mutation, no undo
+    }
+    return payload({{"applied", jsonBool(true)}, {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
+io::Json tSimStep(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    world::WorldSimulation& sim = *host.simulation;
+    const int steps = clampInt(argInt(a, "steps", 1), 1, 1000);
+    world::SimInputs in;
+    if (host.weather) {
+        in = world::SimInputs::fromWeather(*host.weather); // the natural drivers
+    }
+    if (a.contains("rain")) in.rain = static_cast<float>(argNum(a, "rain", in.rain));
+    if (a.contains("windSpeed")) in.windSpeed = static_cast<float>(argNum(a, "windSpeed", in.windSpeed));
+    if (a.contains("windDirection")) in.windDirection = static_cast<float>(argNum(a, "windDirection", in.windDirection));
+    if (a.contains("sun")) in.sun = static_cast<float>(argNum(a, "sun", in.sun));
+    if (a.contains("airTemperature")) in.airTemperature = static_cast<float>(argNum(a, "airTemperature", in.airTemperature));
+    const float dt = static_cast<float>(argNum(a, "dt", sim.params().fixedDt));
+    for (int i = 0; i < steps; ++i) sim.step(in, dt);
+    const world::SimStats s = sim.stats();
+    return payload({{"stepped", jsonNumber(steps)}, {"dt", jsonNumber(dt)},
+                    {"totalSteps", jsonNumber(static_cast<double>(s.steps))},
+                    {"burningCells", jsonNumber(s.burningCells)},
+                    {"meanMoisture", jsonNumber(s.meanMoisture)}});
+}
+
+io::Json tSimIgnite(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    const float x = static_cast<float>(argNum(a, "x", 0.0));
+    const float z = static_cast<float>(argNum(a, "z", 0.0));
+    const bool ignited = host.simulation->ignite(x, z);
+    return payload({{"ignited", jsonBool(ignited)},
+                    {"x", jsonNumber(x)}, {"z", jsonNumber(z)},
+                    {"note", jsonString(ignited ? "fire started"
+                                                : "cell refused ignition (wet / no fuel / water)")}});
+}
+
+io::Json tSimPause(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    host.simulation->setPaused(argBool(a, "paused", true));
+    return payload({{"paused", jsonBool(host.simulation->paused())}});
+}
+
+io::Json tSimSave(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    if (!host.weather) { if (err) *err = "sim_save needs a weather system in host (FGWS stores both)"; return jsonNull(); }
+    const std::string path = argStr(a, "path");
+    if (path.empty()) { if (err) *err = "missing path"; return jsonNull(); }
+    if (!world::saveWorldState(path, *host.simulation, *host.weather, err)) return jsonNull();
+    const world::SimStats s = host.simulation->stats();
+    return payload({{"saved", jsonBool(true)}, {"path", jsonString(path)},
+                    {"steps", jsonNumber(static_cast<double>(s.steps))},
+                    {"hash", jsonNumber(static_cast<double>(host.simulation->hash()))}});
+}
+
+io::Json tSimLoad(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    if (!host.weather) { if (err) *err = "sim_load needs a weather system in host (FGWS stores both)"; return jsonNull(); }
+    const std::string path = argStr(a, "path");
+    if (path.empty()) { if (err) *err = "missing path"; return jsonNull(); }
+    world::WorldSimulation& sim = *host.simulation;
+    weather::WeatherSystem& weather = *host.weather;
+    if (host.commands) { // undoable: undo restores the state that was live before the load
+        std::vector<unsigned char> beforeBlob;
+        sim.serialize(beforeBlob);
+        host.commands->execute(std::make_unique<command::LambdaCommand>(
+            "simLoad",
+            [&sim, &weather, path](std::string* e) {
+                return world::loadWorldState(path, sim, weather, e);
+            },
+            [&sim, beforeBlob = std::move(beforeBlob)]() {
+                std::string e;
+                if (!sim.deserialize(beforeBlob, &e)) std::fprintf(stderr, "sim undo: %s\n", e.c_str());
+            }),
+            err);
+    } else if (!world::loadWorldState(path, sim, weather, err)) {
+        return jsonNull();
+    }
+    const world::SimStats s = sim.stats();
+    return payload({{"loaded", jsonBool(true)}, {"path", jsonString(path)},
+                    {"steps", jsonNumber(static_cast<double>(s.steps))},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
+io::Json tWeatherGet(const io::Json& /*a*/, ToolHost& host, std::string* err) {
+    if (!host.weather) { if (err) *err = "no weather system in host"; return jsonNull(); }
+    const weather::WeatherSystem& w = *host.weather;
+    const weather::WeatherParams& p = w.params();
+    return payload({{"targetType", jsonString(weather::weatherTypeName(w.targetType()))},
+                    {"transitioning", jsonBool(w.isTransitioning())},
+                    {"timeOfDay", jsonNumber(w.timeOfDay())},
+                    {"cloudCoverage", jsonNumber(p.cloudCoverage)},
+                    {"cloudDensity", jsonNumber(p.cloudDensity)},
+                    {"fogDensity", jsonNumber(p.fogDensity)},
+                    {"rainIntensity", jsonNumber(p.rainIntensity)},
+                    {"stormIntensity", jsonNumber(p.stormIntensity)},
+                    {"windSpeed", jsonNumber(p.windSpeed)},
+                    {"windDirection", jsonNumber(p.windDirection)},
+                    {"sunVisibility", jsonNumber(p.sunVisibility)},
+                    {"wetness", jsonNumber(p.wetness)}});
+}
+
+io::Json tWeatherSet(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.weather) { if (err) *err = "no weather system in host"; return jsonNull(); }
+    weather::WeatherSystem& w = *host.weather;
+    const weather::WeatherParams before = w.params(); // captured BEFORE the live mutation
+    weather::WeatherParams p = before;
+    bool any = false;
+    const auto num = [&](const char* k, float& v, float lo, float hi) {
+        if (a.contains(k)) { v = clampFloat(static_cast<float>(argNum(a, k, v)), lo, hi); any = true; }
+    };
+    num("cloudCoverage", p.cloudCoverage, 0.f, 1.f);
+    num("cloudDensity", p.cloudDensity, 0.f, 1.f);
+    num("fogDensity", p.fogDensity, 0.f, 0.1f);
+    num("rainIntensity", p.rainIntensity, 0.f, 1.f);
+    num("stormIntensity", p.stormIntensity, 0.f, 1.f);
+    num("windSpeed", p.windSpeed, 0.f, 120.f);
+    num("windDirection", p.windDirection, 0.f, dmath::kTwoPi);
+    num("sunVisibility", p.sunVisibility, 0.f, 1.f);
+    // weather type change (a transition, not an instant swap)
+    std::string typeChanged;
+    const std::string typeName = argStr(a, "type");
+    weather::WeatherType t;
+    if (!typeName.empty()) {
+        if (!weather::weatherTypeFromName(typeName.c_str(), t)) {
+            if (err) *err = "unknown weather type: " + typeName;
+            return jsonNull();
+        }
+        typeChanged = typeName;
+    }
+    if (!any && typeChanged.empty()) { if (err) *err = "no known parameter in arguments"; return jsonNull(); }
+    if (host.commands) { // undoable: redo applies the change, undo restores `before`
+        const std::string changed = typeChanged;
+        const weather::WeatherType targetType = t;
+        host.commands->execute(std::make_unique<command::LambdaCommand>(
+            "weatherSet",
+            [&w, p, changed, targetType](std::string*) {
+                w.setParams(p);
+                if (!changed.empty()) w.setTarget(targetType, 5.f);
+                return true;
+            },
+            [&w, before]() { w.setParams(before); }), err);
+    } else {
+        w.setParams(p);
+        if (!typeChanged.empty()) w.setTarget(t, 5.f);
+    }
+    io::Json r = payload({{"applied", jsonBool(true)}, {"undoable", jsonBool(host.commands != nullptr)}});
+    if (!typeChanged.empty()) r.obj["type"] = jsonString(typeChanged);
+    return r;
+}
+
+// --- material + per-node effect tools (13g: undoable over the command seam) ----------------
+
+io::Json tSceneSetMaterial(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    scene::MeshComponent* mc = n->find<scene::MeshComponent>();
+    if (mc == nullptr || mc->meshes.empty()) {
+        if (err) *err = "node has no MeshComponent: " + argStr(a, "name");
+        return jsonNull();
+    }
+    const int meshIndex = argInt(a, "mesh", 0); // out of range is an error, not a clamp
+    if (meshIndex < 0 || meshIndex >= static_cast<int>(mc->meshes.size())) {
+        if (err) *err = "scene_set_material: mesh index out of range (0.." +
+                        std::to_string(mc->meshes.size() - 1) + ")";
+        return jsonNull();
+    }
+    const bool hasAlbedo = a.contains("albedo"), hasMetallic = a.contains("metallic"),
+               hasRoughness = a.contains("roughness"), hasAo = a.contains("ao"),
+               hasEmissive = a.contains("emissive");
+    if (!hasAlbedo && !hasMetallic && !hasRoughness && !hasAo && !hasEmissive) {
+        if (err) *err = "scene_set_material: no material field in arguments";
+        return jsonNull();
+    }
+    auto cmd = std::make_unique<command::SetMaterialCommand>(
+        *host.scene, n, static_cast<std::size_t>(meshIndex),
+        argVec3(a, "albedo", mc->meshes[static_cast<std::size_t>(meshIndex)].albedo),
+        static_cast<float>(argNum(a, "metallic", 0.0)),
+        static_cast<float>(argNum(a, "roughness", 0.5)),
+        static_cast<float>(argNum(a, "ao", 1.0)),
+        argVec3(a, "emissive", mc->meshes[static_cast<std::size_t>(meshIndex)].emissive),
+        hasAlbedo, hasMetallic, hasRoughness, hasAo, hasEmissive);
+    if (!host.commands) {
+        if (!cmd->execute(err)) return jsonNull(); // backwards compatible: no undo
+    } else if (!host.commands->execute(std::move(cmd), err)) {
+        return jsonNull();
+    }
+    return payload({{"node", jsonString(n->name())}, {"mesh", jsonNumber(meshIndex)},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
+io::Json tSceneSetEffect(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name", "root"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    fuhglgraphics::render::Effect e;
+    if (!fuhglgraphics::render::effectFromName(argStr(a, "effect"), e)) {
+        if (err) *err = "unknown effect: " + argStr(a, "effect");
+        return jsonNull();
+    }
+    auto cmd = std::make_unique<command::SetEffectEnabledCommand>(*host.scene, n, e,
+                                                                  argBool(a, "enabled", true));
+    if (!host.commands) {
+        if (!cmd->execute(err)) return jsonNull();
+    } else if (!host.commands->execute(std::move(cmd), err)) {
+        return jsonNull();
+    }
+    return payload({{"node", jsonString(n->name())}, {"effect", jsonString(argStr(a, "effect"))},
+                    {"enabled", jsonBool(argBool(a, "enabled", true))},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
+io::Json tSceneSetEffectParam(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name", "root"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    if (!a.contains("value")) { if (err) *err = "missing value"; return jsonNull(); }
+    auto cmd = std::make_unique<command::SetEffectParamCommand>(*host.scene, n, argStr(a, "param"),
+                                                                a.at("value"));
+    if (!host.commands) {
+        if (!cmd->execute(err)) return jsonNull();
+    } else if (!host.commands->execute(std::move(cmd), err)) {
+        return jsonNull();
+    }
+    return payload({{"node", jsonString(n->name())}, {"param", jsonString(argStr(a, "param"))},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
+// --- terrain tools (13f: query + undoable brush edits on a TerrainComponent heightmap) -----
+
+/// @brief Depth-first search for the first TerrainComponent in `n`'s subtree
+/// (terrain nodes often wrap the component one or two levels deeper).
+scene::TerrainComponent* findTerrainIn(scene::Node& n) {
+    if (scene::TerrainComponent* t = n.find<scene::TerrainComponent>()) return t;
+    for (const auto& c : n.children())
+        if (scene::TerrainComponent* t = findTerrainIn(*c)) return t;
+    return nullptr;
+}
+
+io::Json tTerrainQuery(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    const scene::TerrainComponent* t = findTerrainIn(*n);
+    if (!t) { if (err) *err = "node has no TerrainComponent: " + argStr(a, "name"); return jsonNull(); }
+    io::Json r = payload({{"node", jsonString(n->name())},
+                          {"gridW", jsonNumber(t->gridW)}, {"gridH", jsonNumber(t->gridH)},
+                          {"sizeX", jsonNumber(t->sizeX)}, {"sizeZ", jsonNumber(t->sizeZ)},
+                          {"heightScale", jsonNumber(t->heightScale)},
+                          {"cellSize", jsonNumber(t->sizeX / std::max(1, t->gridW - 1))}});
+    if (a.contains("x") || a.contains("z")) { // optional height probe (node-local coords)
+        const float x = static_cast<float>(argNum(a, "x", 0.0));
+        const float z = static_cast<float>(argNum(a, "z", 0.0));
+        r.obj["heightAt"] = jsonNumber(t->heightAt(x, z));
+    }
+    return r;
+}
+
+io::Json tTerrainBrush(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    scene::TerrainComponent* t = findTerrainIn(*n); // the command mutates + undo restores
+    if (!t) { if (err) *err = "node has no TerrainComponent: " + argStr(a, "name"); return jsonNull(); }
+    const std::string mode = argStr(a, "mode", "raise");
+    command::TerrainBrushMode m;
+    if (mode == "raise") m = command::TerrainBrushMode::Raise;
+    else if (mode == "lower") m = command::TerrainBrushMode::Lower;
+    else if (mode == "flatten") m = command::TerrainBrushMode::Flatten;
+    else if (mode == "set") m = command::TerrainBrushMode::Set;
+    else { if (err) *err = "unknown brush mode: " + mode + " (raise|lower|flatten|set)"; return jsonNull(); }
+    auto cmd = std::make_unique<command::TerrainBrushCommand>(
+        *t, // the command mutates the heightmap (undo restores it bit-identically)
+        static_cast<float>(argNum(a, "x", 0.0)), static_cast<float>(argNum(a, "z", 0.0)),
+        static_cast<float>(argNum(a, "radius", 5.0)), m,
+        static_cast<float>(argNum(a, "amount", 0.05)),
+        static_cast<float>(argNum(a, "targetHeight", 0.0)),
+        static_cast<float>(argNum(a, "falloff", 2.0)));
+    const std::size_t cells = cmd->changedCells();
+    if (!host.commands) { // backwards compatible: apply directly, no undo
+        if (!cmd->execute(err)) return jsonNull();
+    } else if (!host.commands->execute(std::move(cmd), err)) {
+        return jsonNull();
+    }
+    return payload({{"brushed", jsonBool(true)}, {"mode", jsonString(mode)},
+                    {"changedCells", jsonNumber(static_cast<double>(cells))},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
+// --- asset browser (B4d): Qt-free view on the AssetDatabase for editors and LLMs -----------
+
+io::Json assetRecordJson(const assets::AssetRecord& r, bool detail, const assets::AssetDatabase& db) {
+    std::map<std::string, io::Json> m{{"path", jsonString(r.path)},
+                                      {"id", jsonString(r.id.str())},
+                                      {"type", jsonString(assets::assetTypeName(r.type))},
+                                      {"size", jsonNumber(static_cast<double>(r.size))},
+                                      {"imported", jsonBool(r.derivedKey != 0 && r.error.empty())},
+                                      {"error", jsonString(r.error)}};
+    if (detail) {
+        std::vector<io::Json> deps, users;
+        for (const std::string& d : r.dependencies) deps.push_back(jsonString(d));
+        for (const std::string& d : db.dependents(r.path)) users.push_back(jsonString(d));
+        std::map<std::string, io::Json> st;
+        for (const auto& kv : r.settings) st[kv.first] = jsonString(kv.second);
+        m["dependencies"] = jsonArray(std::move(deps));
+        m["dependents"] = jsonArray(std::move(users));
+        m["settings"] = jsonObject(std::move(st));
+        m["derivedKey"] = jsonString(r.derivedKey ? [&] { char b[17]; std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(r.derivedKey)); return std::string(b); }() : std::string());
+    }
+    return payload(std::move(m));
+}
+
+io::Json tAssetList(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.assets || !host.assets->isOpen()) { if (err) *err = "no open asset database in host"; return jsonNull(); }
+    const std::string type = argStr(a, "type"), query = argStr(a, "query");
+    const int limit = clampInt(argInt(a, "limit", 200), 1, 5000);
+    std::vector<io::Json> items;
+    int total = 0;
+    for (const assets::AssetRecord& r : host.assets->records()) {
+        if (!type.empty() && type != assets::assetTypeName(r.type)) continue;
+        if (!query.empty() && r.path.find(query) == std::string::npos) continue;
+        ++total;
+        if (static_cast<int>(items.size()) < limit) items.push_back(assetRecordJson(r, false, *host.assets));
+    }
+    return payload({{"total", jsonNumber(total)}, {"assets", jsonArray(std::move(items))}});
+}
+
+io::Json tAssetInfo(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.assets || !host.assets->isOpen()) { if (err) *err = "no open asset database in host"; return jsonNull(); }
+    const std::string path = argStr(a, "path"), idStr = argStr(a, "id");
+    assets::AssetRecord r;
+    const bool found = !path.empty() ? host.assets->findByPath(path, r)
+                                     : (!idStr.empty() && host.assets->find(assets::AssetId::parse(idStr), r));
+    if (!found) { if (err) *err = "asset not found (give path or id)"; return jsonNull(); }
+    return assetRecordJson(r, true, *host.assets);
+}
+
+io::Json tAssetImport(const io::Json& /*a*/, ToolHost& host, std::string* err) {
+    if (!host.assets || !host.assets->isOpen()) { if (err) *err = "no open asset database in host"; return jsonNull(); }
+    const assets::ScanResult s = host.assets->scan();
+    const assets::ImportResult i = host.assets->importChanged();
+    auto strs = [](const std::vector<std::string>& v) {
+        std::vector<io::Json> out;
+        for (const std::string& x : v) out.push_back(jsonString(x));
+        return jsonArray(std::move(out));
+    };
+    return payload({{"added", jsonNumber(static_cast<double>(s.added.size()))},
+                    {"modified", jsonNumber(static_cast<double>(s.modified.size()))},
+                    {"removed", jsonNumber(static_cast<double>(s.removed.size()))},
+                    {"imported", strs(i.imported)},
+                    {"upToDate", jsonNumber(static_cast<double>(i.upToDate.size()))},
+                    {"failed", strs(i.failed)}});
+}
+
 // --- catalog / dispatch --------------------------------------------------------------------
 
 struct ToolDef {
@@ -344,6 +799,92 @@ const std::vector<ToolDef>& catalog() {
                                  {"intensity", prop("number", "light intensity")},
                                  {"range", prop("number", "point light range")},
                                  {"coneOuterDeg", prop("number", "spot outer cone, degrees")}})},
+        {"command_undo", "Undo the last command executed via this host (needs a command stack in the host).",
+         tCommandUndo, schema({})},
+        {"command_redo", "Redo the most recently undone command (needs a command stack in the host).",
+         tCommandRedo, schema({})},
+        {"command_log", "The recent command history (sequence, command, action execute/undo/redo, ok, err) — the audit trail of every AI-made edit.",
+         tCommandLog, schema({{"limit", prop("integer", "max entries to return (default 32)")}})},
+        {"asset_list", "List project assets (path, id, type, size, imported, error); optional type (shader|gltf|texture|scene|material|data) and path substring filter; needs an asset database in the host.",
+         tAssetList, schema({{"type", prop("string", "asset type filter")}, {"query", prop("string", "path substring")},
+                             {"limit", prop("integer", "max entries (default 200)")}})},
+        {"asset_info", "One asset in detail: derived key, import settings, dependencies and dependents (by path or id).",
+         tAssetInfo, schema({{"path", prop("string", "project-relative path")}, {"id", prop("string", "32-hex asset id")}})},
+        {"asset_import", "Scan the project root and (re-)import everything out of date (incremental; content-hash keyed). Not undoable (writes the derived cache).",
+         tAssetImport, schema({})},
+        {"sim_stats", "Coupled world simulation aggregates (steps, cells, burning/burnt, moisture/vegetation means, state hash); needs a simulation in the host.",
+         tSimStats, schema({})},
+        {"sim_get_cell", "Simulation field values at a world position (moisture, surfaceWet, vegetation, fire, char); needs a simulation in the host.",
+         tSimGetCell, schema({{"x", prop("number", "world x")}, {"z", prop("number", "world z")}}, {"x", "z"})},
+        {"sim_set_params", "Set simulation tuning (any subset: rainSoak, growthRate, ignitionMoisture, spreadRate, windSpread, burnRate, ...). Undoable when the host has a command stack.",
+         tSimSetParams, schema({{"rainSoak", prop("number", "soil moisture gain per s at rain 1")},
+                                 {"surfaceWetRate", prop("number", "surface wetting rate per s")},
+                                 {"surfaceDryRate", prop("number", "surface drying rate per s")},
+                                 {"evaporation", prop("number", "soil moisture loss per s")},
+                                 {"fieldCapacity", prop("number", "soil moisture above which water runs off")},
+                                 {"runoffRate", prop("number", "fraction of excess moved per s")},
+                                 {"growthRate", prop("number", "vegetation growth per s")},
+                                 {"wiltMoisture", prop("number", "soil moisture below which biomass dies back")},
+                                 {"ignitionMoisture", prop("number", "fuel moisture above which a cell cannot burn")},
+                                 {"spreadRate", prop("number", "fire ignition probability per s from a burning neighbour")},
+                                 {"windSpread", prop("number", "downwind spread boost per m/s")},
+                                 {"burnRate", prop("number", "biomass consumed per s")}})},
+        {"sim_step", "Advance the simulation N fixed steps (drivers default to the bound weather; rain/windSpeed/windDirection/sun/airTemperature override). Not undoable (dynamic state).",
+         tSimStep, schema({{"steps", prop("integer", "fixed steps (1..1000)")},
+                           {"dt", prop("number", "seconds per step (default: the sim's fixedDt)")},
+                           {"rain", prop("number", "rain intensity 0..1")},
+                           {"windSpeed", prop("number", "wind speed m/s")},
+                           {"windDirection", prop("number", "wind direction radians (0 = +Z)")},
+                           {"sun", prop("number", "drying power 0..1")}})},
+        {"sim_ignite", "Try to ignite a cell at a world position (refused when wet/water/no fuel).",
+         tSimIgnite, schema({{"x", prop("number", "world x")}, {"z", prop("number", "world z")}}, {"x", "z"})},
+        {"sim_pause", "Pause/resume the simulation (state is untouched; step() calls are ignored while paused).",
+         tSimPause, schema({{"paused", prop("boolean", "true = pause (default), false = resume")}})},
+        {"sim_save", "Save the simulation + weather state as one reproducible FGWS file (the world itself is regenerated from seed + params and hash-verified).",
+         tSimSave, schema({{"path", prop("string", "file path for the .fgws world state")}}, {"path"})},
+        {"sim_load", "Restore a sim_save() FGWS file into the bound simulation + weather. Undoable when the host has a command stack (the pre-load state is kept as a blob).",
+         tSimLoad, schema({{"path", prop("string", "file path of the .fgws world state")}}, {"path"})},
+        {"terrain_query", "Terrain info of a node (grid, size, cell size) + optional height probe at node-local (x, z).",
+         tTerrainQuery, schema({{"name", prop("string", "node name (searches the subtree for a TerrainComponent)")},
+                                {"x", prop("number", "probe x, node-local")},
+                                {"z", prop("number", "probe z, node-local")}})},
+        {"scene_set_material", "Set material fields (albedo[r,g,b], metallic, roughness, ao, emissive[r,g,b] — any subset) of one mesh entry of a node. Undoable when the host has a command stack.",
+         tSceneSetMaterial, schema({{"name", prop("string", "node name")},
+                                    {"mesh", prop("integer", "mesh entry index (default 0)")},
+                                    {"albedo", arrProp("number", "[r,g,b] 0..1")},
+                                    {"metallic", prop("number", "0..1")},
+                                    {"roughness", prop("number", "0..1")},
+                                    {"ao", prop("number", "0..1")},
+                                    {"emissive", arrProp("number", "[r,g,b]")}}, {"name"})},
+        {"scene_set_effect", "Enable/disable a render effect on a node's effect stack (default: root). Undoable when the host has a command stack.",
+         tSceneSetEffect, schema({{"name", prop("string", "node name (default root)")},
+                                  {"effect", prop("string", "effect name (see render_list_effects)")},
+                                  {"enabled", prop("boolean", "true = enable (default)")}}, {"effect"})},
+        {"scene_set_effect_param", "Set one effect parameter by name on a node's effect stack (value: number, [x,y,z] array or operator name). Undoable when the host has a command stack.",
+         tSceneSetEffectParam, schema({{"name", prop("string", "node name (default root)")},
+                                       {"param", prop("string", "parameter name (e.g. bloomThreshold, see render_get_settings)")},
+                                       {"value", prop("number", "parameter value")}}, {"param"})},
+        {"terrain_brush", "Brush edit on a terrain heightmap (disc at node-local x/z; modes raise|lower|flatten|set). Undoable when the host has a command stack.",
+         tTerrainBrush, schema({{"name", prop("string", "terrain node name")},
+                                {"x", prop("number", "brush center x, node-local")},
+                                {"z", prop("number", "brush center z, node-local")},
+                                {"radius", prop("number", "brush radius in world units")},
+                                {"mode", prop("string", "raise|lower|flatten|set", {"raise", "lower", "flatten", "set"})},
+                                {"amount", prop("number", "delta (raise/lower) or target (set) in heightmap units 0..1")},
+                                {"targetHeight", prop("number", "absolute target for flatten (heightmap units 0..1)")},
+                                {"falloff", prop("number", "smooth edge exponent (default 2)")}}, {"name"})},
+        {"weather_get", "Current weather: target type, transitioning, time of day and the live parameters.",
+         tWeatherGet, schema({})},
+        {"weather_set", "Set weather parameters (any subset) and/or transition to a type. Undoable when the host has a command stack.",
+         tWeatherSet, schema({{"type", prop("string", "weather type to transition to (see weather_get)")},
+                              {"cloudCoverage", prop("number", "0..1")},
+                              {"cloudDensity", prop("number", "0..1")},
+                              {"fogDensity", prop("number", "0..0.1")},
+                              {"rainIntensity", prop("number", "0..1")},
+                              {"stormIntensity", prop("number", "lightning activity 0..1")},
+                              {"windSpeed", prop("number", "m/s")},
+                              {"windDirection", prop("number", "radians (0 = +Z)")},
+                              {"sunVisibility", prop("number", "0..1")}})},
         {"render_list_effects", "List all deferred-renderer effects (render::Effect) with enabled/supported state.",
          tRenderListEffects, schema({})},
         {"render_set_effect", "Enable/disable one deferred-renderer effect by name (e.g. \"bloom\", \"water\", \"SSAO\").",
@@ -474,6 +1015,7 @@ const std::vector<ToolDef>& catalog() {
                                       {"stopAfter", prop("string", "phase 11: stop after this pipeline stage (preview)",
                                                          {"terrain", "hydrology", "climate", "settlements", "vegetation", "life", "city", "done"})},
                                       {"vegetationVariants", prop("integer", "C3b: shared vegetation prototypes per bucket (0 = unique meshes)")},
+                                      {"cityHouseVariants", prop("integer", "C5: shared city-house prototypes per quantized type/size/climate bucket (0 = unique houses)")},
                                       {"worldSize", prop("number", "world extent X/Z")},
                                       {"terrainGrid", prop("integer", "heightmap resolution")},
                                       {"terrainHeight", prop("number", "height scale")},

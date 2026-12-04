@@ -19,6 +19,7 @@
 #include "lifegen.hpp"
 #include "lsystem.hpp"
 #include "noise.hpp"
+#include "era.hpp"
 #include "roadgen.hpp"
 #include "voronoi.hpp"
 #include "wfc.hpp"
@@ -89,6 +90,16 @@ struct WorldGenParams {
 
     Mode mode = Mode::Landscape;  ///< what generateWorld() builds
     unsigned seed = 1;            ///< same seed -> identical world on every platform
+    /// Historical scenario (era.hpp): Medieval / Antique apply era rules to every house
+    /// (no high-rises, period materials, no modern installations), the road network
+    /// (cobbled / Roman paved highways, no lane markings; Asphalt city streets become Cobble
+    /// / Paving) and the bridges (no steel). Modern = the default rules, unchanged worlds.
+    Era era = Era::Modern;
+    /// Cities get the era's civic buildings (landmarks.hpp eraCivicBuildings: medieval church,
+    /// market hall, manors; antique temples, basilica, villa; modern school, shopping hall,
+    /// church) on lots near the centre, plus (era != Modern) a city wall; landscape worlds get
+    /// a castle (Burg / fort / Schloss) on a hill near the main settlement.
+    bool civicBuildings = true;
 
     // --- shared ---
     float worldSize = 200.f;      ///< X/Z extent of the world in world units (centered at origin)
@@ -114,6 +125,13 @@ struct WorldGenParams {
     /// memory and generation time, and instanceable. PlacedMesh::prototype indexes
     /// GeneratedWorld::vegetationPrototypes; use GeneratedWorld::meshOf().
     int vegetationVariants = 0;
+    /// C5: city house pools (0 = every house is a unique mesh, the default; hashes unchanged).
+    /// > 0: city houses with the same quantized (style, floors, footprint, climate/wealth bucket)
+    /// share one mesh set across up to `cityHouseVariants` seed variants — a fraction of the
+    /// memory and generation time. PlacedMesh::housePrototype indexes
+    /// GeneratedWorld::housePrototypes; use GeneratedWorld::houseOf(). Per-house variety comes
+    /// from a small deterministic tint.
+    int cityHouseVariants = 0;
     /// Phase 11b: threads for the parallel parts (vegetation meshes); 0 = auto (<= 8),
     /// 1 = sequential. The result does not depend on it (each job owns its output slot).
     int workerThreads = 0;
@@ -240,6 +258,7 @@ struct PlacedMesh {
     fuhgl::math::Vec3 position{0.f, 0.f, 0.f}; ///< world position
     float rotY = 0.f;                      ///< rotation around +Y in radians
     float scale = 1.f;
+    int housePrototype = -1; ///< C5: index into GeneratedWorld::housePrototypes (all six house meshes then empty), -1 = own meshes
     int prototype = -1; ///< C3b: index into GeneratedWorld::vegetationPrototypes (mesh then empty), -1 = own mesh
     fuhgl::math::Vec3 tint{1.f, 1.f, 1.f}; ///< multiplies the vertex colors
 };
@@ -263,6 +282,8 @@ struct PlacedCity {
     fuhgl::render::MeshData districts;       ///< voronoi district plates (blocksPerDistrict > 0)
     std::vector<PlacedMesh> buildings;       ///< city houses (street-facing), city-local
     std::vector<PlacedMesh> bushes;          ///< park greenery, city-local
+    std::vector<PlacedMesh> landmarks;       ///< era landmark (church / temple; mesh = masonry, roofMesh, detailMesh), city-local
+    fuhgl::render::MeshData walls;           ///< era city wall + towers (vertex colors), city-local
     int parkCellCount = 0;
     RoadSurface roadSurface = RoadSurface::Asphalt;
     bool wetRoads = false;
@@ -308,8 +329,24 @@ struct GeneratedWorld {
                    ? vegetationPrototypes[static_cast<std::size_t>(pm.prototype)]
                    : pm.mesh;
     }
+    /// @brief C5 shared house mesh sets (WorldGenParams::cityHouseVariants); city houses of all
+    /// cities of this world index into it (position/rotation/tint stay per house).
+    std::vector<PlacedMesh> housePrototypes;
+    /// @brief The mesh set of a placed house: its own, or its shared prototype (C5). Use this
+    /// for `mesh/roofMesh/detailMesh/glassMesh/interiorMesh/doorMesh`; placement stays on `pm`.
+    const PlacedMesh& houseOf(const PlacedMesh& pm) const {
+        return pm.housePrototype >= 0 && pm.housePrototype < static_cast<int>(housePrototypes.size())
+                   ? housePrototypes[static_cast<std::size_t>(pm.housePrototype)]
+                   : pm;
+    }
     std::vector<PlacedMesh> rocks;         ///< landscape: scattered rocks (splatmap rock/slope)
     std::vector<PlacedMesh> buildings;     ///< city: one procedural house per non-park "block" cell (mesh = walls+door+windows, roofMesh = gabled roof)
+    /// @brief City mode: the civic buildings (WorldGenParams::civicBuildings; church / temple /
+    /// market hall / manor / school, PlacedMesh::roofType = CivicKind) on lots near the centre
+    /// (mesh = masonry, roofMesh = roof, detailMesh = ornaments/windows/doors; vertex colors).
+    std::vector<PlacedMesh> landmarks;
+    /// @brief City mode, era != Modern: city wall with towers and gate towers (vertex colors).
+    fuhgl::render::MeshData cityWalls;
     int parkCellCount = 0;                 ///< city: number of cells turned into parks (plaza + converted blocks)
 
     // --- landscape splatmap (mode == Landscape) ---
@@ -348,6 +385,10 @@ struct GeneratedWorld {
     std::vector<float> rutMask;
     /// @brief gridW*gridH bridge-over-water cells (place a water-crossing marker app-side).
     std::vector<unsigned char> bridgeMask;
+    /// @brief Road mask value from which a cell counts as carriageway: the vegetation and
+    /// rock scatter then refuses it outright (not just a reduced density), so no tree or
+    /// rock ever sits on the road. The vegetation tests assert exactly this limit.
+    static constexpr float kVegetationRoadMaskLimit = 0.7f;
     /// @brief gridW*gridH world-unit distance to the nearest road centerline — creatures
     /// use it as fast routes through rough terrain (see roadDistanceAt).
     std::vector<float> roadDistance;

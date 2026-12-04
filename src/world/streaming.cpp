@@ -108,7 +108,8 @@ void appendTrianglesInRect(MeshData& dst, const MeshData& src, const Vec2& mn, c
 const char* chunkMeshKindName(ChunkMeshKind k) {
     static const char* names[kChunkMeshKindCount] = {
         "terrain", "trees", "bushes", "rocks", "clutter", "road_props", "roads", "bridges",
-        "building_walls", "building_roof", "building_detail", "building_glass"};
+        "building_walls", "building_roof", "building_detail", "building_glass",
+        "city_ground", "city_roads", "city_pavements", "city_districts", "city_walls"};
     const int i = static_cast<int>(k);
     return i >= 0 && i < kChunkMeshKindCount ? names[i] : "?";
 }
@@ -292,7 +293,120 @@ void appendTransformed(MeshData& dst, const MeshData& src, const Vec3& position,
     }
 }
 
-ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord c) {
+std::map<ChunkCoord, CityChunkParts> prepareCityChunks(const GeneratedWorld& world,
+                                                       const StreamParams& params) {
+    std::map<ChunkCoord, CityChunkParts> parts;
+    if (!params.streamCities || !validWorld(world)) return parts;
+    const int n = std::max(params.chunksPerSide, 1);
+    // single triangle -> dst (world-space vertices are copied whole)
+    auto appendTriangle = [](fuhgl::render::MeshData& dst, const fuhgl::render::MeshData& src,
+                             unsigned a, unsigned b, unsigned c2) {
+        for (unsigned i : {a, b, c2}) {
+            dst.indices.push_back(dst.vertexCount());
+            dst.vertices.insert(dst.vertices.end(), src.vertices.begin() + i * 11,
+                                src.vertices.begin() + (i + 1) * 11);
+        }
+    };
+    for (std::size_t ci = 0; ci < world.cities.size(); ++ci) {
+        const procedural::PlacedCity& city = world.cities[ci];
+        // static slabs: city-local -> world once, then distribute the triangles by centroid
+        auto slab = [&](const fuhgl::render::MeshData& local, ChunkMeshKind kind) {
+            if (local.vertexCount() == 0) return;
+            fuhgl::render::MeshData worldSpace; // city-local -> world (origin only)
+            appendTransformed(worldSpace, local, city.origin, 0.f, 1.f);
+            const std::size_t nTri = worldSpace.indices.empty() ? worldSpace.vertexCount() / 3
+                                                                : worldSpace.indices.size() / 3;
+            std::map<std::pair<ChunkCoord, int>, fuhgl::render::MeshData> cut; // (chunk, kind) -> tris
+            for (std::size_t t = 0; t < nTri; ++t) {
+                unsigned idx[3];
+                for (int k = 0; k < 3; ++k)
+                    idx[k] = worldSpace.indices.empty() ? static_cast<unsigned>(t * 3 + k)
+                                                        : worldSpace.indices[t * 3 + k];
+                if (idx[0] >= worldSpace.vertexCount() || idx[1] >= worldSpace.vertexCount() ||
+                    idx[2] >= worldSpace.vertexCount())
+                    continue;
+                const float cx = (worldSpace.vertices[idx[0] * 11] + worldSpace.vertices[idx[1] * 11] +
+                                  worldSpace.vertices[idx[2] * 11]) / 3.f;
+                const float cz = (worldSpace.vertices[idx[0] * 11 + 2] + worldSpace.vertices[idx[1] * 11 + 2] +
+                                  worldSpace.vertices[idx[2] * 11 + 2]) / 3.f;
+                const ChunkCoord cc = chunkAt(world, n, cx, cz);
+                appendTriangle(cut[{cc, static_cast<int>(kind)}], worldSpace, idx[0], idx[1], idx[2]);
+            }
+            for (auto& kv : cut) {
+                if (kv.second.indices.empty()) continue;
+                CityChunkParts::Flat& flat = parts[kv.first.first].flats.emplace_back();
+                flat.kind = static_cast<ChunkMeshKind>(kv.first.second);
+                flat.world = std::move(kv.second);
+            }
+        };
+        slab(city.ground, ChunkMeshKind::CityGround);
+        slab(city.roads, ChunkMeshKind::CityRoads);
+        slab(city.pavements, ChunkMeshKind::CityPavements);
+        slab(city.districts, ChunkMeshKind::CityDistricts);
+        slab(city.walls, ChunkMeshKind::CityWalls);
+        // placed city objects: bush/landmark/building lists keep their PlacedMesh in the city
+        auto placed = [&](const std::vector<procedural::PlacedMesh>& list,
+                          std::vector<CityChunkParts::Placed> CityChunkParts::*slot) {
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                const procedural::PlacedMesh& pm = list[i];
+                CityChunkParts::Placed pl{static_cast<int>(ci), static_cast<int>(i), &pm};
+                (parts[chunkAt(world, n, city.origin.x + pm.position.x, city.origin.z + pm.position.z)]
+                     .*slot)
+                    .push_back(std::move(pl));
+            }
+        };
+        placed(city.buildings, &CityChunkParts::buildings);
+        placed(city.bushes, &CityChunkParts::bushes);
+        placed(city.landmarks, &CityChunkParts::landmarks);
+    }
+    return parts;
+}
+
+namespace {
+
+// C5b: the mesh and chunk kind of one house part (0 walls, 1 roof, 2 details, 3 glass, 4 interior, 5 doors)
+const MeshData& housePartMesh(const PlacedMesh& proto, int part, ChunkMeshKind& kind) {
+    switch (part) {
+    case 0: kind = ChunkMeshKind::BuildingWalls; return proto.mesh;
+    case 1: kind = ChunkMeshKind::BuildingRoof; return proto.roofMesh;
+    case 2: kind = ChunkMeshKind::BuildingDetail; return proto.detailMesh;
+    case 3: kind = ChunkMeshKind::BuildingGlass; return proto.glassMesh;
+    case 4: kind = ChunkMeshKind::BuildingDetail; return proto.interiorMesh;
+    default: kind = ChunkMeshKind::BuildingDetail; return proto.doorMesh;
+    }
+}
+
+/// C5b: records one house as instances of its prototype parts (same transform as appendTransformed).
+void addHouseInstances(ChunkData& out, const GeneratedWorld& w, const PlacedMesh& pm, const Vec3& worldPos,
+                       bool interiors) {
+    const PlacedMesh& proto = w.houseOf(pm);
+    const fuhgl::math::Mat4 xf = fuhgl::math::translate(worldPos) * fuhgl::math::rotateY(pm.rotY) *
+                                 fuhgl::math::scale(Vec3{pm.scale, pm.scale, pm.scale});
+    for (int part = 0; part < kHousePartCount; ++part) {
+        if (part >= 4 && !interiors) break;
+        ChunkMeshKind kind;
+        if (housePartMesh(proto, part, kind).vertexCount() == 0) continue;
+        const int key = houseProtoKey(pm.housePrototype, part);
+        ChunkInstances* ci = nullptr;
+        for (ChunkInstances& e : out.instances)
+            if (e.prototype == key) ci = &e;
+        if (!ci) {
+            out.instances.push_back({key, kind, {}});
+            ci = &out.instances.back();
+        }
+        ci->world.push_back(xf);
+    }
+    // the chunk bounds follow the house position (the batches are culled per instance)
+    out.boundsMin = {std::min(out.boundsMin.x, worldPos.x), std::min(out.boundsMin.y, worldPos.y),
+                     std::min(out.boundsMin.z, worldPos.z)};
+    out.boundsMax = {std::max(out.boundsMax.x, worldPos.x), std::max(out.boundsMax.y, worldPos.y),
+                     std::max(out.boundsMax.z, worldPos.z)};
+}
+
+} // namespace
+
+ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord c,
+                     const std::map<ChunkCoord, CityChunkParts>* cityParts) {
     ChunkData out;
     out.coord = c;
     if (!validWorld(w)) return out;
@@ -386,6 +500,11 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
     for (std::size_t b = 0; b < w.buildings.size(); ++b) {
         const PlacedMesh& pm = w.buildings[b];
         if (!inChunk(pm.position)) continue;
+        if (p.instancedHouses && pm.housePrototype >= 0) { // C5b: instance of the shared prototype
+            addHouseInstances(out, w, pm, pm.position, p.includeBuildingInteriors);
+            continue;
+        }
+        const PlacedMesh& hs = w.houseOf(pm); // C5: own or shared prototype meshes
         auto part = [&](const MeshData& src, ChunkMeshKind kind) {
             if (src.vertexCount() == 0) return;
             MeshData m;
@@ -393,13 +512,63 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
             growBounds(m, out.boundsMin, out.boundsMax);
             out.meshes.push_back(objectLods(std::move(m), kind, static_cast<int>(b), p, unit));
         };
-        part(pm.mesh, ChunkMeshKind::BuildingWalls);
-        part(pm.roofMesh, ChunkMeshKind::BuildingRoof);
-        part(pm.detailMesh, ChunkMeshKind::BuildingDetail);
-        part(pm.glassMesh, ChunkMeshKind::BuildingGlass);
+        part(hs.mesh, ChunkMeshKind::BuildingWalls);
+        part(hs.roofMesh, ChunkMeshKind::BuildingRoof);
+        part(hs.detailMesh, ChunkMeshKind::BuildingDetail);
+        part(hs.glassMesh, ChunkMeshKind::BuildingGlass);
         if (p.includeBuildingInteriors) {
-            part(pm.interiorMesh, ChunkMeshKind::BuildingDetail);
-            part(pm.doorMesh, ChunkMeshKind::BuildingDetail);
+            part(hs.interiorMesh, ChunkMeshKind::BuildingDetail);
+            part(hs.doorMesh, ChunkMeshKind::BuildingDetail);
+        }
+    }
+
+    // --- C4: streamed city parts (pre-cut in prepareCityChunks, read-only) ---
+    if (cityParts) {
+        const auto it = cityParts->find(c);
+        if (it != cityParts->end()) {
+            for (const CityChunkParts::Flat& f : it->second.flats) {
+                if (f.world.indices.empty()) continue;
+                growBounds(f.world, out.boundsMin, out.boundsMax);
+                fuhgl::render::MeshData src = f.world; // shared cache part: copy for the LOD build
+                out.meshes.push_back(objectLods(std::move(src), f.kind, -1, p, unit));
+            }
+            auto cityPart = [&](const CityChunkParts::Placed& pl, bool bushOnly) {
+                const procedural::PlacedMesh& pm = *pl.pm;
+                const Vec3 worldPos{w.cities[static_cast<std::size_t>(pl.city)].origin.x + pm.position.x,
+                                    w.cities[static_cast<std::size_t>(pl.city)].origin.y + pm.position.y,
+                                    w.cities[static_cast<std::size_t>(pl.city)].origin.z + pm.position.z};
+                if (!inChunk(worldPos)) return; // safety: prepare used the same rule
+                if (bushOnly) { // park greenery: one mesh, the Bushes kind/material
+                    MeshData m;
+                    appendTransformed(m, pm.mesh, worldPos, pm.rotY, pm.scale, pm.tint);
+                    if (m.indices.empty()) return;
+                    growBounds(m, out.boundsMin, out.boundsMax);
+                    out.meshes.push_back(objectLods(std::move(m), ChunkMeshKind::Bushes, -1, p, unit));
+                    return;
+                }
+                if (p.instancedHouses && pm.housePrototype >= 0) { // C5b: instance of the shared prototype
+                    addHouseInstances(out, w, pm, worldPos, false);
+                    return;
+                }
+                auto part = [&](const MeshData& src, ChunkMeshKind kind) {
+                    if (src.vertexCount() == 0) return;
+                    MeshData m;
+                    appendTransformed(m, src, worldPos, pm.rotY, pm.scale, pm.tint);
+                    growBounds(m, out.boundsMin, out.boundsMax);
+                    ChunkMeshData md = objectLods(std::move(m), kind, -1, p, unit);
+                    md.city = pl.city;
+                    md.cityBuilding = pl.index;
+                    out.meshes.push_back(std::move(md));
+                };
+                const procedural::PlacedMesh& hs = w.houseOf(pm); // C5: own or shared prototype meshes
+                part(hs.mesh, ChunkMeshKind::BuildingWalls);
+                part(hs.roofMesh, ChunkMeshKind::BuildingRoof);
+                part(hs.detailMesh, ChunkMeshKind::BuildingDetail);
+                part(hs.glassMesh, ChunkMeshKind::BuildingGlass);
+            };
+            for (const CityChunkParts::Placed& pl : it->second.buildings) cityPart(pl, false);
+            for (const CityChunkParts::Placed& pl : it->second.landmarks) cityPart(pl, false);
+            for (const CityChunkParts::Placed& pl : it->second.bushes) cityPart(pl, true);
         }
     }
     if (out.boundsMin.y > out.boundsMax.y) out.boundsMin.y = out.boundsMax.y = 0.f;
@@ -410,8 +579,9 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
 // ChunkScheduler
 // ------------------------------------------------------------------------------------
 
-ChunkScheduler::ChunkScheduler(const GeneratedWorld& world, StreamParams params)
-    : world_(world), params_(std::move(params)) {
+ChunkScheduler::ChunkScheduler(const GeneratedWorld& world, StreamParams params,
+                               std::shared_ptr<const std::map<ChunkCoord, CityChunkParts>> cityParts)
+    : world_(world), params_(std::move(params)), cityParts_(std::move(cityParts)) {
     params_.chunksPerSide = std::max(params_.chunksPerSide, 1);
     params_.unloadRadius = std::max(params_.unloadRadius, params_.loadRadius);
     params_.uploadsPerFrame = std::max(params_.uploadsPerFrame, 1);
@@ -493,7 +663,7 @@ void ChunkScheduler::workerLoop() {
             if (!popNearestLocked(c)) continue;
         }
         const auto t0 = std::chrono::steady_clock::now();
-        ChunkData d = buildChunk(world_, params_, c);
+        ChunkData d = buildChunk(world_, params_, c, cityParts_.get());
         d.buildMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
         {
             std::lock_guard<std::mutex> lk(mutex_);
@@ -514,7 +684,7 @@ std::vector<ChunkData> ChunkScheduler::takeFinished(std::size_t max) {
                 if (!popNearestLocked(c)) break;
             }
             const auto tb = std::chrono::steady_clock::now();
-            ChunkData d = buildChunk(world_, params_, c);
+            ChunkData d = buildChunk(world_, params_, c, cityParts_.get());
             d.buildMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - tb).count();
             std::lock_guard<std::mutex> lk(mutex_);
             building_.erase(c);
@@ -547,7 +717,7 @@ void ChunkScheduler::waitIdle() {
                 if (!popNearestLocked(c)) return;
             }
             const auto tb = std::chrono::steady_clock::now();
-            ChunkData d = buildChunk(world_, params_, c);
+            ChunkData d = buildChunk(world_, params_, c, cityParts_.get());
             d.buildMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - tb).count();
             std::lock_guard<std::mutex> lk(mutex_);
             building_.erase(c);
@@ -563,21 +733,40 @@ void ChunkScheduler::waitIdle() {
 // ------------------------------------------------------------------------------------
 
 WorldStreamer::WorldStreamer(const GeneratedWorld& world, scene::Node& parent, StreamParams params)
-    : world_(world), parent_(parent), scheduler_(world, std::move(params)) {
-    // C3c: placements per prototype (sizes the batches once) + the default vegetation preset
-    protoPlacements_.assign(world.vegetationPrototypes.size(), 0);
+    : world_(world), parent_(parent) {
+    // C4: cut the cities into chunk parts ONCE (before the scheduler workers start); they
+    // are read-only from here on
+    StreamParams sp = params;
+    std::shared_ptr<const std::map<ChunkCoord, CityChunkParts>> cityParts;
+    if (sp.streamCities && !world.cities.empty())
+        cityParts = std::make_shared<const std::map<ChunkCoord, CityChunkParts>>(
+            prepareCityChunks(world, sp));
+    scheduler_ = std::make_unique<ChunkScheduler>(world, std::move(sp), std::move(cityParts));
+    // C3c/C5b: placements per batch key (sizes the batches once) + the default preset
     for (const auto* list : {&world.trees, &world.bushes})
         for (const procedural::PlacedMesh& pm : *list)
-            if (pm.prototype >= 0 && pm.prototype < static_cast<int>(protoPlacements_.size()))
-                ++protoPlacements_[static_cast<std::size_t>(pm.prototype)];
+            if (pm.prototype >= 0 && pm.prototype < static_cast<int>(world.vegetationPrototypes.size()))
+                ++protoPlacements_[pm.prototype];
+    auto countHouse = [&](const procedural::PlacedMesh& pm) {
+        if (pm.housePrototype < 0 || pm.housePrototype >= static_cast<int>(world.housePrototypes.size())) return;
+        const procedural::PlacedMesh& proto = world.housePrototypes[static_cast<std::size_t>(pm.housePrototype)];
+        for (int part = 0; part < kHousePartCount; ++part) {
+            ChunkMeshKind kind;
+            if (housePartMesh(proto, part, kind).vertexCount() > 0) ++protoPlacements_[houseProtoKey(pm.housePrototype, part)];
+        }
+    };
+    for (const procedural::PlacedMesh& pm : world.buildings) countHouse(pm);
+    for (const procedural::PlacedCity& city : world.cities)
+        for (const procedural::PlacedMesh& pm : city.buildings) countHouse(pm);
     vegMaterial_.builtinShader = true;
     vegMaterial_.roughness = 0.9f;
-    if (scheduler_.params().instancedVegetation && !world.vegetationPrototypes.empty())
+    if ((scheduler_->params().instancedVegetation && !world.vegetationPrototypes.empty()) ||
+        (scheduler_->params().instancedHouses && !world.housePrototypes.empty()))
         protoWorker_ = std::thread([this] { protoWorkerLoop(); });
 }
 
 void WorldStreamer::protoWorkerLoop() {
-    const StreamParams& p = scheduler_.params();
+    const StreamParams& p = scheduler_->params();
     Vec2 mn, mx;
     chunkRect(world_, p.chunksPerSide, ChunkCoord{0, 0}, mn, mx);
     const float unit = std::max(mx.x - mn.x, mx.y - mn.y);
@@ -592,7 +781,15 @@ void WorldStreamer::protoWorkerLoop() {
             protoQueue_.pop_front();
         }
         // same LOD policy as the batched objects
-        ChunkMeshData md = objectLods(MeshData(world_.vegetationPrototypes[static_cast<std::size_t>(id)]), kind, -1, p, unit);
+        MeshData src;
+        if (isHouseProtoKey(id)) { // C5b: one part of a shared house prototype
+            const int hp = housePrototypeOfKey(id);
+            if (hp >= 0 && hp < static_cast<int>(world_.housePrototypes.size()))
+                src = housePartMesh(world_.housePrototypes[static_cast<std::size_t>(hp)], housePartOfKey(id), kind);
+        } else {
+            src = world_.vegetationPrototypes[static_cast<std::size_t>(id)];
+        }
+        ChunkMeshData md = objectLods(std::move(src), kind, -1, p, unit);
         std::lock_guard<std::mutex> lk(protoMutex_);
         protoReady_[id] = std::move(md);
     }
@@ -613,6 +810,12 @@ WorldStreamer::~WorldStreamer() {
 std::size_t WorldStreamer::residentMeshCount() const {
     std::size_t n = 0;
     for (const auto& kv : resident_) n += kv.second.meshCount;
+    return n;
+}
+
+std::size_t WorldStreamer::incompleteResidentCount() const {
+    std::size_t n = 0;
+    for (const auto& kv : resident_) n += kv.second.meshCount != kv.second.expectedMeshes ? 1u : 0u;
     return n;
 }
 
@@ -656,6 +859,7 @@ void WorldStreamer::attach(ChunkData&& data, std::vector<std::vector<fuhgl::rend
     Resident& r = resident_[data.coord]; // built in place: MeshEntry::lod points into r.lods
     const std::string name = "chunk_" + std::to_string(data.coord.x) + "_" + std::to_string(data.coord.z);
     r.node = &parent_.createChild(name);
+    for (const ChunkMeshData& md : data.meshes) r.expectedMeshes += md.lods.empty() ? 0u : 1u;
     for (std::size_t i = 0; i < data.meshes.size() && i < meshes.size(); ++i) {
         const ChunkMeshData& md = data.meshes[i];
         if (meshes[i].empty() || meshes[i].size() != md.lods.size()) continue;
@@ -669,7 +873,7 @@ void WorldStreamer::attach(ChunkData&& data, std::vector<std::vector<fuhgl::rend
         }
         scene::MeshEntry& e = g.mc->addLodMesh(lod);
         if (md.kind == ChunkMeshKind::Clutter) e.castShadow = false;
-        if (setup_) setup_(e, md.kind, md.building);
+        if (setup_) setup_(e, md.kind, md.building, md.city, md.cityBuilding);
         ++r.meshCount;
     }
     // C3c: vegetation instances join their prototype batches (re-synced at the end of update)
@@ -681,7 +885,7 @@ void WorldStreamer::attach(ChunkData&& data, std::vector<std::vector<fuhgl::rend
                                 gpu::ResourceCategory::Geometry, r.gpuBytes, gpu::ResourceKind::Buffer);
     stats_.residentGpuBytes += r.gpuBytes;
     ++stats_.chunksUploaded;
-    if (scheduler_.params().cacheBytes > 0) r.cpu = std::move(data);
+    if (scheduler_->params().cacheBytes > 0) r.cpu = std::move(data);
 }
 
 void WorldStreamer::unload(ChunkCoord c) {
@@ -695,7 +899,7 @@ void WorldStreamer::unload(ChunkCoord c) {
 }
 
 void WorldStreamer::cachePut(ChunkData&& data) {
-    const std::size_t budget = scheduler_.params().cacheBytes;
+    const std::size_t budget = scheduler_->params().cacheBytes;
     if (budget == 0) return;
     const ChunkCoord c = data.coord;
     const std::size_t bytes = data.byteSize();
@@ -727,7 +931,7 @@ bool WorldStreamer::cacheTake(ChunkCoord c, ChunkData& out) {
 }
 
 void WorldStreamer::updateVisibility(const Vec3& camPos) {
-    const StreamParams& p = scheduler_.params();
+    const StreamParams& p = scheduler_->params();
     for (auto& kv : resident_) {
         const float d = chunkDistance(world_, p.chunksPerSide, kv.first, camPos);
         for (int k = 0; k < kChunkMeshKindCount; ++k) {
@@ -743,9 +947,9 @@ void WorldStreamer::updateVisibility(const Vec3& camPos) {
 }
 
 void WorldStreamer::update(const Vec3& camPos) {
-    const StreamParams& p = scheduler_.params();
+    const StreamParams& p = scheduler_->params();
     lastUploads_ = lastUnloads_ = 0;
-    scheduler_.setFocus(camPos);
+    scheduler_->setFocus(camPos);
 
     // 1) unload / cancel what moved out of the hysteresis radius
     std::vector<ChunkCoord> drop;
@@ -763,7 +967,7 @@ void WorldStreamer::update(const Vec3& camPos) {
     }
     for (auto it = requested_.begin(); it != requested_.end();) {
         if (chunkDistance(world_, p.chunksPerSide, *it, camPos) > p.unloadRadius) {
-            scheduler_.cancel(*it);
+            scheduler_->cancel(*it);
             it = requested_.erase(it);
         } else {
             ++it;
@@ -783,7 +987,7 @@ void WorldStreamer::update(const Vec3& camPos) {
                 staging_.push_back(std::move(st));
                 continue;
             }
-            scheduler_.request(c);
+            scheduler_->request(c);
             requested_.insert(c);
         }
     // 3) upload within the per-frame budget
@@ -806,14 +1010,14 @@ void WorldStreamer::update(const Vec3& camPos) {
             ++lastUploads_;
             --budget;
         }
-        for (ChunkData& d : scheduler_.takeFinished(static_cast<std::size_t>(std::max(budget, 0)))) {
+        for (ChunkData& d : scheduler_->takeFinished(static_cast<std::size_t>(std::max(budget, 0)))) {
             if (!taken(d)) continue;
             upload(std::move(d));
             ++lastUploads_;
         }
     } else {
         // C3: time-sliced — finished chunks queue up, meshes are uploaded until the budget is spent
-        for (ChunkData& d : scheduler_.takeFinished(static_cast<std::size_t>(std::max(p.uploadsPerFrame, 1)))) {
+        for (ChunkData& d : scheduler_->takeFinished(static_cast<std::size_t>(std::max(p.uploadsPerFrame, 1)))) {
             if (!taken(d)) continue;
             Staging st;
             st.data = std::move(d);
@@ -884,7 +1088,8 @@ void WorldStreamer::syncInstanceBatches() {
                 levels.push_back(std::move(m));
             }
             if (levels.size() != md.lods.size() || !pr.lod.create(std::move(levels), md.distances)) continue;
-            pr.maxInstances = std::max(1, protoPlacements_[static_cast<std::size_t>(id)]);
+            const auto pit = protoPlacements_.find(id);
+            pr.maxInstances = std::max(1, pit == protoPlacements_.end() ? 0 : pit->second);
             pr.batch = std::make_unique<render::InstanceBatch>();
             const bool ok = pr.lod.levelCount() > 1 ? pr.batch->create(pr.lod, pr.maxInstances)
                                                     : pr.batch->create(const_cast<fuhgl::render::Mesh&>(pr.lod.level(0)),
@@ -894,7 +1099,7 @@ void WorldStreamer::syncInstanceBatches() {
                 continue;
             }
             pr.batch->material = &vegMaterial_;
-            pr.batch->castShadow = true; // like the batched trees/bushes
+            pr.batch->castShadow = pr.kind != ChunkMeshKind::BuildingGlass; // like the batched trees/bushes (glass casts none)
             if (batchSetup_) batchSetup_(*pr.batch, pr.kind, id);
         }
         if (pr.batch) pr.batch->setTransforms(all.data(), static_cast<int>(all.size()));
@@ -906,7 +1111,7 @@ void WorldStreamer::syncInstanceBatches() {
 }
 
 void WorldStreamer::preload(const Vec3& camPos) {
-    const StreamParams& p = scheduler_.params();
+    const StreamParams& p = scheduler_->params();
     const std::size_t want = chunksInRadius(world_, p.chunksPerSide, camPos, p.loadRadius).size();
     for (int guard = 0; guard < 4096; ++guard) {
         update(camPos);
@@ -914,7 +1119,7 @@ void WorldStreamer::preload(const Vec3& camPos) {
         for (ChunkCoord c : chunksInRadius(world_, p.chunksPerSide, camPos, p.loadRadius))
             if (resident_.count(c)) ++loaded;
         if (loaded >= want) break;
-        if (lastUploads_ == 0 && staging_.empty()) scheduler_.waitIdle();
+        if (lastUploads_ == 0 && staging_.empty()) scheduler_->waitIdle();
     }
     // C3c: and for the prototype LOD chains of the resident vegetation
     for (int guard = 0; guard < 100000; ++guard) {

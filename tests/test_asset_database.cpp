@@ -7,6 +7,7 @@
 #include "tests.hpp"
 
 #include <fuhglgraphics/assets/asset_database.hpp>
+#include <fuhglgraphics/assets/mesh_pack.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -48,7 +49,8 @@ void runAssetDatabaseTests() {
     put(proj / "shaders/b.frag", "#version 330 core\nvoid main() {}\n");
     put(proj / "models/box.gltf", R"({"asset":{"version":"2.0"},"buffers":[{"uri":"box.bin","byteLength":4}]})");
     put(proj / "models/box.bin", "abcd");
-    put(proj / "textures/t.png", "PNGDATA");
+    static const char kPng[] = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x02\x00\x00\x00\x02\x08\x06\x00\x00\x00\x72\xb6\x0d\x24\x00\x00\x00\x10\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\xf0\x1f\x0a\x21\x14\x00\x45\xcc\x07\xf9\x66\xcb\xff\x39\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82"; // real 2x2 RGBA PNG (B4c: the importer decodes it)
+    put(proj / "textures/t.png", std::string(kPng, sizeof(kPng) - 1));
 
     AssetDatabase db;
     std::string err;
@@ -62,6 +64,14 @@ void runAssetDatabaseTests() {
 
     ImportResult i1 = db.importChanged();
     CHECK(i1.imported.size() == 6 && i1.failed.empty());
+    { // B4c: the PNG importer decodes to the "FGGT" layout (2x2: red, green / red, green)
+        AssetRecord rp;
+        std::vector<unsigned char> tex;
+        int tw = 0, th = 0;
+        CHECK(db.findByPath("textures/t.png", rp) && rp.derivedKey != 0 && db.load(rp.id, tex));
+        CHECK(textureHeaderFromDerived(tex, tw, th) && tw == 2 && th == 2);
+        CHECK(tex.size() == 16u + 16u && tex[16] == 255 && tex[17] == 0 && tex[21] == 255 && tex[20] == 0);
+    }
     CHECK(fs::exists(db.indexPath()));
     std::vector<unsigned char> bytes;
     CHECK(db.load(idA, bytes));

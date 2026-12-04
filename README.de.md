@@ -22,7 +22,8 @@ Qt6-Editor) — siehe die vereinbarten Anforderungen [G1–G11](docs/REQUIREMENT
   OpenGLWidgets)`; qmake: `QT += widgets openglwidgets`. Der Bibliothekskern bleibt
   Qt-frei; mit `-DFUHGLGRAPHICS_WITH_QT=OFF` headless bauen.
 - Sonst nur die C++17-Standardbibliothek (eigener minimaler JSON-Parser, eigene
-  Test-Fixtures — kein nlohmann, keine vendored CC-BY-Sample-Assets).
+  DEFLATE/zlib-, PNG- und Baseline-JPEG-Decoder für glTF-Texturen, eigene Test-Fixtures —
+  kein nlohmann, keine vendored CC-BY-Sample-Assets).
 
 ## Status
 

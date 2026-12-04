@@ -149,6 +149,43 @@ int main() {
                      p.cpuMs, p.gpuMs);
     }
 
+    // --- A5 whole-frame snapshot: the pre-graph passes (reflection, shadows, gbuffer) in
+    // front of the post chain, one order, same data model ---
+    {
+        const RenderGraphInfo fg = renderer.frameGraphInfo();
+        expect(fg.referencesValid(), "frame graph references valid");
+        expect(fg.order.size() == fg.passes.size(), "frame order covers all passes");
+        expect(fg.findResource("refl") && fg.findResource("refl")->external, "frame resource refl");
+        expect(fg.findResource("shadowMaps") && fg.findResource("shadowMaps")->external, "frame resource shadowMaps");
+        const RenderGraphInfo::Pass* fgb = fg.findPass("gbuffer");
+        const RenderGraphInfo::Pass* fsh = fg.findPass("shadows");
+        const RenderGraphInfo::Pass* frl = fg.findPass("reflection");
+        expect(fgb && fgb->ranLastFrame, "gbuffer ran (frame pass)");
+        expect(fsh && fsh->ranLastFrame, "shadows ran (frame pass)");
+        expect(frl && !frl->ranLastFrame, "reflection skipped without water");
+        auto fpos = [&](const char* n) {
+            for (std::size_t k = 0; k < fg.order.size(); ++k)
+                if (fg.passes[static_cast<std::size_t>(fg.order[k])].name == n) return static_cast<int>(k);
+            return -1;
+        };
+        expect(fpos("shadows") < fpos("gbuffer") && fpos("gbuffer") < fpos("lighting") &&
+                   fpos("lighting") < fpos("present"),
+               "frame execution order");
+        // A5: the frame passes are real passes of the render graph (FuhGLCore F50), run first
+        // in declaration order — not a separately merged list
+        fuhgl::render::RenderGraph& graph = renderer.postGraph();
+        expect(graph.passSelfTargeted("reflection") && graph.passSelfTargeted("shadows") &&
+                   graph.passSelfTargeted("gbuffer") && !graph.passSelfTargeted("lighting"),
+               "frame passes are self-targeted graph passes");
+        expect(fpos("reflection") == 0 && fpos("shadows") == 1 && fpos("gbuffer") == 2,
+               "reflection -> shadows -> gbuffer lead the execution order (stable resolver)");
+        expect(fg.passes.size() == renderer.postGraphInfo().passes.size() &&
+                   graph.passCount() == static_cast<int>(fg.passes.size()),
+               "one graph: frameGraphInfo == postGraphInfo == the compiled graph");
+        std::fprintf(stderr, "gl_smoke_profiler: frame graph %zu passes, %zu resources\n",
+                     fg.passes.size(), fg.resources.size());
+    }
+
     // --- A2 pass routing: passes whose effect is off / without content are bypassed and
     // their outputs alias the upstream resource ---
     for (const char* n : {"hbao", "gi", "ssr", "water", "particles", "volumetric", "flare", "upscale", "ca", "dof"}) {

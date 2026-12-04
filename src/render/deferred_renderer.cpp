@@ -1,5 +1,7 @@
 #include "fuhglgraphics/render/deferred_renderer.hpp"
+#include "fuhglgraphics/render/sky.hpp"
 #include "fuhglgraphics/gpu/gpu_resources.hpp"
+#include "fuhglgraphics/gpu/sim_fields.hpp"
 #include "fuhglgraphics/shader/shader_library.hpp"
 #include "fuhglgraphics/render/material_block.hpp"
 
@@ -617,8 +619,11 @@ bool DeferredRenderer::buildPostGraph() {
             g.addResource(name, w, h, fmt);
             r.graphDecl_.resources.push_back({name, w, h, static_cast<std::uint32_t>(fmt), false, {}});
         }
+        /// @param frame A5: frame pre-pass (reflection/shadows/gbuffer) — self-targeted (the
+        /// callback binds its own FBO / shadow kit) and profiled at the top level; post-chain
+        /// passes are profiled as children of one lazily opened "post" scope.
         void pass(const std::string& name, std::vector<std::string> inputs, std::vector<std::string> outputs,
-                  fuhgl::render::RenderGraph::PassFn fn, bool feedback = false) {
+                  fuhgl::render::RenderGraph::PassFn fn, bool feedback = false, bool frame = false) {
             RenderGraphInfo::Pass info;
             info.name = name;
             info.inputs = inputs;
@@ -628,16 +633,47 @@ bool DeferredRenderer::buildPostGraph() {
             r.graphDecl_.passes.push_back(std::move(info));
             DeferredRenderer* self = &r;
             g.addPass(name, std::move(inputs), std::move(outputs),
-                      [self, idx, fn = std::move(fn)](fuhgl::render::RenderGraph::PassContext& ctx) {
+                      [self, idx, frame, fn = std::move(fn)](fuhgl::render::RenderGraph::PassContext& ctx) {
                           RenderGraphInfo::Pass& p = self->graphDecl_.passes[idx];
                           p.ranLastFrame = true;
                           ++self->profiler_.counters().passesRun;
+                          if (frame) {
+                              if (self->postScopeOpen_) { // defensive: a frame pass after the chain started
+                                  self->profiler_.pop();
+                                  self->postScopeOpen_ = false;
+                              }
+                          } else if (!self->postScopeOpen_) {
+                              self->profiler_.push("post");
+                              self->postScopeOpen_ = true;
+                          }
                           ProfileScopeGuard scope(&self->profiler_, p.name.c_str());
                           fn(ctx);
                       },
                       feedback);
+            if (frame) g.setPassSelfTargeted(name);
         }
     } rg{*this, im.post};
+
+    // --- A5: frame pre-passes are real graph passes now. They are *self-targeted* (FuhGLCore
+    // F50): ordered, culled (rules below) and introspected through their declared inputs/
+    // outputs, while the callbacks keep binding their own targets — the reflection FBO, the
+    // FuhGLCore shadow kit (raw depth-map handles, hence the declare-only "shadowMaps"
+    // resource) and the MSAA + depth G-buffer. Declared first, so the stable order of
+    // resolvePassOrder() runs reflection -> shadows -> gbuffer -> post chain, as render() did.
+    // Per-frame inputs reach them through frame_.
+#ifndef FUHGL_RENDER_GRAPH_F50
+#error "FuhGLCore with F50 (RenderGraph::setPassSelfTargeted) is required for the whole-frame render graph"
+#endif
+    rg.pass("reflection", {}, {"refl"},
+            [this](fuhgl::render::RenderGraph::PassContext&) {
+                renderReflection(*frame_.scene, frame_.reflViewProj, waterClipPlane_, frame_.reflEye);
+            }, false, /*frame=*/true);
+    rg.pass("shadows", {}, {"shadowMaps"},
+            [this](fuhgl::render::RenderGraph::PassContext&) { renderShadows(); }, false, true);
+    rg.pass("gbuffer", {"shadowMaps"},
+            {"gAlbedo", "gNormal", "gPbr", "gEmissive", "gMotion", "gMatId", "gDepth"},
+            [this](fuhgl::render::RenderGraph::PassContext&) { renderGBufferPass(); }, false, true);
+    rg.external("shadowMaps", nullptr, shadowSize_, shadowSize_, fuhgl::gl::GL_DEPTH_COMPONENT24);
 
     // --- post graph: lighting -> TAA -> upscale -> tonemap -> [custom] -> comic -> present ---
     const fuhgl::Texture& gAlbedo = msaa_ > 0 ? im.rAlbedo : im.texAlbedo;
@@ -652,6 +688,9 @@ bool DeferredRenderer::buildPostGraph() {
     rg.external("gMotion", &gMotion, iw, ih, fuhgl::gl::GL_RG16F);
     rg.external("gMatId", &(msaa_ > 0 ? im.rMatId : im.texMatId), iw, ih, fuhgl::gl::GL_RGBA8);
     rg.external("gDepth", &im.texDepth, iw, ih, fuhgl::gl::GL_DEPTH_COMPONENT24);
+    // A5: the planar-reflection target joins the snapshot — the "water" post pass reads it,
+    // so the declared input documents (and orders) the reflection -> water dependency.
+    rg.external("refl", &im.reflColor, im.reflW, im.reflH, fuhgl::gl::GL_RGBA16F);
     rg.resource("ssao", iw, ih, fuhgl::gl::GL_RG16F); // G15 AO factor in .r
     rg.resource("hbao", iw, ih, fuhgl::gl::GL_RG16F); // G31 horizon-based AO factor in .r
     rg.resource("hdr", iw, ih, fuhgl::gl::GL_RGBA16F);
@@ -681,7 +720,7 @@ bool DeferredRenderer::buildPostGraph() {
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawGi(ctx); });
     rg.pass("ssr", {"hdrG", "gNormal", "gDepth", "gPbr"}, {"hdrS"}, // G16, after GI
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawSsr(ctx); });
-    rg.pass("water", {"hdrS", "gDepth"}, {"hdrW"}, // G13 water shades the SSR result
+    rg.pass("water", {"hdrS", "gDepth", "refl"}, {"hdrW"}, // G13 water shades the SSR result
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawWater(ctx); });
     rg.pass("particles", {"hdrW", "gDepth"}, {"hdrP"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawParticles(ctx); });
@@ -767,6 +806,8 @@ bool DeferredRenderer::buildPostGraph() {
                 graphDecl_.passes[k].passthrough = passthrough;
             }
     };
+    rule("reflection", [this] { return curWater_ != nullptr; }, false);
+    rule("shadows", [this] { return shadows_ || csmEnabled_ || pointShadows_; }, false);
     ssaoNeutral_ = hbaoNeutral_ = false; // fresh targets: write them once even when off
     rule("ssao", [this] { return effectEnabled(Effect::Ssao) || !ssaoNeutral_; }, false);
     rule("hbao", [this] { return effectEnabled(Effect::Hbao) || !hbaoNeutral_; }, false);
@@ -811,7 +852,8 @@ bool DeferredRenderer::buildPostGraph() {
 void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
                                      const std::vector<std::uint32_t>* materialIds,
                                      const std::vector<const anim::GpuSkinner*>* skins,
-                                     const std::vector<float>* subsurface) {
+                                     const std::vector<float>* subsurface,
+                                     const std::vector<bool>* simTint) {
     Impl& im = *impl_;
     auto& f = fuhgl::gl::functions();
     fuhgl::gl::enable(fuhgl::gl::Cap::DepthTest);
@@ -875,18 +917,33 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     mats.upload();
     profiler_.counters().materialSlots = static_cast<std::uint32_t>(mats.slotCount());
     struct ItemLocs {
-        fuhgl::gl::GLint model, instanced, materialId, sss;
+        fuhgl::gl::GLint model, instanced, materialId, sss, simTint;
     };
-    auto locsOf = [](fuhgl::Program& p) {
+    // 12d: the live sim field atlas is bound once per G-buffer program (unit 2 is free in this
+    // pass: the material textures sit on units 3/4/5, shadow units are lighting-pass-only)
+    const bool simBound = simFields_ && simFields_->texture() != nullptr;
+    auto bindSimUniforms = [&](fuhgl::Program& p) {
         p.use();
+        p.setUniform(p.uniformLocation("uSimTex"), kTextureUnitSimFields);
+        p.setUniform("uSimTint", 0); // default; set per item below
+        if (simBound) {
+            p.setUniform("uSimGrid", simFields_->gridSize());
+            p.setUniform("uSimOriginCell", fuhgl::math::Vec3(simFields_->origin().x, simFields_->origin().y,
+                                                             simFields_->cellSize()));
+            fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + kTextureUnitSimFields);
+            f.glBindTexture(fuhgl::gl::GL_TEXTURE_2D, simFields_->texture()->id());
+        }
+    };
+    auto locsOf = [&](fuhgl::Program& p) {
+        bindSimUniforms(p);
         p.setUniform(p.uniformLocation("uMatTex"), fuhgl::render::kTextureUnitAlbedo);
         p.setUniform(p.uniformLocation("uNormalTex"), fuhgl::render::kTextureUnitNormalMap);
         p.setUniform(p.uniformLocation("uHeightTex"), fuhgl::render::kTextureUnitHeightMap);
         return ItemLocs{p.uniformLocation("uModel"), p.uniformLocation("uInstanced"), p.uniformLocation("uMaterialId"),
-                        p.uniformLocation("uSss")};
+                        p.uniformLocation("uSss"), p.uniformLocation("uSimTint")};
     };
     const bool skinAvailable = im.skinProgramReady && effectEnabled(Effect::GpuSkinning);
-    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1};
+    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1};
     const ItemLocs plainLocs = locsOf(prog); // leaves the plain program current
     fuhgl::gl::GLuint boundTex[3] = {~0u, ~0u, ~0u}; // albedo, normal, height units
     auto bindTex = [&](int k, int unit, const fuhgl::Texture* t) {
@@ -903,6 +960,8 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         // G33: per-item subsurface factor -> oPbr.a (parallel array, 0 when absent / no preset)
         const bool preset = item.material && item.material->builtinShader;
         p.setUniform(l.sss, preset && subsurface && i < subsurface->size() ? (*subsurface)[i] : 0.f);
+        // 12d: per-item sim-field tint opt-in (terrain)
+        p.setUniform(l.simTint, simBound && simTint && i < simTint->size() && (*simTint)[i] ? 1 : 0);
         mats.bind(itemSlot[i]);
         if (preset) {
             bindTex(0, fuhgl::render::kTextureUnitAlbedo, item.material->albedoTexture);
@@ -965,6 +1024,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             prog.setUniform(plainLocs.materialId, batch->materialId);
             const bool preset = batch->material && batch->material->builtinShader;
             prog.setUniform(plainLocs.sss, preset ? batch->subsurface : 0.f);
+            prog.setUniform(plainLocs.simTint, 0); // 12d: batches opt out (vegetation handles burns on the CPU)
             mats.bind(batchSlot[b]);
             if (preset) {
                 bindTex(0, fuhgl::render::kTextureUnitAlbedo, batch->material->albedoTexture);
@@ -1130,14 +1190,16 @@ void DeferredRenderer::renderReflection(const fuhgl::render::SceneView& s,
     f.glBindTexture(fuhgl::gl::GL_TEXTURE_CUBE_MAP, skyCube_ ? skyCube_->id() : im.dummyCube.id());
     drawFs(im.reflSkyMat, [&](fuhgl::Program& p) {
         p.setUniform(p.uniformLocation("uSkyCube"), kTextureUnitSkyCube);
-        p.setUniform(p.uniformLocation("uUseSkyCube"), skyCube_ ? 1 : 0);
+        const ReflSky rs = reflectionSky();
+        p.setUniform(p.uniformLocation("uUseSkyCube"), rs.useCube ? 1 : 0);
         p.setUniform("uInvViewProj", reflViewProj.inverse());
         p.setUniform("uCamPos", reflEye);
-        p.setUniform("uSkyTop", skyTop);
-        p.setUniform("uSkyBottom", skyBottom);
+        p.setUniform("uSkyTop", rs.top);
+        p.setUniform("uSkyBottom", rs.bottom);
         p.setUniform("uSunDir", sunDir);
         p.setUniform("uSunColor", sunIrr * 4.f);
         p.setUniform("uSunCos", s.sunCos);
+        p.setUniform("uSkyScale", rs.scale);
     });
 
     // scene geometry, mirrored
@@ -1180,6 +1242,86 @@ void DeferredRenderer::renderReflection(const fuhgl::render::SceneView& s,
     fuhgl::Framebuffer::unbind();
 }
 
+// A5: body of the "shadows" graph pass — CSM (first directional light), single map or point
+// cube; reads the per-frame inputs render() stored in frame_ and publishes the shadow state
+// (cascades / map / light index) on the frame's SceneView copy for the G-buffer + lighting.
+void DeferredRenderer::renderShadows() {
+    fuhgl::render::SceneView& s = *frame_.scene;
+    const fuhgl::render::SceneView* shadowView = frame_.shadowView;
+    // (F45 kit: cascade VPs are texel-snapped when shadowSnapToTexels is set)
+    if (csmEnabled_ && impl_->csm.cascadeCount() > 0) {
+        impl_->csm.snapToTexels = shadowSnapToTexels;
+        for (std::size_t i = 0; i < s.lights.size(); ++i) {
+            if (s.lights[i].type == fuhgl::render::LightType::Directional) {
+                impl_->csm.render(*shadowView, *s.camera, s.lights[i], shadowCenter_, shadowRadius_, shadowZNear_, shadowZFar_);
+                s.cascades = &impl_->csm;
+                s.shadowLightIndex = static_cast<int>(i);
+                s.shadowStrength = shadowStrength_;
+                break;
+            }
+        }
+    } else if (shadows_ && impl_->shadowMap.size() > 0) {
+        for (std::size_t i = 0; i < s.lights.size(); ++i) {
+            if (s.lights[i].type == fuhgl::render::LightType::Directional ||
+                s.lights[i].type == fuhgl::render::LightType::Spot) {
+                s.lightVP = fuhgl::render::lightViewProj(s.lights[i], shadowCenter_, shadowRadius_);
+                impl_->shadowMap.render(*shadowView, s.lightVP);
+                s.shadowMap = &impl_->shadowMap;
+                s.shadowLightIndex = static_cast<int>(i);
+                s.shadowStrength = shadowStrength_;
+                break;
+            }
+        }
+    }
+
+    // --- F46: point-light cube shadow (first point light, or the requested index) ---
+    if (pointShadows_ && pointShadowMap_.size() > 0) {
+        for (std::size_t i = 0; i < s.lights.size(); ++i) {
+            const bool match = pointShadowLightIndex_ >= 0
+                                   ? static_cast<int>(i) == pointShadowLightIndex_
+                                   : s.lights[i].type == fuhgl::render::LightType::Point;
+            if (match && s.lights[i].type == fuhgl::render::LightType::Point) {
+                pointShadowMap_.render(*shadowView, s.lights[i], pointShadowNear_, pointShadowFar_);
+                activePointShadowLightIndex_ = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+}
+
+// A5: body of the "gbuffer" graph pass (MSAA + depth G-buffer, own FBO).
+void DeferredRenderer::renderGBufferPass() {
+    fuhgl::render::SceneView& s = *frame_.scene;
+    // sky sun disk from the first directional light — unless a WeatherSystem drives the sky:
+    // it already set the sun (and at night the directional key light is the MOON, which
+    // would otherwise put a "sun" in the night sky and render a day sky). Applied here, after
+    // the reflection pass, exactly where render() used to do it.
+    for (const fuhgl::render::Light& l : s.lights) {
+        if (curWeather_) break;
+        if (l.type == fuhgl::render::LightType::Directional) {
+            s.sunDirection = -fuhgl::math::normalize(l.direction);
+            s.sunColor = l.color * (l.intensity * 4.f);
+            break;
+        }
+    }
+
+    // TAA: Halton subpixel jitter in NDC units, applied by the G-buffer pass
+    if (effectEnabled(Effect::Taa)) {
+        s.jitter = taaJitterNdc(frameIndex_, internalWidth_, internalHeight_);
+    } else {
+        s.jitter = {0.f, 0.f};
+        if (frameIndex_ != 0) {
+            frameIndex_ = 0;
+            prevViewProj_ = fuhgl::math::Mat4{};
+        }
+    }
+
+    curScene_ = &s;
+    renderGBuffer(s, frame_.materialIds, frame_.skins, frame_.subsurface, frame_.simTint); // G14 skins + G33 SSS + 12d sim tint
+    // remember this frame's (jittered) viewProj for next frame's motion vectors
+    prevViewProj_ = fuhgl::math::jitterViewProj(s.camera->viewProj(s.aspect), s.jitter);
+}
+
 void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
                               const std::vector<std::uint32_t>* materialIds,
                               const std::vector<bool>* castShadow,
@@ -1189,7 +1331,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
                               const water::WaterSurface* water,
                               const std::vector<const anim::GpuSkinner*>* skins,
                               const std::vector<float>* subsurface,
-                              const weather::WeatherSystem* weather) {
+                              const weather::WeatherSystem* weather,
+                              const std::vector<bool>* simTint) {
     if (!scene.camera || width_ <= 0) return;
     const auto t0 = std::chrono::steady_clock::now();
     fuhgl::render::SceneView s = scene;
@@ -1234,8 +1377,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         const fuhgl::math::Mat4 reflViewProj = s.camera->projection(s.aspect) * s.camera->view() * refl;
         const fuhgl::math::Vec3 eye = s.camera->eye();
         const fuhgl::math::Vec4 reflEye = refl * fuhgl::math::Vec4{eye.x, eye.y, eye.z, 1.f};
-        ProfileScopeGuard reflScope(&profiler_, "reflection");
-        renderReflection(s, reflViewProj, waterClipPlane_, {reflEye.x, reflEye.y, reflEye.z});
+        frame_.reflViewProj = reflViewProj; // rendered by the "reflection" graph pass
+        frame_.reflEye = {reflEye.x, reflEye.y, reflEye.z};
     }
 
     if (s.env && !effectEnabled(Effect::Ibl)) {
@@ -1264,82 +1407,18 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         shadowView = &shadowScene;
     }
 
-    // --- shadow depth pass: CSM (first directional light) or single map ---
-    // (F45 kit: cascade VPs are texel-snapped when shadowSnapToTexels is set)
+    // shadows (CSM / single map / point cube) run in the "shadows" graph pass: renderShadows()
     activePointShadowLightIndex_ = -1;
-    profiler_.push("shadows");
-    if (csmEnabled_ && impl_->csm.cascadeCount() > 0) {
-        impl_->csm.snapToTexels = shadowSnapToTexels;
-        for (std::size_t i = 0; i < s.lights.size(); ++i) {
-            if (s.lights[i].type == fuhgl::render::LightType::Directional) {
-                impl_->csm.render(*shadowView, *s.camera, s.lights[i], shadowCenter_, shadowRadius_, shadowZNear_, shadowZFar_);
-                s.cascades = &impl_->csm;
-                s.shadowLightIndex = static_cast<int>(i);
-                s.shadowStrength = shadowStrength_;
-                break;
-            }
-        }
-    } else if (shadows_ && impl_->shadowMap.size() > 0) {
-        for (std::size_t i = 0; i < s.lights.size(); ++i) {
-            if (s.lights[i].type == fuhgl::render::LightType::Directional ||
-                s.lights[i].type == fuhgl::render::LightType::Spot) {
-                s.lightVP = fuhgl::render::lightViewProj(s.lights[i], shadowCenter_, shadowRadius_);
-                impl_->shadowMap.render(*shadowView, s.lightVP);
-                s.shadowMap = &impl_->shadowMap;
-                s.shadowLightIndex = static_cast<int>(i);
-                s.shadowStrength = shadowStrength_;
-                break;
-            }
-        }
-    }
+    frame_.scene = &s;
+    frame_.shadowView = shadowView;
+    frame_.materialIds = materialIds;
+    frame_.skins = skins;
+    frame_.subsurface = subsurface;
+    frame_.simTint = simTint;
 
-    // --- F46: point-light cube shadow (first point light, or the requested index) ---
-    if (pointShadows_ && pointShadowMap_.size() > 0) {
-        for (std::size_t i = 0; i < s.lights.size(); ++i) {
-            const bool match = pointShadowLightIndex_ >= 0
-                                   ? static_cast<int>(i) == pointShadowLightIndex_
-                                   : s.lights[i].type == fuhgl::render::LightType::Point;
-            if (match && s.lights[i].type == fuhgl::render::LightType::Point) {
-                pointShadowMap_.render(*shadowView, s.lights[i], pointShadowNear_, pointShadowFar_);
-                activePointShadowLightIndex_ = static_cast<int>(i);
-                break;
-            }
-        }
-    }
-
-    profiler_.pop(); // shadows
-
-    // sky sun disk from the first directional light — unless a WeatherSystem drives the sky:
-    // it already set the sun (and at night the directional key light is the MOON, which
-    // would otherwise put a "sun" in the night sky and render a day sky)
-    for (const fuhgl::render::Light& l : s.lights) {
-        if (curWeather_) break;
-        if (l.type == fuhgl::render::LightType::Directional) {
-            s.sunDirection = -fuhgl::math::normalize(l.direction);
-            s.sunColor = l.color * (l.intensity * 4.f);
-            break;
-        }
-    }
-
-    // TAA: Halton subpixel jitter in NDC units, applied by the G-buffer pass
     const bool taaOn = effectEnabled(Effect::Taa);
-    if (taaOn) {
-        s.jitter = taaJitterNdc(frameIndex_, internalWidth_, internalHeight_);
-    } else {
-        s.jitter = {0.f, 0.f};
-        if (frameIndex_ != 0) {
-            frameIndex_ = 0;
-            prevViewProj_ = fuhgl::math::Mat4{};
-        }
-    }
-
-    curScene_ = &s;
-    profiler_.push("gbuffer");
-    renderGBuffer(s, materialIds, skins, subsurface); // G14 skins + G33 SSS factors forwarded to the G-buffer pass
-    profiler_.pop(); // gbuffer
-    scene.lastLodLevel = s.lastLodLevel;  // G20: propagate the resolved LOD level (F41) to the caller
-    // remember this frame's (jittered) viewProj for next frame's motion vectors
-    prevViewProj_ = fuhgl::math::jitterViewProj(s.camera->viewProj(s.aspect), s.jitter);
+    // sun disk, TAA jitter, curScene_ and the G-buffer itself: the "gbuffer" graph pass
+    // (renderGBufferPass()) — after the reflection/shadow passes, as before
     // G32/G34: skip the ca/gi passes entirely when off (the consumers then read the
     // upstream resource directly) — a fullscreen copy pass still costs frame time
     // G44/G45: skip the glass/fire/haze passes entirely when nothing uses them this frame
@@ -1351,14 +1430,19 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         fireActive_ = effectEnabled(Effect::Fire) && anyVisible;
         hazeActive_ = effectEnabled(Effect::HeatHaze) && fires_ && !fires_->empty();
     }
-    updatePassRouting(); // A2: enable/bypass every post pass + resolve the chain aliases
-    profiler_.push("post");
-    impl_->post.execute();
-    profiler_.pop(); // post
+    updatePassRouting(); // A2/A5: enable/bypass every graph pass (frame + post) + resolve the aliases
+    postScopeOpen_ = false;
+    impl_->post.execute(); // reflection -> shadows -> gbuffer -> post chain (one graph)
+    if (postScopeOpen_) { // the first post pass opened the "post" scope
+        profiler_.pop();
+        postScopeOpen_ = false;
+    }
+    scene.lastLodLevel = s.lastLodLevel; // G20: propagate the resolved LOD level (F41) to the caller
     refreshGpuTracking(); // A4: graph pool re-plans / shadow map (re)creation
     {
         FrameCounters& c = profiler_.counters();
-        const std::uint32_t total = static_cast<std::uint32_t>(graphDecl_.passes.size());
+        const std::uint32_t total =
+            static_cast<std::uint32_t>(graphDecl_.passes.size()); // A5: whole frame
         c.passesSkipped = total > c.passesRun ? total - c.passesRun : 0u;
     }
     // G10 HUD: drawn after the post graph (into the output, over the tonemapped frame)
@@ -1372,6 +1456,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     hud_.frame(std::chrono::duration<double>(t1.time_since_epoch()).count());
     profiler_.endFrame();
     curScene_ = nullptr;
+    frame_ = FrameData{}; // no dangling pointers to this frame's locals
     curParticles_ = nullptr;
     curProbes_ = nullptr;
     curDecals_ = nullptr;
@@ -1386,6 +1471,27 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
 // water surface the mesh is shaded on top (Gerstner waves + planar reflection + refraction +
 // foam). The post FBO has no depth attachment, so the fragment shader does the occlusion
 // test manually against the G-buffer depth (uGDepth).
+DeferredRenderer::ReflSky DeferredRenderer::reflectionSky() const {
+    ReflSky r;
+    r.useCube = skyCube_ != nullptr;
+    r.top = skyTop;
+    r.bottom = skyBottom;
+    if (curWeather_ && effectEnabled(Effect::Sky)) {
+        // the visible sky is the procedural weather sky: mirror its gradient (night: dark
+        // blue, dusk: warm horizon) instead of the static daytime cubemap
+        const weather::WeatherParams& w = curWeather_->params();
+        const float shade = (1.f - 0.75f * w.cloudCoverage * w.cloudDensity) * (1.f - 0.4f * w.stormIntensity);
+        const SkyGradient g = skyGradient(curWeather_->sunDirection().y, shade);
+        r.useCube = false;
+        r.top = g.zenith;
+        r.bottom = g.horizon;
+        r.scale = 1.f;
+    } else if (curWeather_) {
+        r.scale = curWeather_->environmentLightScale(); // static sky probe dims like the IBL
+    }
+    return r;
+}
+
 void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(0, chainSource("hdrS")); // G16: lighting + screen-space reflections
     ctx.bindInput(1, "gDepth");
@@ -1411,9 +1517,10 @@ void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
     p.setUniform(p.uniformLocation("uGDepth"), 1);
     p.setUniform(p.uniformLocation("uReflTex"), 2);
     p.setUniform(p.uniformLocation("uSkyCube"), kTextureUnitSkyCube);
-    p.setUniform(p.uniformLocation("uUseSkyCube"), skyCube_ ? 1 : 0);
-    p.setUniform("uSkyTop", skyTop);
-    p.setUniform("uSkyBottom", skyBottom);
+    const ReflSky rs = reflectionSky();
+    p.setUniform(p.uniformLocation("uUseSkyCube"), rs.useCube ? 1 : 0);
+    p.setUniform("uSkyTop", rs.top);
+    p.setUniform("uSkyBottom", rs.bottom);
     p.setUniform("uSunCos", s.sunCos);
     p.setUniform("uModel", waterModel_);
     // one uViewProj for VS (position) and FS (depth test): the G-buffer was rendered with
@@ -1428,6 +1535,13 @@ void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
     p.setUniform("uDeepColor", w.deepColor);
     p.setUniform("uShallowColor", w.shallowColor);
     p.setUniform("uFoamColor", w.foamColor);
+    {
+        // night / overcast: the static sky in the reflection and the light on the foam follow
+        // the weather (environmentLightScale ~0.03 + moonlight at night, 1 on a clear day)
+        const float sky = curWeather_ ? curWeather_->environmentLightScale() : 1.f;
+        p.setUniform("uSkyScale", rs.scale);
+        p.setUniform("uFoamLight", std::min(1.f, std::max(sky, curWeather_ ? curWeather_->sunIntensity() / 3.f : 1.f)));
+    }
     p.setUniform("uFresnelF0", w.fresnelF0);
     p.setUniform("uReflectionStrength", w.reflectionStrength);
     p.setUniform("uDistortion", w.distortion);
@@ -2332,6 +2446,10 @@ RenderGraphInfo DeferredRenderer::postGraphInfo() const {
         }
     }
     return info;
+}
+
+RenderGraphInfo DeferredRenderer::frameGraphInfo() const {
+    return postGraphInfo(); // A5: one graph — reflection/shadows/gbuffer are passes of it
 }
 
 bool DeferredRenderer::addPostPass(const PostPass& pass) {

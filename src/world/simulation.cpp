@@ -1,5 +1,6 @@
 #include "fuhglgraphics/world/simulation.hpp"
 
+#include "fuhglgraphics/io/binary.hpp"
 #include "fuhglgraphics/procedural/worldgen.hpp"
 #include "fuhglgraphics/render/fire.hpp"
 #include "fuhglgraphics/scene/effects.hpp"
@@ -7,6 +8,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
 
 namespace fuhglgraphics::world {
 
@@ -238,6 +244,7 @@ void WorldSimulation::setWater(float x, float z, bool water) {
 
 void WorldSimulation::step(const SimInputs& in, float dt) {
     if (w_ <= 0 || h_ <= 0) return;
+    if (paused_) return; // 13d: MCP/editor control (state untouched)
     // lightning: one strike per rising edge of the flash envelope, at a seeded cell
     if (in.lightningFlash > 0.5f && prevFlash_ <= 0.5f) {
         ++strikes_;
@@ -259,7 +266,7 @@ void WorldSimulation::step(const SimInputs& in, float dt) {
 void WorldSimulation::substep(const SimInputs& in) {
     const float dt = std::max(1e-3f, p_.fixedDt);
     const float rain = clamp01(in.rain), sun = clamp01(in.sun);
-    const float wx = std::sin(in.windDirection), wz = std::cos(in.windDirection);
+    const float wx = dmath::sin(in.windDirection), wz = dmath::cos(in.windDirection);
     const float windSpeed = std::max(0.f, in.windSpeed);
     const float runK = std::min(1.f, p_.runoffRate * dt);
     auto excess = [&](int j) {
@@ -296,7 +303,7 @@ void WorldSimulation::substep(const SimInputs& in) {
                 if (f <= 0.f && fuel > 0.f) {
                     // direction from the burning neighbour to this cell vs the wind
                     const float along = (-static_cast<float>(kDx[k]) * wx - static_cast<float>(kDz[k]) * wz) * wgt;
-                    const float windF = std::exp(p_.windSpread * windSpeed * along);
+                    const float windF = dmath::exp(p_.windSpread * windSpeed * along);
                     const float p = std::min(1.f, p_.spreadRate * dt * fj * wgt * windF * fuel);
                     noIgnite *= 1.f - p;
                 }
@@ -469,6 +476,190 @@ std::uint64_t WorldSimulation::hash() const {
         for (float v : *f) mix(static_cast<std::uint64_t>(static_cast<std::int64_t>(std::lround(v * 1e4f))));
     for (unsigned char wv : water_) mix(wv);
     return h;
+}
+
+// --- 12c serialization -------------------------------------------------------------------
+
+void WorldSimulation::serialize(std::vector<unsigned char>& out) const {
+    io::BlobWriter w(&out);
+    w.write(std::uint32_t{0x4D495346u}); // "FGSIM"
+    w.write(std::uint32_t{1});           // format version
+    // params (fixed field order — never dump the struct memory: padding/compiler layout)
+    w.write(p_.resolution);
+    w.write(p_.fixedDt);
+    w.write(p_.seed);
+    w.write(p_.rainSoak);
+    w.write(p_.surfaceWetRate);
+    w.write(p_.surfaceDryRate);
+    w.write(p_.evaporation);
+    w.write(p_.fieldCapacity);
+    w.write(p_.runoffRate);
+    w.write(p_.channelMoisture);
+    w.write(p_.canopyShade);
+    w.write(p_.growthRate);
+    w.write(p_.wiltMoisture);
+    w.write(p_.wiltRate);
+    w.write(p_.ignitionMoisture);
+    w.write(p_.spreadRate);
+    w.write(p_.windSpread);
+    w.write(p_.burnRate);
+    w.write(p_.heatDrying);
+    w.write(p_.minFuel);
+    // grid geometry + bookkeeping
+    w.write(w_);
+    w.write(h_);
+    w.write(cell_);
+    w.write(originX_);
+    w.write(originZ_);
+    w.write(accum_);
+    w.write(prevFlash_);
+    w.write(steps_);
+    w.write(strikes_);
+    w.write(ignitions_);
+    // static fields (re-derivable from the world, stored anyway: load must not need the world)
+    w.writeF32Array(height_);
+    w.writeF32Array(temp_);
+    w.writeF32Array(capacity_);
+    w.writeF32Array(channel_);
+    w.writeF32Array(veg0_);
+    w.writeU8Array(water_);
+    w.writeI32Array(downhill_);
+    w.writeI32Array(inflowStart_);
+    w.writeI32Array(inflow_);
+    // dynamic state
+    w.writeF32Array(moist_);
+    w.writeF32Array(surf_);
+    w.writeF32Array(veg_);
+    w.writeF32Array(fire_);
+    w.writeF32Array(char_);
+    // trailing integrity checksum over every byte written so far
+    w.write(io::fnv1a(w.bytes().data(), w.bytes().size()));
+}
+
+bool WorldSimulation::deserialize(const std::vector<unsigned char>& bytes, std::string* err) {
+    io::BlobReader r(bytes);
+    if (r.read<std::uint32_t>() != 0x4D495346u || r.read<std::uint32_t>() != 1u) {
+        if (err) *err = "bad simulation-state magic/version";
+        return false;
+    }
+    WorldSimulation restored; // scratch: on error the current state is kept
+    SimParams& p = restored.p_;
+    p.resolution = r.read<int>();
+    p.fixedDt = r.read<float>();
+    p.seed = r.read<std::uint32_t>();
+    p.rainSoak = r.read<float>();
+    p.surfaceWetRate = r.read<float>();
+    p.surfaceDryRate = r.read<float>();
+    p.evaporation = r.read<float>();
+    p.fieldCapacity = r.read<float>();
+    p.runoffRate = r.read<float>();
+    p.channelMoisture = r.read<float>();
+    p.canopyShade = r.read<float>();
+    p.growthRate = r.read<float>();
+    p.wiltMoisture = r.read<float>();
+    p.wiltRate = r.read<float>();
+    p.ignitionMoisture = r.read<float>();
+    p.spreadRate = r.read<float>();
+    p.windSpread = r.read<float>();
+    p.burnRate = r.read<float>();
+    p.heatDrying = r.read<float>();
+    p.minFuel = r.read<float>();
+    restored.w_ = r.read<int>();
+    restored.h_ = r.read<int>();
+    restored.cell_ = r.read<float>();
+    restored.originX_ = r.read<float>();
+    restored.originZ_ = r.read<float>();
+    restored.accum_ = r.read<float>();
+    restored.prevFlash_ = r.read<float>();
+    restored.steps_ = r.read<std::uint64_t>();
+    restored.strikes_ = r.read<int>();
+    restored.ignitions_ = r.read<int>();
+    r.readArray(restored.height_);
+    r.readArray(restored.temp_);
+    r.readArray(restored.capacity_);
+    r.readArray(restored.channel_);
+    r.readArray(restored.veg0_);
+    r.readArray(restored.water_);
+    r.readArray(restored.downhill_);
+    r.readArray(restored.inflowStart_);
+    r.readArray(restored.inflow_);
+    r.readArray(restored.moist_);
+    r.readArray(restored.surf_);
+    r.readArray(restored.veg_);
+    r.readArray(restored.fire_);
+    r.readArray(restored.char_);
+    const std::size_t payloadEnd = r.pos(); // everything before the trailing checksum
+    const std::uint64_t storedChecksum = r.read<std::uint64_t>();
+    if (!r.ok() || r.remaining() != 0 ||
+        storedChecksum != io::fnv1a(bytes.data(), payloadEnd)) {
+        if (err) *err = "truncated/corrupt simulation state (checksum mismatch)";
+        return false;
+    }
+    const std::size_t n = restored.moist_.size();
+    if (restored.height_.size() != n || restored.water_.size() != n || restored.w_ <= 0) {
+        if (err) *err = "inconsistent field sizes";
+        return false;
+    }
+    // fresh back buffers: substep() writes every cell before reading them
+    restored.moistN_ = restored.moist_;
+    restored.surfN_ = restored.surf_;
+    restored.vegN_ = restored.veg_;
+    restored.fireN_ = restored.fire_;
+    restored.charN_ = restored.char_;
+    *this = std::move(restored);
+    return true;
+}
+
+// --- 12c world-state file (sim + weather in one reproducible container) -------------------
+
+bool saveWorldState(const std::string& path, const WorldSimulation& sim,
+                    const weather::WeatherSystem& weather, std::string* err) {
+    std::vector<unsigned char> simBlob, weatherBlob;
+    sim.serialize(simBlob);
+    weather.serialize(weatherBlob);
+    io::BlobWriter w;
+    w.write(std::uint32_t{0x53574746u}); // "FGWS"
+    w.write(std::uint32_t{1});           // container version
+    w.writeBlob(simBlob);
+    w.writeBlob(weatherBlob);
+    std::ofstream out(path, std::ios::binary);
+    if (!out) {
+        if (err) *err = "cannot write " + path;
+        return false;
+    }
+    out.write(reinterpret_cast<const char*>(w.bytes().data()),
+              static_cast<std::streamsize>(w.bytes().size()));
+    return out.good();
+}
+
+bool loadWorldState(const std::string& path, WorldSimulation& sim,
+                    weather::WeatherSystem& weather, std::string* err) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        if (err) *err = "cannot read " + path;
+        return false;
+    }
+    const std::vector<unsigned char> fileBytes((std::istreambuf_iterator<char>(in)),
+                                               std::istreambuf_iterator<char>());
+    io::BlobReader r(fileBytes);
+    if (r.read<std::uint32_t>() != 0x53574746u || r.read<std::uint32_t>() != 1u) {
+        if (err) *err = "bad world-state magic/version";
+        return false;
+    }
+    std::vector<unsigned char> simBlob, weatherBlob;
+    r.readBlob(simBlob);
+    r.readBlob(weatherBlob);
+    if (!r.ok()) {
+        if (err) *err = "truncated world-state file";
+        return false;
+    }
+    WorldSimulation restoredSim;
+    weather::WeatherSystem restoredWeather(weather.seed());
+    if (!restoredSim.deserialize(simBlob, err)) return false;
+    if (!restoredWeather.deserialize(weatherBlob, err)) return false;
+    sim = std::move(restoredSim);
+    weather = std::move(restoredWeather);
+    return true;
 }
 
 } // namespace fuhglgraphics::world

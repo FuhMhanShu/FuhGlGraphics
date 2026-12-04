@@ -12,6 +12,10 @@
 #include <cmath>
 #include <cstdint>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace {
@@ -91,9 +95,9 @@ void buildTerrainAndZones(const CityGenParams& p, CityWorld& w) {
                 nx = wp.x;
                 nz = wp.y;
             }
-            float h = std::pow(noise.ridged2(nx, nz, 6, Noise::Base::Simplex), 0.85f);
+            float h = dmath::pow(noise.ridged2(nx, nz, 6, Noise::Base::Simplex), 0.85f);
             // fade to 0 at the world border (island), then flatten the city plateau
-            const float dc = std::hypot(x, z);
+            const float dc = dmath::hypot(x, z);
             const float edge = std::max(std::fabs(u - 0.5f), std::fabs(v - 0.5f)) * 2.f;
             h *= 1.f - smoothstep(0.82f, 1.f, edge);
             const float flat = smoothstep(p.cityRadius, p.cityRadius * 0.75f, dc);
@@ -474,7 +478,7 @@ CityWorld generateCityWorld(const CityGenParams& p) {
                     pm.facade = static_cast<int>(hm.spec.facade);
                     pm.roofMaterial = static_cast<int>(hm.spec.roofMaterial);
                     pm.position = {obb.center.x, plateauY + 0.06f, obb.center.y};
-                    pm.rotY = std::atan2(obb.axisU.y, obb.axisU.x);
+                    pm.rotY = dmath::atan2(obb.axisU.y, obb.axisU.x);
                     w.houses.push_back(std::move(pm));
                 } else {
                     // park lot: a couple of bushes on the lawn slab

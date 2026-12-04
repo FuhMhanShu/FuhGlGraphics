@@ -187,6 +187,8 @@ void graphInfo() {
     DeferredRenderer r;
     const RenderGraphInfo none = r.postGraphInfo();
     CHECK(none.passes.empty() && none.order.empty());
+    const RenderGraphInfo noneFrame = r.frameGraphInfo(); // A5: same for the whole frame
+    CHECK(noneFrame.passes.empty() && noneFrame.order.empty());
     CHECK(!r.profiler().latest().valid());
 }
 

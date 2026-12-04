@@ -71,6 +71,413 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `procedural::AnatomyField`: reusable anatomy SDF evaluator (noise tables built once, tetrahedral gradient).
 - Tests `tests/test_character.cpp`.
 
+### Added (C5b — instanced house prototypes, opt-in)
+
+- `StreamParams::instancedHouses`: pooled city houses are drawn as culled LOD instance batches
+  per (house prototype, part) instead of baked chunk meshes (batch keys `houseProtoKey()`).
+  Test world: chunk meshes 525 → 133, chunk GPU geometry 87.8 → 28.9 MiB. Needs C5 pools;
+  unpooled houses and landmarks stay baked. Streamer `protoPlacements_` is now a map.
+
+### Added (C5 — city house pools, opt-in)
+
+- `WorldGenParams::cityHouseVariants` (default 0 = unchanged): city houses share quantized
+  prototype meshes (`GeneratedWorld::housePrototypes`, `PlacedMesh::housePrototype`,
+  `GeneratedWorld::houseOf()`). 240 m city: 462 → 108 MiB, 5.3 → 1.7 s generation
+  (`cityHouseVariants = 1`). Resolved by streaming, MCP `procedural_worldgen`
+  (`cityHouseVariants`) and `worldgen_screenshot` (`--city-house-variants`).
+
+### Added (B4d — asset browser MCP tools)
+
+- `asset_list`, `asset_info`, `asset_import` over `ToolHost::assets` (AssetDatabase): list/filter,
+  detail with dependencies/dependents, incremental scan + import. Qt-free.
+
+### Added (B4c — PNG/JPEG textures in the asset database)
+
+- `.png`/`.jpg`/`.jpeg` importer (v1): decodes via `io::decodeImage` into the `FGGT` RGBA8
+  derived format (`assets::packTextureRGBA8`); `GpuAssets::requestTexture()` works on image
+  sources directly. Raw `FGGT` sources pass through. Docs: stale B4b "images not decoded" note fixed.
+
+### Added (B3c — runtime view change tracking)
+
+- Opt-in incremental `RuntimeView::update()` via `Scene::setChangeTracking(true)` and
+  `Node::touch()` / `markContentChanged()` (revision stamp). Default off: behaviour and
+  output unchanged. Idle frame O(1); one moving leaf at 100k nodes 0.66 ms vs 31.8 ms full.
+  `touch()` wired into scene/terrain commands, animation playback and deserialization.
+
+### Changed (A5 — full frame render graph)
+
+- `reflection`, `shadows` and `gbuffer` are self-targeted passes of the render graph
+  (FuhGLCore F50 `setPassSelfTargeted()` + stable `resolvePassOrder()`), executed, culled and
+  timed together with the post chain; `render()` shrank by the three inlined blocks
+  (`renderShadows()`, `renderGBufferPass()`, per-frame inputs in `frame_`). Images are
+  byte-identical (7 reference scenes), profiler scopes unchanged, `postGraphInfo()` ==
+  `frameGraphInfo()` (whole frame). Requires FuhGLCore with F50 (`#error` otherwise).
+
+### Added (G2b — PNG/JPEG decoding in the core; glTF textures without Qt)
+
+- `io/inflate.hpp` — one-shot DEFLATE (RFC 1951) + zlib (RFC 1950) decompressor:
+  stored/fixed/dynamic Huffman blocks, overlapping back-references, FCHECK + Adler-32
+  validation, FDICT rejected, explicit output limit as the decompression-bomb guard.
+- `io/png.hpp` — PNG decoder for the whole colour-type/bit-depth matrix glTF exporters
+  emit: gray/RGB/palette/gray+alpha/RGBA at 1/2/4/8/16 bit (16-bit samples reduced to the
+  high byte), all five row filters, tRNS as palette alpha or colour key, CRC-validated
+  chunks, unknown *critical* chunks and Adam7 rejected with a message instead of a wrong
+  image.
+- `io/jpeg.hpp` — baseline/extended-sequential JPEG: Huffman + float separable IDCT,
+  8/16-bit quantisation tables, 1 or 3 components, any H/V sampling factors (4:4:4 / 4:2:2
+  / 4:2:0 / 4:1:1), restart intervals, JFIF APP0 and the Adobe APP14 transform (0 = RGB,
+  1 = YCbCr). Progressive (SOF2), arithmetic coding, 12-bit precision and CMYK/YCCK are
+  rejected explicitly. The IDCT basis is built through `dmath::cos`, so a decoded image is
+  bit-identical on every platform.
+- `io/image.hpp` — `ImageData` (RGBA8, top-down, the one layout the renderer consumes),
+  `sniffImageFormat()` (magic bytes, not the file extension or glTF `mimeType`) and
+  `decodeImage()` as the single entry point; both decoders are pure CPU, need no GL context
+  and report `bool` + reason instead of throwing.
+- `GltfAsset::decodeImage` no longer needs Qt: the `QImage` branch is gone, glTF textures
+  now decode in every build (including `FUHGLGRAPHICS_WITH_QT=OFF`), and an undecodable
+  image logs the decoder's reason and falls back to the material's color factors as before.
+- `tests/test_io_image.cpp` (≈ 1 800 checks) covers the inflate matrix (stored/fixed/
+  dynamic blocks, output limit, corrupt Adler-32, truncated input), the PNG matrix (every
+  colour type and bit depth, all five filters, palette tRNS, gray/RGB/16-bit colour keys,
+  CRC damage, rejected interlace) and the JPEG path against fixtures written by independent
+  encoders (libjpeg via Pillow, zlib level 9): flat 4:4:4 to ±1 LSB, 4:2:0 gradient and a
+  grayscale ramp to ±3 LSB on reference sample tables, progressive/damaged input rejected.
+  All fixtures are generated (REQUIREMENTS N7) — `tests/png_fixture.hpp` encodes PNGs with
+  stored DEFLATE blocks and the expected RGBA8 expansion, so no third-party asset is
+  vendored.
+- Measured on the sandbox x86-64 (GCC 14, `-O2`, 1024×1024, 20 runs each): PNG RGB8
+  from 1.4 MB of zlib data 64.8 ms (16.2 MPix/s), PNG RGBA8 71.9 ms (14.6 MPix/s), JPEG
+  4:2:0 q85 65.1 ms (16.1 MPix/s) — a load-time cost per texture, and the reason the
+  decoders stay one-shot and allocation-light.
+
+### Fixed (P3b — cross-machine world determinism: `std::hypot` **and** FMA-contracted header code)
+
+- CI on #84 exposed that the P3 wiring was incomplete: the golden world hash failed on
+  Linux **and** macOS while the machine that pinned it passed, and one rock sat on a road.
+  Two separate holes:
+  - the generator sources still called `std::hypot` (64 sites) and `std::cosh` (3 sites,
+    bridge catenary). `hypot` is not correctly rounded and its last bits differ per libm
+    (glibc rewrote it, macOS differs). `dmath::hypot` (scaled `sqrt`, overflow-safe) +
+    `dmath::cosh` (on `dmath::exp`) close it; `weather.cpp` (sun/moon path, wetness lag)
+    is converted too, so the 12c bit-identical continuation holds across machines as well.
+  - the per-source `-ffp-contract=off` list could not work: `dmath` and the noise are
+    header-inline, so every TU emits its own weak copy and the **linker** picks one per
+    program. TUs outside the list (`mcp/tool_catalog_procedural`, `world/streaming`,
+    `scene/*`, `render/*` …) were still contracted, and on an FMA-capable target (Apple
+    arm64, Ubuntu's x86-64-v3, `-march=native`) the picked copy kept one rounding per
+    multiply-add: the terrain's `simplex2` came out 1 ulp off, the erosion amplified it
+    into a different layout (different rock/clutter counts, worldgen shots at 8–23 dB
+    PSNR) — while the *quantized* terrain hash still matched. Now
+    `add_compile_options(-ffp-contract=off)` covers the whole tree, and
+    `#pragma fp_contract(off)` in `deterministic.hpp` + `procedural/noise.hpp` covers MSVC.
+- Golden hash re-pinned (quantized `9777cdc95ce294fa` unchanged, exact `5cd60b4ae6164c28` →
+  `226d377ce411262f`) — the deterministic instances land inside the quantization, so the
+  generated *content* is unchanged and only the last bits moved. The test now prints its
+  actual hash **and the exact hash after every stage**, so a platform failure names both the
+  value and the stage to look at.
+- Vegetation/rock scatter refuses carriageway cells outright
+  (`GeneratedWorld::kVegetationRoadMaskLimit`, shared with the test) instead of only
+  thinning the density — "no tree/rock on the road" is now a structural invariant.
+- Verified with two compilers instead of assumed: GCC 14 (x86-64 baseline, no FMA) and
+  clang 22 on an FMA-capable native target (which reproduces the macOS CI hash before the
+  fix) now agree on the exact hash of *every* pipeline stage and on the golden hash; Release
+  == Debug as well, 7 584 331 checks green. The PSNR references are re-rendered from the CI
+  artifact of this change.
+
+### Added (13g — material + effect command sets)
+
+- `command/scene_commands.hpp` grew the material/effect command sets (the editor
+  inspector and the MCP tools share them):
+  - `SetMaterialCommand`: one MeshEntry's material fields (albedo/metallic/roughness/ao/
+    emissive, any subset) — old values captured at construction, undo restores them;
+  - `SetEffectEnabledCommand`: one effect on a node's effect stack — undo restores the
+    previous enabled state;
+  - `SetEffectParamCommand`: one EffectParams field by name (the public
+    `scene::setEffectParam` mapping) — the old value captured via `effectParamToJson`,
+    undo writes it back, unknown names are rejected at construction.
+  All three serialize to the JSON replay format (`setMaterial`/`setEffectEnabled`/
+  `setEffectParam` records) and `createSceneCommand()` rebuilds them.
+- MCP tools: `scene_set_material` (out-of-range mesh index is an error, not a clamp),
+  `scene_set_effect`, `scene_set_effect_param` — undoable when the host has a command
+  stack, direct mutation without (backwards compatible). Cost: the command stack's own
+  ~3.6 µs/execute (measured 13b), no additional overhead per command type.
+- Tests: `testMaterialEffectTools` (subset semantics, undo/redo round trips, out-of-range
+  and unknown-name errors, per-node effect toggle distinct from the global root stack).
+
+### Added (13f — terrain command set + MCP terrain tools)
+
+- `command/terrain_commands.hpp`: `TerrainBrushCommand` — brush edits on a
+  `TerrainComponent` heightmap as undoable commands (modes raise/lower/flatten/set,
+  disc brush with falloff exponent over node-local CENTERED coordinates like
+  `heightAt`). The affected region's OLD heights are captured at construction (the
+  gizmo-drag flow: mutate live, then push); undo restores them bit-identically.
+  `rebuildLod()` re-uploads the meshes best-effort — guarded by `gl::isInitialized()`
+  (the vao bind is unguarded in FuhGLCore; without a context the CPU heightmap stays
+  correct and a later rebuild picks the edit up).
+- MCP tools: `terrain_query` (grid info + height probe, subtree search for the
+  component) and `terrain_brush` (undoable through the host's command stack; direct
+  apply without).
+- Measured: brush capture+apply on a 129×129 heightmap (r=8, no GL rebuild) 4.0 µs/op —
+  interactive; the LOD rebuild (GL upload) comes on top when a context exists.
+- Tests: `runTerrainCommandTests` (raise/flatten/undo bit-identical/redo, stacked
+  brushes in reverse order, off-map brush rejected, heightAt consistency) +
+  `testTerrainTools` (query + undoable brush via `command_undo`/`command_redo`,
+  unknown-mode/off-map errors).
+
+### Added (13e — world-state tools + undoable world generation)
+
+- `sim_save` / `sim_load`: the 12c FGWS world-state files (simulation + weather, the
+  world itself is regenerated from seed + params and hash-verified) over MCP. `sim_load`
+  through a command stack is **undoable** — the pre-load state is kept as an in-memory
+  blob (the 12c `serialize`/`deserialize`) and restored on undo.
+- **`GenerateWorldCommand`** (13e): `procedural_worldgen` with `attach` runs generation +
+  attach as ONE undoable command when the host has a stack — the attach logic lives in
+  the shared `attachGeneratedWorld()` (direct path unchanged). Undo detaches the whole
+  world subtree keeping it alive; redo re-attaches it unchanged; the command log records
+  the edit. Not JSON-serializable yet (full-params replay record: TODO).
+- Measured (landscape 17×17 test world): generation + attach 63.4 ms, undo **0.001 ms**,
+  redo **0.000 ms** — undo/redo is an O(subtree) detach/attach, ~4 orders of magnitude
+  below regeneration; and with the dmath layer a RE-generation would be bit-identical
+  anyway.
+- Tests: `testWorldCommandTools` (save/step/load round trip with hash + step-count
+  identity, undoable load through the stack, attach/undo/redo of the world subtree,
+  same-params determinism of the world hash across two hosts).
+
+### Added (13d — MCP simulation + weather API on the command seam)
+
+- New MCP tools over `ToolHost::simulation` / `ToolHost::weather`:
+  - query: `sim_stats` (aggregates + state hash + paused), `sim_get_cell` (field values at
+    a world position via the new read-only `WorldSimulation::fieldAt()`), `weather_get`
+    (target type, transitioning, time of day, live parameters);
+  - control: `sim_set_params` (any SimParams subset — **undoable** through the command
+    stack, the before-state is captured), `sim_step` (1..1000 fixed steps; drivers default
+    to the bound weather via `SimInputs::fromWeather`, arguments override), `sim_ignite`,
+    `sim_pause` (new `WorldSimulation::setPaused()` — step() ignores calls while paused),
+    `weather_set` (params subset + optional type transition — **undoable**).
+- `AI -> MCP -> Command -> Validation -> Engine`: parameter and weather edits through the
+  stack get undo/redo/audit-log/replay for free; without a bound stack the tools mutate
+  directly (backwards compatible). `sim_step`/`sim_ignite` are deliberately not undoable
+  (dynamic state) — documented in the tool descriptions.
+- Tests: `testSimWeatherTools` (clean refusal without a binding, stats/cell query,
+  undoable parameter + weather changes through the stack, pause gates `sim_step`,
+  ignition bool contract, unknown type error).
+
+### Changed (17 — world pipeline wired to the deterministic math layer) ⚠ world hashes changed
+
+- The world pipeline sources now route ALL transcendentals through the `dmath::` layer
+  (no libm in the result bits): `worldgen.cpp`, `roadgen.cpp`, `citygen.cpp`, `house.cpp`,
+  `landmarks.cpp`, `clutter.cpp`, `lifegen.cpp`, `vegetation.cpp`, `grass.cpp`,
+  `bridgegen.cpp`, `building_materials.cpp`, `ambient_life.cpp`, `lsystem.cpp`, `sdf.cpp`,
+  `world/simulation.cpp` — ~95 call sites in 15 files. The tree compiles with
+  `-ffp-contract=off` (GNU/Clang; MSVC via `#pragma fp_contract(off)` in the headers — see
+  P3b above, which closed the remaining `std::hypot`/`std::cosh` and FMA-copy gaps), so the
+  same seed + parameters produce the same world on every machine/compiler — the CI ≠ local
+  divergence (§10) is fixed at the source.
+- **The world hashes changed** (every world generated by earlier builds differs from the
+  same seed now — the content is still valid, the values are just a different, now
+  deterministic sample). Procedural reference shots (landscape/worldgen/vegetation/…)
+  must be re-rendered once by CI. Sim state files (12c) stay compatible (values, not
+  hashes).
+- `test_worldgen_determinism` pins the **golden world hash** for its fixed landscape
+  parameters (quantized `9777cdc95ce294fa`, exact `226d377ce411262f` — see P3b): any machine where
+  generation would diverge fails the test, and the stage report names the first diverging
+  stage.
+- Not yet wired: the creature asset generators (`creaturegen`/`humangen`/`hairgen`/
+  `creature`/`creature_rig`, 43 sites — asset-level, not part of the world hash).
+- Measured: `generateWorld` landscape 65×65: 65.9 → 62.3 ms/run (-O2) — no regression;
+  the glibc dispatch cost disappears and transcendentals are not the generation
+  bottleneck.
+
+### Added (13c — SceneEditor, the Qt-free editor core layer)
+
+- `command/scene_editor.hpp`: `SceneEditor` — one editing session over a scene graph:
+  selection by lazy name path (undo-safe, no dangling node pointers), create/delete/
+  transform operations all through the command stack, `replayLog()` (the currently
+  applied commands as JSON replay records; non-serializable commands skipped) and
+  `replay()` (records back through the stack). The editor/MCP/AI share this one edit
+  path; the core stays Qt-free.
+- `CreateNodeCommand` grew an initial-TRS variant: creation + transform are ONE undoable
+  command; the record carries `t`/`r`/`s` and `createSceneCommand()` parses them.
+- Selection semantics: deleting a subtree clears the selection when the selected path
+  points inside it (exact match or descendant prefix); a cleared selection is the scene
+  root; after an undo it stays cleared.
+- Tests: `test_scene_editor` (create/select/undo/redo with node identity + TRS restore,
+  ancestor/sibling/nonexistent delete selection semantics, replayLog round trip into a
+  fresh scene + replay determinism, non-serializable commands skipped, error path keeps
+  the applied prefix).
+- Measured: 3.69 µs createNode / 3.21 µs setTransform through the editor (200k ops,
+  -O2) — the command stack's own cost dominates; editor bookkeeping is noise.
+- Repo hygiene: the files existed since ae1f585 but were not compiled (missing
+  `replayLog()`, missing TRS constructor) — now built, tested and registered.
+
+### Added (13b — MCP scene tools over the command system)
+
+- `ToolHost::commands` (opt-in `command::CommandStack*`): when bound, the scene mutation
+  tools (`scene_add_node`, `scene_remove_node`, `scene_set_trs`, `scene_add_shape`,
+  `scene_add_light`) execute through undoable commands — the
+  `AI -> MCP -> Command -> Engine` seam; null keeps the previous direct mutation
+  (backwards compatible).
+- New tools `command_undo` / `command_redo` / `command_log`: undo/redo over the host's
+  stack and the recent audit trail (sequence, command, action, ok, err) — the AI sees and
+  can revert exactly what it changed.
+- Node addressing stays by name (first match); the commands capture name paths for the
+  JSON replay, so MCP edit sessions are reproducible (`replaySceneCommands`).
+- Tests: `testCommandBackedSceneTools` (undo/redo round trips incl. subtree
+  preservation, subset TRS semantics, no-stack backwards compatibility, determinism:
+  same tool-call sequence on two fresh scenes -> identical command logs + trees).
+- Measured: `scene_add_node` via `callTool` 0.59 us direct vs 3.62 us with the command
+  stack (20k calls, -O2) — the overhead is the stack itself (matches the 3.3 us/command
+  of 13a); edit-time only, no per-frame render cost.
+
+### Added (P3 — deterministic math layer)
+
+- `math/deterministic.hpp`: the `fuhglgraphics::math::dmath` namespace — bit-identical
+  transcendentals (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log`,
+  `pow`, `sqrt` + `bitsOf`/`fromBits`), header-only, pure CPU, no GL. Every function:
+  argument reduction to a small interval (IEEE-exact `fmod`/`frexp`/`ldexp`/`floor`),
+  a fixed-order Horner polynomial in float, exact reconstruction. No libm contributes
+  to the result bits — glibc's CPU-dispatched implementations were the documented source
+  of CI ≠ local world divergence (ARCHITECTURE.md §10). Accuracy: sin/cos ~2e-7,
+  tan ~2e-7 relative (pole branch via `cot(pi/2 - a)` with a double-precision pi/2
+  subtraction), exp/log ~1e-7, pow a few 1e-6. Cross-compiler bit-identity additionally
+  needs `-ffp-contract=off` (FMA contraction would change bits per compiler).
+- Tests: `test_math_deterministic` (accuracy vs libm ~1e-6 on the same machine,
+  identities, edge cases, monotonicity, bit-stable repeats) and
+  `test_worldgen_determinism` (same seed ⇒ bitwise-identical heightmap/splatmap + equal
+  per-stage world hashes, seed change ⇒ different hash) in the `fuhglgraphics_tests`
+  aggregate.
+- Measured (2M calls, -O2, single thread): dmath is 1.1–3.5x slower than glibc's libm
+  (sin 9.8 ns, exp 11.5 ns, log 5.6 ns, pow 20.5 ns, atan 7.3 ns per call) — generation-
+  time cost, acceptable for the determinism guarantee; the sinks of the benchmark agree
+  with libm to 7 digits as a cross-check.
+- Not yet wired: the worldgen/world/simulation call sites still use `std::` transcendentals
+  (~180 sites in 21 files); wiring them changes world hashes (world version bump + reference
+  shot re-render) and is the next Phase 17 step.
+
+### Added (Phase 13a — command system core)
+
+- `command::Command` / `command::LambdaCommand` / `command::CommandStack`
+  (`command/command.hpp`): the Qt-free core command system — validate → execute → push,
+  undo/redo with redo-tail truncation, bounded undo depth, bounded log (LogEntry with
+  sequence/command/action/ok/err). All editor/MCP/AI state changes go through commands
+  (AI → MCP → Command → Engine).
+- `command/scene_commands.hpp`: scene-graph command set — `CreateNodeCommand`,
+  `DeleteNodeCommand` (the deleted subtree stays alive inside the command; undo restores
+  it unchanged), `SetTransformCommand` (before-state capture at construction + a
+  drag-start constructor for the gizmo-drag flow).
+- JSON replay format: commands serialize via `toJson()`; `createSceneCommand()` rebuilds
+  from a record (node addressing by name path) and `replaySceneCommands()` replays a
+  record list — the record list is the reproducible edit log.
+- Tests: `tests/test_command.cpp` (stack semantics, validation gate, depth limit, log
+  bound, subtree preservation, gizmo-drag flow, replay determinism, error indexing).
+- Measured: 3.3 µs per execute/undo/redo (1M ops, LambdaCommand worst case) — edit-time
+  only, no per-frame render cost.
+
+### Added (12d — live simulation fields on the GPU)
+
+- `gpu::SimFieldTexture` (`gpu/sim_fields.hpp`): one RGBA16F atlas over the
+  `WorldSimulation` cell grid (moisture, surface wetness, vegetation, char), re-uploaded
+  (sub-image) when the simulation advanced — 90 µs CPU / 128 KiB per upload on the 128²
+  reference grid.
+- The G-buffer pass samples the atlas for opt-in items (`MeshEntry::simTint`,
+  `DeferredRenderer::setSimFields()`), applying the same drought/burn-scar tint as
+  `WorldSimulation::surfaceTint()` in-shader — burn scars/drought render live instead of
+  baked per shot.
+- `worldgen_screenshot --live-sim`: the wildfire shot steps the simulation during the
+  warmup frames and samples the atlas live (deterministic).
+- Tests: `test_sim_fields` (packing, interleaving, determinism) +
+  `gl_smoke_sim_fields` (pristine vs. burnt frame darker, no GL error).
+
+### Added (C4 — streaming cities)
+
+- `StreamParams::streamCities` (opt-in): the cities (`GeneratedWorld::cities`) use the same
+  chunk streaming pipeline as terrain/vegetation/props/buildings instead of attaching at
+  once.
+- `prepareCityChunks()` cuts all cities into per-chunk parts once at streamer setup
+  (slabs by triangle centroid, placed objects by position); read-only afterwards, shared
+  with the worker threads via `shared_ptr`.
+- `ChunkMeshKind` 12 → 17 (`CityGround`, `CityRoads`, `CityPavements`, `CityDistricts`,
+  `CityWalls`); `ChunkMeshData` carries `city`/`cityBuilding` tags; `EntrySetup` grew to
+  `(entry, kind, building, city, cityBuilding)`.
+- Tests: `testCityStreaming` (preservation, determinism, tagged builds) + updated
+  `gl_smoke_streaming`.
+
+### Added (12c — simulation serialization)
+
+- `io/binary.hpp`: `BlobWriter`/`BlobReader` — little-endian, bounds-checked blob I/O with
+  FNV-1a integrity checksums, shared by the engine's versioned binary formats (mesh_pack
+  refactored onto it).
+- `WorldSimulation::serialize()/deserialize()` ("FGSIM"): params, grid, static + dynamic
+  fields, step/counters, trailing checksum — the restored simulation evolves bit-identically
+  (randomness derives from seed/step/cell).
+- `WeatherSystem::serialize()/deserialize()` ("FGWX"): params + blend, sky time,
+  auto-advance, lightning state and the splitmix RNG state — bit-identical continuation.
+- `saveWorldState()/loadWorldState()` ("FGWS"): simulation + weather in one reproducible
+  file; corrupt files are rejected (checksums) and modify neither object.
+- Tests `test_world_simulation.cpp::testSerialization` (roundtrip, continuation identity,
+  corruption rejection, file container).
+
+### Added (B4b — GPU asset pipeline)
+
+- `assets/mesh_pack.hpp`: the binary derived formats of the GPU asset pipeline (pure,
+  unit-tested) — mesh pack `"FGGM"` (packed `MeshData` primitives) and raw RGBA8 texture
+  `"FGGT"`.
+- glTF importer **v2**: the derived data of `.gltf`/`.glb` is now the packed geometry
+  instead of a source pass-through (old entries invalidated, one-time re-import); external
+  buffer/image URIs remain tracked dependencies. glTF images are not decoded yet (Qt-free
+  decoder comes with the editor roadmap's PNG/JPEG step).
+- `gpu/gpu_assets.hpp`: `GpuAssets` — derived → GPU stage: `requestMeshes`/`requestTexture`
+  (resident object or async load), `update()` completes loads on the GL thread, **dedup by
+  derived key** (identical derived data shares the GL meshes), `release`/`clear`,
+  `reloadIfChanged` recreates only when the derived key changed, `stats()`, registry
+  tracking (Geometry bytes + per-texture `TrackedResource` records).
+- Tests `test_gpu_assets.cpp` (formats + bookkeeping without GL) and
+  `gl_smoke_gpu_assets.cpp` (async create, dedup, reload, registry, GL-error-free).
+
+### Added (B3b — runtime scene view)
+
+- `scene/runtime_view.hpp`: `RuntimeView` — flat pre-order linearization of the scene graph
+  (node pointer, parent index, depth, world matrix per record), rebuilt when the graph
+  structure changes (new global `scene::graphStamp()`, bumped by every node/component
+  add/remove) and updated linearly per frame: pre-order world matrices, reverse pre-order
+  world AABBs — identical values to the former recursive `Node::updateWorld()` (removed;
+  the flat view is the single implementation).
+- `Scene::fillFrame()` walks the flat records instead of recursing through the node tree
+  (culled subtrees are skipped by depth; camera search is a flat scan; output unchanged).
+  `Scene::runtimeView()` exposes the records for tests and future GPU-culling consumers.
+- Measured (Release, this container): 100 000 nodes — update 5.9–7.9 ms, fill 9.1–14.8 ms.
+- Tests: deep-chain matrix/AABB equivalence, structure-stamp invalidation, frustum-culling
+  parity, printed 100k-node measurement (`tests/test_scene_runtime.cpp`).
+
+### Added (A5 step 1 — whole-frame render graph introspection)
+
+- `DeferredRenderer::frameGraphInfo()`: the whole-frame snapshot — the pre-graph passes
+  (reflection → `refl`, shadows → `shadowMaps`, gbuffer reads `shadowMaps` and writes the
+  G-buffer textures) merged in front of the post chain with one combined execution order
+  and per-pass timing from the profiler scopes. The reflection → water dependency is now
+  declared in the post graph itself (`water` reads the `refl` external). `postGraphInfo()`
+  is unchanged; the editor's RenderGraph panel and the future MCP `render_graph` tool can
+  switch to `frameGraphInfo()`.
+- `tests/gl_smoke_profiler.cpp`: asserts the frame snapshot (references, order
+  shadows → gbuffer → lighting → present, ran flags); `test_profiler.cpp`: empty frame
+  graph for a renderer that was never created.
+
+### Added (status audit — see docs/ARCHITECTURE.md §0)
+
+- `docs/ARCHITECTURE.md` gains a consolidated system status matrix (DONE / PARTIAL / TODO /
+  DEFERRED / EXPERIMENTAL over the whole engine), the dependency graph between the open
+  points, the measured performance bottlenecks and the technical-debt list.
+- `docs/WORLD_STREAMING.md` documents the C3a/C3c opt-ins (`uploadBudgetMs`, `cacheBytes`,
+  `instancedVegetation`), the streaming telemetry (`stats()`, GPU registry) and the fact
+  that cities are not streamed yet.
+
+### Fixed (tests)
+
+- The citygen unit tests kept up to six `CityWorld`s (~190 MB of meshes each) alive at once
+  and were OOM-killed on 6 GiB machines; `testCitygenRoads` now keeps at most two alive and
+  compares road meshes by an FNV-1a vertex hash instead of full vertex vectors. All checks
+  preserved; full unit suite passes (7.58 M checks).
+
 ### Added (engine consolidation, Milestone A1 — see docs/ARCHITECTURE.md)
 
 - **Frame profiler** `render/gpu_profiler.hpp`: `GpuProfiler` with nested CPU + GPU scopes (`GL_TIMESTAMP` query pairs, non-blocking 3-frame ring, KHR_debug group per scope), `FrameCounters` (draw calls, triangles, instances, passes run/skipped), `ProfileAccumulator` (32-frame window mean/max), `formatFrameProfile()` / `frameProfileToJson()`. `DeferredRenderer::profiler()` records `reflection` / `shadows` / `gbuffer` / `post` (+ one child per executed post pass) / `hud`.
@@ -82,6 +489,19 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - `DeferredRenderer` routes the post graph per frame: every pass has a rule (active? / pass-through?); inactive pass-through passes (gi, ssr, water/particles/fire/haze/glass without content, volumetric, bloom, flare, taa, upscale at render scale 1, ca, dof) are no longer executed as full-screen copies — readers are redirected to the upstream resource (`chainSource()`, also for custom `PostPass` inputs). SSAO/HBAO write their neutral 1.0 once after being switched off and are skipped afterwards. Default scene: 6 instead of 14 post passes, frame GPU time −35 % (llvmpipe). Replaces the hand-written bypass ternaries (`transparentsOutput()` removed).
 - Behaviour change: the output texture of a bypassed pass is not written any more; use `DeferredRenderer::chainResource(name)` / `postGraphInfo()` (`Resource::aliasOf`, `Pass::passthrough`, dotted alias edges in the DOT export) instead of reading e.g. `postGraph().texture("hdrB")` directly. Images differ from before by ≤ 1 LSB almost everywhere (the old copies were not lossless).
+
+### Added (world eras: Medieval, Antique + civic buildings)
+
+- `WorldGenParams::era` (`procedural/era.hpp`): era rule layer for houses (half-timbering, period materials, storey caps, no modern installations), roads (cobble / Roman paving, torches, no lane markings), bridges (no steel), city streets. See `docs/WORLD_ERAS.md`.
+- `procedural/landmarks.hpp`: ornamented church and temple, manor / villa, market hall / basilica / shopping hall, school, castle / fort / palace, masonry city walls with gate towers; `WorldGenParams::civicBuildings` places the era's buildings in cities and a castle on a hill. `worldgen_screenshot --era`, new shots `_world_landmark.png`, `_world_castle.png`.
+- Night water: reflections mirror the procedural weather sky; water body + foam are lit (no glow at night).
+
+### Changed (road + bridge quality)
+
+- Road ribbons: dense stations (≤ ½ terrain cell) and columns (≤ 0.5 m), conservative terrain height (never pierced by the terrain mesh — the saw-toothed edges are gone), vertical edge skirts, class lift against z-fighting, terrain normals, wear noise, gravel shoulders, highway lane markings, along/across UVs. Bench carving at full strength under the whole ribbon; the splat verge is a worn grass/gravel/sand mix instead of a pale sand halo. Ruts never dip below the terrain.
+- Bridges: wood/steel decks get open railings (posts + top/mid rail) instead of solid parapet walls; stone parapets/planks vary per course.
+- `worldgen_screenshot`: new `<prefix>_bridge.png` close-up (landscape mode), per-stage world hash in the log (CI vs local determinism diagnosis), pipeline street camera stands on a street edge.
+- Test `testRibbonQuality` (no ribbon vertex below the terrain, skirts, lane paint, max edge < 1.2 cells, deterministic extrusion).
 
 ### Changed (phase 16a — lighting quality, rendering 2.0)
 

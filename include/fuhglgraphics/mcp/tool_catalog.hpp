@@ -15,6 +15,7 @@
 ///
 /// Conventions: bool + error string, never exceptions; namespace fuhglgraphics::mcp.
 
+#include <fuhglgraphics/command/command.hpp>
 #include <fuhglgraphics/io/json.hpp>
 #include <fuhglgraphics/scene/effects.hpp>
 #include <fuhglgraphics/scene/scene.hpp>
@@ -28,6 +29,10 @@
 #include <string>
 #include <vector>
 
+namespace fuhglgraphics::world { class WorldSimulation; }
+namespace fuhglgraphics::assets { class AssetDatabase; }
+namespace fuhglgraphics::weather { class WeatherSystem; }
+
 namespace fuhglgraphics::mcp {
 
 /// @brief Everything a tools/call may touch (bound by the host: the Qt asset creator
@@ -36,6 +41,18 @@ struct ToolHost {
     scene::Scene* scene = nullptr;          ///< target scene graph (scene_* tools)
     scene::Effects* effects = nullptr;      ///< render-settings target (render_* tools, e.g. &root().effects)
     water::WaterSurface* water = nullptr;   ///< G13 water surface (water_* tools)
+    /// @brief Optional command stack (phase 13a). When bound, the scene mutation tools
+    /// (scene_add_node / scene_remove_node / scene_set_trs / scene_add_shape /
+    /// scene_add_light) execute through undoable commands and appear in the log — the
+    /// `AI -> MCP -> Command -> Engine` seam; command_undo / command_redo / command_log
+    /// need it. Null = the tools mutate the scene directly (backwards compatible).
+    command::CommandStack* commands = nullptr;
+    /// @brief Optional coupled world simulation (13d sim_* tools: query + control).
+    world::WorldSimulation* simulation = nullptr;
+    /// @brief Optional weather system (13d weather_* tools: state + parameters).
+    weather::WeatherSystem* weather = nullptr;
+    /// @brief Optional asset database (asset_list / asset_info / asset_import tools).
+    assets::AssetDatabase* assets = nullptr;
     /// @brief Shape-spec -> GL mesh (like scene::defaultShapeResolver); empty = data-only.
     scene::MeshResolver meshResolver;
     /// @brief MeshData -> GL mesh (procedural attach); empty = data-only.

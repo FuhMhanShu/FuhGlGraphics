@@ -6,6 +6,19 @@ option(FUHGLGRAPHICS_BUILD_EXAMPLES "Build FuhGlGraphics examples (screenshot to
 option(FUHGLGRAPHICS_WITH_QT "Use Qt6 for editors/tools (OFF = Qt-free headless core)" ON)
 option(FUHGLGRAPHICS_ENABLE_HARDENING "Compiler/linker hardening (stack protector, FORTIFY, RELRO) for GNU/Clang" ON)
 
+# --- P3 determinism: the world pipeline routes ALL transcendentals through the dmath layer
+# (math/deterministic.hpp) and the seeded noise (procedural/noise.hpp). Their code lives in
+# HEADERS, so every TU that includes them emits its own inline/weak copy and the LINKER
+# picks one - a per-file flag list therefore does not work: a copy from an unflagged TU
+# (FMA-capable target: Apple arm64, x86-64-v3, -march=native) is contracted, keeps one
+# rounding per multiply-add and silently changes the last bits of the world. Every target in
+# this tree (library, tests, tools, examples - the linker picks an inline copy per PROGRAM)
+# is compiled with -ffp-contract=off instead, so all copies are identical. MSVC gets the same
+# from `#pragma fp_contract(off)` inside those headers.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-ffp-contract=off)
+endif()
+
 # --- FuhGLCore dependency (resolution order, see docs/REQUIREMENTS.md G1) ---------
 # 1) -DFUHGLGRAPHICS_FUHGLCORE_DIR=<path>  -> add_subdirectory (local checkout)
 # 2) find_package(FuhGLCore)               -> installed package
@@ -42,15 +55,23 @@ add_library(fuhglgraphics STATIC
     src/render/gpu_profiler.cpp
     src/render/material_block.cpp
     src/render/instance_batch.cpp
+    src/gpu/gpu_assets.cpp
     src/gpu/gpu_resources.cpp
+    src/gpu/sim_fields.cpp
     src/shader/shader_library.cpp
     src/assets/asset_database.cpp
+    src/assets/mesh_pack.cpp
     src/render/ssao.cpp
     src/render/fire.cpp
     src/render/glass.cpp
     src/scene/component.cpp
     src/scene/effects.cpp
+    src/command/command.cpp
+    src/command/scene_commands.cpp
+    src/command/scene_editor.cpp
+    src/command/terrain_commands.cpp
     src/scene/node.cpp
+    src/scene/runtime_view.cpp
     src/scene/scene.cpp
     src/world/streaming.cpp
     src/world/simulation.cpp
@@ -60,6 +81,10 @@ add_library(fuhglgraphics STATIC
     src/io/gltf.cpp
     src/io/asset_cache.cpp
     src/io/glb_export.cpp
+    src/io/inflate.cpp
+    src/io/png.cpp
+    src/io/jpeg.cpp
+    src/io/image.cpp
     src/mcp/jsonrpc.cpp
     src/mcp/tool_catalog.cpp
     src/mcp/tool_catalog_procedural.cpp
@@ -94,6 +119,7 @@ add_library(fuhglgraphics STATIC
     src/procedural/lifegen.cpp
     src/procedural/ambient_life.cpp
     src/procedural/house.cpp
+    src/procedural/landmarks.cpp
     src/procedural/building_materials.cpp
     src/procedural/citygen.cpp
     src/procedural/plant.cpp

@@ -90,6 +90,7 @@ void MeshComponent::fill(const Node& node, FrameData& frame) const {
         frame.castShadow.push_back(e.castShadow);
         frame.skins.push_back(e.gpuSkin);       // G14: parallel to view.items
         frame.subsurface.push_back(e.subsurface); // G33: parallel to view.items
+        frame.simTint.push_back(e.simTint);       // 12d: parallel to view.items
     }
 }
 

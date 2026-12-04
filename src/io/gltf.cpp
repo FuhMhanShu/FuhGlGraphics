@@ -1,14 +1,12 @@
 #include "fuhglgraphics/io/gltf.hpp"
 
+#include "fuhglgraphics/io/image.hpp"
+
 #include "fuhglgraphics/scene/component.hpp"
 #include "fuhglgraphics/scene/node.hpp"
 #include "fuhglgraphics/scene/scene.hpp"
 
 #include <fuhgl/render/procedural.hpp>
-
-#ifdef FUHGLGRAPHICS_WITH_QT
-#include <QImage>
-#endif
 
 #include <cmath>
 #include <cstdio>
@@ -617,24 +615,17 @@ void parseSkins(LoadContext& ctx) {
 } // namespace
 
 bool GltfAsset::decodeImage(const std::vector<unsigned char>& bytes, GltfImage& img, std::string* err) {
-#ifdef FUHGLGRAPHICS_WITH_QT
-    const QImage q = QImage::fromData(bytes.data(), static_cast<int>(bytes.size()));
-    if (q.isNull()) {
-        if (err) *err = "QImage could not decode the image bytes";
+    ImageData pixels;
+    std::string reason;
+    if (!fuhglgraphics::io::decodeImage(bytes, pixels, &reason)) {
+        if (err) *err = reason;
         return false;
     }
-    const QImage rgba = q.convertToFormat(QImage::Format_RGBA8888);
-    img.width = rgba.width();
-    img.height = rgba.height();
-    img.rgba.assign(rgba.constBits(), rgba.constBits() + static_cast<std::size_t>(rgba.width()) * rgba.height() * 4);
+    img.width = pixels.width;
+    img.height = pixels.height;
+    img.rgba = std::move(pixels.rgba);
     img.decoded = true;
     return true;
-#else
-    (void)bytes;
-    (void)img;
-    if (err) *err = "image decoding requires a build with FUHGLGRAPHICS_WITH_QT=ON (Qt QImage)";
-    return false;
-#endif
 }
 
 bool loadGltf(const std::string& path, GltfAsset& out, std::string* err) {

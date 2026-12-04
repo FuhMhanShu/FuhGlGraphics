@@ -350,6 +350,146 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
     return r;
 }
 
+/// @brief Builds the world node subtree under `parent` (terrain, tree/bush/rock/house
+/// placements, per-city nodes, roads, bridges, baked clutter) — the attach half of
+/// `procedural_worldgen`, shared by the direct path and the undoable
+/// `GenerateWorldCommand`. Returns the world node (nullptr when nothing was attached);
+/// `attachedOut` (optional) receives the attached mesh/node count.
+scene::Node* attachGeneratedWorld(ToolHost& host, scene::Node* parent, const std::string& base,
+                                  const procedural::GeneratedWorld& w, std::string* err,
+                                  int* attachedOut = nullptr) {
+    (void)err; // the attach helpers report failure by returning nullptr
+    if (!host.meshDataResolver || !host.meshArena) return nullptr;
+    int attachedDummy = 0;
+    int& attached = attachedOut ? *attachedOut : attachedDummy; // sink when not tracked
+    scene::Node* wnode = &parent->createChild(base);
+    if (w.mode != procedural::WorldGenParams::Mode::City && w.gridW >= 2) {
+        if (attachMeshData(host, base + "_terrain", terrainMeshData(w), wnode, Vec3{0.f, 0.f, 0.f}))
+            ++attached;
+    }
+    auto placeAll = [&](const std::vector<procedural::PlacedMesh>& v, const char* prefix,
+                        scene::Node* into = nullptr) {
+        int cap = 256; // bound the node count per tool call
+        for (const procedural::PlacedMesh& pm : v) {
+            if (cap-- <= 0) break;
+            scene::Node* n = attachMeshData(host, std::string(prefix) + "_" + std::to_string(attached),
+                                            w.housePrototypes.empty() || pm.housePrototype < 0
+                                                ? w.meshOf(pm) : w.houseOf(pm).mesh,
+                                            into ? into : wnode, pm.position);
+            if (n) {
+                n->rotation = fuhgl::math::fromEuler(pm.rotY, 0.f, 0.f);
+                n->scale = Vec3{pm.scale, pm.scale, pm.scale};
+                ++attached;
+            }
+        }
+    };
+    placeAll(w.trees, "tree");
+    placeAll(w.bushes, "bush");
+    placeAll(w.rocks, "rock");
+    placeAll(w.buildings, "house");
+    // world mode: every city under its own node at the city origin (city-local meshes)
+    for (std::size_t ci = 0; ci < w.cities.size(); ++ci) {
+        const procedural::PlacedCity& c = w.cities[ci];
+        const std::string cn = base + "_city" + std::to_string(ci);
+        scene::Node* cnode = &wnode->createChild(cn);
+        cnode->translation = c.origin;
+        if (c.ground.vertexCount() && attachMeshData(host, cn + "_ground", c.ground, cnode, Vec3{0.f, 0.f, 0.f})) ++attached;
+        if (c.roads.vertexCount() && attachMeshData(host, cn + "_roads", c.roads, cnode, Vec3{0.f, 0.02f, 0.f})) ++attached;
+        if (c.pavements.vertexCount() && attachMeshData(host, cn + "_pavements", c.pavements, cnode, Vec3{0.f, 0.01f, 0.f})) ++attached;
+        placeAll(c.buildings, "cityhouse", cnode);
+        placeAll(c.bushes, "citybush", cnode);
+    }
+    if (w.mode == procedural::WorldGenParams::Mode::City) {
+        if (w.cityGround.vertexCount() && attachMeshData(host, base + "_ground", w.cityGround, wnode, Vec3{0.f, 0.f, 0.f})) ++attached;
+        if (w.roads.vertexCount() && attachMeshData(host, base + "_roads", w.roads, wnode, Vec3{0.f, 0.02f, 0.f})) ++attached;
+        if (w.pavements.vertexCount() && attachMeshData(host, base + "_pavements", w.pavements, wnode, Vec3{0.f, 0.01f, 0.f})) ++attached;
+    } else {
+        // G38 landscape: organic road ribbons, bridges, props (hamlet houses are in buildings)
+        if (w.roads.vertexCount() && attachMeshData(host, base + "_roads", w.roads, wnode, Vec3{0.f, 0.02f, 0.f})) ++attached;
+        if (w.bridges.vertexCount() && attachMeshData(host, base + "_bridges", w.bridges, wnode, Vec3{0.f, 0.f, 0.f}, 10)) ++attached; // matId 10 = bridge waterline in the lighting pass
+        placeAll(w.roadProps, "roadprop");
+        // G39a landscape: causal clutter baked into one static mesh (vertex colors per kind)
+        if (!w.clutter.empty()) {
+            fuhgl::render::MeshData baked;
+            for (const auto& c : w.clutter) {
+                const fuhgl::math::Mat4 m = fuhgl::math::translate(c.position) *
+                                            fuhgl::math::rotateY(c.rotY) *
+                                            fuhgl::math::scale({c.scale, c.scale, c.scale});
+                const fuhgl::math::Mat3 m3(m);
+                const std::uint32_t b0 = static_cast<std::uint32_t>(baked.vertexCount());
+                for (std::size_t i = 0; i < c.mesh.vertexCount(); ++i) {
+                    const float* v = &c.mesh.vertices[i * 11];
+                    const fuhgl::math::Vec4 p = m * fuhgl::math::Vec4{v[0], v[1], v[2], 1.f};
+                    const fuhgl::math::Vec3 n = fuhgl::math::normalize(m3 * fuhgl::math::Vec3{v[3], v[4], v[5]});
+                    const float nv[11] = {p.x, p.y, p.z, n.x, n.y, n.z, v[6], v[7], v[8], v[9], v[10]};
+                    baked.vertices.insert(baked.vertices.end(), nv, nv + 11);
+                }
+                for (const std::uint32_t idx : c.mesh.indices) baked.indices.push_back(b0 + idx);
+            }
+            if (baked.vertexCount() && attachMeshData(host, base + "_clutter", baked, wnode, Vec3{0.f, 0.f, 0.f})) ++attached;
+        }
+    }
+    return wnode;
+}
+
+/// @brief 13e — one undoable "generate a procedural world" edit (the AI -> MCP -> Command
+/// -> Engine pattern for world edits): execute generates the world (deterministic per
+/// seed + parameters via the dmath layer) and attaches its node subtree; undo detaches
+/// the WHOLE subtree keeping it alive (like DeleteNodeCommand); redo re-attaches it
+/// unchanged. Not JSON-serializable (the full params record is not worth a replay
+/// format yet — the command log still names the edit).
+class GenerateWorldCommand : public command::Command {
+public:
+    GenerateWorldCommand(ToolHost& host, scene::Node* parent, procedural::WorldGenParams params,
+                         std::string baseName)
+        : host_(&host), parent_(parent), params_(std::move(params)), base_(std::move(baseName)) {}
+
+    std::string name() const override { return "generateWorld"; }
+    bool validate(std::string* err) const override {
+        if (host_ == nullptr || parent_ == nullptr) {
+            if (err) *err = "generateWorld: no host/parent";
+            return false;
+        }
+        if (base_.empty()) {
+            if (err) *err = "generateWorld: empty world node name";
+            return false;
+        }
+        return true;
+    }
+    bool execute(std::string* err) override {
+        if (kept_ != nullptr) { // undo: re-attach the SAME subtree (deterministic anyway)
+            node_ = kept_.get();
+            parent_->addChild(std::move(kept_));
+            return true;
+        }
+        if (node_ != nullptr) return true; // idempotent
+        w_ = procedural::generateWorld(params_, &report_);
+        node_ = attachGeneratedWorld(*host_, parent_, base_, w_, err, &attached_);
+        return node_ != nullptr;
+    }
+    void undo() override {
+        if (node_ == nullptr) return;
+        kept_ = parent_->takeChild(node_); // the whole world subtree stays alive for redo
+        node_ = nullptr;
+    }
+
+    const procedural::GeneratedWorld& world() const { return w_; }
+    const procedural::WorldGenReport& report() const { return report_; }
+    int attachedCount() const { return attached_; }
+    scene::Node* node() const { return node_; }
+
+private:
+    ToolHost* host_;
+    scene::Node* parent_;
+    procedural::WorldGenParams params_;
+    std::string base_;
+    procedural::GeneratedWorld w_;
+    procedural::WorldGenReport report_;
+    int attached_ = 0;
+    scene::Node* node_ = nullptr;
+    std::unique_ptr<scene::Node> kept_;
+};
+
 io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err) {
     const std::string mode = argStr(a, "mode", "landscape");
     if (mode != "landscape" && mode != "city" && mode != "world") {
@@ -380,6 +520,7 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
     p.housesPerVillage = clampInt(argInt(a, "housesPerVillage", p.housesPerVillage), 0, 40);
     p.clutterCount = clampInt(argInt(a, "clutterCount", 1200), 0, 4000); // G39a causal clutter
     p.vegetationVariants = clampInt(argInt(a, "vegetationVariants", 0), 0, 32); // C3b prototype pools
+    p.cityHouseVariants = clampInt(argInt(a, "cityHouseVariants", 0), 0, 32);   // C5 house pools
     // Phase 11: stop after a pipeline stage (fast previews: "terrain", "climate", ...)
     const std::string stopAfter = argStr(a, "stopAfter", "");
     if (!stopAfter.empty()) {
@@ -396,95 +537,48 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
         }
     }
     procedural::WorldGenReport report;
-    procedural::GeneratedWorld w = procedural::generateWorld(p, &report);
+    procedural::GeneratedWorld directWorld; // the non-command path owns the world
     int attached = 0;
     scene::Node* parent = host.scene ? findNode(*host.scene, argStr(a, "parent", "root")) : nullptr;
     const bool doAttach = argBool(a, "attach", false) && parent && host.meshDataResolver && host.meshArena;
-    if (doAttach) {
-        const std::string base = argStr(a, "name", "world");
-        scene::Node* wnode = &parent->createChild(base);
-        if (w.mode != procedural::WorldGenParams::Mode::City && w.gridW >= 2) {
-            if (attachMeshData(host, base + "_terrain", terrainMeshData(w), wnode, Vec3{0.f, 0.f, 0.f}))
-                ++attached;
-        }
-        auto placeAll = [&](const std::vector<procedural::PlacedMesh>& v, const char* prefix,
-                            scene::Node* into = nullptr) {
-            int cap = 256; // bound the node count per tool call
-            for (const procedural::PlacedMesh& pm : v) {
-                if (cap-- <= 0) break;
-                scene::Node* n = attachMeshData(host, std::string(prefix) + "_" + std::to_string(attached),
-                                                w.meshOf(pm), into ? into : wnode, pm.position);
-                if (n) {
-                    n->rotation = fuhgl::math::fromEuler(pm.rotY, 0.f, 0.f);
-                    n->scale = Vec3{pm.scale, pm.scale, pm.scale};
-                    ++attached;
-                }
-            }
-        };
-        placeAll(w.trees, "tree");
-        placeAll(w.bushes, "bush");
-        placeAll(w.rocks, "rock");
-        placeAll(w.buildings, "house");
-        // world mode: every city under its own node at the city origin (city-local meshes)
-        for (std::size_t ci = 0; ci < w.cities.size(); ++ci) {
-            const procedural::PlacedCity& c = w.cities[ci];
-            const std::string cn = base + "_city" + std::to_string(ci);
-            scene::Node* cnode = &wnode->createChild(cn);
-            cnode->translation = c.origin;
-            if (c.ground.vertexCount() && attachMeshData(host, cn + "_ground", c.ground, cnode, Vec3{0.f, 0.f, 0.f})) ++attached;
-            if (c.roads.vertexCount() && attachMeshData(host, cn + "_roads", c.roads, cnode, Vec3{0.f, 0.02f, 0.f})) ++attached;
-            if (c.pavements.vertexCount() && attachMeshData(host, cn + "_pavements", c.pavements, cnode, Vec3{0.f, 0.01f, 0.f})) ++attached;
-            placeAll(c.buildings, "cityhouse", cnode);
-            placeAll(c.bushes, "citybush", cnode);
-        }
-        if (w.mode == procedural::WorldGenParams::Mode::City) {
-            if (w.cityGround.vertexCount() && attachMeshData(host, base + "_ground", w.cityGround, wnode, Vec3{0.f, 0.f, 0.f})) ++attached;
-            if (w.roads.vertexCount() && attachMeshData(host, base + "_roads", w.roads, wnode, Vec3{0.f, 0.02f, 0.f})) ++attached;
-            if (w.pavements.vertexCount() && attachMeshData(host, base + "_pavements", w.pavements, wnode, Vec3{0.f, 0.01f, 0.f})) ++attached;
-        } else {
-            // G38 landscape: organic road ribbons, bridges, props (hamlet houses are in buildings)
-            if (w.roads.vertexCount() && attachMeshData(host, base + "_roads", w.roads, wnode, Vec3{0.f, 0.02f, 0.f})) ++attached;
-            if (w.bridges.vertexCount() && attachMeshData(host, base + "_bridges", w.bridges, wnode, Vec3{0.f, 0.f, 0.f}, 10)) ++attached; // matId 10 = bridge waterline in the lighting pass
-            placeAll(w.roadProps, "roadprop");
-            // G39a landscape: causal clutter baked into one static mesh (vertex colors per kind)
-            if (!w.clutter.empty()) {
-                fuhgl::render::MeshData baked;
-                for (const auto& c : w.clutter) {
-                    const fuhgl::math::Mat4 m = fuhgl::math::translate(c.position) *
-                                                fuhgl::math::rotateY(c.rotY) *
-                                                fuhgl::math::scale({c.scale, c.scale, c.scale});
-                    const fuhgl::math::Mat3 m3(m);
-                    const std::uint32_t b0 = static_cast<std::uint32_t>(baked.vertexCount());
-                    for (std::size_t i = 0; i < c.mesh.vertexCount(); ++i) {
-                        const float* v = &c.mesh.vertices[i * 11];
-                        const fuhgl::math::Vec4 p = m * fuhgl::math::Vec4{v[0], v[1], v[2], 1.f};
-                        const fuhgl::math::Vec3 n = fuhgl::math::normalize(m3 * fuhgl::math::Vec3{v[3], v[4], v[5]});
-                        const float nv[11] = {p.x, p.y, p.z, n.x, n.y, n.z, v[6], v[7], v[8], v[9], v[10]};
-                        baked.vertices.insert(baked.vertices.end(), nv, nv + 11);
-                    }
-                    for (const std::uint32_t idx : c.mesh.indices) baked.indices.push_back(b0 + idx);
-                }
-                if (baked.vertexCount() && attachMeshData(host, base + "_clutter", baked, wnode, Vec3{0.f, 0.f, 0.f})) ++attached;
+    const std::string base = argStr(a, "name", "world");
+    const procedural::GeneratedWorld* w = nullptr;
+    if (doAttach && host.commands) {
+        // 13e: generation + attach as ONE undoable command (AI -> MCP -> Command -> Engine);
+        // the command owns the generated world (no copy)
+        auto cmd = std::make_unique<GenerateWorldCommand>(host, parent, p, base);
+        GenerateWorldCommand* raw = cmd.get();
+        if (!host.commands->execute(std::move(cmd), err)) return jsonNull();
+        w = &raw->world();
+        report = raw->report();
+        attached = raw->attachedCount();
+    } else {
+        directWorld = procedural::generateWorld(p, &report);
+        w = &directWorld;
+        if (doAttach) {
+            if (!attachGeneratedWorld(host, parent, base, *w, err, &attached)) {
+                if (err) *err = "worldgen: nothing attached (no resolver/arena)";
+                return jsonNull();
             }
         }
     }
     return payload({{"mode", jsonString(mode)}, {"seed", jsonNumber(p.seed)},
-                    {"gridW", jsonNumber(w.gridW)}, {"gridH", jsonNumber(w.gridH)},
-                    {"heightScale", jsonNumber(w.heightScale)},
-                    {"waterLevelWorld", jsonNumber(w.waterLevelWorld)},
-                    {"trees", jsonNumber(static_cast<double>(w.trees.size()))},
-                    {"bushes", jsonNumber(static_cast<double>(w.bushes.size()))},
-                    {"rocks", jsonNumber(static_cast<double>(w.rocks.size()))},
-                    {"buildings", jsonNumber(static_cast<double>(w.buildings.size()))},
-                    {"cities", jsonNumber(static_cast<double>(w.cities.size()))},
-                    {"settlements", jsonNumber(static_cast<double>(w.settlements.size()))},
-                    {"cityCells", jsonNumber(static_cast<double>(w.cells.size()))},
-                    {"settlements", jsonNumber(static_cast<double>(w.settlements.size()))},
-                    {"roadProps", jsonNumber(static_cast<double>(w.roadProps.size()))},
-                    {"clutter", jsonNumber(static_cast<double>(w.clutter.size()))},
-                    {"lifeZones", jsonNumber(static_cast<double>(w.lifeZones.size()))},
+                    {"gridW", jsonNumber(w->gridW)}, {"gridH", jsonNumber(w->gridH)},
+                    {"heightScale", jsonNumber(w->heightScale)},
+                    {"waterLevelWorld", jsonNumber(w->waterLevelWorld)},
+                    {"trees", jsonNumber(static_cast<double>(w->trees.size()))},
+                    {"bushes", jsonNumber(static_cast<double>(w->bushes.size()))},
+                    {"rocks", jsonNumber(static_cast<double>(w->rocks.size()))},
+                    {"buildings", jsonNumber(static_cast<double>(w->buildings.size()))},
+                    {"cities", jsonNumber(static_cast<double>(w->cities.size()))},
+                    {"settlements", jsonNumber(static_cast<double>(w->settlements.size()))},
+                    {"cityCells", jsonNumber(static_cast<double>(w->cells.size()))},
+                    {"settlements", jsonNumber(static_cast<double>(w->settlements.size()))},
+                    {"roadProps", jsonNumber(static_cast<double>(w->roadProps.size()))},
+                    {"clutter", jsonNumber(static_cast<double>(w->clutter.size()))},
+                    {"lifeZones", jsonNumber(static_cast<double>(w->lifeZones.size()))},
                     {"attachedNodes", jsonNumber(attached)},
-                    {"worldHash", jsonString(procedural::worldHash(w).hex())},
+                    {"worldHash", jsonString(procedural::worldHash(*w).hex())},
                     {"stages", [&] {
                          std::vector<io::Json> st;
                          for (const procedural::WorldStageRecord& r : report.stages)

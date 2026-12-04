@@ -14,6 +14,10 @@
 #include <cmath>
 #include <cstdint>
 
+#include <fuhglgraphics/math/deterministic.hpp>
+
+namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
+
 namespace fuhglgraphics::procedural {
 
 namespace {
@@ -44,7 +48,7 @@ float smoothstep01(float e0, float e1, float x) {
 
 /// @brief Rodrigues rotation of `v` around unit `axis` by `angle` radians.
 Vec3 rotateAroundAxis(Vec3 v, const Vec3& axis, float angle) {
-    const float c = std::cos(angle), s = std::sin(angle);
+    const float c = dmath::cos(angle), s = dmath::sin(angle);
     return v * c + fuhgl::math::cross(axis, v) * s + axis * (fuhgl::math::dot(axis, v) * (1.f - c));
 }
 
@@ -71,7 +75,7 @@ void addCylinder(fuhgl::render::MeshData& md, const Vec3& p0, const Vec3& p1, fl
     const std::uint32_t base = static_cast<std::uint32_t>(md.vertexCount());
     for (int i = 0; i < sides; ++i) {
         const float a = 2.f * fuhgl::math::kPi * i / sides;
-        const Vec3 n = uu * std::cos(a) + vv * std::sin(a);
+        const Vec3 n = uu * dmath::cos(a) + vv * dmath::sin(a);
         const float wet = wetSideFactor(n, windDir);
         const float mossMask = clamp01(mossCoverage * wet - 0.15f);
         const Vec3 c = fuhgl::math::lerp(color, moss, mossMask);
@@ -299,7 +303,7 @@ ScaTree spaceColonization(const GrowthForm& form, const EcoEnvironment& eco, con
     const auto envelope = [&](float y01) {
         switch (form.crown) {
             case CrownShape::Conical: return 1.f - 0.92f * y01;                               // cone
-            case CrownShape::Columnar: return 0.55f + 0.45f * std::sin(y01 * fuhgl::math::kPi); // narrow column
+            case CrownShape::Columnar: return 0.55f + 0.45f * dmath::sin(y01 * fuhgl::math::kPi); // narrow column
             case CrownShape::Umbrella: return y01 < 0.55f ? 0.25f + 1.3f * y01 : 1.f - 0.9f * (y01 - 0.55f); // flat top
             case CrownShape::Dome: return std::sqrt(std::max(0.f, 1.f - y01 * y01));        // hemisphere
             case CrownShape::Weeping:
@@ -313,11 +317,11 @@ ScaTree spaceColonization(const GrowthForm& form, const EcoEnvironment& eco, con
     attractors.reserve(static_cast<std::size_t>(p.attractors));
     for (int i = 0; i < p.attractors; ++i) {
         const float a = 2.f * fuhgl::math::kPi * rng.nextf();
-        const float y01 = std::pow(rng.nextf(), 1.f - 0.8f * dens);
+        const float y01 = dmath::pow(rng.nextf(), 1.f - 0.8f * dens);
         const float r = crownR * std::max(0.05f, envelope(y01)) * std::sqrt(rng.nextf());
         const float y = crownBase + (crownTop - crownBase) * y01;
-        attractors.push_back({r * std::cos(a) + form.windLean.x * y, y,
-                              r * std::sin(a) + form.windLean.z * y});
+        attractors.push_back({r * dmath::cos(a) + form.windLean.x * y, y,
+                              r * dmath::sin(a) + form.windLean.z * y});
     }
 
     // skeleton: root + initial trunk tip
@@ -330,8 +334,8 @@ ScaTree spaceColonization(const GrowthForm& form, const EcoEnvironment& eco, con
         ScaNode tip;
         const float a = 2.f * fuhgl::math::kPi * (s2 + rng.nextf() * 0.5f) / stems;
         const float tilt = stems > 1 ? 0.55f : 0.f;
-        tip.pos = {form.windLean.x * p.step + std::cos(a) * tilt * p.step, p.step,
-                   form.windLean.z * p.step + std::sin(a) * tilt * p.step};
+        tip.pos = {form.windLean.x * p.step + dmath::cos(a) * tilt * p.step, p.step,
+                   form.windLean.z * p.step + dmath::sin(a) * tilt * p.step};
         tip.parent = 0;
         tip.depth = 1;
         tree.nodes.push_back(tip);
@@ -483,10 +487,10 @@ void applyPipeModel(ScaTree& tree, float tipRadius, float exponent) {
     for (int i = count - 1; i >= 0; --i) {
         ScaNode& nd = tree.nodes[i];
         float r = 0.f;
-        if (nd.alive) r = childCount[i] == 0 ? tipRadius : std::pow(sumR[i], 1.f / n);
+        if (nd.alive) r = childCount[i] == 0 ? tipRadius : dmath::pow(sumR[i], 1.f / n);
         nd.radius = r;
         if (nd.parent >= 0 && nd.alive) {
-            sumR[nd.parent] += std::pow(r, n);
+            sumR[nd.parent] += dmath::pow(r, n);
             ++childCount[nd.parent];
         }
     }
@@ -566,7 +570,7 @@ VegetationMesh generatePalm(const GrowthForm& form0, const VegetationParams& p) 
     const float H = form.maxHeight;
     // trunk: quadratic curve base -> top, leaning with the wind (+ seeded extra lean)
     const float la = rng.nextf() * 2.f * fuhgl::math::kPi;
-    const Vec3 lean = windDir * (0.12f * H) + Vec3{std::cos(la), 0.f, std::sin(la)} * (0.06f * H);
+    const Vec3 lean = windDir * (0.12f * H) + Vec3{dmath::cos(la), 0.f, dmath::sin(la)} * (0.06f * H);
     const int segs = 14;
     const float r0 = 0.18f * p.scale + 0.012f * H, r1 = 0.11f * p.scale + 0.006f * H;
     Vec3 prev{0.f, 0.f, 0.f};
@@ -585,7 +589,7 @@ VegetationMesh generatePalm(const GrowthForm& form0, const VegetationParams& p) 
     const float frondLen = (0.32f + 0.08f * rng.nextf()) * H;
     for (int f = 0; f < fronds; ++f) {
         const float a = 2.f * fuhgl::math::kPi * (f + rng.range(-0.25f, 0.25f)) / fronds;
-        const Vec3 out2{std::cos(a), 0.f, std::sin(a)};
+        const Vec3 out2{dmath::cos(a), 0.f, dmath::sin(a)};
         const float rise = rng.range(0.15f, 0.65f); // young fronds stand up, old ones hang
         const float age = 1.f - rise;               // 0 = young (light), 1 = old (dark)
         Vec3 sp = top;

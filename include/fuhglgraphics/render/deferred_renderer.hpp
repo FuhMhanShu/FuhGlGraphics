@@ -65,6 +65,10 @@ namespace fuhglgraphics::water {
 class WaterSurface;
 }
 
+namespace fuhglgraphics::gpu {
+class SimFieldTexture;
+}
+
 namespace fuhglgraphics::weather {
 class WeatherSystem;
 }
@@ -75,6 +79,11 @@ namespace fuhglgraphics::render {
 /// F46 shadow kit occupies units 11..15 (moments 2D/array, point cube depth/moments,
 /// scene depth); FuhGLCore's built-in pipelines use units 3..10.
 inline constexpr int kTextureUnitSkyCube = 16;
+
+/// @brief 12d: G-buffer pass-local unit for the live simulation field atlas. Unit 2 is free
+/// in that pass (materials sit on 3/4/5; the shadow units are lighting-pass-only), so no
+/// GL 3.3-max combined-unit budget is exceeded.
+inline constexpr int kTextureUnitSimFields = 2;
 
 /// @brief G3 deferred renderer. Usage: create(w, h) once with a current GL context,
 /// then per frame fill a fuhgl::render::SceneView and call render(scene).
@@ -132,7 +141,8 @@ public:
                 const water::WaterSurface* water = nullptr, // G13 water surface (FrameData::water)
                 const std::vector<const anim::GpuSkinner*>* skins = nullptr, // G14 (FrameData::skins)
                 const std::vector<float>* subsurface = nullptr, // G33 SSS factors, parallel to scene.items (FrameData::subsurface)
-                const weather::WeatherSystem* weather = nullptr); // G38 (FrameData::weather)
+                const weather::WeatherSystem* weather = nullptr, // G38 (FrameData::weather)
+                const std::vector<bool>* simTint = nullptr); // 12d sim-field tint opt-in, parallel to scene.items (FrameData::simTint)
 
     /// @brief LDR output target (RGBA8, tonemapped when Effect::Tonemap is on).
     fuhgl::Framebuffer& output();
@@ -234,6 +244,11 @@ public:
     /// casters are drawn in full by the shadow passes. Not drawn in the water reflection.
     /// The vector and the batches must stay alive until render() returns.
     void setInstanceBatches(const std::vector<InstanceBatch*>* batches) { instanceBatches_ = batches; }
+    /// @brief 12d: live simulation field atlas (gpu::SimFieldTexture) sampled in the G-buffer
+    /// pass for the items that opted in (MeshEntry::simTint — terrain): the drought/burn-scar
+    /// tint of WorldSimulation::surfaceTint() applied in-shader instead of baked into the albedo
+    /// texture. The texture must stay alive (and updated per frame) until render() returns.
+    void setSimFields(const gpu::SimFieldTexture* sim) { simFields_ = sim; }
 
     // --- settings --------------------------------------------------------------------
     /// @brief Render scale in (0, 1]: G-buffer/lighting/TAA run at output*scale and are
@@ -524,16 +539,20 @@ public:
     float lastFrameMs() const { return lastFrameMs_; }
 
     // --- Milestone A: profiling + render-graph introspection ------------------------------
-    /// @brief Frame profiler: scopes "reflection", "shadows", "gbuffer", "post" (one child per
+    /// @brief Frame profiler: top-level scopes "reflection", "shadows", "gbuffer", "post" (one child per
     /// executed post-graph pass) and "hud", GPU times via timestamp queries when available,
     /// draw/triangle/pass counters. Created by create(); enabled by default (setEnabled(false)
     /// turns it into a no-op). Results lag up to two frames (non-blocking readback).
     GpuProfiler& profiler() { return profiler_; }
     const GpuProfiler& profiler() const { return profiler_; }
-    /// @brief Snapshot of the post graph: declared resources (size/format/VRAM), passes with
+    /// @brief Snapshot of the render graph (A5: the whole frame — reflection, shadows, gbuffer
+    /// and the post chain are passes of one graph): declared resources (size/format/VRAM), passes with
     /// inputs/outputs, whether they ran last frame and their averaged CPU/GPU time, plus the
     /// compiled execution order. See renderGraphToDot()/renderGraphToJson().
     RenderGraphInfo postGraphInfo() const;
+    /// @brief A5: identical to postGraphInfo() (kept for API compatibility) — the frame passes
+    /// are part of the graph, so there is only one snapshot.
+    RenderGraphInfo frameGraphInfo() const;
     /// @brief A3: share post-graph textures between resources whose lifetimes in the frame
     /// do not overlap (FuhGLCore F48 transient aliasing; default on). Only hdrTexture(),
     /// texSsao() and the "hbao" target stay readable after render(); other chain textures
@@ -581,10 +600,13 @@ private:
     /// @brief G40: (re)declares all post-graph resources + passes (built-in chain + custom
     /// passes + comic + present) and compiles the graph. Called from createInternal().
     bool buildPostGraph();
+    void renderShadows();     ///< A5: body of the "shadows" graph pass (uses frame_)
+    void renderGBufferPass(); ///< A5: body of the "gbuffer" graph pass (sun disk, jitter, G-buffer)
     void renderGBuffer(const fuhgl::render::SceneView& scene,
                        const std::vector<std::uint32_t>* materialIds,
                        const std::vector<const anim::GpuSkinner*>* skins,
-                       const std::vector<float>* subsurface);
+                       const std::vector<float>* subsurface,
+                       const std::vector<bool>* simTint);
     void drawDecals(const fuhgl::render::SceneView& scene);
     /// @brief G40: output of the previous pass in the final chain before custom pass `index`
     /// (resource "ldr" for index 0 / when none of them is enabled).
@@ -624,7 +646,11 @@ private:
     void drawDof(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawTonemap(fuhgl::render::RenderGraph::PassContext& ctx);   ///< G40: writes the "ldr" resource now
     void drawComic(fuhgl::render::RenderGraph::PassContext& ctx);       ///< G40, final chain (Effect::ComicLook)
-    void drawPresent(fuhgl::render::RenderGraph::PassContext& ctx);     ///< G40: last pass, copies the chain end into output()
+    void drawPresent(fuhgl::render::RenderGraph::PassContext& ctx);
+    /// @brief Sky seen in mirror reflections (planar reflection + water): the procedural
+    /// weather sky gradient when Effect::Sky is on, else the static sky dimmed by the weather.
+    struct ReflSky { fuhgl::math::Vec3 top, bottom; bool useCube = false; float scale = 1.f; };
+    ReflSky reflectionSky() const;     ///< G40: last pass, copies the chain end into output()
     void drawHud(); ///< G10 HUD, called from render() after the post graph
     void applyCapabilities();
     void gate(Effect e, bool& flag);
@@ -670,6 +696,7 @@ private:
     const std::vector<FireSource>* fires_ = nullptr; ///< G44 fires (setFires)
     const std::vector<const MaterialInstance*>* materialInstances_ = nullptr; ///< B2 (setMaterialInstances)
     const std::vector<InstanceBatch*>* instanceBatches_ = nullptr; ///< C1 (setInstanceBatches)
+    const gpu::SimFieldTexture* simFields_ = nullptr; ///< 12d live sim field atlas (setSimFields)
     bool glassActive_ = false, fireActive_ = false, hazeActive_ = false; ///< resolved per frame
     std::vector<PostPass> customPasses_; ///< G40: user post passes (survive createInternal/resize)
     const weather::WeatherSystem* curWeather_ = nullptr; ///< G38: active weather state this frame
@@ -685,6 +712,21 @@ private:
     float lastFrameMs_ = 0.f;    ///< measured render() duration (HUD)
     GpuProfiler profiler_;       ///< Milestone A frame profiler (survives createInternal)
     RenderGraphInfo graphDecl_;  ///< post-graph declarations recorded by buildPostGraph()
+    /// @brief A5: per-frame inputs of the frame passes (reflection/shadows/gbuffer). They are
+    /// self-targeted passes of the render graph (FuhGLCore F50); render() fills this before
+    /// executing the graph and clears it afterwards (the pointers refer to render()'s locals).
+    struct FrameData {
+        fuhgl::render::SceneView* scene = nullptr;            ///< frame copy (the shadow pass publishes on it)
+        const fuhgl::render::SceneView* shadowView = nullptr; ///< shadow casters only
+        fuhgl::math::Mat4 reflViewProj{};
+        fuhgl::math::Vec3 reflEye{};
+        const std::vector<std::uint32_t>* materialIds = nullptr;
+        const std::vector<const anim::GpuSkinner*>* skins = nullptr;
+        const std::vector<float>* subsurface = nullptr;
+        const std::vector<bool>* simTint = nullptr;
+    };
+    FrameData frame_;
+    bool postScopeOpen_ = false; ///< the profiler "post" scope is open (first post-chain pass opened it)
     /// @brief A2 routing rule of one post pass (parallel to graphDecl_.passes): `active`
     /// empty = always runs; `passthrough` = its off-path is an exact copy of input 0.
     struct PassRule {

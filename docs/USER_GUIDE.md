@@ -43,7 +43,7 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   ```
 - **glTF import (G4).** `fuhglgraphics::io::loadGltf(path)` loads glTF 2.0 files (.gltf/.glb;
   core + `KHR_materials_pbrMetallicRoughness`, embedded base64 / external `.bin` buffers /
-  GLB BIN chunk, PNG/JPEG decoded via Qt QImage when built `WITH_QT`) into plain data
+  GLB BIN chunk, PNG/JPEG decoded by the built-in decoders, no Qt needed) into plain data
   (`GltfAsset`: meshes as FuhGLCore `render::MeshData`, materials, images, nodes, scenes).
   `io::instantiateGltf(asset, scene, gpu)` maps the default scene onto the G9 scene graph
   with GL meshes/materials/textures (needs a current GL context). Errors are `bool` + log,

@@ -220,7 +220,8 @@ void testCityLayout() {
     for (const auto& c : w.cells)
         if (c.tile >= 0 && w.tiles[c.tile].name == "plaza") ++plazaTiles;
     CHECK(w.parkCellCount >= plazaTiles);
-    CHECK(w.buildings.size() + static_cast<std::size_t>(w.parkCellCount) ==
+    // every block cell is a house, a park or a civic building (school / hall / church ...)
+    CHECK(w.buildings.size() + static_cast<std::size_t>(w.parkCellCount) + w.landmarks.size() ==
           static_cast<std::size_t>(blocks));
     std::set<int> roofTypes;
     int withGlass = 0, facades[6] = {0, 0, 0, 0, 0, 0};
@@ -548,11 +549,13 @@ void testLandscapeSettlementsAndRoads() {
             CHECK(w.roadDistanceAt(b.position.x, b.position.z) > p.roads.highwayWidth * 0.5f * 0.9f);
         }
     }
-    // vegetation keeps off the roads (trees/rocks only where the road mask is low)
+    // vegetation keeps off the roads (trees/rocks only where the road mask is below the
+    // documented carriageway limit — the scatter refuses those cells outright)
+    const float roadLimit = GeneratedWorld::kVegetationRoadMaskLimit;
     for (const auto& t : w.trees)
-        CHECK(sampleMap(w.roadMask, g, w.sizeX, t.position.x, t.position.z) < 0.7f);
+        CHECK(sampleMap(w.roadMask, g, w.sizeX, t.position.x, t.position.z) < roadLimit);
     for (const auto& r : w.rocks)
-        CHECK(sampleMap(w.roadMask, g, w.sizeX, r.position.x, r.position.z) < 0.7f);
+        CHECK(sampleMap(w.roadMask, g, w.sizeX, r.position.x, r.position.z) < roadLimit);
     // road props (milestones/lanterns/signs/walls) exist and carry meshes
     for (const auto& prop : w.roadProps) CHECK(prop.mesh.vertexCount() > 0);
     // determinism of the whole road/settlement phase
@@ -986,6 +989,36 @@ void testWorldMode() {
     for (const auto& s : w0.settlements) CHECK(s.kind == SettlementKind::Hamlet);
 }
 
+void testWorldEras() {
+    // the same landscape seed in all three eras: modern unchanged, pre-modern worlds follow
+    // the era rules everywhere (houses, roads, bridges) and differ in their hash
+    WorldGenParams p = landscapeParams();
+    p.settlementCount = 3;
+    p.housesPerSettlement = 6;
+    p.treeCount = 10;
+    p.bushCount = 5;
+    const GeneratedWorld modern = generateWorld(p);
+    WorldGenParams pm = p;
+    pm.era = Era::Modern;
+    CHECK(worldHash(generateWorld(pm)).quantized == worldHash(modern).quantized);
+    for (Era era : {Era::Medieval, Era::Antique}) {
+        WorldGenParams pe = p;
+        pe.era = era;
+        const GeneratedWorld w = generateWorld(pe);
+        CHECK(w.buildings.size() > 0);
+        for (const auto& b : w.buildings) {
+            CHECK(b.facade != static_cast<int>(FacadeMaterial::Concrete));
+            CHECK(b.roofMaterial != static_cast<int>(RoofMaterial::Metal) &&
+                  b.roofMaterial != static_cast<int>(RoofMaterial::Membrane));
+            if (era == Era::Antique) CHECK(b.roofMaterial == static_cast<int>(RoofMaterial::ClayTiles));
+        }
+        CHECK(w.roadSurface != RoadSurface::Asphalt);
+        CHECK(worldHash(w).quantized != worldHash(modern).quantized);
+        // same era twice -> identical
+        CHECK(worldHash(generateWorld(pe)).quantized == worldHash(w).quantized);
+    }
+}
+
 void runProceduralWorldgenTests() {
     testVegetationPrototypes();
     testWorldHash();
@@ -1008,4 +1041,5 @@ void runProceduralWorldgenTests() {
     testOpenCityGate();
     testHamletHousesFootprints();
     testWorldMode();
+    testWorldEras();
 }

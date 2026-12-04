@@ -1,9 +1,34 @@
 #include "fuhglgraphics/scene/node.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <random>
 
 namespace fuhglgraphics::scene {
+
+namespace {
+
+std::atomic<std::uint64_t>& graphStampCounter() {
+    static std::atomic<std::uint64_t> stamp{1};
+    return stamp;
+}
+
+} // namespace
+
+std::uint64_t graphStamp() { return graphStampCounter().load(std::memory_order_relaxed); }
+
+void markGraphChanged() { graphStampCounter().fetch_add(1, std::memory_order_relaxed); }
+
+namespace {
+std::atomic<std::uint64_t>& contentStampCounter() {
+    static std::atomic<std::uint64_t> stamp{1};
+    return stamp;
+}
+} // namespace
+
+std::uint64_t contentStamp() { return contentStampCounter().load(std::memory_order_relaxed); }
+
+void markContentChanged() { contentStampCounter().fetch_add(1, std::memory_order_relaxed); }
 
 // --- Instancing -----------------------------------------------------------------------
 
@@ -60,6 +85,7 @@ Node& Node::addChild(std::unique_ptr<Node> child) {
     child->setParent(this);
     Node& ref = *child;
     children_.push_back(std::move(child));
+    markGraphChanged();
     return ref;
 }
 
@@ -72,6 +98,7 @@ bool Node::removeChild(Node* child) {
         if (it->get() == child) {
             child->setParent(nullptr);
             children_.erase(it);
+            markGraphChanged();
             return true;
         }
     }
@@ -84,6 +111,7 @@ std::unique_ptr<Node> Node::takeChild(Node* child) {
             child->setParent(nullptr);
             std::unique_ptr<Node> out = std::move(*it);
             children_.erase(it);
+            markGraphChanged();
             return out;
         }
     }
@@ -95,16 +123,11 @@ bool Node::detach(const Component* c) {
         if (it->get() == c) {
             const_cast<Component*>(c)->setNode(nullptr);
             components_.erase(it);
+            markGraphChanged();
             return true;
         }
     }
     return false;
-}
-
-void Node::updateWorld(const fuhgl::math::Mat4& parentWorld) {
-    worldMatrix_ = parentWorld * localMatrix();
-    for (auto& ch : children_) ch->updateWorld(worldMatrix_);
-    computeAabb();
 }
 
 void Node::computeAabb() {

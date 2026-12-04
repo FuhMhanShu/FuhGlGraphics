@@ -4,6 +4,7 @@
 
 #include "test_framework.hpp"
 #include "gltf_fixture.hpp"
+#include "png_fixture.hpp"
 
 #include <fuhglgraphics/io/glb_export.hpp>
 #include <fuhglgraphics/io/gltf.hpp>
@@ -18,10 +19,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-
-#ifdef FUHGLGRAPHICS_WITH_QT
-#include <QImage>
-#endif
 
 using namespace fuhglgraphics::io;
 
@@ -185,27 +182,23 @@ void testGltf() {
     }
 }
 
-#ifdef FUHGLGRAPHICS_WITH_QT
-// WITH_QT builds: decodeImage must turn a real PNG (written by QImage) back into RGBA8.
+// decodeImage must turn a generated PNG (tests/png_fixture.hpp) back into RGBA8 -- the
+// glTF texture path no longer requires Qt, so this runs in every build.
 void testGltfImageDecode() {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "fgg-test-io";
-    std::filesystem::create_directories(dir);
-    const std::string pngPath = (dir / "px.png").string();
-    {
-        QImage img(4, 2, QImage::Format_RGBA8888);
-        img.fill(QColor(0, 0, 0, 255));
-        img.setPixelColor(1, 0, QColor(10, 20, 30, 255));
-        img.setPixelColor(3, 1, QColor(200, 100, 50, 128));
-        CHECK(img.save(QString::fromStdString(pngPath), "PNG"));
-    }
-    std::ifstream f(pngPath, std::ios::binary);
-    const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    fuhglgraphicstest::PngSampleImage source;
+    source.width = 4;
+    source.height = 2;
+    source.colorType = 6;
+    source.bitDepth = 8;
+    source.samples = {0,   0,   0,   255, 10,  20, 30,  255, 0,   0,   0,   255, 0,   0,   0,   255,
+                      0,   0,   0,   255, 0,   0,  0,   255, 0,   0,   0,   255, 200, 100, 50, 128};
+    const std::vector<unsigned char> bytes = fuhglgraphicstest::buildPng(source);
     CHECK(!bytes.empty());
 
     GltfImage img;
     std::string err;
     CHECK(GltfAsset::decodeImage(bytes, img, &err));
-    if (!err.empty()) std::fprintf(stderr, "  decodeImage err/warn: %s\n", err.c_str());
+    CHECK(err.empty());
     CHECK(img.decoded && img.width == 4 && img.height == 2 && img.rgba.size() == 4u * 2u * 4u);
     if (img.rgba.size() == 4u * 2u * 4u) {
         const std::size_t p10 = (0u * 4u + 1u) * 4u; // pixel (1, 0)
@@ -215,12 +208,13 @@ void testGltfImageDecode() {
         CHECK(img.rgba[p31 + 0] == 200 && img.rgba[p31 + 1] == 100 && img.rgba[p31 + 2] == 50 &&
               img.rgba[p31 + 3] == 128);
     }
-    // garbage bytes must fail cleanly
+    // garbage bytes must fail cleanly and leave the image untouched
     GltfImage bad;
     const std::vector<unsigned char> junk = {'n', 'o', 't', 'a', 'n', 'i', 'm', 'a', 'g', 'e'};
     CHECK(!GltfAsset::decodeImage(junk, bad, &err));
+    CHECK(!err.empty());
+    CHECK(!bad.decoded && bad.rgba.empty());
 }
-#endif
 
 } // namespace
 
@@ -376,7 +370,5 @@ void runIoTests() {
     testBase64();
     testGltf();
     testGlbExport();
-#ifdef FUHGLGRAPHICS_WITH_QT
     testGltfImageDecode();
-#endif
 }
