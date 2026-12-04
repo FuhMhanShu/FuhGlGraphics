@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `gl_smoke_gpu_assets`: the reload check compared against a freed asset pointer (allocator-dependent, failed on CI); the old derived key is now stored before the reload.
+
 ### Added (streaming upload, F51)
 
 - `ChunkMeshData::spheres`: bounding spheres of all LOD levels are computed on the worker threads; the GL thread no longer scans vertices (needs FuhGLCore `FUHGL_MESH_UPLOAD_F51`).

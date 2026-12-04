@@ -122,6 +122,7 @@ int main() {
     expect(created >= 1, "update() creates the GPU asset");
     const gpu::GpuMeshAsset* meshAsset = gpuAssets.findMeshes(quad.id);
     expect(meshAsset && !meshAsset->primitives.empty(), "mesh asset resident");
+    const std::uint64_t oldDerivedKey = meshAsset ? meshAsset->derivedKey : 0; // the asset is freed on reload
     expect(meshAsset->primitives[0]->vertexCount() == 4, "quad vertex count");
     expect(meshAsset->primitives[0]->indexCount() == 6, "quad index count");
     expect(registry.stats(gpu::ResourceCategory::Geometry).bytes > 0, "registry tracks geometry");
@@ -173,7 +174,7 @@ int main() {
         if (!created) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     const gpu::GpuMeshAsset* reloaded = gpuAssets.findMeshes(quad.id);
-    expect(reloaded && reloaded->derivedKey != meshAsset->derivedKey, "reloaded from the new key");
+    expect(reloaded && reloaded->derivedKey != oldDerivedKey, "reloaded from the new key");
 
     // --- release / clear: registry and stats follow ---
     expect(gpuAssets.release(quad.id), "release the reloaded mesh");
