@@ -266,9 +266,9 @@ std::uint64_t textureBytes(const TextureDesc& t);
 
 /// @brief Skin shading parameters (dual-lobe GGX + separable SSSS profile).
 struct SkinMaterial {
-    float lobeRoughness0 = 0.48f;   ///< broad lobe (skin micro structure)
+    float lobeRoughness0 = 0.55f;   ///< broad lobe (skin micro structure)
     float lobeRoughness1 = 0.22f;   ///< sharp lobe (oily film)
-    float lobeMix = 0.15f;          ///< weight of the sharp lobe
+    float lobeMix = 0.1f;           ///< weight of the sharp lobe
     float specularF0 = 0.028f;      ///< IOR ~1.4
     float sssWidth = 0.012f;        ///< scatter radius in world units (meters)
     fuhgl::math::Vec3 scatterFalloff{1.0f, 0.37f, 0.3f}; ///< per channel (red scatters furthest)
@@ -281,6 +281,9 @@ struct SkinMaterial {
     float cavityStrength = 1.f;
     float wrinkleStrength = 1.f;
     float translucency = 1.f;       ///< back-lit transmission of thin parts (ears, nose, fingers)
+    float freckles = 0.f;           ///< 0..1 freckle density on nose/cheeks (light skin, seeded)
+    float redness = 0.35f;          ///< 0..1 flush on cheeks, nose tip, ears, around the mouth
+    float mottle = 0.5f;            ///< 0..1 low-frequency tone variation (skin is never uniform)
     fuhgl::math::Vec3 headCenter{0.f, 1.6f, 0.f}; ///< bind-space origin of the wrinkle projection
     /// @brief Crease direction per wrinkle channel (radians in the bind-space xy plane, face
     /// toward +Z): forehead/chin horizontal, glabella vertical, nasolabial along the fold,

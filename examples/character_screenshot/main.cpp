@@ -232,7 +232,7 @@ void drawInstance(const Instance& in, const AssetGpu& gpu, const m::Mat4& viewPr
     const GLuint ib = buffer(GL_ELEMENT_ARRAY_BUFFER, sm.indices);
 
     // 4. uniforms
-    const ch::LightsUbo lu = ch::makeLightsUbo(camPos, {0.30f, 0.34f, 0.40f}, {0.11f, 0.09f, 0.07f}, lights);
+    const ch::LightsUbo lu = ch::makeLightsUbo(camPos, {0.16f, 0.18f, 0.21f}, {0.06f, 0.05f, 0.04f}, lights);
     const ch::SkinUbo skU = ch::makeSkinUbo(a, ch::wrinkleWeights(a, w));
     const ch::EyeUbo eyU = ch::makeEyeUbo(a);
     const GLuint u0 = rawBuffer(GL_UNIFORM_BUFFER, &lu, sizeof(lu));
@@ -316,9 +316,9 @@ bool render(const char* path, int W, int H, const std::vector<Instance>& insts, 
     const m::Mat4 vp = m::perspective(fovY, static_cast<float>(W) / H, zNear, zFar) *
                        m::lookAt(eye, target, {0.f, 1.f, 0.f});
     std::vector<ch::CharacterLight> lights = {
-        {true, m::normalize(m::Vec3{0.45f, -0.55f, -0.70f}), {3.4f, 3.1f, 2.8f}, 0.f},   // warm key, front left
+        {true, m::normalize(m::Vec3{0.45f, -0.55f, -0.70f}), {5.2f, 4.8f, 4.3f}, 0.f},   // warm key, front left
         {true, m::normalize(m::Vec3{-0.5f, -0.25f, 0.85f}), {1.3f, 1.6f, 2.2f}, 0.f},    // cool rim from behind
-        {false, eye + m::Vec3{2.5f, 0.5f, -0.5f}, {6.f, 6.f, 6.5f}, 12.f},               // fill
+        {false, eye + m::Vec3{2.5f, 0.5f, -0.5f}, {3.f, 3.f, 3.3f}, 12.f},               // fill
     };
     const GLuint progMorph = program({{GL_COMPUTE_SHADER, ch::morphComputeShaderGlsl()}}, "morph");
     const GLuint progDrivers = program({{GL_COMPUTE_SHADER, ch::poseDriverComputeShaderGlsl()}}, "drivers");

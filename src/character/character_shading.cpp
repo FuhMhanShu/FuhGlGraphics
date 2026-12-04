@@ -130,7 +130,62 @@ layout(std140, binding = 1) uniform SkinParams {
     vec4 scatter;        // falloff rgb, sss strength
     vec4 zombie;         // decay, wetness
     vec4 woundColor;
+    vec4 tone;           // freckles, redness, mottle
 };
+
+// --- procedural noise in bind space (sticks to the skin in every pose) ---
+float hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+float vnoise(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x), mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y);
+    float b = mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x), mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y);
+    return mix(a, b, f.z);
+}
+// Worley F1 + the random value of the nearest cell
+vec2 worley(vec3 p) {
+    vec3 i = floor(p);
+    float best = 9.0, id = 0.0;
+    for (int z = -1; z <= 1; ++z)
+        for (int y = -1; y <= 1; ++y)
+            for (int x = -1; x <= 1; ++x) {
+                vec3 c = i + vec3(x, y, z);
+                vec3 j = vec3(hash31(c), hash31(c + 17.1), hash31(c + 41.7));
+                float d = length(c + j - p);
+                if (d < best) { best = d; id = hash31(c + 7.3); }
+            }
+    return vec2(best, id);
+}
+// skin color variation: mottling, flush zones, freckles, pore-scale speckle (face + hands)
+vec3 skinTone(vec3 albedo, uint region) {
+    vec3 p = vBindPos;
+    vec3 q = (p - headCenter.xyz) / 0.23;               // head space (head heights)
+    float face = region == 1u ? 1.0 : 0.0;
+    float exposed = (region == 1u || region == 4u || region == 0u) ? 1.0 : 0.0;
+    // low-frequency mottling: luminance + a slight red/yellow hue drift
+    float m = vnoise(p * 28.0) * 0.6 + vnoise(p * 75.0) * 0.4 - 0.5;
+    albedo *= 1.0 + tone.z * 0.09 * m * exposed;
+    albedo = mix(albedo, albedo * vec3(1.04, 0.97, 0.95), clamp(tone.z * m * 2.0, 0.0, 1.0) * exposed);
+    // flush: cheeks, nose tip, ears and around the mouth carry more blood
+    float cheeks = exp(-((abs(q.x) - 0.17) * (abs(q.x) - 0.17) / 0.006 + (q.y + 0.09) * (q.y + 0.09) / 0.01));
+    float nose = exp(-(q.x * q.x / 0.002 + (q.y + 0.14) * (q.y + 0.14) / 0.004)) * step(0.3, q.z);
+    float ears = smoothstep(0.32, 0.4, abs(q.x)) * exp(-(q.y + 0.05) * (q.y + 0.05) / 0.02);
+    float mouth = exp(-(q.x * q.x / 0.015 + (q.y + 0.3) * (q.y + 0.3) / 0.004)) * 0.5;
+    float flush = clamp(cheeks + nose + ears + mouth, 0.0, 1.0) * tone.y * face;
+    albedo = mix(albedo, albedo * vec3(1.05, 0.82, 0.8), flush * 0.6);
+    // freckles: Worley cells (~4 mm), only some cells, denser on nose bridge and cheeks
+    float zone = exp(-(q.x * q.x / 0.06 + (q.y + 0.08) * (q.y + 0.08) / 0.02)) * step(0.2, q.z);
+    vec2 w = worley(p * 240.0);
+    float spot = smoothstep(0.32, 0.12, w.x) * step(w.y, tone.x * (0.25 + 0.75 * zone));
+    albedo = mix(albedo, albedo * vec3(0.74, 0.58, 0.46), spot * face * (0.5 + 0.5 * zone));
+    // pore-scale speckle
+    albedo *= 0.975 + 0.05 * vnoise(p * 900.0) * exposed;
+    return albedo;
+}
 layout(binding = 0) uniform sampler2D uDetailNormal;
 layout(binding = 1) uniform sampler2D uWrinkleNormal;
 
@@ -138,6 +193,17 @@ layout(binding = 1) uniform sampler2D uWrinkleNormal;
 // tangent — white primary (surface reflection, shifted to the root), hair-colored secondary
 // (light through the fiber, shifted to the tip); roots darker (volume self-shadowing)
 void shadeHair(vec3 N, vec3 albedo) {
+    // split the ribbon into tapered fibers of random length (no flat bands, no cut ends);
+    // the per-ribbon seed comes from the strand's color tint
+    float seed = fract(vColor.r * 91.7 + vColor.g * 37.13 + vColor.b * 11.9);
+    const float FIBERS = 7.0;
+    float t = vUv.x * FIBERS + seed * 3.0;
+    float fid = floor(t);
+    float r1 = hash31(vec3(fid, seed * 113.0, 1.7)), r2 = hash31(vec3(fid, seed * 71.0, 9.3));
+    float halfW = mix(0.42, 0.1, vUv.y) * (0.65 + 0.35 * r1);
+    float len = 0.7 + 0.3 * r2;
+    if (abs(fract(t) - 0.5) > halfW || vUv.y > len || r1 < 0.1) discard;
+    albedo *= 0.85 + 0.3 * r2;
     vec3 T = normalize(vTangent.xyz);
     vec3 V = normalize(cameraPos.xyz - vWorldPos);
     if (dot(N, V) < 0.0) N = -N;                         // double-sided ribbons
@@ -234,6 +300,7 @@ void main() {
     float lobeMix = skin ? lobes.z : 0.0;
     vec3 f0 = vec3(lobes.w);
     vec3 albedo = vColor.rgb;
+    if (material == 0u) albedo = skinTone(albedo, region);
     vec3 V = normalize(cameraPos.xyz - vWorldPos);
     float NdotV = max(dot(N, V), 1e-4);
     float specOcc = mix(1.0, cavity, wrinkle.z);
@@ -438,6 +505,7 @@ SkinUbo makeSkinUbo(const CharacterAsset& a, const std::array<float, 8>& wr) {
     set4(u.scatter, s.scatterFalloff.x, s.scatterFalloff.y, s.scatterFalloff.z, 1.f);
     set4(u.zombie, z.decay, z.woundWetness, 0.f, 0.f);
     set4(u.woundColor, z.woundColor.x, z.woundColor.y, z.woundColor.z, 1.f);
+    set4(u.tone, s.freckles, s.redness, s.mottle, 0.f);
     return u;
 }
 

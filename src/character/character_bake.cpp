@@ -1737,6 +1737,15 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
     addBaseTextures(in.materials, in.name, opt.textureSize, true, true, in.materials.skin.detailTiling);
     in.materials.eye.irisColor = look.iris;
     in.materials.eye.irisRadius = 0.58f;  // visible iris incl. the corneal magnification (sheet)
+    {
+        // freckles on light skin (seeded: some people have many, most few), flush everywhere
+        const float light = 1.f - fuhgl::math::clamp(traits.skinTone, 0.f, 1.f);
+        const float h = pd::hash01(seed, 77u);
+        in.materials.skin.freckles = light * light * (h < 0.35f ? 0.55f + 0.4f * h : 0.12f * h);
+        in.materials.skin.redness = 0.25f + 0.25f * light;
+        in.materials.skin.mottle = 0.5f;
+        if (zombie) { in.materials.skin.redness = 0.f; in.materials.skin.freckles *= 0.3f; }
+    }
     in.materials.eye.pupilRadius = 0.24f;
     in.materials.eye.scleraColor = look.sclera;
     if (zombie) {

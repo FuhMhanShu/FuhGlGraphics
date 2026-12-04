@@ -599,6 +599,15 @@ HumanLook deriveHumanLook(const HumanTraits& t, unsigned seed) {
     const float sp = st * 3.f;
     const int si = std::min(2, static_cast<int>(sp));
     L.skin = fuhgl::math::lerp(skinRamp[si], skinRamp[si + 1], sp - si);
+    // the ramp is authored in sRGB; shading is linear (sRGB values used as linear albedo gave
+    // the pale porcelain look): measured light skin albedo is ~0.6 / 0.4 / 0.3 (linear)
+    // calibrated on the reference sheet under the studio lights (cheek hue ~20 deg, saturation
+    // ~0.33, value ~0.72): rosier and darker than the plain conversion
+    L.skin = Vec3{std::pow(L.skin.x, 2.2f) * 0.72f, std::pow(L.skin.y, 2.2f) * 0.63f, std::pow(L.skin.z, 2.2f) * 0.76f};
+    {
+        const float lum = 0.2126f * L.skin.x + 0.7152f * L.skin.y + 0.0722f * L.skin.z;
+        L.skin = fuhgl::math::lerp(L.skin, Vec3{lum, lum, lum}, 0.22f) * 1.08f; // saturation ~0.3
+    }
     L.skin = fuhgl::math::lerp(L.skin, Vec3{0.80f, 0.74f, 0.70f} * (L.skin.x + 0.1f), 0.15f * elderly);
     L.lips = fuhgl::math::lerp(L.skin, Vec3{0.62f, 0.27f, 0.29f} * (0.55f + 0.5f * L.skin.x), 0.7f);
     // hair: blond..brown..black, greying from ~40, white at ~80

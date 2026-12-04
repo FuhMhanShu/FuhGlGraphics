@@ -79,8 +79,9 @@ struct SkinUbo {
     float scatter[4];        ///< falloff rgb, w = SSS strength
     float zombie[4];         ///< decay, wound wetness, 0, 0
     float woundColor[4];
+    float tone[4];           ///< freckles, redness, mottle, 0
 };
-static_assert(sizeof(SkinUbo) == 176, "std140 layout of SkinParams");
+static_assert(sizeof(SkinUbo) == 192, "std140 layout of SkinParams");
 
 /// @brief binding 2 `EyeParams`.
 struct EyeUbo {
