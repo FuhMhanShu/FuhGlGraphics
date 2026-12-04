@@ -7,6 +7,7 @@
 // Pure CPU, deterministic per seed, no GL.
 
 #include <fuhglgraphics/procedural/creaturegen.hpp>
+#include <fuhglgraphics/procedural/creature_rig.hpp>
 
 #include <fuhglgraphics/procedural/marching_cubes.hpp>
 #include <fuhglgraphics/procedural/noise.hpp>
@@ -283,11 +284,49 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, dBoneX = 1e9f, carveK = 0.f, eyeK = 0.f;
     float overKw = 0.f, overW = 0.f; // distance-weighted overlay blend radius (continuous)
     float dLate = 1e9f, lateK = 0.f;  // carves after the overlays (eye fissures)
+    // tissue bodies (TissueLayer nodes): bones, muscles, fat pads in their own channels
+    float tBone = 1e9f, tMuscle = 1e9f, tFat = 1e9f, tSkin = 1e9f, tBoneHull = 1e9f, tBoneCarve = 1e9f;
+    const bool skinView = an.view == AnatomyView::Skin;
+    const float tissueK = an.tissueSkinK > 0.f ? an.tissueSkinK : 0.6f * an.skinBlendK;
     for (const Skeleton::Prim& prim : skel.prims()) {
         if (p.x < prim.aabbMin.x - margin || p.x > prim.aabbMax.x + margin ||
             p.y < prim.aabbMin.y - margin || p.y > prim.aabbMax.y + margin ||
             p.z < prim.aabbMin.z - margin || p.z > prim.aabbMax.z + margin)
             continue;
+        if (prim.layer != TissueLayer::Body) {
+            if (prim.carve) { // openings in the bones (orbits, nasal aperture): skeleton views only
+                tBoneCarve = std::fmin(tBoneCarve, ellipsoidSdf(p, prim.a, prim.ra, prim.ell));
+                continue;
+            }
+            float pd;
+            if (prim.capsule) {
+                // fusiform belly: full radius in the middle, `tendon` x radius at the ends
+                const Vec3 ab = prim.b - prim.a;
+                const float l2 = fuhgl::math::dot(ab, ab);
+                const float t = l2 > 1e-12f ? fuhgl::math::clamp(fuhgl::math::dot(p - prim.a, ab) / l2, 0.f, 1.f) : 0.f;
+                const float prof = prim.tendon + (1.f - prim.tendon) * std::pow(std::fmax(0.f, std::sin(fuhgl::math::kPi * t)), 0.6f);
+                pd = fuhgl::math::length((p - prim.a) - ab * t) - (prim.ra + (prim.rb - prim.ra) * t) * prof;
+            } else {
+                pd = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
+            }
+            switch (prim.layer) {
+                // head tissue (skull, jaw muscles) stays inside the sculpted head: it is shown in
+                // the anatomy views but never shapes the skin
+                case TissueLayer::DeepBone: tBone = sminK(tBone, pd, an.boneBlendK * prim.blend); break;
+                case TissueLayer::Skeletal:
+                    tBone = sminK(tBone, pd, an.boneBlendK * prim.blend);
+                    if (prim.part != BodyPart::Head) tBoneHull = sminK(tBoneHull, pd, an.boneBlendK * prim.blend);
+                    break;
+                case TissueLayer::Muscle:
+                    tMuscle = sminK(tMuscle, pd, an.muscleBlendK * prim.blend * 0.5f);
+                    if (prim.part != BodyPart::Head) tSkin = sminK(tSkin, pd, tissueK * prim.blend);
+                    break;
+                case TissueLayer::Fat: tFat = sminK(tFat, pd, tissueK * prim.blend); break;
+                default: break;
+            }
+            continue;
+        }
+        if (!skinView) continue; // classic blob prims belong to the skin only
         if (prim.carve && prim.lateCarve) {
             dLate = std::fmin(dLate, ellipsoidSdf(p, prim.a, prim.ra, prim.ell));
             lateK = std::fmax(lateK, 0.25f * prim.ra * std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z)));
@@ -354,6 +393,21 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
                                                     prim.ell);
             dBone = keratin ? std::fmin(dBone, pb) : sminK(dBone, pb, an.boneBlendK);
         }
+    }
+    if (!skinView) { // ecorche / skeleton views of a tissue body
+        if (tBoneCarve < 1e8f) tBone = -sminK(-tBone, tBoneCarve, 0.3f * an.boneBlendK);
+        float d = tBone;
+        if (an.view == AnatomyView::Muscles) d = sminK(tMuscle, tBone, 0.3f * an.muscleBlendK);
+        return d;
+    }
+    if (tSkin < 1e8f || tBoneHull < 1e8f || tFat < 1e8f) {
+        // skin over the tissue body: smooth hull of the muscles, subcutaneous bones (skull,
+        // clavicles, iliac crest, knees, shins, ankles) and fat pads, plus the fat layer
+        float tb = sminK(tSkin, tFat, tissueK);
+        tb = sminK(tb, tBoneHull, 0.35f * tissueK);
+        dSkin = sminK(dSkin, tb, an.skinBlendK);
+        // (deep bones and head tissue stay out of the surface; the hull already holds the muscles)
+        dBone = sminK(dBone, tBoneHull, an.boneBlendK);
     }
     dSkin -= an.fatThickness; // subcutaneous fat layer
     float dFlesh = sminK(dMuscle, dSkin, an.muscleBlendK);
@@ -1132,10 +1186,21 @@ std::vector<Vec3> creatureGaitPose(const Skeleton& skel, const Gait& gait, float
 
 Skeleton applyPose(const Skeleton& skel, const std::vector<Vec3>& pose) {
     Skeleton out = skel;
-    if (pose.size() != skel.nodes.size()) return out;
-    for (std::size_t i = 0; i < out.nodes.size(); ++i) {
+    const std::size_t nj = skel.finalized() ? static_cast<std::size_t>(skel.jointCount()) : skel.nodes.size();
+    if (pose.size() < nj) return out;
+    for (std::size_t i = 0; i < nj; ++i) {
         const int par = out.nodes[i].parent;
         out.nodes[i].offset = par >= 0 ? pose[i] - pose[static_cast<std::size_t>(par)] : pose[i];
+    }
+    if (nj < out.nodes.size()) {
+        // tissue (bones, muscles, fat) rides on its joint: rest offset rotated with the joint
+        const CreatureRig rig = buildRig(skel);
+        const RigPose rp = solveRigPose(rig, pose);
+        for (std::size_t i = nj; i < out.nodes.size(); ++i) {
+            const int par = out.nodes[i].parent;
+            if (par < 0 || static_cast<std::size_t>(par) >= nj) continue;
+            out.nodes[i].offset = rp.rot[static_cast<std::size_t>(par)] * (skel.worldPos(static_cast<int>(i)) - skel.worldPos(par));
+        }
     }
     out.finalize();
     return out;

@@ -128,8 +128,16 @@ Skeleton buildBlueprintSkeleton(const Blueprint& bp);
 // --- 2. anatomically layered SDF ----------------------------------------------------
 
 /// @brief Parameters of the three anatomical SDF layers + surface detail.
+/// @brief Which anatomical layers `anatomySdf()` returns (bodies built from TissueLayer nodes):
+/// the finished skin, the muscles over the skeleton (ecorche), or the bare skeleton.
+enum class AnatomyView : std::uint8_t { Skin = 0, Muscles = 1, Skeleton = 2 };
+
 struct Anatomy {
     unsigned seed = 1u;
+    AnatomyView view = AnatomyView::Skin;
+    /// @brief skin blend radius over the muscle layer (tissue bodies): small = defined
+    /// muscles under the skin, large = smooth / soft
+    float tissueSkinK = 0.f;
     float boneBlendK = 0.02f;     ///< small blend radius -> hard bone anchors / sharp keratin
     float muscleBlendK = 0.08f;   ///< medium radius -> muscle strands
     float skinBlendK = 0.25f;     ///< large radius -> soft skin/fat overlay

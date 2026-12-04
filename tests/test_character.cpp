@@ -659,9 +659,9 @@ void testHeadRefinement() {
     CHECK(!linked);
     CHECK(faceMassStructural);
     // head region refinement: stitched mesh is closed and 2-manifold, much denser on the head
-    pg::SurfaceMasks surf = pg::extractSurface(s, an, 72);
+    pg::SurfaceMasks surf = pg::extractSurface(s, an, 128); // resolves the neck muscles at the cut
     const std::size_t before = surf.mesh.vertexCount();
-    CHECK(ch::refineHeadRegion(surf, s, an, 90));
+    CHECK(ch::refineHeadRegion(surf, s, an, 150));
     CHECK(surf.mesh.vertexCount() > before);
     CHECK(surf.curvature.size() == surf.mesh.vertexCount() && surf.material.size() == surf.mesh.vertexCount());
     std::map<std::pair<unsigned, unsigned>, int> edges;

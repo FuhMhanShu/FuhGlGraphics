@@ -863,7 +863,7 @@ void testRig() {
     const Skeleton s = buildHumanSkeleton(hb);
     const CreatureRig rig = buildRig(s);
     const int nj = static_cast<int>(rig.jointCount());
-    CHECK(nj == static_cast<int>(s.nodes.size()));
+    CHECK(nj == s.jointCount() && nj < static_cast<int>(s.nodes.size())); // tissue nodes are no joints
     CHECK(rig.primaryChild[nodeIndex(s, "hipL")] == nodeIndex(s, "kneeL"));
     CHECK(rig.primaryChild[nodeIndex(s, "kneeL")] == nodeIndex(s, "ankleL"));
     CHECK(rig.primaryChild[nodeIndex(s, "ankleL")] == nodeIndex(s, "toeL"));

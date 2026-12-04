@@ -114,6 +114,34 @@ int Skeleton::addNode(const std::string& name, int parent, const Vec3& offset, f
 }
 
 void Skeleton::finalize() {
+    // tissue nodes last (stable), parents / link partners / skin joints remapped
+    {
+        const int cnt = static_cast<int>(nodes.size());
+        std::vector<int> order;
+        order.reserve(static_cast<std::size_t>(cnt));
+        for (int i = 0; i < cnt; ++i)
+            if (nodes[static_cast<std::size_t>(i)].layer == TissueLayer::Body) order.push_back(i);
+        const int joints = static_cast<int>(order.size());
+        for (int i = 0; i < cnt; ++i)
+            if (nodes[static_cast<std::size_t>(i)].layer != TissueLayer::Body) order.push_back(i);
+        bool sorted = true;
+        for (int i = 0; i < cnt; ++i) sorted = sorted && order[static_cast<std::size_t>(i)] == i;
+        if (!sorted) {
+            std::vector<int> remap(static_cast<std::size_t>(cnt));
+            for (int i = 0; i < cnt; ++i) remap[static_cast<std::size_t>(order[static_cast<std::size_t>(i)])] = i;
+            std::vector<SkeletonNode> out;
+            out.reserve(nodes.size());
+            for (int i : order) {
+                SkeletonNode nd = nodes[static_cast<std::size_t>(i)];
+                if (nd.parent >= 0) nd.parent = remap[static_cast<std::size_t>(nd.parent)];
+                if (nd.linkTo >= 0) nd.linkTo = remap[static_cast<std::size_t>(nd.linkTo)];
+                if (nd.skinJoint >= 0) nd.skinJoint = remap[static_cast<std::size_t>(nd.skinJoint)];
+                out.push_back(std::move(nd));
+            }
+            nodes = std::move(out);
+        }
+        m_jointCount = joints;
+    }
     const int n = static_cast<int>(nodes.size());
     m_world.assign(n, Vec3{0.f, 0.f, 0.f});
     for (int i = 0; i < n; ++i) {
@@ -122,9 +150,19 @@ void Skeleton::finalize() {
     }
     m_prims.clear();
     m_prims.reserve(n * 2);
+    // tissue capsules end in their own (tapered) caps: their end nodes need no ellipsoid
+    std::vector<char> capsuleEnd(static_cast<std::size_t>(n), 0);
+    for (int i = 0; i < n; ++i)
+        if (nodes[i].layer != TissueLayer::Body && nodes[i].linkTo >= 0 && nodes[i].linkTo < n) {
+            capsuleEnd[static_cast<std::size_t>(i)] = 1;
+            capsuleEnd[static_cast<std::size_t>(nodes[i].linkTo)] = 1;
+        }
     for (int i = 0; i < n; ++i) {
         const SkeletonNode& nd = nodes[i];
         const Vec3 c = m_world[i];
+        if (nd.noGeometry) continue;
+        const bool tissue = nd.layer != TissueLayer::Body;
+        if (!capsuleEnd[static_cast<std::size_t>(i)]) {
         // ellipsoid prim at the node
         Prim e;
         e.a = c;
@@ -135,7 +173,10 @@ void Skeleton::finalize() {
         e.part = nd.part;
         e.node = i;
         e.carve = nd.carve;
-        e.overlay = !nd.linkToParent && !nd.carve && !nd.structural && nd.parent >= 0 && nd.part != BodyPart::Bone;
+        e.overlay = !tissue && !nd.linkToParent && !nd.carve && !nd.structural && nd.parent >= 0 && nd.part != BodyPart::Bone;
+        e.layer = nd.layer;
+        e.tendon = nd.tendon;
+        e.skinJoint = nd.skinJoint >= 0 ? nd.skinJoint : i;
         e.wound = nd.wound && nd.carve;
         e.lateCarve = nd.lateCarve && nd.carve;
         const Vec3 ext = Vec3{nd.radius * nd.ellipsoid.x, nd.radius * nd.ellipsoid.y,
@@ -143,17 +184,23 @@ void Skeleton::finalize() {
         e.aabbMin = c - ext;
         e.aabbMax = c + ext;
         m_prims.push_back(e);
-        // tapered capsule to the parent (limbs / neck / tail links)
-        if (nd.parent >= 0 && nd.parent < i && nd.linkToParent && !nd.carve) {
+        }
+        // tapered capsule to the parent (limbs / neck / tail links) or to `linkTo`
+        const int partner = nd.linkTo >= 0 && nd.linkTo < n ? nd.linkTo : (nd.linkToParent ? nd.parent : -1);
+        if (partner >= 0 && (nd.linkTo >= 0 || partner < i) && !nd.carve) {
             Prim cp;
             cp.a = c;
-            cp.b = m_world[nd.parent];
-            cp.ra = nd.radius * 0.85f;
-            cp.rb = nodes[nd.parent].radius * 0.85f;
+            cp.b = m_world[partner];
+            const float rf = tissue ? 1.f : 0.85f;
+            cp.ra = nd.radius * rf;
+            cp.rb = nodes[partner].radius * rf;
+            cp.layer = nd.layer;
+            cp.tendon = nd.tendon;
+            cp.skinJoint = nd.skinJoint >= 0 ? nd.skinJoint : nd.parent;
             cp.capsule = true;
             cp.ell = {1.f, 1.f, 1.f};
             cp.blend = nd.blend;
-            cp.part = nodes[nd.parent].part; // the link belongs to the parent's segment
+            cp.part = tissue ? nd.part : nodes[nd.parent].part; // the link belongs to the parent's segment
             cp.node = i;
             const float r = std::fmax(cp.ra, cp.rb);
             cp.aabbMin = Vec3{std::fmin(c.x, cp.b.x) - r, std::fmin(c.y, cp.b.y) - r,

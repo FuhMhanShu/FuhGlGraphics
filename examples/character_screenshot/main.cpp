@@ -9,6 +9,7 @@
 #include <fuhglgraphics/character/character_shading.hpp>
 #include <fuhglgraphics/character/character_skinning.hpp>
 #include <fuhglgraphics/character/character_ssss.hpp>
+#include <fuhglgraphics/procedural/humangen.hpp>
 #include <fuhglgraphics/character/character_textures.hpp>
 
 #include <fuhgl/fuhgl.hpp>
@@ -418,6 +419,106 @@ void main() {
     return fuhglgraphics::screenshot::writePng(path, px.data(), W, H); // bottom-up rows
 }
 
+/// @brief Anatomy triptych: skeleton | muscles | skin of a human, meshed from the same
+/// skeleton-first body (Anatomy::view), studio-lit with a plain forward shader.
+bool renderAnatomy(const char* path, const pg::HumanTraits& traits, unsigned seed, int res) {
+    pg::HumanBlueprint bp = pg::deriveHumanBlueprint(traits, seed);
+    bp.hair = pg::HairStyle::Bald;
+    const pg::Skeleton skel = pg::buildHumanSkeleton(bp);
+    const pg::Anatomy an0 = pg::deriveHumanAnatomy(bp);
+    const pg::HumanLook look = pg::deriveHumanLook(traits, seed);
+    struct Item { fuhgl::render::MeshData mesh; float x; };
+    std::vector<Item> items;
+    const float spacing = 0.62f * bp.stature;
+    const pg::AnatomyView views[3] = {pg::AnatomyView::Skeleton, pg::AnatomyView::Muscles, pg::AnatomyView::Skin};
+    for (int k = 0; k < 3; ++k) {
+        pg::Anatomy an = an0;
+        an.view = views[k];
+        pg::SurfaceMasks surf = pg::extractSurface(skel, an, res);
+        if (k == 2) {
+            pg::HumanLook nude = look;
+            nude.top = nude.bottom = nude.shoes = nude.skin;
+            pg::paintHuman(surf, skel, bp, nude, an);
+        } else {
+            pg::paintAnatomyView(surf, skel, views[k]);
+        }
+        std::printf("  %s view: %zu vertices\n", k == 0 ? "skeleton" : k == 1 ? "muscle" : "skin", surf.mesh.vertexCount());
+        items.push_back({std::move(surf.mesh), (static_cast<float>(k) - 1.f) * spacing});
+    }
+    const int W = 1500, H = 1100;
+    GLuint fbo = 0;
+    G().glGenFramebuffers(1, &fbo);
+    G().glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    GLuint col = colorTarget(W, H, GL_RGBA16F), dep = 0;
+    G().glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, col, 0);
+    G().glGenTextures(1, &dep);
+    G().glBindTexture(GL_TEXTURE_2D, dep);
+    G().glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, W, H, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    G().glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, dep, 0);
+    const GLenum b0 = GL_COLOR_ATTACHMENT0;
+    G().glDrawBuffers(1, &b0);
+    G().glViewport(0, 0, W, H);
+    G().glClearColor(0.f, 0.f, 0.f, 0.f);
+    G().glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    G().glEnable(GL_DEPTH_TEST);
+    const GLuint prog = program({{GL_VERTEX_SHADER, R"GLSL(#version 430 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNrm;
+layout(location = 2) in vec3 aCol;
+layout(location = 0) uniform mat4 uViewProj;
+layout(location = 1) uniform vec3 uOffset;
+out vec3 vPos; out vec3 vNrm; out vec3 vCol;
+void main() { vPos = aPos + uOffset; vNrm = aNrm; vCol = aCol; gl_Position = uViewProj * vec4(vPos, 1.0); })GLSL"},
+                                 {GL_FRAGMENT_SHADER, R"GLSL(#version 430 core
+in vec3 vPos; in vec3 vNrm; in vec3 vCol;
+layout(location = 2) uniform vec3 uEye;
+out vec4 o;
+void main() {
+    vec3 N = normalize(vNrm), V = normalize(uEye - vPos);
+    vec3 L1 = normalize(vec3(-0.4, 0.6, 0.8)), L2 = normalize(vec3(0.6, 0.3, -0.5));
+    vec3 c = vCol;
+    float d = max(dot(N, L1), 0.0) * 1.0 + max(dot(N, L2), 0.0) * 0.35 + 0.25 * (N.y * 0.5 + 0.5);
+    vec3 H = normalize(L1 + V);
+    float s = pow(max(dot(N, H), 0.0), 40.0) * 0.18;
+    vec3 lin = c * d + vec3(s);
+    o = vec4(pow(lin / (1.0 + lin), vec3(1.0 / 2.2)) * 1.25, 1.0);
+})GLSL"}}, "anatomy");
+    const float h = bp.stature;
+    const m::Vec3 eye{0.f, 0.52f * h, 3.3f * h}, tgt{0.f, 0.5f * h, 0.f};
+    const m::Mat4 vp = m::perspective(0.36f, static_cast<float>(W) / H, 0.1f, 50.f) * m::lookAt(eye, tgt, {0.f, 1.f, 0.f});
+    G().glUseProgram(prog);
+    G().glUniformMatrix4fv(0, 1, GL_FALSE, vp.m);
+    G().glUniform3f(2, eye.x, eye.y, eye.z);
+    for (const Item& it : items) {
+        GLuint vao = 0;
+        G().glGenVertexArrays(1, &vao);
+        G().glBindVertexArray(vao);
+        buffer(GL_ARRAY_BUFFER, it.mesh.vertices);
+        G().glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 44, reinterpret_cast<const void*>(0));
+        G().glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 44, reinterpret_cast<const void*>(12));
+        G().glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 44, reinterpret_cast<const void*>(24));
+        for (GLuint l = 0; l < 3; ++l) G().glEnableVertexAttribArray(l);
+        buffer(GL_ELEMENT_ARRAY_BUFFER, it.mesh.indices);
+        G().glUniform3f(1, it.x, 0.f, 0.f);
+        G().glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(it.mesh.indices.size()), GL_UNSIGNED_INT, nullptr);
+    }
+    G().glFinish();
+    // background: dark studio grey; composite the HDR target over it
+    std::vector<float> px(static_cast<std::size_t>(W) * H * 4);
+    G().glReadPixels(0, 0, W, H, GL_RGBA, GL_FLOAT, px.data());
+    std::vector<unsigned char> out(static_cast<std::size_t>(W) * H * 4);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(W) * H; ++i) {
+        const float a = px[i * 4 + 3];
+        const float y = static_cast<float>(i / static_cast<std::size_t>(W)) / H;
+        const float bg = 0.2f + 0.06f * y;
+        for (int c = 0; c < 3; ++c)
+            out[i * 4 + static_cast<std::size_t>(c)] =
+                static_cast<unsigned char>(std::lround(255.f * std::min(1.f, a > 0.f ? px[i * 4 + static_cast<std::size_t>(c)] : bg)));
+        out[i * 4 + 3] = 255;
+    }
+    return fuhglgraphics::screenshot::writePng(path, out.data(), W, H);
+}
+
 m::Mat4 placeAt(float x, float z, float yaw) {
     return m::translate({x, 0.f, z}) * m::toMat4(m::fromAxisAngle(yaw, {0.f, 1.f, 0.f}));
 }
@@ -451,6 +552,13 @@ int main(int argc, char** argv) {
     zp.seed = 3u;
     pg::Ecology eco;
     eco.bodyMassKg = 35.f;
+    if (argc > 2 && std::string(argv[2]) == "anatomy") { // only the anatomy triptychs
+        std::printf("anatomy (male):\n");
+        if (!renderAnatomy((prefix + "_anatomy_male.png").c_str(), man, 5u, 520)) return 1;
+        std::printf("anatomy (female):\n");
+        if (!renderAnatomy((prefix + "_anatomy_female.png").c_str(), woman, 11u, 520)) return 1;
+        return 0;
+    }
     const ch::CharacterAsset aWoman = ch::bakeHumanCharacter(woman, 11u);
     const ch::CharacterAsset aMan = ch::bakeHumanCharacter(man, 5u);
     const ch::CharacterAsset aZombie = ch::bakeHumanCharacter(man, 23u, {}, &zp);
@@ -490,6 +598,11 @@ int main(int argc, char** argv) {
         if (!render((prefix + "_lineup.png").c_str(), 1600, 860, insts, g, {0.2f, 1.05f, 5.4f}, {0.2f, 0.85f, 0.f}, 33.f, true))
             return 1;
     }
+    // anatomy triptychs: skeleton | muscles | skin
+    std::printf("anatomy (male):\n");
+    if (!renderAnatomy((prefix + "_anatomy_male.png").c_str(), man, 5u, 520)) return 1;
+    std::printf("anatomy (female):\n");
+    if (!renderAnatomy((prefix + "_anatomy_female.png").c_str(), woman, 11u, 520)) return 1;
     std::printf("wrote %s_portrait.png, %s_lineup.png\n", prefix.c_str(), prefix.c_str());
     return 0;
 }

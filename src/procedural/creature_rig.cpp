@@ -60,7 +60,7 @@ Mat4 trs(const Vec3& t, const Quat& r) {
 
 CreatureRig buildRig(const Skeleton& skel) {
     CreatureRig rig;
-    const int n = static_cast<int>(skel.nodes.size());
+    const int n = skel.finalized() ? skel.jointCount() : static_cast<int>(skel.nodes.size());
     rig.names.resize(n);
     rig.parents.resize(n);
     rig.restPos.resize(n);
@@ -101,7 +101,8 @@ CreatureRig buildRig(const Skeleton& skel) {
 RigPose solveRigPose(const CreatureRig& rig, const std::vector<Vec3>& jp) {
     const int n = static_cast<int>(rig.jointCount());
     RigPose out;
-    out.pos = jp.size() == static_cast<std::size_t>(n) ? jp : rig.restPos;
+    // poses may list every skeleton node (joints first): the joint prefix drives the rig
+    out.pos = jp.size() >= static_cast<std::size_t>(n) ? std::vector<Vec3>(jp.begin(), jp.begin() + n) : rig.restPos;
     out.rot.assign(n, Quat{});
     for (int i = 0; i < n; ++i) {
         const int c = rig.primaryChild[i];
@@ -126,7 +127,7 @@ anim::SkinWeights computeSkinWeights(const fuhgl::render::MeshData& mesh, const 
     sw.joints.assign(vc * 4, 0);
     sw.weights.assign(vc * 4, 0.f);
     const auto& prims = skel.prims();
-    const int nj = static_cast<int>(skel.nodes.size());
+    const int nj = skel.finalized() ? skel.jointCount() : static_cast<int>(skel.nodes.size());
     const float bw = std::fmax(1e-5f, blendWidth);
     std::vector<float> jd(static_cast<std::size_t>(nj));
     // joint-graph distances: only joints within 2 hops of the nearest joint may influence a
@@ -153,8 +154,8 @@ anim::SkinWeights computeSkinWeights(const fuhgl::render::MeshData& mesh, const 
         for (const Skeleton::Prim& pr : prims) {
             if (pr.carve) continue;
             // ellipsoid -> its node; link capsule -> the parent's bone (the segment it rotates)
-            const int j = pr.capsule ? skel.nodes[pr.node].parent : pr.node;
-            if (j < 0) continue;
+            const int j = pr.skinJoint >= 0 ? pr.skinJoint : (pr.capsule ? skel.nodes[pr.node].parent : pr.node);
+            if (j < 0 || j >= nj) continue;
             const float d = primDistance(pr, p);
             jd[j] = std::fmin(jd[j], d);
             dmin = std::fmin(dmin, d);

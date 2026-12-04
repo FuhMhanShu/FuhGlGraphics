@@ -354,6 +354,17 @@ bool refineHeadRegion(procedural::SurfaceMasks& surf, const Skeleton& skel, cons
     mn = mn - Vec3{margin, margin, margin};
     mx = mx + Vec3{margin, margin, margin};
     mn.y = cutY - 0.06f * hh; // the region only has to reach just below the cut
+    // the region must contain the whole body cross-section at the cut (neck + trapezius slope),
+    // else it is clipped by its side walls and the stitch sees open boundaries
+    {
+        const float band = 0.08f * hh;
+        for (std::size_t v = 0; v < surf.mesh.vertexCount(); ++v) {
+            const float* f = &surf.mesh.vertices[v * 11u];
+            if (std::fabs(f[1] - cutY) > band) continue;
+            mn.x = std::fmin(mn.x, f[0] - margin); mx.x = std::fmax(mx.x, f[0] + margin);
+            mn.z = std::fmin(mn.z, f[2] - margin); mx.z = std::fmax(mx.z, f[2] + margin);
+        }
+    }
     if (mx.y <= cutY) return false;
     const procedural::SurfaceMasks headSurf = procedural::extractSurfaceRegion(skel, an, resolution, mn, mx);
     if (headSurf.mesh.indices.empty()) return false;
@@ -702,6 +713,7 @@ CharacterClip bakeClip(const SkeletonData& sk, const std::string& name, float du
         const float key = duration * static_cast<float>(f) / static_cast<float>(frames);
         const float t = loop ? duration * static_cast<float>(f % frames) / static_cast<float>(frames) : key;
         std::vector<Vec3> pos = poseAt(t);
+        if (pos.size() > n) pos.resize(n); // poses list every node: the joints come first
         if (pos.size() != n) pos = sk.bindPos;
         solveRotations(sk, pos, spineRef, rot);
         for (std::size_t i = 0; i < n; ++i) {
@@ -1375,7 +1387,7 @@ Skeleton zombiePosture(const Skeleton& rest, const procedural::ZombieParams& zp)
 SkeletonData skeletonFromProcedural(const Skeleton& skel) {
     SkeletonData sk;
     const procedural::CreatureRig rig = procedural::buildRig(skel);
-    const std::size_t n = skel.nodes.size();
+    const std::size_t n = rig.jointCount(); // rig joints only (tissue nodes ride on them)
     sk.names = rig.names;
     sk.parent.resize(n);
     sk.primaryChild.resize(n);
@@ -1539,7 +1551,7 @@ void transferToShape(const MeshStreams& base, const Skeleton& baseSkel, const Sk
                      const Anatomy& targetAnatomy, int iterations, unsigned threads, MorphedMesh& out) {
     const std::uint32_t n = base.vertexCount;
     out.resize(n);
-    const std::size_t nj = baseSkel.nodes.size();
+    const std::size_t nj = static_cast<std::size_t>(baseSkel.jointCount()); // skin weights reference joints only
     const procedural::CreatureRig rig = procedural::buildRig(baseSkel);
 
     // per base joint: affine bone map into the target skeleton

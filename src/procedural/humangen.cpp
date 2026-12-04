@@ -157,6 +157,8 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
         bp.facialHair = r < 0.4f ? 0.f : (r < 0.75f ? 0.4f : 1.f);
     }
     bp.hairVolume = (0.3f + 0.7f * fuhgl::math::smoothstep(0.f, 3.f, age)) * (1.f - 0.3f * bp.elderly);
+    bp.muscle = mus * (1.f - 0.35f * bp.elderly);
+    bp.fat = fat;
     return bp;
 }
 
@@ -564,6 +566,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         }
     Skeleton s = std::move(b.s);
     s.finalize();
+    if (bp.anatomical) addHumanAnatomy(s, bp);
     return s;
 }
 
@@ -583,6 +586,13 @@ Anatomy deriveHumanAnatomy(const HumanBlueprint& bp) {
     an.scaleAmp = 0.f;                                        // no scales on humans
     an.scaleFreq = 30.f / H;
     an.fatThickness = 0.004f * H * clamp01(bp.bellyFat + 0.5f) + 0.006f * H * bp.babyFat;
+    if (bp.anatomical) {
+        // skin over the muscle layer: a moderate hull radius (overlapping bellies swell with a
+        // large one) + subcutaneous fat (women more, smoother contours)
+        const bool female = bp.sex == Sex::Female;
+        an.tissueSkinK = an.skinBlendK * (0.6f + 0.22f * bp.fat + (female ? 0.12f * bp.puberty : 0.f));
+        an.fatThickness += 0.0025f * H * (female ? 1.f + 0.8f * bp.puberty : 1.f) * (0.6f + bp.fat);
+    }
     return an;
 }
 
@@ -771,7 +781,7 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
         const Skeleton::Prim& prim = skel.prims()[np];
         // a capsule is the segment of its parent node (e.g. the upper arm belongs to the
         // shoulder), an ellipsoid belongs to its own node
-        const int node = prim.capsule ? skel.nodes[prim.node].parent : prim.node;
+        const int node = (prim.capsule && prim.layer == TissueLayer::Body) ? skel.nodes[prim.node].parent : prim.node;
         int reg = region[static_cast<std::size_t>(std::max(0, node))];
         const Vec3 q = (p - hc) / hh; // head-local coordinates in head heights
         const float fine = nz.fbm3(p.x * 60.f / H, p.y * 60.f / H, p.z * 60.f / H, 2, Noise::Base::Simplex);
