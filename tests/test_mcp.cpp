@@ -9,6 +9,7 @@
 #include "test_framework.hpp"
 #include "tests.hpp"
 
+#include <fuhglgraphics/assets/asset_database.hpp>
 #include <fuhglgraphics/io/asset_cache.hpp>
 #include <fuhglgraphics/io/gltf.hpp>
 #include <fuhglgraphics/mcp/jsonrpc.hpp>
@@ -872,6 +873,60 @@ void testAssetCache() {
 
 } // namespace
 
+/// B4d: asset browser tools over the AssetDatabase (list/filter, info with dependencies, import).
+void testAssetTools() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "fgg_mcp_assets";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "shaders");
+    fs::create_directories(root / "data");
+    auto put = [&](const char* rel, const char* text) { std::ofstream(root / rel) << text; };
+    put("shaders/common.glsl", "#pragma once\nfloat c() { return 1.0; }\n");
+    put("shaders/a.frag", "#version 330 core\n#include \"common.glsl\"\nvoid main() {}\n");
+    put("data/x.json", "{}");
+
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    std::string err;
+    CHECK(mcp::callTool("asset_list", jsonObject({}), host, &err).isNull()); // no database bound
+    CHECK(!err.empty());
+
+    assets::AssetDatabase db;
+    CHECK(db.open(root.string(), (root / ".cache").string(), &err));
+    host.assets = &db;
+
+    err.clear();
+    io::Json r = mcp::callTool("asset_import", jsonObject({}), host, &err);
+    CHECK(!r.isNull() && r.at("added").asInt(0) == 3 && r.at("imported").arr.size() == 3 && r.at("failed").arr.empty());
+    r = mcp::callTool("asset_import", jsonObject({}), host, &err); // incremental: nothing to do
+    CHECK(r.at("imported").arr.empty() && r.at("upToDate").asInt(0) == 3);
+
+    r = mcp::callTool("asset_list", jsonObject({}), host, &err);
+    CHECK(r.at("total").asInt(0) == 3 && r.at("assets").arr.size() == 3);
+    CHECK(r.at("assets").arr[0].at("path").asString() == "data/x.json"); // sorted by path
+    r = mcp::callTool("asset_list", obj({{"type", jsonString("shader")}, {"query", jsonString("a.")}}), host, &err);
+    CHECK(r.at("total").asInt(0) == 1 && r.at("assets").arr[0].at("path").asString() == "shaders/a.frag");
+    CHECK(r.at("assets").arr[0].at("imported").asBool(false));
+    r = mcp::callTool("asset_list", obj({{"limit", jsonNumber(1)}}), host, &err);
+    CHECK(r.at("total").asInt(0) == 3 && r.at("assets").arr.size() == 1);
+
+    r = mcp::callTool("asset_info", obj({{"path", jsonString("shaders/a.frag")}}), host, &err);
+    CHECK(r.at("type").asString() == "shader" && r.at("dependencies").arr.size() == 1 &&
+          r.at("dependencies").arr[0].asString() == "shaders/common.glsl" && r.at("derivedKey").asString().size() == 16);
+    const std::string id = r.at("id").asString();
+    r = mcp::callTool("asset_info", obj({{"path", jsonString("shaders/common.glsl")}}), host, &err);
+    CHECK(r.at("dependents").arr.size() == 1 && r.at("dependents").arr[0].asString() == "shaders/a.frag");
+    r = mcp::callTool("asset_info", obj({{"id", jsonString(id)}}), host, &err);
+    CHECK(r.at("path").asString() == "shaders/a.frag");
+    CHECK(mcp::callTool("asset_info", obj({{"path", jsonString("nope")}}), host, &err).isNull());
+
+    put("shaders/common.glsl", "#pragma once\nfloat c() { return 2.0; }\n"); // dependency edit re-imports the dependent
+    r = mcp::callTool("asset_import", jsonObject({}), host, &err);
+    CHECK(r.at("modified").asInt(0) == 1 && r.at("imported").arr.size() == 2);
+    fs::remove_all(root, ec);
+}
+
 void runMcpTests() {
     testJsonRpc();
     testToolCatalogBasics();
@@ -886,4 +941,5 @@ void runMcpTests() {
     testProceduralTools();
     testMcpServer();
     testAssetCache();
+    testAssetTools();
 }

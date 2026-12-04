@@ -29,7 +29,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Scene runtime hot paths (B3a) | DONE (−56 % instructions) | — |
 | Runtime scene view (B3b/B3c) | DONE (flat pre-order records, linear update, flat fill; opt-in incremental update via revision stamp) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
 | Asset database (B4a) | DONE (source → derived, ids, dependency graph, incremental import) | — |
-| GPU asset pipeline (B4b/B4c) | DONE for meshes + textures incl. PNG/JPEG import (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | GpuMaterial/GpuAnimation kinds, editor asset browser, shader library reading through the database: TODO |
+| GPU asset pipeline (B4b/B4c) | DONE for meshes + textures incl. PNG/JPEG import (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | GpuMaterial/GpuAnimation kinds, shader library reading through the database: TODO (asset browser: MCP tools done, B4d) |
 | GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
 | Scene instancing through batches (C2a), LOD batches (C2b) | DONE | — |
 | World streaming (G42 + C3a + C4) | DONE for terrain/vegetation/props/buildings/cities (cities opt-in via `streamCities`) | upload budget, LRU region cache, telemetry (`stats()`), registry done; no async *GPU* upload (GL-thread copy only): PARTIAL |
@@ -552,8 +552,13 @@ that already is an `"FGGT"` blob passes through; undecodable files fail the impo
 decoder's message. Tests: `test_asset_database` (real 2×2 PNG → FGGT pixels),
 `gl_smoke_gpu_assets` (PNG → GL texture 2×2, release).
 
-Next in B4: GpuMaterial/GpuAnimation asset kinds, the editor asset browser on the
-AssetDatabase, the shader library reading sources through the database.
+**B4d — asset browser as MCP tools (done):** `ToolHost::assets` + `asset_list` (type/path
+filter, limit), `asset_info` (by path or id: derived key, settings, dependencies, dependents)
+and `asset_import` (scan + incremental import). Qt-free, so the Qt-free editor (Editor 2.0)
+and LLMs share one view of the project; the edit → dependent re-import loop is tested
+(`test_mcp.cpp::testAssetTools`).
+
+Next in B4: GpuMaterial/GpuAnimation asset kinds, the shader library reading sources through the database.
 
 ## 5. Milestone C — GPU culling, indirect rendering, LOD, streaming
 

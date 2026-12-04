@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (B4d — asset browser MCP tools)
+
+- `asset_list`, `asset_info`, `asset_import` over `ToolHost::assets` (AssetDatabase): list/filter,
+  detail with dependencies/dependents, incremental scan + import. Qt-free.
+
 ### Added (B4c — PNG/JPEG textures in the asset database)
 
 - `.png`/`.jpg`/`.jpeg` importer (v1): decodes via `io::decodeImage` into the `FGGT` RGBA8
