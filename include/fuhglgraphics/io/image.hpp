@@ -19,6 +19,19 @@
 
 namespace fuhglgraphics::io {
 
+/// @brief Hard size limits of the decoders — checked on the *header*, before any buffer is
+/// allocated, so a few bytes claiming 65535 x 65535 cannot demand gigabytes (decompression /
+/// allocation bomb). 16384 matches the largest common `GL_MAX_TEXTURE_SIZE`; 2^27 pixels is
+/// 512 MiB of RGBA8 (e.g. 16384 x 8192).
+constexpr int kMaxImageSide = 16384;
+constexpr std::size_t kMaxImagePixels = std::size_t{1} << 27;
+
+/// @brief True when a `width` x `height` image is within the decoder limits (and non-empty).
+inline bool imageSizeAllowed(std::size_t width, std::size_t height) {
+    return width > 0 && height > 0 && width <= static_cast<std::size_t>(kMaxImageSide) &&
+           height <= static_cast<std::size_t>(kMaxImageSide) && width * height <= kMaxImagePixels;
+}
+
 /// @brief Decoded image in the one layout the renderer consumes: 8-bit RGBA, top-down
 /// rows, `rgba.size() == width * height * 4`. Transparent = alpha 0 where the source
 /// format has transparency (PNG alpha/tRNS; JPEG has none and yields alpha 255).

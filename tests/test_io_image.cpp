@@ -444,6 +444,49 @@ void makeInterlaced(std::vector<unsigned char>& png) {
     png[32] = static_cast<unsigned char>(crc & 0xFFu);
 }
 
+/// @brief Rewrites the IHDR width/height of a PNG and re-seals the chunk CRC.
+void setPngDimensions(std::vector<unsigned char>& png, std::uint32_t width, std::uint32_t height) {
+    if (png.size() < 33) return;
+    for (int i = 0; i < 4; ++i) {
+        png[16 + i] = static_cast<unsigned char>((width >> (24 - 8 * i)) & 0xFFu);
+        png[20 + i] = static_cast<unsigned char>((height >> (24 - 8 * i)) & 0xFFu);
+    }
+    const std::vector<unsigned char> typed(png.begin() + 12, png.begin() + 29);
+    const std::uint32_t crc = fuhglgraphicstest::detail::crc32Of(typed);
+    for (int i = 0; i < 4; ++i) png[29 + i] = static_cast<unsigned char>((crc >> (24 - 8 * i)) & 0xFFu);
+}
+
+/// @brief Header-only allocation bombs: a tiny file claiming a huge image fails *before* any
+/// pixel buffer exists (PNG and JPEG), and the size predicate matches the documented limits.
+void testImageSizeLimits() {
+    CHECK(imageSizeAllowed(1, 1));
+    CHECK(imageSizeAllowed(16384, 8192));
+    CHECK(!imageSizeAllowed(0, 16));
+    CHECK(!imageSizeAllowed(16385, 1));
+    CHECK(!imageSizeAllowed(16384, 16384)); // 2^28 pixels > 2^27
+    CHECK(!imageSizeAllowed(65535, 65535));
+
+    PngDecoder png;
+    std::vector<unsigned char> bomb = buildPng(rampedImage(2, 2, 6, 8));
+    setPngDimensions(bomb, 65535u, 65535u);
+    CHECK(!png.decode(bomb.data(), bomb.size()));
+    CHECK(png.error().find("too large") != std::string::npos);
+    CHECK(png.image().rgba.empty());
+
+    std::vector<unsigned char> wide = buildPng(rampedImage(2, 2, 6, 8));
+    setPngDimensions(wide, 16385u, 1u);
+    CHECK(!png.decode(wide.data(), wide.size()));
+    CHECK(png.error().find("too large") != std::string::npos);
+
+    // SOI + SOF0 (8-bit, 65535 x 65535, 3 components) and nothing else
+    const unsigned char jpegBomb[] = {0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0xFF, 0xFF, 0xFF,
+                                      0xFF, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00};
+    JpegDecoder jpeg;
+    CHECK(!jpeg.decode(jpegBomb, sizeof(jpegBomb)));
+    CHECK(jpeg.error().find("too large") != std::string::npos);
+    CHECK(jpeg.image().rgba.empty());
+}
+
 /// @brief PngDecoder: damaged and unsupported files are rejected with a reason.
 void testPngRejects() {
     PngDecoder decoder;
@@ -590,5 +633,6 @@ void runImageDecoderTests() {
     testJpegGradient();
     testJpegGrayscale();
     testJpegRejects();
+    testImageSizeLimits();
     testImageDispatch();
 }

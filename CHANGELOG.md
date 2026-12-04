@@ -7,6 +7,15 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (G2b hardening — image size limits, docs audit)
+
+- PNG/JPEG decoders refuse oversized headers before allocating: `io::kMaxImageSide` (16384)
+  and `io::kMaxImagePixels` (2^27); previously only 65535 per side was checked, so a tiny
+  file could request ~13–17 GB. New `testImageSizeLimits` (PNG IHDR + JPEG SOF bombs).
+- Docs audit against the code: the MCP status row listed "no simulation query/control"
+  although `sim_*`/`terrain_*`/`weather_*` exist (41 tools); EDITOR_ROADMAP header and
+  step 6 brought up to date.
+
 ### Added (G2b — PNG/JPEG decoding in the core; glTF textures without Qt)
 
 - `io/inflate.hpp` — one-shot DEFLATE (RFC 1951) + zlib (RFC 1950) decompressor:

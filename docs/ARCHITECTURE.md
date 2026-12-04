@@ -43,7 +43,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
 | Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
 | Command system + undo/redo (core) | DONE (13a core + scene CRUD with JSON replay; 13b MCP scene tools over commands; 13c `SceneEditor`; 13e undoable `GenerateWorldCommand` + `sim_save/load`; 13f `TerrainBrushCommand`; 13g material/effect command sets — all with tests + measurements) | command replay records for world generation (full-params): TODO |
-| MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; no simulation query/control; no render-graph tool (data exists via `postGraphInfo()`) |
+| MCP: scene/render/water/procedural/command/sim/terrain/weather tools | PARTIAL (41 tools, verified against `tools/list`: 9 `scene_*` incl. `scene_set_material/effect/effect_param`, `command_undo/redo/log`, 8 `sim_*` incl. `sim_save/load`, `terrain_query/brush`, `weather_get/set`, 5 `render_*`, 4 `water_*`, 8 `procedural_*`; mutations run through the command stack, `AI -> MCP -> Command -> Engine` live) | no `world_*` namespace (world generation only via `procedural_worldgen`), no `scene_find/select/inspect/query`, no `editor_*`, no render-graph tool (data exists via `postGraphInfo()`/`frameGraphInfo()`) |
 | Image decoding (PNG/JPEG) in the core (G2b) | DONE (`io/inflate` + `io/png` + `io/jpeg` + `io/image`; `test_io_image`, ~1 800 checks, measured 14.6–16.2 MPix/s) | Adam7 interlace, progressive JPEG, arithmetic coding and CMYK rejected by design; 16-bit PNG samples reduce to the high byte |
 | Qt-free editor 2.0 | PARTIAL (image decoding done, G2b) | Qt still required for the asset creator + the `QOpenGLWidget` viewport (EDITOR_ROADMAP) |
 | SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
@@ -1018,6 +1018,11 @@ tolerance on reference sample tables; progressive, interlaced and damaged input 
 *with a reason* instead of decoding to garbage. Measured (sandbox x86-64, GCC 14, `-O2`,
 1024×1024, 20 runs): PNG RGB8 64.8 ms / 16.2 MPix/s, PNG RGBA8 71.9 ms / 14.6 MPix/s,
 JPEG 4:2:0 q85 65.1 ms / 16.1 MPix/s — load time per texture, not per frame.
+
+Size limits (allocation-bomb guard): `io::kMaxImageSide` = 16384 per side and
+`io::kMaxImagePixels` = 2^27 (512 MiB RGBA8), checked on the PNG IHDR / JPEG SOF *before*
+any buffer is allocated. Without them a ~20-byte header claiming 65535 x 65535 asked for
+~17 GB (PNG output) / ~13 GB (JPEG component planes). Covered by `testImageSizeLimits`.
 
 ## 12. Order after Milestone C
 

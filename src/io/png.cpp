@@ -149,7 +149,10 @@ bool PngDecoder::readHeader(const unsigned char* data, std::size_t& offset, std:
     header_.interlace = header[12];
 
     if (header_.width == 0 || header_.height == 0) return fail("png: zero image size");
-    if (header_.width > 65535u || header_.height > 65535u) return fail("png: image too large");
+    if (!imageSizeAllowed(header_.width, header_.height))
+        return fail("png: image too large (" + std::to_string(header_.width) + "x" +
+                    std::to_string(header_.height) + ", limit " + std::to_string(kMaxImageSide) +
+                    " per side / " + std::to_string(kMaxImagePixels) + " pixels)");
     if (header_.colorType != 0 && header_.colorType != 2 && header_.colorType != 3 &&
         header_.colorType != 4 && header_.colorType != 6)
         return fail("png: unsupported color type " + std::to_string(header_.colorType));
