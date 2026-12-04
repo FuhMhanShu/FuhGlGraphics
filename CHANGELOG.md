@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (B4c — PNG/JPEG textures in the asset database)
+
+- `.png`/`.jpg`/`.jpeg` importer (v1): decodes via `io::decodeImage` into the `FGGT` RGBA8
+  derived format (`assets::packTextureRGBA8`); `GpuAssets::requestTexture()` works on image
+  sources directly. Raw `FGGT` sources pass through. Docs: stale B4b "images not decoded" note fixed.
+
 ### Added (G2b — PNG/JPEG decoding in the core; glTF textures without Qt)
 
 - `io/inflate.hpp` — one-shot DEFLATE (RFC 1951) + zlib (RFC 1950) decompressor:

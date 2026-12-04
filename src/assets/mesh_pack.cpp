@@ -81,6 +81,19 @@ bool unpackMeshDataList(const std::vector<unsigned char>& bytes,
     return true;
 }
 
+std::vector<unsigned char> packTextureRGBA8(int width, int height, const std::vector<unsigned char>& rgba) {
+    if (width <= 0 || height <= 0 || width > 16384 || height > 16384 ||
+        rgba.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u)
+        return {};
+    io::BlobWriter w;
+    w.write(kTextureMagic);
+    w.write(kFormatVersion);
+    w.write(static_cast<std::uint32_t>(width));
+    w.write(static_cast<std::uint32_t>(height));
+    w.writeBytes(rgba.data(), rgba.size());
+    return w.take();
+}
+
 bool textureHeaderFromDerived(const std::vector<unsigned char>& bytes, int& widthOut, int& heightOut,
                               std::string* err) {
     io::BlobReader r(bytes);
