@@ -91,6 +91,7 @@ struct Args {
     int width = 1280, height = 720, frames = 16;
     unsigned seed = 777u;
     int vegetationVariants = 0; ///< C3b: --vegetation-variants N (shared vegetation prototypes)
+    int cityHouseVariants = 0;  ///< C5: --city-house-variants N (shared city-house prototypes)
     fuhglgraphics::procedural::Era era = fuhglgraphics::procedural::Era::Modern; ///< --era modern|medieval|antique
     std::string mode = "both"; // both | landscape | city | pipeline | village | world (= panorama) | tropical
     std::string style = "town"; // village | town | highrise (city house style)
@@ -110,6 +111,7 @@ Args parseArgs(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) a.frames = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--seed") == 0 && i + 1 < argc) a.seed = static_cast<unsigned>(std::atoi(argv[++i]));
         else if (std::strcmp(argv[i], "--vegetation-variants") == 0 && i + 1 < argc) a.vegetationVariants = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--city-house-variants") == 0 && i + 1 < argc) a.cityHouseVariants = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--mode") == 0 && i + 1 < argc) a.mode = argv[++i];
         else if (std::strcmp(argv[i], "--style") == 0 && i + 1 < argc) a.style = argv[++i];
         else if (std::strcmp(argv[i], "--surface") == 0 && i + 1 < argc) a.surface = argv[++i];
@@ -1028,6 +1030,7 @@ int main(int argc, char** argv) {
         p.settlementCount = 4;     // G38: hamlets placed by terrain+climate ...
         p.housesPerSettlement = 8; // ... connected by the organic A* road network
         p.vegetationVariants = args.vegetationVariants;
+        p.cityHouseVariants = args.cityHouseVariants;
         procedural::WorldGenReport report;
         procedural::GeneratedWorld world = procedural::generateWorld(p, &report);
         {
@@ -1388,7 +1391,8 @@ int main(int argc, char** argv) {
             n.rotation = fuhgl::math::fromAxisAngle(b.rotY, {0.f, 1.f, 0.f});
             n.scale = {b.scale, b.scale, b.scale};
             scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
-            attachHouseParts(mc, arena, houseTex, b.mesh, b.glassMesh, b.detailMesh, b.interiorMesh, b.doorMesh, b.roofMesh, b.facade, b.roofMaterial);
+            const procedural::PlacedMesh& hs = world.houseOf(b); // C5: own or shared prototype meshes
+            attachHouseParts(mc, arena, houseTex, hs.mesh, hs.glassMesh, hs.detailMesh, hs.interiorMesh, hs.doorMesh, hs.roofMesh, b.facade, b.roofMaterial);
         }
         // warm sun in the south (behind the shore camera) so the seen slopes are lit
         addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{0.30f, 0.50f, 0.85f}));

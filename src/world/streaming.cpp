@@ -457,6 +457,7 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
     for (std::size_t b = 0; b < w.buildings.size(); ++b) {
         const PlacedMesh& pm = w.buildings[b];
         if (!inChunk(pm.position)) continue;
+        const PlacedMesh& hs = w.houseOf(pm); // C5: own or shared prototype meshes
         auto part = [&](const MeshData& src, ChunkMeshKind kind) {
             if (src.vertexCount() == 0) return;
             MeshData m;
@@ -464,13 +465,13 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
             growBounds(m, out.boundsMin, out.boundsMax);
             out.meshes.push_back(objectLods(std::move(m), kind, static_cast<int>(b), p, unit));
         };
-        part(pm.mesh, ChunkMeshKind::BuildingWalls);
-        part(pm.roofMesh, ChunkMeshKind::BuildingRoof);
-        part(pm.detailMesh, ChunkMeshKind::BuildingDetail);
-        part(pm.glassMesh, ChunkMeshKind::BuildingGlass);
+        part(hs.mesh, ChunkMeshKind::BuildingWalls);
+        part(hs.roofMesh, ChunkMeshKind::BuildingRoof);
+        part(hs.detailMesh, ChunkMeshKind::BuildingDetail);
+        part(hs.glassMesh, ChunkMeshKind::BuildingGlass);
         if (p.includeBuildingInteriors) {
-            part(pm.interiorMesh, ChunkMeshKind::BuildingDetail);
-            part(pm.doorMesh, ChunkMeshKind::BuildingDetail);
+            part(hs.interiorMesh, ChunkMeshKind::BuildingDetail);
+            part(hs.doorMesh, ChunkMeshKind::BuildingDetail);
         }
     }
 
@@ -508,10 +509,11 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
                     md.cityBuilding = pl.index;
                     out.meshes.push_back(std::move(md));
                 };
-                part(pm.mesh, ChunkMeshKind::BuildingWalls);
-                part(pm.roofMesh, ChunkMeshKind::BuildingRoof);
-                part(pm.detailMesh, ChunkMeshKind::BuildingDetail);
-                part(pm.glassMesh, ChunkMeshKind::BuildingGlass);
+                const procedural::PlacedMesh& hs = w.houseOf(pm); // C5: own or shared prototype meshes
+                part(hs.mesh, ChunkMeshKind::BuildingWalls);
+                part(hs.roofMesh, ChunkMeshKind::BuildingRoof);
+                part(hs.detailMesh, ChunkMeshKind::BuildingDetail);
+                part(hs.glassMesh, ChunkMeshKind::BuildingGlass);
             };
             for (const CityChunkParts::Placed& pl : it->second.buildings) cityPart(pl, false);
             for (const CityChunkParts::Placed& pl : it->second.landmarks) cityPart(pl, false);

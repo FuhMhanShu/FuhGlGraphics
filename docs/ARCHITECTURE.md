@@ -33,7 +33,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
 | Scene instancing through batches (C2a), LOD batches (C2b) | DONE | — |
 | World streaming (G42 + C3a + C4) | DONE for terrain/vegetation/props/buildings/cities (cities opt-in via `streamCities`) | upload budget, LRU region cache, telemetry (`stats()`), registry done; no async *GPU* upload (GL-thread copy only): PARTIAL |
-| Instanced vegetation streaming (C3b/C3c) | DONE | city house meshes are still unique per house (~190 MB per 240 m city) — prototype pooling like C3b: TODO |
+| Instanced vegetation streaming (C3b/C3c) | DONE | city house pools (C5, opt-in `cityHouseVariants`): DONE for generation + streaming data; GPU instancing of house prototypes: TODO |
 | World pipeline stages + parallel vegetation (11a/11b) | DONE | — |
 | Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | — |
 | Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP sim query/control on top: P3 |
@@ -700,6 +700,36 @@ Tests: `testCityStreaming` (preservation — every slab triangle exactly once ov
 all placed objects accounted, second preparation bit-identical, build produces the tagged
 City*/Building* meshes) + the updated `gl_smoke_streaming`. Determinism verified (world
 hashes unchanged).
+
+### C5 — City house pools (done, opt-in)
+
+Measured on a 240 m city (30×30 cells, 507 houses): every house was a unique mesh set —
+462 MiB of CPU geometry and ~5.3 s generation. `WorldGenParams::cityHouseVariants` (default
+**0**: nothing changes, hashes unchanged) pools them like C3b pools vegetation:
+
+* a house is keyed by (style, floors, footprint rounded **down** to cellSize/4 so it never
+  outgrows its lot, biome, wealth/temperature/humidity in 3 levels, seed slot `< N`); the
+  prototype is generated from that quantized key only (canonical context + key-derived seed),
+  so it does not depend on which lot asks first;
+* `GeneratedWorld::housePrototypes` holds the shared mesh sets, `PlacedMesh::housePrototype`
+  the index (the house's own meshes are then empty), `GeneratedWorld::houseOf(pm)` resolves
+  either case; placement, rotation and facade/roof material stay per house, a small
+  deterministic tint (±6 %) keeps neighbours from looking identical;
+* embedded cities append their prototypes to the world pool (indices shifted); the world hash
+  includes the prototypes only when present; `buildChunk`, MCP `procedural_worldgen`
+  (`cityHouseVariants`) and `worldgen_screenshot` (`--city-house-variants N`) resolve through
+  `houseOf()`.
+
+| 240 m city, seed 7 | unique (0) | `cityHouseVariants = 1` | `= 3` |
+|---|---|---|---|
+| prototypes | – | 76 | 150 |
+| house geometry | 462 MiB | **108 MiB** | 171 MiB |
+| world generation | 5.3 s | **1.7 s** | 2.1 s |
+
+Tests: `testHousePooling` (placement unchanged, meshes live in prototypes, deterministic
+hash, bytes shrink, every house still streams its wall mesh). Streaming still bakes each
+house into its chunk (GPU memory unchanged); instancing the prototypes (like C3c) is the
+next step.
 
 ## 6. Phase 11 — procedural world pipeline
 

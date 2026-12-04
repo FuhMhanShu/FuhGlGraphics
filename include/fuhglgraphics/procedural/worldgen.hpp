@@ -125,6 +125,13 @@ struct WorldGenParams {
     /// memory and generation time, and instanceable. PlacedMesh::prototype indexes
     /// GeneratedWorld::vegetationPrototypes; use GeneratedWorld::meshOf().
     int vegetationVariants = 0;
+    /// C5: city house pools (0 = every house is a unique mesh, the default; hashes unchanged).
+    /// > 0: city houses with the same quantized (style, floors, footprint, climate/wealth bucket)
+    /// share one mesh set across up to `cityHouseVariants` seed variants — a fraction of the
+    /// memory and generation time. PlacedMesh::housePrototype indexes
+    /// GeneratedWorld::housePrototypes; use GeneratedWorld::houseOf(). Per-house variety comes
+    /// from a small deterministic tint.
+    int cityHouseVariants = 0;
     /// Phase 11b: threads for the parallel parts (vegetation meshes); 0 = auto (<= 8),
     /// 1 = sequential. The result does not depend on it (each job owns its output slot).
     int workerThreads = 0;
@@ -251,6 +258,7 @@ struct PlacedMesh {
     fuhgl::math::Vec3 position{0.f, 0.f, 0.f}; ///< world position
     float rotY = 0.f;                      ///< rotation around +Y in radians
     float scale = 1.f;
+    int housePrototype = -1; ///< C5: index into GeneratedWorld::housePrototypes (all six house meshes then empty), -1 = own meshes
     int prototype = -1; ///< C3b: index into GeneratedWorld::vegetationPrototypes (mesh then empty), -1 = own mesh
     fuhgl::math::Vec3 tint{1.f, 1.f, 1.f}; ///< multiplies the vertex colors
 };
@@ -320,6 +328,16 @@ struct GeneratedWorld {
         return pm.prototype >= 0 && pm.prototype < static_cast<int>(vegetationPrototypes.size())
                    ? vegetationPrototypes[static_cast<std::size_t>(pm.prototype)]
                    : pm.mesh;
+    }
+    /// @brief C5 shared house mesh sets (WorldGenParams::cityHouseVariants); city houses of all
+    /// cities of this world index into it (position/rotation/tint stay per house).
+    std::vector<PlacedMesh> housePrototypes;
+    /// @brief The mesh set of a placed house: its own, or its shared prototype (C5). Use this
+    /// for `mesh/roofMesh/detailMesh/glassMesh/interiorMesh/doorMesh`; placement stays on `pm`.
+    const PlacedMesh& houseOf(const PlacedMesh& pm) const {
+        return pm.housePrototype >= 0 && pm.housePrototype < static_cast<int>(housePrototypes.size())
+                   ? housePrototypes[static_cast<std::size_t>(pm.housePrototype)]
+                   : pm;
     }
     std::vector<PlacedMesh> rocks;         ///< landscape: scattered rocks (splatmap rock/slope)
     std::vector<PlacedMesh> buildings;     ///< city: one procedural house per non-park "block" cell (mesh = walls+door+windows, roofMesh = gabled roof)
