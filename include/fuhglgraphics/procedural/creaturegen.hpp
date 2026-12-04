@@ -37,6 +37,7 @@
 ///    pipeline. 7. Zombie mode (`zombify*()` below): decay applied to creatures and humans.
 
 #include <fuhglgraphics/procedural/creature.hpp>
+#include <fuhglgraphics/procedural/noise.hpp>
 
 #include <fuhgl/math.hpp>
 #include <fuhgl/render/mesh.hpp>
@@ -127,8 +128,16 @@ Skeleton buildBlueprintSkeleton(const Blueprint& bp);
 // --- 2. anatomically layered SDF ----------------------------------------------------
 
 /// @brief Parameters of the three anatomical SDF layers + surface detail.
+/// @brief Which anatomical layers `anatomySdf()` returns (bodies built from TissueLayer nodes):
+/// the finished skin, the muscles over the skeleton (ecorche), or the bare skeleton.
+enum class AnatomyView : std::uint8_t { Skin = 0, Muscles = 1, Skeleton = 2 };
+
 struct Anatomy {
     unsigned seed = 1u;
+    AnatomyView view = AnatomyView::Skin;
+    /// @brief skin blend radius over the muscle layer (tissue bodies): small = defined
+    /// muscles under the skin, large = smooth / soft
+    float tissueSkinK = 0.f;
     float boneBlendK = 0.02f;     ///< small blend radius -> hard bone anchors / sharp keratin
     float muscleBlendK = 0.08f;   ///< medium radius -> muscle strands
     float skinBlendK = 0.25f;     ///< large radius -> soft skin/fat overlay
@@ -155,6 +164,24 @@ Anatomy deriveAnatomy(const Blueprint& bp);
 /// (fusiform-profile capsules, k_muscle) and skin layer (full radius + fat + gravity sag,
 /// k_skin), plus simplex fBm detail and worley scale cones modulated into the field.
 float anatomySdf(const Skeleton& skel, const Anatomy& an, const fuhgl::math::Vec3& p);
+
+/// @brief Reusable evaluator of `anatomySdf()` with the noise tables built once (hot loops:
+/// surface projection of morph targets, regressors, baking). Keeps a pointer to `skel`,
+/// which must outlive the field. Thread-safe for concurrent const evaluation.
+class AnatomyField {
+public:
+    AnatomyField(const Skeleton& skel, const Anatomy& an);
+    float operator()(const fuhgl::math::Vec3& p) const;
+    /// @brief Gradient by a 4-tap tetrahedral finite difference with step `h`.
+    fuhgl::math::Vec3 gradient(const fuhgl::math::Vec3& p, float h) const;
+    const Skeleton& skeleton() const { return *skel_; }
+    const Anatomy& anatomy() const { return an_; }
+
+private:
+    const Skeleton* skel_;
+    Anatomy an_;
+    Noise noise_;
+};
 
 // --- 3. surface extraction & masks --------------------------------------------------
 

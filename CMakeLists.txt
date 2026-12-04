@@ -103,7 +103,15 @@ add_library(fuhglgraphics STATIC
     src/procedural/creature.cpp
     src/procedural/creaturegen.cpp
     src/procedural/humangen.cpp
+    src/procedural/human_anatomy.cpp
     src/procedural/creature_rig.cpp
+    src/character/character_asset.cpp
+    src/character/character_morph.cpp
+    src/character/character_bake.cpp
+    src/character/character_skinning.cpp
+    src/character/character_shading.cpp
+    src/character/character_textures.cpp
+    src/character/character_ssss.cpp
     src/procedural/hairgen.cpp
     src/procedural/worldgen.cpp
     src/procedural/roadgen.cpp

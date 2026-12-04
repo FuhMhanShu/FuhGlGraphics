@@ -237,3 +237,7 @@ target_link_libraries(fuhglgraphics_ui_screenshot PRIVATE fuhglgraphics)
 # creatureGaitPose -> applyPose. Headless (surfaceless EGL) to PNG.
 add_executable(fuhglgraphics_creature_lineup creature_lineup/main.cpp)
 target_link_libraries(fuhglgraphics_creature_lineup PRIVATE fuhglgraphics)
+
+# Character pipeline (steps 1-3): GPU morph/PSD/DQS + skin and eye shaders, headless PNGs.
+add_executable(fuhglgraphics_character_screenshot character_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_character_screenshot PRIVATE fuhglgraphics)

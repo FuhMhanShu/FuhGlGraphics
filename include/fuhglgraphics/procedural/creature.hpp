@@ -16,6 +16,7 @@
 #include <fuhgl/math.hpp>
 #include <fuhgl/render/mesh.hpp>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,15 @@ namespace fuhglgraphics::procedural {
 /// all carving, so it stays visible where the flesh was torn away.
 enum class BodyPart { Torso, Neck, Head, Jaw, LegUpper, LegLower, Foot, Tail, Horn, Fin, Eye,
                       ArmUpper, ArmLower, Hand, Hair, Bone };
+
+/// @brief Tissue layer of an anatomical node (bodies modelled from the skeleton outward):
+/// `Body` = the classic blob primitive (contributes to every layer, as before); `Skeletal` =
+/// a real bone (bone layer, shows through the skin where it is subcutaneous); `Muscle` = a
+/// muscle belly (muscle layer; the skin is its smooth hull); `Fat` = a subcutaneous fat pad
+/// (skin layer only).
+enum class TissueLayer : std::uint8_t { Body = 0, Skeletal = 1, Muscle = 2, Fat = 3,
+                                        DeepBone = 4 ///< bone under the muscles: views only, never shapes the skin
+};
 
 /// @brief One skeleton node. Body axis = +Z (head forward), up = +Y. `offset` is relative to
 /// the parent node (translation only, parents accumulate).
@@ -48,6 +58,26 @@ struct SkeletonNode {
     bool carve = false;
     /// @brief carve node that is a large open zombie wound (ragged edge, flesh coloring).
     bool wound = false;
+    /// @brief true: an unlinked node (`linkToParent == false`) that is still part of the base
+    /// body (blended with the skin radius, carved by sockets) instead of a surface overlay
+    /// united after the carving. Used for skull/face volumes that must not get a link capsule.
+    bool structural = false;
+    /// @brief tissue layer (see TissueLayer); non-Body nodes are never overlays.
+    TissueLayer layer = TissueLayer::Body;
+    /// @brief >= 0: the node's capsule runs to this node instead of the parent (a muscle from
+    /// its origin on one bone to its insertion on another; each end moves with its own joint).
+    int linkTo = -1;
+    /// @brief true: the node creates no primitive (a rig joint whose shape comes from the
+    /// anatomy layers attached to it).
+    bool noGeometry = false;
+    /// @brief joint that skins the node's primitives (-1 = the node itself for its ellipsoid,
+    /// the parent for its link capsule).
+    int skinJoint = -1;
+    /// @brief muscle profile: tendon radius / belly radius at the capsule ends (1 = uniform).
+    float tendon = 1.f;
+    /// @brief carve node subtracted AFTER the overlays (lids, lips) and before the eyeballs:
+    /// openings cut through surface features, e.g. the almond eye fissure between the lids.
+    bool lateCarve = false;
 };
 
 /// @brief Skeleton graph; `finalize()` computes world positions and the primitive list.
@@ -75,11 +105,20 @@ public:
         bool carve = false; ///< subtractive feature (see SkeletonNode::carve)
         bool overlay = false; ///< unlinked surface feature: united AFTER the carving (lids, lips)
         bool wound = false;   ///< carve prim of a large open wound (SkeletonNode::wound)
+        bool lateCarve = false; ///< carve after the overlays (SkeletonNode::lateCarve)
+        TissueLayer layer = TissueLayer::Body;
+        float tendon = 1.f;     ///< muscle capsule: tendon / belly radius at the ends
+        int skinJoint = -1;     ///< joint skinning this prim
         fuhgl::math::Vec3 aabbMin{0.f, 0.f, 0.f}, aabbMax{0.f, 0.f, 0.f};
     };
 
-    void finalize();                        ///< computes world positions + prims (call once)
+    /// @brief computes world positions + prims; moves tissue nodes (TissueLayer != Body)
+    /// behind all other nodes first (indices of the other nodes never change)
+    void finalize();
     bool finalized() const { return m_finalized; }
+    /// @brief Rig joints = the leading non-tissue nodes [0, jointCount()); tissue nodes
+    /// (bones, muscles, fat of anatomical bodies) hang on joints but are no joints themselves.
+    int jointCount() const { return m_jointCount; }
     fuhgl::math::Vec3 worldPos(int node) const;
     const std::vector<Prim>& prims() const { return m_prims; }
     /// @brief Bounds over all prim AABBs.
@@ -91,6 +130,7 @@ private:
     std::vector<fuhgl::math::Vec3> m_world;
     std::vector<Prim> m_prims;
     bool m_finalized = false;
+    int m_jointCount = 0;
 };
 
 /// @brief Parameters of a creature: SDF blending + noise detail + texture palette.

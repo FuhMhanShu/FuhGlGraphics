@@ -71,6 +71,14 @@ struct HumanBlueprint {
     HairStyle hair = HairStyle::Short;
     float hairVolume = 1.f;       ///< hair thickness (0.3 baby fuzz .. 1)
     float facialHair = 0.f;       ///< 0 clean-shaven, ~0.4 stubble, 1 full beard (adult males, seeded)
+    /// @brief true: the hair volume comes from strand geometry (`generateHair`), the
+    /// skeleton only keeps a thin scalp layer instead of the sculpted hair cap / long-hair blobs
+    bool strandHair = false;
+    /// @brief true: the body below the head is modelled from the skeleton outward (bones ->
+    /// muscles -> skin, `addHumanAnatomy`); false: the classic blob torso and limbs
+    bool anatomical = true;
+    float muscle = 0.5f;          ///< 0 .. 1 muscle mass (traits)
+    float fat = 0.35f;            ///< 0 .. 1 body fat (traits)
     unsigned seed = 1u;
 };
 
@@ -85,6 +93,25 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed);
 /// (ArmUpper/ArmLower/Hand), "hipL/R" -> "kneeL/R" -> "ankleL/R" -> "toeL/R", "heelL/R"
 /// (LegUpper/LegLower/Foot, compatible with `creatureGaitPose`). Finalized.
 Skeleton buildHumanSkeleton(const HumanBlueprint& bp);
+
+/// @brief Builds the body from the skeleton outward on a finalized human skeleton (called by
+/// `buildHumanSkeleton` when `bp.anatomical`): real bones (vertebral column, rib cage with
+/// sternum, clavicles, scapulae, pelvis, femur/patella/tibia/fibula, humerus/radius/ulna,
+/// hand and foot bones, skull with mandible) as `TissueLayer::Skeletal` nodes, the major
+/// muscles from origin to insertion on those bones (trapezius, deltoid, pectoralis,
+/// latissimus, serratus, abdominals, obliques, erector spinae, glutes, quadriceps, adductors,
+/// sartorius, hamstrings, calf, tibialis, biceps, brachialis, triceps, forearm groups,
+/// sternocleidomastoid, neck, masseter, temporalis) as `TissueLayer::Muscle` capsules whose
+/// ends follow their own joints, and fat pads (breasts, hips, belly) as `TissueLayer::Fat`.
+/// The torso and limb joints keep their place in the rig but produce no blob geometry.
+/// Proportions follow the 7.5-heads canon of the blueprint; female pelvis wider, shoulders
+/// narrower, more subcutaneous fat; muscle volume from `bp.muscle`.
+void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp);
+
+/// @brief Colors a surface meshed with `Anatomy::view` = Muscles / Skeleton like an anatomy
+/// reference: ivory bones, red muscle bellies with fiber streaks, whitish tendons and
+/// aponeuroses toward the muscle ends.
+void paintAnatomyView(SurfaceMasks& surf, const Skeleton& skel, AnatomyView view);
 
 /// @brief Human anatomy: small blend radii scaled with the stature (separate arms and legs,
 /// defined face), no scales, wrinkles that grow with age, belly sag with fat.
@@ -106,6 +133,7 @@ struct HumanLook {
     fuhgl::math::Vec3 shoes{0.12f, 0.10f, 0.09f};
     Clothing clothing = Clothing::ShirtTrousers;
     bool longSleeves = false;
+    bool nude = false; ///< no clothing regions: the whole body is painted as skin (anatomy views)
     float hairDensity = 1.f;      ///< < 1 lets the scalp shine through (babies, elderly)
     float roughness = 0.6f;
     // zombie overlays (0 = alive)

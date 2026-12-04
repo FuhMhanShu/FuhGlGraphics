@@ -993,7 +993,7 @@ void testHumanModes() {
                              s.mesh.vertices[i * 11 + 8]});
         return sum / static_cast<double>(s.mesh.vertexCount());
     };
-    CHECK(avgLum(rsurf) < avgLum(plain) - 0.15);
+    CHECK(avgLum(rsurf) < 0.75 * avgLum(plain)); // dark armor shell
     CHECK(std::fabs(avgLum(wsurf) - avgLum(plain)) > 0.01);
     CHECK(std::fabs(avgLum(vsurf) - avgLum(plain)) > 0.01);
 }
@@ -1007,7 +1007,7 @@ void testRig() {
     const Skeleton s = buildHumanSkeleton(hb);
     const CreatureRig rig = buildRig(s);
     const int nj = static_cast<int>(rig.jointCount());
-    CHECK(nj == static_cast<int>(s.nodes.size()));
+    CHECK(nj == s.jointCount() && nj < static_cast<int>(s.nodes.size())); // tissue nodes are no joints
     CHECK(rig.primaryChild[nodeIndex(s, "hipL")] == nodeIndex(s, "kneeL"));
     CHECK(rig.primaryChild[nodeIndex(s, "kneeL")] == nodeIndex(s, "ankleL"));
     CHECK(rig.primaryChild[nodeIndex(s, "ankleL")] == nodeIndex(s, "toeL"));

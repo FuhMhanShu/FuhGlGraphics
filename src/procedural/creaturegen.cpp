@@ -7,6 +7,7 @@
 // Pure CPU, deterministic per seed, no GL.
 
 #include <fuhglgraphics/procedural/creaturegen.hpp>
+#include <fuhglgraphics/procedural/creature_rig.hpp>
 
 #include <fuhglgraphics/procedural/marching_cubes.hpp>
 #include <fuhglgraphics/procedural/noise.hpp>
@@ -280,12 +281,78 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     const float margin = an.skinBlendK + an.fatThickness + an.sagAmp +
                          2.f * (an.detailAmp + an.scaleAmp) + 0.05f;
     float dBone = 1e9f, dMuscle = 1e9f, dSkin = 1e9f;
-    float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, dBoneX = 1e9f, carveK = 0.f, eyeK = 0.f, overK = 0.f;
+    float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, dBoneX = 1e9f, carveK = 0.f, eyeK = 0.f;
+    float overKw = 0.f, overW = 0.f; // distance-weighted overlay blend radius (continuous)
+    float dLate = 1e9f, lateK = 0.f;  // carves after the overlays (eye fissures)
+    // tissue bodies (TissueLayer nodes): bones, muscles, fat pads in their own channels
+    float tBone = 1e9f, tMuscle = 1e9f, tFat = 1e9f, tSkin = 1e9f, tBoneHull = 1e9f, tBoneCarve = 1e9f;
+    // limb skin per side: blended into the trunk with a small radius, so hanging arms and
+    // the thighs do not web into the torso / each other
+    float tLimb[4] = {1e9f, 1e9f, 1e9f, 1e9f}; // armL, armR, legL, legR
+    const bool skinView = an.view == AnatomyView::Skin;
+    const float tissueK = an.tissueSkinK > 0.f ? an.tissueSkinK : 0.6f * an.skinBlendK;
     for (const Skeleton::Prim& prim : skel.prims()) {
-        if (p.x < prim.aabbMin.x - margin || p.x > prim.aabbMax.x + margin ||
-            p.y < prim.aabbMin.y - margin || p.y > prim.aabbMax.y + margin ||
-            p.z < prim.aabbMin.z - margin || p.z > prim.aabbMax.z + margin)
+        // the ellipsoid bound scales distances by its shortest axis: outside the box along a
+        // long axis the field grows slower, so the cull margin grows by the axis ratio (else
+        // the blend is cut off at the box faces -> straight seams in the skin)
+        // (tissue prims only: the classic blob creatures keep their tuned look)
+        const float pm = prim.capsule || prim.layer == TissueLayer::Body ? margin
+                                      : margin * std::fmax(prim.ell.x, std::fmax(prim.ell.y, prim.ell.z)) /
+                                            std::fmax(1e-3f, std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z)));
+        if (p.x < prim.aabbMin.x - pm || p.x > prim.aabbMax.x + pm ||
+            p.y < prim.aabbMin.y - pm || p.y > prim.aabbMax.y + pm ||
+            p.z < prim.aabbMin.z - pm || p.z > prim.aabbMax.z + pm)
             continue;
+        if (prim.layer != TissueLayer::Body) {
+            if (prim.carve) { // openings in the bones (orbits, nasal aperture): skeleton views only
+                tBoneCarve = std::fmin(tBoneCarve, ellipsoidSdf(p, prim.a, prim.ra, prim.ell));
+                continue;
+            }
+            float pd;
+            if (prim.capsule) {
+                // fusiform belly: full radius in the middle, `tendon` x radius at the ends
+                const Vec3 ab = prim.b - prim.a;
+                const float l2 = fuhgl::math::dot(ab, ab);
+                const float t = l2 > 1e-12f ? fuhgl::math::clamp(fuhgl::math::dot(p - prim.a, ab) / l2, 0.f, 1.f) : 0.f;
+                const float prof = prim.tendon + (1.f - prim.tendon) * std::pow(std::fmax(0.f, std::sin(fuhgl::math::kPi * t)), 0.6f);
+                pd = fuhgl::math::length((p - prim.a) - ab * t) - (prim.ra + (prim.rb - prim.ra) * t) * prof;
+            } else {
+                pd = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
+            }
+            switch (prim.layer) {
+                // head tissue (skull, jaw muscles) stays inside the sculpted head: it is shown in
+                // the anatomy views but never shapes the skin
+                case TissueLayer::DeepBone: tBone = sminK(tBone, pd, an.boneBlendK * prim.blend); break;
+                case TissueLayer::Skeletal:
+                    tBone = sminK(tBone, pd, an.boneBlendK * prim.blend);
+                    if (prim.part != BodyPart::Head) tBoneHull = sminK(tBoneHull, pd, an.boneBlendK * prim.blend);
+                    break;
+                case TissueLayer::Muscle:
+                    tMuscle = sminK(tMuscle, pd, an.muscleBlendK * prim.blend * 0.5f);
+                    if (prim.part == BodyPart::Head) break;
+                    {
+                        const bool arm = prim.part == BodyPart::ArmUpper || prim.part == BodyPart::ArmLower;
+                        const bool leg = prim.part == BodyPart::LegUpper || prim.part == BodyPart::LegLower;
+                        const float cx = prim.capsule ? 0.5f * (prim.a.x + prim.b.x) : prim.a.x;
+                        if (arm || leg) {
+                            float& d = tLimb[(leg ? 2 : 0) + (cx > 0.f ? 1 : 0)];
+                            d = sminK(d, pd, tissueK * prim.blend);
+                        } else {
+                            tSkin = sminK(tSkin, pd, tissueK * prim.blend);
+                        }
+                    }
+                    break;
+                case TissueLayer::Fat: tFat = sminK(tFat, pd, tissueK * prim.blend); break;
+                default: break;
+            }
+            continue;
+        }
+        if (!skinView) continue; // classic blob prims belong to the skin only
+        if (prim.carve && prim.lateCarve) {
+            dLate = std::fmin(dLate, ellipsoidSdf(p, prim.a, prim.ra, prim.ell));
+            lateK = std::fmax(lateK, 0.25f * prim.ra * std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z)));
+            continue;
+        }
         if (prim.carve) { // sockets/slits/wounds: subtracted after the union (below)
             float dc = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
             if (prim.wound) { // ragged, torn edge
@@ -312,7 +379,13 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
             // body's skin blend radius and would melt into a featureless blob otherwise
             const float rf = prim.ra * std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z));
             const float df = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
-            if (df < dOver) overK = 0.9f * rf;
+            // the union radius with the body follows the node's blend factor and is weighted
+            // smoothly over all nearby features: taking the nearest feature's radius made the
+            // field kink where two features are equally far (visible crease lines)
+            const float ki = rf * (0.9f + 2.f * std::fmax(0.f, prim.blend - 0.2f));
+            const float w = std::exp(-std::fmax(df, 0.f) / (0.5f * rf + 1e-6f));
+            overKw += w * ki;
+            overW += w;
             dOver = sminK(dOver, df, 0.5f * rf);
             continue;
         }
@@ -342,6 +415,25 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
             dBone = keratin ? std::fmin(dBone, pb) : sminK(dBone, pb, an.boneBlendK);
         }
     }
+    if (!skinView) { // ecorche / skeleton views of a tissue body
+        if (tBoneCarve < 1e8f) tBone = -sminK(-tBone, tBoneCarve, 0.3f * an.boneBlendK);
+        float d = tBone;
+        if (an.view == AnatomyView::Muscles) d = sminK(tMuscle, tBone, 0.3f * an.muscleBlendK);
+        return d;
+    }
+    tSkin = sminK(tSkin, tLimb[2], 0.8f * tissueK);
+    tSkin = sminK(tSkin, tLimb[3], 0.8f * tissueK);
+    tSkin = sminK(tSkin, tLimb[0], 0.3f * tissueK);
+    tSkin = sminK(tSkin, tLimb[1], 0.3f * tissueK);
+    if (tSkin < 1e8f || tBoneHull < 1e8f || tFat < 1e8f) {
+        // skin over the tissue body: smooth hull of the muscles, subcutaneous bones (skull,
+        // clavicles, iliac crest, knees, shins, ankles) and fat pads, plus the fat layer
+        float tb = sminK(tSkin, tFat, tissueK);
+        tb = sminK(tb, tBoneHull, 0.35f * tissueK);
+        dSkin = sminK(dSkin, tb, an.skinBlendK);
+        // (deep bones and head tissue stay out of the surface; the hull already holds the muscles)
+        dBone = sminK(dBone, tBoneHull, an.boneBlendK);
+    }
     dSkin -= an.fatThickness; // subcutaneous fat layer
     float dFlesh = sminK(dMuscle, dSkin, an.muscleBlendK);
     // zombie mode: rotten wounds carve the flesh layers; the bone layer stays and shows
@@ -349,7 +441,11 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     float d = sminK(dBone, dFlesh, an.skinBlendK * 0.5f);
     // carved features (smooth subtraction), then the eyeballs on top
     if (dCarve < 1e8f) d = -sminK(-d, dCarve, carveK);
-    if (dOver < 1e8f) d = sminK(d, dOver, std::fmin(overK, 0.3f * an.skinBlendK));
+    if (dOver < 1e8f) {
+        const float overK = overW > 1e-30f ? overKw / overW : 0.f;
+        d = sminK(d, dOver, std::fmin(overK, 0.3f * an.skinBlendK));
+    }
+    if (dLate < 1e8f) d = -sminK(-d, dLate, lateK);
     if (dEye < 1e8f) d = sminK(d, dEye, std::fmin(eyeK, 0.1f * an.skinBlendK));
     if (dBoneX < 1e8f) d = std::fmin(d, dBoneX);
     // fine detail modulated directly into the field: simplex fBm folds + worley scale cones
@@ -372,6 +468,21 @@ float surfaceMargin(const Anatomy& an) {
 float anatomySdf(const Skeleton& skel, const Anatomy& an, const Vec3& p) {
     const Noise nz(an.seed);
     return anatomySdfImpl(skel, an, p, nz);
+}
+
+AnatomyField::AnatomyField(const Skeleton& skel, const Anatomy& an)
+    : skel_(&skel), an_(an), noise_(an.seed) {}
+
+float AnatomyField::operator()(const Vec3& p) const {
+    return anatomySdfImpl(*skel_, an_, p, noise_);
+}
+
+Vec3 AnatomyField::gradient(const Vec3& p, float h) const {
+    // tetrahedral stencil: 4 evaluations instead of 6 (central differences)
+    const Vec3 k0{1.f, -1.f, -1.f}, k1{-1.f, -1.f, 1.f}, k2{-1.f, 1.f, -1.f}, k3{1.f, 1.f, 1.f};
+    const float f0 = (*this)(p + k0 * h), f1 = (*this)(p + k1 * h);
+    const float f2 = (*this)(p + k2 * h), f3 = (*this)(p + k3 * h);
+    return (k0 * f0 + k1 * f1 + k2 * f2 + k3 * f3) * (0.25f / h);
 }
 
 // --- 3. surface extraction & masks --------------------------------------------------
@@ -403,7 +514,7 @@ SurfaceMasks extractSurfaceImpl(const Skeleton& skel, const Anatomy& an, int res
         return std::max(8, static_cast<int>(std::ceil(resolution * e / maxExt)));
     };
     const VolumeGrid grid =
-        sampleField(field, gmin, gmax, cells(ext.x), cells(ext.y), cells(ext.z));
+        sampleFieldAdaptive(field, gmin, gmax, cells(ext.x), cells(ext.y), cells(ext.z));
     out.mesh = marchingCubes(grid, 0.f, baseColor);
     if (out.mesh.indices.empty()) return out;
 
@@ -1100,10 +1211,21 @@ std::vector<Vec3> creatureGaitPose(const Skeleton& skel, const Gait& gait, float
 
 Skeleton applyPose(const Skeleton& skel, const std::vector<Vec3>& pose) {
     Skeleton out = skel;
-    if (pose.size() != skel.nodes.size()) return out;
-    for (std::size_t i = 0; i < out.nodes.size(); ++i) {
+    const std::size_t nj = skel.finalized() ? static_cast<std::size_t>(skel.jointCount()) : skel.nodes.size();
+    if (pose.size() < nj) return out;
+    for (std::size_t i = 0; i < nj; ++i) {
         const int par = out.nodes[i].parent;
         out.nodes[i].offset = par >= 0 ? pose[i] - pose[static_cast<std::size_t>(par)] : pose[i];
+    }
+    if (nj < out.nodes.size()) {
+        // tissue (bones, muscles, fat) rides on its joint: rest offset rotated with the joint
+        const CreatureRig rig = buildRig(skel);
+        const RigPose rp = solveRigPose(rig, pose);
+        for (std::size_t i = nj; i < out.nodes.size(); ++i) {
+            const int par = out.nodes[i].parent;
+            if (par < 0 || static_cast<std::size_t>(par) >= nj) continue;
+            out.nodes[i].offset = rp.rot[static_cast<std::size_t>(par)] * (skel.worldPos(static_cast<int>(i)) - skel.worldPos(par));
+        }
     }
     out.finalize();
     return out;
@@ -1219,7 +1341,7 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
                     addWoundCarve(s, hd, "woundCheek", hc + onEllipsoid(dir, R), dir, 0.13f * hh, {1.f, 0.9f, 1.2f});
                     for (int row = 0; row < 2; ++row) { // upper + lower teeth rows on that side
                         std::vector<Vec3> pts;
-                        const float y = row == 0 ? -0.175f : -0.205f;
+                        const float y = row == 0 ? -0.30f : -0.33f; // at the lip line
                         for (int j = 0; j < 4; ++j) {
                             const float t = static_cast<float>(j) / 3.f;
                             pts.push_back(hc + Vec3{side * (0.04f + 0.15f * t), y, 0.33f - 0.2f * t * t} * hh);

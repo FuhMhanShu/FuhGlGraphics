@@ -7,6 +7,77 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (skeleton-first human anatomy, work in progress — see docs/CHARACTER_PIPELINE.md)
+
+- Humans are built from bones → muscles → fat → skin (`human_anatomy.cpp`); tissue nodes (`TissueLayer`) are non-joint nodes after `Skeleton::jointCount()`.
+- `Anatomy::view` (skin / muscles / skeleton), `paintAnatomyView()`, `HumanLook::nude`, anatomy triptych mode in the screenshot example (A-pose).
+- Fixed: SDF cull margin of long tissue ellipsoids (straight seams in the skin).
+- Open: torso shape, hip/thigh transition, hands/feet, ears.
+
+### Added (character pipeline, step 4 — see docs/CHARACTER_PIPELINE.md)
+
+- `character/character_ssss.hpp`: separable screen-space subsurface scattering (sum-of-Gaussians skin profile kernel, depth/normal/non-skin aware 1D passes, GLSL + CPU reference) and the character LOD controller (distance bands with hysteresis, screen-size feature gating, vertex budget, SSSS pass skipping).
+- Skin/eye/hair pixel shaders write the scatter width in the diffuse alpha and the world normal to a third target.
+- `examples/character_screenshot`: SSSS passes and the LOD controller; with/without SSSS portraits.
+
+### Changed (proportion sheet as the ideal, eyes, ears)
+
+- The frontal thirds sheet is now the reference ideal: brows +0.111, eyes +0.033, nose base -0.172, mouth line -0.298 head heights; interpupillary 0.30, mouth width 0.25.
+- Fixed: the eyeball meshes had inward winding and were back-face culled, so the coarse painted body eye showed instead of the eye shader. Eyeball radius 1.08 x the eye node; finer tessellation; test for outward winding.
+- Almond eye fissure as a `SkeletonNode::lateCarve` (cut after the lids are united, before the eyeballs): wide opening with lid margins; larger visible iris (0.58), smaller pupil, weaker amber pupillary zone; darker, fuller brows.
+- Ears ~22 % smaller and close to the head (stand-off ~12°), round attached lobe; slimmer nose; women's lower face tapers to the chin; full lips; portraits rendered frontally.
+
+### Changed (frontal proportion sheet)
+
+- Vertical layout = 60 % photo measurements + 40 % a frontal thirds sheet (its eyes sit higher than in all photos and the classical canon, so it is not taken alone): brows +0.084, eyes +0.008, nose base -0.197, mouth line -0.307 head heights; interpupillary distance 0.29, mouth width 0.24.
+- Upper lid covers the top of the iris, slimmer nose tip and wings, neck narrower than the jaw (visible jaw line).
+
+### Added / Changed (head region at fine resolution)
+
+- `refineHeadRegion()` / `stitchRegionMesh()`: the head is meshed separately at ~1.2 mm (LOD0) / ~2 mm (LOD1) and stitched into the body along a neck plane (exact clipping + zipper, closed 2-manifold); `CharacterBakeOptions::headResolutions`.
+- `procedural::sampleFieldAdaptive()`: narrow-band, multi-threaded field sampling for marching cubes (identical mesh, ~3x faster); used by `extractSurface()`.
+- `SkeletonNode::structural`: unlinked nodes that stay body volumes (not overlays).
+- Human heads: no head->child link capsules (they put a half-head-height sphere into every head: egg shape, cheek crease lines), `faceMass` volume, distance-weighted overlay blending, anatomical mouth (tubercle, tapering lips, mouth slit), auricle with helix/scapha/lobe/concha standing off the head, linked nose wings; tapered, thinner strand hair (4200/2000/800 strands).
+
+### Changed (more photo references: profiles, passport photo)
+
+- Ears on the measured skull side (ray-marched, they were buried in the wider skull), top at the brow line and lobe at the nose base (front and profile photos); jaw angle below / slightly in front of the ear lobe.
+- Closed mouth line at 0.775 of hairline..chin (-0.315 head heights), mouth width ~0.85 x interpupillary distance, less lip protrusion; lid fissure ~0.42 x eyeball diameter; cheek apple halfway between eye and nose base (it pushed the lower lid up).
+- Hair: receding temples on adult men (paint + strand roots), short styles with short back/sides and a longer swept-back top, thinner short-hair ribbons.
+- `examples/character_screenshot` also writes a male portrait.
+
+### Changed (face proportions from photo measurements)
+
+- Vertical face layout measured on photos of adults (hairline..chin = 0..1: brows 0.31, eyes 0.40, nose base 0.65, mouth line 0.75): brows +0.07, eyes 0.0, nose base -0.21, mouth line -0.30 head heights; hairline +0.30 (paint + strand roots).
+- Interpupillary distance 0.28, nose wings ~0.16, mouth ~0.2, jaw ~0.46 head heights; face paint (brows, under-eye shade, crow's feet, blush) follows the eye/brow nodes; the face probe uses the final blend radii (lips no longer sink into the soft lower face).
+
+### Changed (human heads + hair)
+
+- Face layout by real proportions: nose base ~1/3 and mouth line ~1/2 of the way from the eyes to the chin (mouth was too high), slender nasal dorsum with a small tip and set-back wings (was bulbous), face frame pitched up 0.12 rad, projecting chin.
+- Skull: no neck->head taper capsule (chin and neck formed a cone; the neck column now ends at the skull base), shorter skull ellipsoid + occiput/forehead/cheekbone/jaw-line/maxilla volumes, adult breadth 0.66 / length 0.92 head heights (was a ball/egg), thicker neck, larger eyeballs, cheek fat moved up.
+- Hair: `HumanBlueprint::strandHair` replaces the sculpted hair cap with a scalp layer; character assets append `generateHair` strand locks per LOD (3000/1600/700/0/0, wider clumped ribbons, rigid under body morphs), shaded with a Kajiya-Kay two-highlight hair model; strands fall closer to the head, child roots collide with the scalp, eyes/brows kept free.
+
+### Added (character pipeline, step 3 — see docs/CHARACTER_PIPELINE.md)
+
+- `character/character_shading.hpp`: skin pixel shader (triplanar detail normals with distance/mip fade, zone-rotated wrinkle maps driven by expression weights, cavity/AO specular occlusion, dual-lobe GGX, thin-part translucency) and eye pixel shader (cornea refraction, iris POM, clear coat, limbus, tearline AO, zombie milkiness), LOD permutations, std140 uniform mirrors, skin/eye submesh split, CPU mirrors of the BRDF and iris refraction.
+- `character/character_textures.hpp`: procedural tileable pore / wrinkle normal maps, iris albedo + height, mip chains, BC4/BC5/BC7 (mode 6) encoders + decoders.
+- Bake: per-vertex wrinkle zone masks, cavity, SDF AO, translucency, roughness offset; dedicated eyeball meshes per LOD; eye geometry and crease directions in the materials. VS outputs bind-space position/normal and skin rotation.
+- Changed: generated assets no longer list 4K albedo/normal/cavity atlas descriptors (no unique UVs); `CharacterBakeOptions::textureSize` now sizes the tiling maps (default 512).
+
+### Added (character pipeline, step 2 — see docs/CHARACTER_PIPELINE.md)
+
+- `character/character_skinning.hpp`: dual quaternion skinning vertex shader with pose-space correctives (GLSL 4.30, LBS fallback for far LODs), PSD driver compute shader (bone-vector dot products), exact CPU models, 32-byte skin vertex stream, corrective/body-morph GPU packing.
+- Corrective bake (humans: elbow/knee/shoulder flex + abduction/hip per side, biceps bulge; creatures: every knee/elbow) against the posed anatomy SDF; `PoseDriver` gains name + sculpted local rotation; `CharacterBakeOptions::correctives`.
+- Test `fuhglgraphics_character_shaders` (label "shader"): offline GLSL compile when glslangValidator is installed.
+
+### Added (character pipeline, step 1 — see docs/CHARACTER_PIPELINE.md)
+
+- `character/character_asset.hpp`: realtime character asset (SoA/aligned streams, unorm16 skin, target-major dense/sparse morph deltas, skeleton with inverse bind matrices + dual quaternions, linear joint regressor, PSD driver layout, BC7/BC5 material descriptors, LOD feature bits, clips).
+- `character/character_morph.hpp`: SIMD blendshape morphing (SSE2/AVX2+FMA/NEON), vertex-major half-float GPU packing + GLSL 4.30 compute shader (+ CPU emulation), joint retargeting (`J = J_base + Σ w ΔJ`), retargeted clip sampling, LBS/DQ skinning palette.
+- `character/character_bake.hpp`: `bakeHumanCharacter` / `bakeCreatureCharacter` (5 LODs, body/face/expression/zombie-decay targets on one topology via skeleton transfer + SDF projection; clips idle/walk/run, zombies idle/walk/attack with raised arms as animation instead of bind pose).
+- `procedural::AnatomyField`: reusable anatomy SDF evaluator (noise tables built once, tetrahedral gradient).
+- Tests `tests/test_character.cpp`.
+
 ### Added (C5b — instanced house prototypes, opt-in)
 
 - `StreamParams::instancedHouses`: pooled city houses are drawn as culled LOD instance batches
