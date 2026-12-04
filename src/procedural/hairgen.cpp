@@ -144,7 +144,11 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
         if (bald) {
             return q.y > -0.24f && q.y < 0.04f && q.z < 0.02f;
         }
-        const float line = lerpF(backLevel, 0.30f, fuhgl::math::smoothstep(-0.15f, 0.25f, q.z)); // hairline +0.30
+        const float front = fuhgl::math::smoothstep(-0.15f, 0.25f, q.z);
+        // receding temples on adult men (same rule as the hairline paint)
+        const float recess = (bp.sex == Sex::Male ? (0.05f + 0.06f * bp.elderly) * bp.puberty : 0.f) *
+                             fuhgl::math::smoothstep(0.08f, 0.22f, std::fabs(q.x)) * front;
+        const float line = lerpF(backLevel, 0.30f, front) + recess; // hairline +0.30
         return q.y > line && !(std::fabs(q.x) > 0.3f && q.y < 0.02f && q.z > -0.12f); // keep ears free
     };
 
@@ -186,7 +190,13 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
         comb = fuhgl::math::normalize(comb);
         std::vector<Vec3> gp{root};
         Vec3 dir = fuhgl::math::normalize(n * 0.35f + comb);
-        const float seg = L / segs;
+        // short styles: short back and sides, longer swept-back top (most short cuts)
+        float Lg = L;
+        if (!longHair && !bald && age >= 2.f)
+            Lg = L * lerpF(0.35f, 1.35f, fuhgl::math::smoothstep(0.12f, 0.32f, q.y) *
+                                          fuhgl::math::smoothstep(-0.32f, -0.12f, q.z) *
+                                          (1.f - fuhgl::math::smoothstep(0.24f, 0.34f, std::fabs(q.x))));
+        const float seg = Lg / segs;
         Vec3 p = root;
         for (int k = 1; k <= segs; ++k) {
             const float t = static_cast<float>(k) / segs;
@@ -243,7 +253,7 @@ fuhgl::render::MeshData generateHair(const Skeleton& skel, const HumanBlueprint&
             const Vec3 o = c.hc + Vec3{qx, qy, 0.f} * c.hh;
             if (!surfaceAlong(c, o, {0.f, 0.f, 1.f}, 0.8f * c.hh, root)) continue;
             const Vec3 q = (root - c.hc) / c.hh;
-            const bool lips = std::fabs(q.x) < 0.1f && q.y > -0.35f && q.y < -0.25f;
+            const bool lips = std::fabs(q.x) < 0.1f && q.y > -0.365f && q.y < -0.265f;
             if (lips || q.z < 0.f || hash01(seed, 7000u + g) > density) continue;
             const Vec3 nn = gradient(c, root, 0.003f * c.hh);
             Strand s;

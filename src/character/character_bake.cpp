@@ -1448,7 +1448,7 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
             hp.strandsPerClump = 10;
             hp.clump = 0.82f;
             const float cover = std::sqrt(3000.f / static_cast<float>(hp.strands));
-            hp.width = (bpPaint.hair == HairStyle::Long ? 0.012f : 0.008f) * (bpPaint.stature / 1.7f) * cover;
+            hp.width = (bpPaint.hair == HairStyle::Long ? 0.012f : 0.0055f) * (bpPaint.stature / 1.7f) * cover;
             return generateHair(*baseSkel, bpPaint, look, *baseAn, hp, seed);
         };
     }

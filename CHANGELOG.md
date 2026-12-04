@@ -13,6 +13,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - Skin/eye/hair pixel shaders write the scatter width in the diffuse alpha and the world normal to a third target.
 - `examples/character_screenshot`: SSSS passes and the LOD controller; with/without SSSS portraits.
 
+### Changed (more photo references: profiles, passport photo)
+
+- Ears on the measured skull side (ray-marched, they were buried in the wider skull), top at the brow line and lobe at the nose base (front and profile photos); jaw angle below / slightly in front of the ear lobe.
+- Closed mouth line at 0.775 of hairline..chin (-0.315 head heights), mouth width ~0.85 x interpupillary distance, less lip protrusion; lid fissure ~0.42 x eyeball diameter; cheek apple halfway between eye and nose base (it pushed the lower lid up).
+- Hair: receding temples on adult men (paint + strand roots), short styles with short back/sides and a longer swept-back top, thinner short-hair ribbons.
+- `examples/character_screenshot` also writes a male portrait.
+
 ### Changed (face proportions from photo measurements)
 
 - Vertical face layout measured on photos of adults (hairline..chin = 0..1: brows 0.31, eyes 0.40, nose base 0.65, mouth line 0.75): brows +0.07, eyes 0.0, nose base -0.21, mouth line -0.30 head heights; hairline +0.30 (paint + strand roots).

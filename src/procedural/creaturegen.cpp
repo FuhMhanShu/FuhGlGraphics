@@ -1234,7 +1234,7 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
                     addWoundCarve(s, hd, "woundCheek", hc + onEllipsoid(dir, R), dir, 0.13f * hh, {1.f, 0.9f, 1.2f});
                     for (int row = 0; row < 2; ++row) { // upper + lower teeth rows on that side
                         std::vector<Vec3> pts;
-                        const float y = row == 0 ? -0.285f : -0.315f; // at the lip line
+                        const float y = row == 0 ? -0.30f : -0.33f; // at the lip line
                         for (int j = 0; j < 4; ++j) {
                             const float t = static_cast<float>(j) / 3.f;
                             pts.push_back(hc + Vec3{side * (0.04f + 0.15f * t), y, 0.33f - 0.2f * t * t} * hh);

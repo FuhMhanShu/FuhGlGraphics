@@ -2,8 +2,8 @@
 // the real GPU path headless (surfaceless EGL): morph compute pass -> PSD driver compute
 // pass -> DQS/PSD skinning vertex shader -> skin + eye pixel shaders (diffuse / specular /
 // normal targets) -> separable SSSS (the LOD controller decides LODs + features) ->
-// composite (ACES tonemap). Writes <prefix>_portrait.png, <prefix>_portrait_nosss.png and
-// <prefix>_lineup.png. Exit code 2 without GL 4.3.
+// composite (ACES tonemap). Writes <prefix>_portrait.png, <prefix>_portrait_nosss.png,
+// <prefix>_portrait_male.png and <prefix>_lineup.png. Exit code 2 without GL 4.3.
 
 #include <fuhglgraphics/character/character_bake.hpp>
 #include <fuhglgraphics/character/character_shading.hpp>
@@ -466,6 +466,16 @@ int main(int argc, char** argv) {
             if (!render((prefix + (sss ? "_portrait.png" : "_portrait_nosss.png")).c_str(), 1100, 1100, {i}, g,
                         head + m::Vec3{0.35f, 0.04f, 1.25f}, head + m::Vec3{0.f, -0.04f, 0.f}, 15.f, sss))
                 return 1;
+    }
+    // male portrait (receding temples, short back and sides), LOD0, neutral
+    {
+        const m::Vec3 head = aMan.skeleton.bindPos[static_cast<std::size_t>(aMan.skeleton.find("head"))];
+        Instance i{&aMan, "idle", 0.f, {}, m::Mat4{}};
+        std::printf("male portrait:\n");
+        const std::vector<AssetGpu> g = {uploadAsset(aMan)};
+        if (!render((prefix + "_portrait_male.png").c_str(), 1100, 1100, {i}, g, head + m::Vec3{-0.45f, 0.06f, 1.2f},
+                    head + m::Vec3{0.f, -0.03f, 0.f}, 15.f, true))
+            return 1;
     }
     // lineup: woman idle, man walking (heavier, muscular), zombie lunging, creature walking
     {
