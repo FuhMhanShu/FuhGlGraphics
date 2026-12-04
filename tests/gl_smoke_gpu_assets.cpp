@@ -75,6 +75,9 @@ std::vector<unsigned char> rgbaTextureBlob(int w, int h, unsigned char shade) {
     return blob;
 }
 
+// real 2x2 RGBA PNG (B4c: the PNG importer decodes it to the texture layout)
+const char kPng2x2[] = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x02\x00\x00\x00\x02\x08\x06\x00\x00\x00\x72\xb6\x0d\x24\x00\x00\x00\x10\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\xf0\x1f\x0a\x21\x14\x00\x45\xcc\x07\xf9\x66\xcb\xff\x39\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+
 } // namespace
 
 int main() {
@@ -89,6 +92,7 @@ int main() {
     const std::string gltf = writeGltfFixture(proj);
     fs::copy_file(gltf, proj / "quad2.gltf", fs::copy_options::overwrite_existing);
     writeFile(proj / "textures/red.rgba", rgbaTextureBlob(4, 4, 200));
+    writeFile(proj / "textures/t.png", std::vector<unsigned char>(kPng2x2, kPng2x2 + sizeof(kPng2x2) - 1));
 
     assets::AssetDatabase db;
     std::string err;
@@ -139,6 +143,20 @@ int main() {
     expect(texAsset->width == 4 && texAsset->height == 4, "texture extent");
     expect(gpuAssets.stats().textureBytes == 4u * 4u * 4u, "texture bytes");
     expect(registry.stats(gpu::ResourceCategory::Texture).bytes == 4u * 4u * 4u, "registry tracks texture");
+
+    // --- B4c: a PNG source is decoded by the importer and uploads like a raw texture ---
+    assets::AssetRecord png;
+    expect(db.findByPath("textures/t.png", png) && png.derivedKey != 0, "png record imported");
+    expect(gpuAssets.requestTexture(png.id) == nullptr, "png not resident yet");
+    created = 0;
+    for (int i = 0; i < 1000 && created == 0; ++i) {
+        created = gpuAssets.update();
+        if (!created) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const gpu::GpuTextureAsset* pngAsset = gpuAssets.findTexture(png.id);
+    expect(pngAsset && pngAsset->texture && pngAsset->texture->id() != 0, "png texture created");
+    expect(pngAsset && pngAsset->width == 2 && pngAsset->height == 2, "png extent");
+    expect(gpuAssets.release(png.id), "png released");
 
     // --- reload: edit the source -> importChanged -> new derived key -> recreated ---
     const std::string gltfBody = [&] {

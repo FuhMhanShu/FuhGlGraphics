@@ -10,8 +10,8 @@
 ///                     fuhgl::render::MeshData layout.
 ///   texture   "FGGT": u32 magic, u32 version, u32 width, u32 height, w*h RGBA8 pixels.
 ///
-/// The glTF importer (version 2) emits the mesh-pack format for .gltf/.glb; raw RGBA8
-/// textures use the "FGGT" layout directly (source == derived). Consumers: GpuAssets
+/// The glTF importer (version 2) emits the mesh-pack format for .gltf/.glb; the PNG/JPEG
+/// importers (version 1) decode to the "FGGT" layout, raw RGBA8 "FGGT" sources pass through. Consumers: GpuAssets
 /// (gpu/gpu_assets.hpp), tests, and any tool that reads derived data.
 
 #include <fuhgl/render/mesh.hpp>
@@ -32,6 +32,8 @@ std::vector<unsigned char> packMeshDataList(const std::vector<fuhgl::render::Mes
 /// @brief Unpacks a "FGGM" derived blob into its primitives.
 bool unpackMeshDataList(const std::vector<unsigned char>& bytes,
                         std::vector<fuhgl::render::MeshData>& out, std::string* err = nullptr);
+/// @brief Packs a top-down RGBA8 image as an "FGGT" blob (empty on size mismatch / zero extent).
+std::vector<unsigned char> packTextureRGBA8(int width, int height, const std::vector<unsigned char>& rgba);
 /// @brief Validates a "FGGT" texture blob and returns its extent; false on bad format.
 bool textureHeaderFromDerived(const std::vector<unsigned char>& bytes, int& widthOut, int& heightOut,
                               std::string* err = nullptr);

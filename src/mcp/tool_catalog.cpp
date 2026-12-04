@@ -1,5 +1,6 @@
 #include "tool_catalog_internal.hpp"
 
+#include "fuhglgraphics/assets/asset_database.hpp"
 #include "fuhglgraphics/command/terrain_commands.hpp"
 #include "fuhglgraphics/math/deterministic.hpp"
 #include "fuhglgraphics/weather/weather.hpp"
@@ -688,6 +689,71 @@ io::Json tTerrainBrush(const io::Json& a, ToolHost& host, std::string* err) {
                     {"undoable", jsonBool(host.commands != nullptr)}});
 }
 
+// --- asset browser (B4d): Qt-free view on the AssetDatabase for editors and LLMs -----------
+
+io::Json assetRecordJson(const assets::AssetRecord& r, bool detail, const assets::AssetDatabase& db) {
+    std::map<std::string, io::Json> m{{"path", jsonString(r.path)},
+                                      {"id", jsonString(r.id.str())},
+                                      {"type", jsonString(assets::assetTypeName(r.type))},
+                                      {"size", jsonNumber(static_cast<double>(r.size))},
+                                      {"imported", jsonBool(r.derivedKey != 0 && r.error.empty())},
+                                      {"error", jsonString(r.error)}};
+    if (detail) {
+        std::vector<io::Json> deps, users;
+        for (const std::string& d : r.dependencies) deps.push_back(jsonString(d));
+        for (const std::string& d : db.dependents(r.path)) users.push_back(jsonString(d));
+        std::map<std::string, io::Json> st;
+        for (const auto& kv : r.settings) st[kv.first] = jsonString(kv.second);
+        m["dependencies"] = jsonArray(std::move(deps));
+        m["dependents"] = jsonArray(std::move(users));
+        m["settings"] = jsonObject(std::move(st));
+        m["derivedKey"] = jsonString(r.derivedKey ? [&] { char b[17]; std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(r.derivedKey)); return std::string(b); }() : std::string());
+    }
+    return payload(std::move(m));
+}
+
+io::Json tAssetList(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.assets || !host.assets->isOpen()) { if (err) *err = "no open asset database in host"; return jsonNull(); }
+    const std::string type = argStr(a, "type"), query = argStr(a, "query");
+    const int limit = clampInt(argInt(a, "limit", 200), 1, 5000);
+    std::vector<io::Json> items;
+    int total = 0;
+    for (const assets::AssetRecord& r : host.assets->records()) {
+        if (!type.empty() && type != assets::assetTypeName(r.type)) continue;
+        if (!query.empty() && r.path.find(query) == std::string::npos) continue;
+        ++total;
+        if (static_cast<int>(items.size()) < limit) items.push_back(assetRecordJson(r, false, *host.assets));
+    }
+    return payload({{"total", jsonNumber(total)}, {"assets", jsonArray(std::move(items))}});
+}
+
+io::Json tAssetInfo(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.assets || !host.assets->isOpen()) { if (err) *err = "no open asset database in host"; return jsonNull(); }
+    const std::string path = argStr(a, "path"), idStr = argStr(a, "id");
+    assets::AssetRecord r;
+    const bool found = !path.empty() ? host.assets->findByPath(path, r)
+                                     : (!idStr.empty() && host.assets->find(assets::AssetId::parse(idStr), r));
+    if (!found) { if (err) *err = "asset not found (give path or id)"; return jsonNull(); }
+    return assetRecordJson(r, true, *host.assets);
+}
+
+io::Json tAssetImport(const io::Json& /*a*/, ToolHost& host, std::string* err) {
+    if (!host.assets || !host.assets->isOpen()) { if (err) *err = "no open asset database in host"; return jsonNull(); }
+    const assets::ScanResult s = host.assets->scan();
+    const assets::ImportResult i = host.assets->importChanged();
+    auto strs = [](const std::vector<std::string>& v) {
+        std::vector<io::Json> out;
+        for (const std::string& x : v) out.push_back(jsonString(x));
+        return jsonArray(std::move(out));
+    };
+    return payload({{"added", jsonNumber(static_cast<double>(s.added.size()))},
+                    {"modified", jsonNumber(static_cast<double>(s.modified.size()))},
+                    {"removed", jsonNumber(static_cast<double>(s.removed.size()))},
+                    {"imported", strs(i.imported)},
+                    {"upToDate", jsonNumber(static_cast<double>(i.upToDate.size()))},
+                    {"failed", strs(i.failed)}});
+}
+
 // --- catalog / dispatch --------------------------------------------------------------------
 
 struct ToolDef {
@@ -739,6 +805,13 @@ const std::vector<ToolDef>& catalog() {
          tCommandRedo, schema({})},
         {"command_log", "The recent command history (sequence, command, action execute/undo/redo, ok, err) — the audit trail of every AI-made edit.",
          tCommandLog, schema({{"limit", prop("integer", "max entries to return (default 32)")}})},
+        {"asset_list", "List project assets (path, id, type, size, imported, error); optional type (shader|gltf|texture|scene|material|data) and path substring filter; needs an asset database in the host.",
+         tAssetList, schema({{"type", prop("string", "asset type filter")}, {"query", prop("string", "path substring")},
+                             {"limit", prop("integer", "max entries (default 200)")}})},
+        {"asset_info", "One asset in detail: derived key, import settings, dependencies and dependents (by path or id).",
+         tAssetInfo, schema({{"path", prop("string", "project-relative path")}, {"id", prop("string", "32-hex asset id")}})},
+        {"asset_import", "Scan the project root and (re-)import everything out of date (incremental; content-hash keyed). Not undoable (writes the derived cache).",
+         tAssetImport, schema({})},
         {"sim_stats", "Coupled world simulation aggregates (steps, cells, burning/burnt, moisture/vegetation means, state hash); needs a simulation in the host.",
          tSimStats, schema({})},
         {"sim_get_cell", "Simulation field values at a world position (moisture, surfaceWet, vegetation, fire, char); needs a simulation in the host.",

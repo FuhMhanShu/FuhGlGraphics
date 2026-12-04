@@ -2,6 +2,7 @@
 
 #include "fuhglgraphics/assets/mesh_pack.hpp"
 #include "fuhglgraphics/io/gltf.hpp"
+#include "fuhglgraphics/io/image.hpp"
 #include "fuhglgraphics/io/json.hpp"
 
 #include <algorithm>
@@ -208,6 +209,25 @@ bool importGltf(ImportContext& ctx) {
     return true;
 }
 
+// PNG/JPEG textures: decoded (io::decodeImage, Qt-free) into the "FGGT" RGBA8 layout, so
+// the derived bytes are content-hash keyed and GpuAssets::requestTexture() uploads them
+// without touching the source again. A source that already is an "FGGT" blob passes through.
+bool importTexture(ImportContext& ctx) {
+    int w = 0, h = 0;
+    if (textureHeaderFromDerived(ctx.source, w, h)) {
+        ctx.derived = ctx.source;
+        return true;
+    }
+    io::ImageData img;
+    if (!io::decodeImage(ctx.source, img, &ctx.error)) return false;
+    ctx.derived = packTextureRGBA8(img.width, img.height, img.rgba);
+    if (ctx.derived.empty()) {
+        ctx.error = "texture: invalid decoded image";
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 // --- AssetId ------------------------------------------------------------------------------
@@ -371,6 +391,7 @@ bool AssetDatabase::open(const std::string& root, const std::string& cacheDir, s
     for (const char* e : {".glsl", ".vert", ".frag", ".geom", ".comp"}) impl_->importers[e] = {"shader", 1, importShader};
     impl_->importers[".gltf"] = {"gltf", 2, importGltf}; // v2: derived = packed geometry (B4b)
     impl_->importers[".glb"] = {"gltf", 2, importGltf};
+    for (const char* e : {".png", ".jpg", ".jpeg"}) impl_->importers[e] = {"texture", 1, importTexture}; // B4c
     // index of a previous session
     std::vector<unsigned char> bytes;
     io::Json idx;
