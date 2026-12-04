@@ -171,6 +171,17 @@ int main() {
         expect(fpos("shadows") < fpos("gbuffer") && fpos("gbuffer") < fpos("lighting") &&
                    fpos("lighting") < fpos("present"),
                "frame execution order");
+        // A5: the frame passes are real passes of the render graph (FuhGLCore F50), run first
+        // in declaration order — not a separately merged list
+        fuhgl::render::RenderGraph& graph = renderer.postGraph();
+        expect(graph.passSelfTargeted("reflection") && graph.passSelfTargeted("shadows") &&
+                   graph.passSelfTargeted("gbuffer") && !graph.passSelfTargeted("lighting"),
+               "frame passes are self-targeted graph passes");
+        expect(fpos("reflection") == 0 && fpos("shadows") == 1 && fpos("gbuffer") == 2,
+               "reflection -> shadows -> gbuffer lead the execution order (stable resolver)");
+        expect(fg.passes.size() == renderer.postGraphInfo().passes.size() &&
+                   graph.passCount() == static_cast<int>(fg.passes.size()),
+               "one graph: frameGraphInfo == postGraphInfo == the compiled graph");
         std::fprintf(stderr, "gl_smoke_profiler: frame graph %zu passes, %zu resources\n",
                      fg.passes.size(), fg.resources.size());
     }

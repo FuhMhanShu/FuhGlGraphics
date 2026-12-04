@@ -11,7 +11,7 @@ void Scene::updateWorldTransforms() {
     // B3b: the flat runtime view replaces the recursion — pre-order world matrices +
     // reverse pre-order AABBs over contiguous records; bit-identical to root_.updateWorld({}).
     runtime_.sync(root_);
-    runtime_.update();
+    runtime_.update(changeTracking_);
 }
 
 void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, int height, bool cull) {

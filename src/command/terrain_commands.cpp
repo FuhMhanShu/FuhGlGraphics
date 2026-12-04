@@ -3,6 +3,8 @@
 
 #include <fuhglgraphics/command/terrain_commands.hpp>
 
+#include <fuhglgraphics/scene/node.hpp>
+
 #include <fuhgl/gl/loader.hpp>
 
 #include <cmath>
@@ -78,6 +80,7 @@ bool TerrainBrushCommand::applyAndRebuild(const std::vector<float>& values, std:
     // heightmap is correct either way; a later rebuildLod() picks the edit up.
     if (fuhgl::gl::isInitialized() && !terrain_->rebuildLod() && err)
         *err = "terrainBrush: rebuildLod failed";
+    if (terrain_->node()) terrain_->node()->touch(); // B3c: the terrain's bounds follow the heightmap
     return true;
 }
 
@@ -93,6 +96,7 @@ void TerrainBrushCommand::undo() {
     for (std::size_t k = 0; k < indices_.size(); ++k)
         terrain_->heights[static_cast<std::size_t>(indices_[k])] = old_[k];
     if (fuhgl::gl::isInitialized()) terrain_->rebuildLod(); // best-effort; heightmap restored
+    if (terrain_->node()) terrain_->node()->touch();
     applied_ = false;
 }
 

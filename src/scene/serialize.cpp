@@ -405,6 +405,7 @@ bool nodeFromJson(Node& n, const io::Json& j, const MeshResolver& resolveMesh,
                                             static_cast<float>(q.arr[3].asNumber(1))};
     }
     n.scale = vec3Of(j.at("scale"), n.scale);
+    n.touch(); // B3c: the in-place root rebuild keeps its record
     {
         const io::Json& fx = j.at("effects");
         if (fx.type == io::Json::Type::Object && !effectsFromJsonImpl(fx, n.effects, err)) return false;
