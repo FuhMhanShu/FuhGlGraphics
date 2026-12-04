@@ -13,6 +13,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - Skin/eye/hair pixel shaders write the scatter width in the diffuse alpha and the world normal to a third target.
 - `examples/character_screenshot`: SSSS passes and the LOD controller; with/without SSSS portraits.
 
+### Changed (frontal proportion sheet)
+
+- Vertical layout = 60 % photo measurements + 40 % a frontal thirds sheet (its eyes sit higher than in all photos and the classical canon, so it is not taken alone): brows +0.084, eyes +0.008, nose base -0.197, mouth line -0.307 head heights; interpupillary distance 0.29, mouth width 0.24.
+- Upper lid covers the top of the iris, slimmer nose tip and wings, neck narrower than the jaw (visible jaw line).
+
 ### Added / Changed (head region at fine resolution)
 
 - `refineHeadRegion()` / `stitchRegionMesh()`: the head is meshed separately at ~1.2 mm (LOD0) / ~2 mm (LOD1) and stitched into the body along a neck plane (exact clipping + zipper, closed 2-manifold); `CharacterBakeOptions::headResolutions`.

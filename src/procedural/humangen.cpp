@@ -135,7 +135,7 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
     bp.thighR = lerpF(0.050f, male ? 0.050f : 0.053f, P) * H * limb * (1.f + 0.4f * f0);
     bp.kneeR = 0.030f * H * limb;
     bp.ankleR = 0.019f * H * (1.f + 0.3f * bp.babyFat);
-    bp.neckR = lerpF(0.031f, male ? 0.038f : 0.033f, P) * H * (1.f + 0.3f * bp.babyFat) * (1.f + 0.2f * f0);
+    bp.neckR = lerpF(0.031f, male ? 0.035f : 0.031f, P) * H * (1.f + 0.3f * bp.babyFat) * (1.f + 0.2f * f0);
 
     // dimorphic + ageing features
     bp.breast = male ? 0.f : P * clamp01(0.45f + 0.35f * hash01(seed, 6u) + 0.4f * f0);
@@ -258,9 +258,11 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     // measured on photos of adults (hairline .. chin = 0 .. 1: brows 0.31, eyes 0.40, nose
     // base 0.65, mouth line 0.75 -> head heights: brows +0.07, eyes 0.0, nose base -0.21,
     // mouth line -0.30)
-    const float yTip = lerpF(-0.13f, -0.165f, g), yAla = lerpF(-0.15f, -0.192f, g);
-    const float yNostril = lerpF(-0.165f, -0.205f, g);
-    const float yLipU = lerpF(-0.225f, -0.293f, g), yLipL = lerpF(-0.265f, -0.335f, g); // closed mouth line -0.315
+    // (+ a frontal proportion sheet, weighted 60 % photos / 40 % sheet: brows +0.084, eyes
+    // +0.008, nose base -0.197, mouth line -0.307; interpupillary 0.29, mouth width 0.24)
+    const float yTip = lerpF(-0.125f, -0.157f, g), yAla = lerpF(-0.145f, -0.183f, g);
+    const float yNostril = lerpF(-0.16f, -0.195f, g);
+    const float yLipU = lerpF(-0.22f, -0.286f, g), yLipL = lerpF(-0.26f, -0.328f, g); // closed mouth line -0.307
     const float yChin = lerpF(-0.37f, -0.40f, g);
     // cranium: the brain case, kept low and wide (a high, narrow dome reads as an egg)
     b.add("cranium", head, at(0.f, 0.08f, -0.06f), 0.37f * hh, Vec3{0.88f, 0.82f, 1.08f} * lerpF(1.04f, 1.f, g),
@@ -356,22 +358,22 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     const float tipY = yTip, tipZ = surfZ(0.f, tipY) + lerpF(0.025f, 0.05f, g) * noseS;
     const int bridge = feat("noseBridge", head, 0.f, -0.015f, surfZ(0.f, -0.015f) - 0.004f, 0.021f * noseS,
                             {0.72f, 1.f, 0.9f});
-    const int noseTip = b.add("nose", bridge, at(0.f, tipY, tipZ), 0.029f * hh * noseS,
-                              {0.9f, 0.82f, 0.9f}, BodyPart::Head);
+    const int noseTip = b.add("nose", bridge, at(0.f, tipY, tipZ), 0.024f * hh * noseS,
+                              {0.85f, 0.8f, 0.9f}, BodyPart::Head); // slim, defined tip (sheet)
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         // nose wing: linked to the tip (the capsule tip -> ala is the alar rim), hugging the tip
-        const int ala = feat(sd == 0 ? "alaL" : "alaR", noseTip, sx * 0.05f * noseS, yAla, tipZ - 0.04f * noseS,
+        const int ala = feat(sd == 0 ? "alaL" : "alaR", noseTip, sx * 0.046f * noseS, yAla, tipZ - 0.042f * noseS,
              0.023f * noseS, {0.9f, 0.8f, 1.1f});
         b.s.nodes[static_cast<std::size_t>(ala)].linkToParent = true;
-        b.s.nodes[static_cast<std::size_t>(ala)].radius = 0.021f * hh * noseS;
+        b.s.nodes[static_cast<std::size_t>(ala)].radius = 0.018f * hh * noseS;
         carve(sd == 0 ? "nostrilL" : "nostrilR", noseTip, sx * 0.024f * noseS, yNostril, tipZ - 0.02f * noseS,
               0.0095f * noseS, {1.2f, 0.7f, 1.4f});
     }
     // eyes: deeper in carved, almond-shaped sockets, framed by upper and lower lids
     const float eyeR = lerpF(0.058f, 0.052f, g) * hh; // ~24 mm eyeball for an adult
     const float er = eyeR / hh;
-    const float ex = 0.14f, ey = lerpF(0.02f, 0.0f, g); // interpupillary distance 0.28 head heights
+    const float ex = 0.145f, ey = lerpF(0.025f, 0.008f, g); // interpupillary distance 0.29 head heights
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const std::string suf = sd == 0 ? "L" : "R";
@@ -383,11 +385,11 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         // (the upper lid droops a little with age)
         const float droop = 0.06f * bp.elderly;
         // lid fissure ~0.42 x eyeball diameter (photos: ~10 mm on a 24 mm eyeball)
-        feat("lidUpper" + suf, head, ec.x, ec.y + (0.84f - droop) * er, ec.z, 1.05f * er, {1.1f, 1.f, 1.f});
+        feat("lidUpper" + suf, head, ec.x, ec.y + (0.76f - droop) * er, ec.z, 1.05f * er, {1.1f, 1.f, 1.f}); // covers the iris top
         feat("lidLower" + suf, head, ec.x, ec.y - 0.9f * er, ec.z - 0.02f * er, 0.98f * er, {1.08f, 0.9f, 1.f});
         // brows (heavier with the male brow ridge), cheekbones (+ infant cheek fat)
         const float brow = 0.045f + 0.02f * bp.browRidge;
-        feat("brow" + suf, head, sx * 0.125f, 0.07f, surfZ(0.125f, 0.07f) - 0.03f, brow, {1.8f, 0.6f, 0.8f});
+        feat("brow" + suf, head, sx * 0.13f, 0.084f, surfZ(0.13f, 0.084f) - 0.03f, brow, {1.8f, 0.6f, 0.8f});
         const float ck = lerpF(0.065f, 0.05f, g) * (1.f + 0.45f * bp.babyFat);
         // cheek "apple" just below the cheekbone (lower cheek fat reads as jowls)
         // cheek apple halfway between eye and nose base (photos); higher it pushes the lower lid up
@@ -430,7 +432,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     // from the philtrum ridges above the tubercle), fuller lower lip in two lobes, a carved
     // mouth slit that runs out into the corner (commissure) creases
     const float yS = 0.5f * (yLipU + yLipL);                 // stomion (mouth line)
-    const float mw = lerpF(0.085f, 0.11f, g) * (male ? 1.f : 0.96f); // half mouth width
+    const float mw = lerpF(0.09f, 0.12f, g) * (male ? 1.f : 0.97f); // half mouth width
     const auto lipZAt = [&](float x, float y, float depth) { return surfZ(x, y) - depth; };
     // each lip: full in the middle, tapering in two segments per side toward the corners
     // (uniform cylinders ended in round caps with highlights at the corners)
