@@ -94,7 +94,7 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
                {20.f, 7.3f}}, age) + (male ? 0.2f : 0.f) * P;
     bp.headHeight = H / headsPerBody;
     const float legFrac =
-        table({{0.f, 0.32f}, {1.f, 0.35f}, {3.f, 0.41f}, {6.f, 0.45f}, {10.f, 0.48f}, {15.f, 0.50f}}, age) +
+        table({{0.f, 0.32f}, {1.f, 0.35f}, {3.f, 0.41f}, {6.f, 0.45f}, {10.f, 0.49f}, {15.f, 0.52f}}, age) +
         (male ? 0.005f : -0.005f) * P;
     bp.legLength = legFrac * H * var(2u, 0.015f);
     bp.neckLength = lerpF(0.15f, 0.42f, grown) * bp.headHeight;

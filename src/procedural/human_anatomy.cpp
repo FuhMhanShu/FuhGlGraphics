@@ -175,7 +175,8 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
                lum ? BodyPart::Torso : cerv ? BodyPart::Neck : BodyPart::Torso, Dp, j);
         // spinous process: back and slightly down
         T.blob("spinous" + std::to_string(v), j, vert[static_cast<std::size_t>(v)] + Vec3{0.f, -0.006f * H, -(cerv ? 0.014f : 0.022f) * H},
-               (cerv ? 0.0045f : 0.006f) * H, {0.5f, 0.8f, 1.6f}, BodyPart::Torso, Sk, j);
+               (cerv ? 0.0045f : 0.006f) * H, {0.5f, 0.8f, 1.6f}, BodyPart::Torso,
+               cerv ? Sk : Dp, j); // nape: subcutaneous; trunk: in the erector groove
     }
     const float zCore = C.z + 0.44f * chD * 0.95f; // front of the chest core
     const Vec3 sternTop{0.f, yS - 0.022f * H, zCore - 0.004f * H};
@@ -281,7 +282,9 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
         }
 
         // ===== Stage 2: muscles ===================================================================
-        const float rU = bp.upperArmR, rF = bp.forearmR, rT = bp.thighR, rK = bp.kneeR;
+        // muscle radii relative to the blueprint limb radii (the skin hull adds the rest; tuned
+        // against the reference silhouettes: slim limbs)
+        const float rU = 0.8f * bp.upperArmR, rF = 0.75f * bp.forearmR, rT = 0.8f * bp.thighR, rK = bp.kneeR;
         // shoulder girdle + arm
         const Vec3 delIns = ua.at(0.45f, 0.f, 0.55f * rU);
         T.seg("deltoidA" + S, torso, acrom + Vec3{-sx * 0.02f * H, -0.004f * H, 0.022f * H}, sh, delIns, 0.72f * rU * mus, 0.35f,
@@ -311,13 +314,13 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
             T.seg("pectoral" + std::to_string(k) + S, torso, o, sh, pecIns, (k == 1 ? 0.03f : 0.025f) * H * mus, 0.45f,
                   BodyPart::Torso, Mu, torso);
         }
-        T.seg("latissimus" + S, waist, Vec3{sx * 0.035f * H, W.y - 0.01f * H, W.z - 0.4f * waD}, sh, ua.at(0.15f, -0.1f * rU, -0.4f * rU),
-              0.032f * H * mus, 0.4f, BodyPart::Torso, Mu, torso);
-        T.blob("latWing" + S, torso, Vec3{sx * 0.4f * chW, C.y - 0.07f * H, C.z - 0.2f * chD}, 0.045f * H * mus, {0.45f, 1.35f, 0.9f},
+        T.seg("latissimus" + S, waist, Vec3{sx * 0.035f * H, W.y - 0.01f * H, W.z - 0.4f * waD}, sh, ua.at(0.02f, -0.45f * rU, -0.3f * rU),
+              0.018f * H * mus, 0.25f, BodyPart::Torso, Mu, torso);
+        T.blob("latWing" + S, torso, Vec3{sx * 0.34f * chW, C.y - 0.07f * H, C.z - 0.2f * chD}, 0.026f * H * mus, {0.45f, 1.35f, 0.9f},
                BodyPart::Torso, Mu, torso);
         for (int k = 0; k < 4; ++k)
             T.blob("serratus" + std::to_string(k) + S, torso,
-                   Vec3{sx * 0.44f * chW, C.y - (0.01f + 0.028f * static_cast<float>(k)) * H, C.z + 0.18f * chD}, 0.013f * H * mus,
+                   Vec3{sx * 0.34f * chW, C.y - (0.01f + 0.028f * static_cast<float>(k)) * H, C.z + 0.18f * chD}, 0.011f * H * mus,
                    {0.6f, 0.75f, 1.2f}, BodyPart::Torso, Mu, torso);
         T.seg("trapUpper" + S, neck, c7 + Vec3{sx * 0.012f * H, 0.035f * H, -0.004f * H}, torso, acrom - Vec3{sx * 0.02f * H, 0.006f * H, 0.014f * H},
               0.014f * H * mus, 0.5f, BodyPart::Neck, Mu, neck);
@@ -328,24 +331,24 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
               0.018f * H * mus, 0.55f, BodyPart::Torso, Mu, torso);
         T.seg("trapLow" + S, torso, thor + Vec3{0.f, -0.08f * H, -0.012f * H}, torso, Vec3{sx * 0.06f * H, yS - 0.06f * H, zB + 0.03f * H},
               0.016f * H * mus, 0.5f, BodyPart::Torso, Mu, torso);
-        T.seg("erector" + S, pelvis, sacrum + Vec3{sx * 0.024f * H, 0.02f * H, -0.012f * H}, torso,
-              thor + Vec3{sx * 0.022f * H, 0.04f * H, -0.014f * H}, 0.022f * H * mus, 0.55f, BodyPart::Torso, Mu, waist);
+        T.seg("erector" + S, pelvis, sacrum + Vec3{sx * 0.024f * H, 0.02f * H, -0.004f * H}, torso,
+              thor + Vec3{sx * 0.022f * H, 0.04f * H, -0.006f * H}, 0.016f * H * mus, 0.55f, BodyPart::Torso, Mu, waist);
         // abdomen: rectus (4 segments = "six pack"), external oblique
         for (int k = 0; k < 4; ++k) {
             const float u = static_cast<float>(k) / 3.f;
             const float y = (C.y - 0.105f * H) + u * (Pv.y - 0.01f * H - (C.y - 0.105f * H));
-            const float zA = fuhgl::math::lerp(Vec3{0.f, 0.f, zF - 0.025f * H}, Vec3{0.f, 0.f, Pv.z + 0.45f * hiD}, u).z +
-                             (0.5f * waD + W.z - (zF - 0.03f * H)) * std::sin(fuhgl::math::kPi * u) * 0.35f;
+            const float zA = fuhgl::math::lerp(Vec3{0.f, 0.f, zF - 0.035f * H}, Vec3{0.f, 0.f, Pv.z + 0.38f * hiD}, u).z +
+                             (0.5f * waD + W.z - (zF - 0.03f * H)) * std::sin(fuhgl::math::kPi * u) * 0.15f;
             T.blob("rectusAbd" + std::to_string(k) + S, k < 2 ? torso : waist, Vec3{sx * 0.026f * H, y, zA},
                    (k == 3 ? 0.024f : 0.022f) * H, {0.92f, k == 3 ? 1.1f : 0.82f, 0.28f}, BodyPart::Torso, Mu, waist);
         }
-        T.blob("oblique" + S, waist, Vec3{sx * 0.36f * waW, W.y - 0.01f * H, W.z + 0.03f * waD}, 0.034f * H, {0.5f, 1.25f, 0.9f},
+        T.blob("oblique" + S, waist, Vec3{sx * 0.36f * waW, W.y - 0.01f * H, W.z + 0.03f * waD}, 0.026f * H, {0.5f, 1.25f, 0.9f},
                BodyPart::Torso, Mu, waist);
         // hip + thigh
         const Vec3 asis = HP + th.l * (0.022f * H) + Vec3{0.f, 0.075f * H, 0.035f * H};
         const Vec3 patTop = KN + Vec3{0.f, 0.025f * H, 0.022f * H};
-        T.blob("gluteusMax" + S, pelvis, Vec3{sx * 0.058f * H, HP.y - 0.005f * H, Pv.z - 0.075f * H},
-               0.05f * H * (0.8f + 0.2f * mus), {0.82f, 1.05f, 0.75f}, BodyPart::Torso, Mu, pelvis);
+        T.blob("gluteusMax" + S, pelvis, Vec3{sx * 0.055f * H, HP.y - 0.005f * H, Pv.z - 0.05f * H},
+               0.046f * H * (0.8f + 0.2f * mus), {0.82f, 1.05f, 0.62f}, BodyPart::Torso, Mu, pelvis);
         T.blob("gluteusMed" + S, pelvis, Vec3{sx * 0.33f * hiW, Pv.y + 0.03f * H, Pv.z - 0.02f * H}, 0.028f * H * mus,
                {0.55f, 0.9f, 1.1f}, BodyPart::Torso, Mu, pelvis);
         T.seg("rectusFem" + S, pelvis, asis + Vec3{-sx * 0.01f * H, -0.012f * H, 0.f}, kn, patTop, 0.42f * rT * mus, 0.32f,
@@ -355,7 +358,7 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
         T.blob("vastusMed" + S, hp, KN + Vec3{0.f, 0.07f * H, 0.f} - th.l * (0.42f * rT) + th.f * (0.22f * rT), 0.4f * rT * mus,
                {0.9f, 1.45f, 0.9f}, BodyPart::LegUpper, Mu, hp);
         T.seg("adductors" + S, pelvis, Vec3{sx * 0.03f * H, Pv.y - 0.07f * H, Pv.z + 0.2f * hiD}, hp, th.at(0.62f, -0.1f * rT, -0.45f * rT),
-              0.5f * rT * mus, 0.5f, BodyPart::LegUpper, Mu, hp);
+              0.4f * rT * mus, 0.5f, BodyPart::LegUpper, Mu, hp);
         T.seg("sartorius" + S, pelvis, asis, kn, KN - th.l * (0.5f * rT) + Vec3{0.f, -0.03f * H, -0.004f * H}, 0.16f * rT * mus, 0.75f,
               BodyPart::LegUpper, Mu, hp);
         T.seg("bicepsFem" + S, pelvis, Vec3{sx * 0.05f * H, Pv.y - 0.08f * H, Pv.z - 0.05f * H}, kn,
@@ -365,10 +368,10 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
         // lower leg
         const Frame lg(KN, AN, sx);
         T.seg("gastroM" + S, hp, KN + Vec3{0.f, 0.02f * H, -0.02f * H} - lg.l * (0.012f * H), kn, lg.at(0.5f, -0.028f * H, -0.01f * H),
-              0.028f * H * mus, 0.35f, BodyPart::LegLower, Mu, kn);
+              0.024f * H * mus, 0.35f, BodyPart::LegLower, Mu, kn);
         T.seg("gastroL" + S, hp, KN + Vec3{0.f, 0.02f * H, -0.02f * H} + lg.l * (0.012f * H), kn, lg.at(0.45f, -0.026f * H, 0.01f * H),
-              0.025f * H * mus, 0.35f, BodyPart::LegLower, Mu, kn);
-        T.seg("soleus" + S, kn, lg.at(0.2f, -0.012f * H, 0.f), kn, lg.at(0.82f, -0.014f * H, 0.f), 0.024f * H * mus, 0.4f,
+              0.021f * H * mus, 0.35f, BodyPart::LegLower, Mu, kn);
+        T.seg("soleus" + S, kn, lg.at(0.2f, -0.012f * H, 0.f), kn, lg.at(0.82f, -0.014f * H, 0.f), 0.02f * H * mus, 0.4f,
               BodyPart::LegLower, Mu, kn);
         if (heel >= 0)
             T.seg("achilles" + S, kn, lg.at(0.62f, -0.024f * H, 0.f), an, T.P(heel) + Vec3{0.f, 0.012f * H, -0.004f * H}, 0.0065f * H,
@@ -389,10 +392,10 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
         // ===== fat pads ============================================================================
         const float femF = male ? 0.f : P;
         if (femF > 0.05f) {
-            T.blob("hipFat" + S, pelvis, Vec3{sx * 0.42f * hiW, HP.y - 0.05f * H, Pv.z - 0.01f * H},
-                   0.045f * H * (0.75f + 0.5f * fat) * femF, {0.7f, 1.5f, 1.f}, BodyPart::Torso, Ft, hp);
-            T.blob("buttockFat" + S, pelvis, Vec3{sx * 0.07f * H, HP.y - 0.02f * H, Pv.z - 0.085f * H},
-                   0.05f * H * (0.7f + 0.6f * fat) * femF, {1.f, 1.f, 0.8f}, BodyPart::Torso, Ft, pelvis);
+            T.blob("hipFat" + S, pelvis, Vec3{sx * 0.32f * hiW, HP.y - 0.05f * H, Pv.z - 0.01f * H},
+                   0.034f * H * (0.75f + 0.5f * fat) * femF, {0.7f, 1.5f, 1.f}, BodyPart::Torso, Ft, hp);
+            T.blob("buttockFat" + S, pelvis, Vec3{sx * 0.062f * H, HP.y - 0.02f * H, Pv.z - 0.058f * H},
+                   0.038f * H * (0.7f + 0.6f * fat) * femF, {1.f, 1.f, 0.8f}, BodyPart::Torso, Ft, pelvis);
             T.blob("thighFat" + S, hp, th.at(0.3f, 0.f, 0.2f * rT), 0.75f * rT * (0.7f + 0.5f * fat) * femF, {1.f, 1.5f, 1.f},
                    BodyPart::LegUpper, Ft, hp);
         }
@@ -403,11 +406,11 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
           0.78f * bp.neckR, 0.92f, BodyPart::Neck, Mu, neck);
     if (male) T.blob("larynx", neck, Vec3{0.f, yS + 0.035f * H, C.z + 0.36f * chD}, 0.0065f * H * P + 1e-4f, {1.f, 1.3f, 1.f},
                      BodyPart::Neck, Mu, neck);
-    T.blob("chestCore", torso, C, 0.44f * chD, {0.5f * chW / (0.5f * chD) * 0.94f, 0.36f * bp.trunkLength / (0.5f * chD), 0.95f},
+    T.blob("chestCore", torso, C, 0.44f * chD, {0.5f * chW / (0.5f * chD) * 0.9f, 0.36f * bp.trunkLength / (0.5f * chD), 0.86f},
            BodyPart::Torso, Mu, torso, 1.2f);
     T.blob("abdomenCore", waist, W + Vec3{0.f, 0.f, -0.02f * waD}, 0.42f * waD,
-           {0.5f * waW / (0.5f * waD) * 0.8f, 0.28f * bp.trunkLength / (0.5f * waD), 0.86f}, BodyPart::Torso, Mu, waist, 1.2f);
-    T.blob("pelvisCore", pelvis, Pv, 0.45f * hiD, {0.5f * hiW / (0.5f * hiD) * 0.84f, 0.22f * bp.trunkLength / (0.5f * hiD), 0.85f},
+           {0.5f * waW / (0.5f * waD) * 0.7f, 0.28f * bp.trunkLength / (0.5f * waD), 0.8f}, BodyPart::Torso, Mu, waist, 1.2f);
+    T.blob("pelvisCore", pelvis, Pv, 0.45f * hiD, {0.5f * hiW / (0.5f * hiD) * 0.8f, 0.22f * bp.trunkLength / (0.5f * hiD), 0.75f},
            BodyPart::Torso, Mu, pelvis, 1.2f);
     // (belly fat: the blueprint's "belly" node, converted to the fat layer above)
     // skull: cranium, face skeleton, mandible (part Head: inside the sculpted head)

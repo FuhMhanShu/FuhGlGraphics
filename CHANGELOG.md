@@ -51,6 +51,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - Humans are built from bones → muscles → fat → skin (`human_anatomy.cpp`); tissue nodes (`TissueLayer`) are non-joint nodes after `Skeleton::jointCount()`.
 - `Anatomy::view` (skin / muscles / skeleton), `paintAnatomyView()`, `HumanLook::nude`, anatomy triptych mode in the screenshot example (A-pose).
 - Fixed: SDF cull margin of long tissue ellipsoids (straight seams in the skin).
+- Silhouette matching against reference sheets (`tools/silhouette/`): slimmer limb muscles, narrower latissimus/serratus, flatter belly and back, smaller buttocks/hip fat, adult leg length 0.52 H; anatomy triptych in the reference A-pose.
 - Open: torso shape, hip/thigh transition, hands/feet, ears.
 
 ### Added (character pipeline, step 4 — see docs/CHARACTER_PIPELINE.md)
