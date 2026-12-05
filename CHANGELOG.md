@@ -11,6 +11,29 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - MCP tool `render_graph_info` (`ToolHost::renderGraph` / `renderStats`): passes with inputs/outputs/CPU+GPU ms, execution order, resources + VRAM, temporal and cluster stats; editor **Profiler** tab (`formatProfile`). Tests: `testRenderGraphInfoTool`, smoke.
 
+### Changed (body measurement sheet "Koerper_Bauanleitung")
+
+- Joints: ankle joint 0.047 H, knee halfway ankle-hip (sheet 0.281 H); neck and head centre moved back over the spine (head sat ~2 cm forward in profile).
+- Skeleton: C7 placed just behind the neck centre (the cervical spinous processes stood out as a hump at the nape).
+- Muscles: soleus ends higher and closer to the bone, thinner Achilles tendon and ankle flesh (lower leg ~0.5 cm less deep).
+- Female waist blueprint 0.128 x 0.092 H.
+- Adults are 8 head heights (sheet: man 1.795 / 0.225 m, woman 1.675 / 0.21 m); upper arm 0.168 H (was 0.186 H); hip joints 0.26 x hip width off centre, knees/ankles slightly outside the hips (sheet stance); narrower, shallower waists; female hips +0.01 H; pelvis core reaches lower (crotch).
+- Tools: `bauanleitung_compare.cpp/.py` (joints, trunk cross sections, limb radii vs. `Koerper_Masse.json`), `bauanleitung_overlay.py` (silhouette over the sheet's surface views); `silhouette_profile` takes the extra leg stance as 3rd argument.
+
+### Changed (human sexual dimorphism, reference sheets)
+
+- Adult averages per sex: larger male hands/feet; male sloping forehead, broad square chin, lower jaw angle, larger nose, thinner lips, lower straighter brows; female vertical rounded forehead, narrower tapered jaw, small rounded chin, smaller nose, fuller lips, higher arched brows, slightly larger eyes.
+- Skull (anatomy): male supraorbital ridges, larger mastoids, ~90 deg gonion, lower rectangular orbits, broad mental protuberance; female rounder orbits, obtuse jaw angle, pointed chin.
+- Face vs. reference comparison: painted vermilion outline with a cupid's bow (two peaks, centre notch) instead of the prim-distance band, darker/redder lips that project a little; ear lobes tucked to the head; mandible line no longer in the soft lower-face blend and the head joins the neck with a smaller radius (crisper jaw line); slimmer almond eye fissure, thin brows, slimmer nose.
+- `CharacterBakeOptions::nude`; `character_screenshot <prefix> sheet` renders orthographic front/side/back A-pose sheets on white with even lighting (same scale for both sexes).
+
+### Changed (human anatomy: feet, head)
+
+- Foot flesh replaces the toe/heel/ankle joint blobs (heel pad, sole rays, instep, five toes); metatarsals mirror per side.
+- Face layout matched to the reference heads (eyes at half head height, narrower eyes/nose/mouth, protruding lips, projecting chin); `character_screenshot <prefix> faces` head close-ups.
+- Eye region: thinner, set-back lower lid (no eye bags), socket carve no wider than the lids, cheekbones lateral of the eyes; lip paint tight to the lips, shorter mouth slit, smaller lips.
+- Eyeball spheres skip the zero-area pole triangles (their winding was rounding noise).
+- Tissue bodies: the sculpted head is its own SDF channel without the fat offset (thinner ears/nose, smaller skull), matched against `tools/silhouette/reference_head` (`head_profile.cpp`, `head_compare.py`); slimmer neck.
 ### Added (editor: animation playback)
 
 - Animation tab: clips of imported glTF assets, Play/Pause/Stop; `EditorDocument::playAnimation/pauseAnimation/stopAnimation/tickAnimation` (poses by node name, CPU + GPU skin palettes, rest pose restored on stop). Smoke test plays the glTF fixture's `spin` clip.
