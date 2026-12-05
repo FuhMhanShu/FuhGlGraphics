@@ -49,7 +49,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Qt-free editor 2.0 | DONE (Qt removed 2026-12) | `tools/editor` (menus, tree, inspector, gizmo, undo, assets, MCP console, `.fasset`/glb); file browser + thumbnails + animation playback DONE; open: OS file drop ([EDITOR.md](EDITOR.md)) |
 | SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
 | FSR-like upscaling | DONE (FSR1-style EASU+RCAS after TAA) | — |
-| MCP simulation API | DONE (13d: `sim_stats`/`sim_get_cell`/`sim_set_params`/`sim_step`/`sim_ignite`/`sim_pause` + `weather_get`/`weather_set`; 13e: `sim_save`/`sim_load` with undoable load; parameter + weather edits undoable over the command stack) | render-graph tool (data exists via `postGraphInfo()`): TODO |
+| MCP simulation API | DONE (13d: `sim_stats`/`sim_get_cell`/`sim_set_params`/`sim_step`/`sim_ignite`/`sim_pause` + `weather_get`/`weather_set`; 13e: `sim_save`/`sim_load` with undoable load; parameter + weather edits undoable over the command stack) | render-graph tool `render_graph_info` DONE (profiler data incl. temporal/cluster stats; editor console + Profiler tab) |
 
 ### Dependencies between the open points
 

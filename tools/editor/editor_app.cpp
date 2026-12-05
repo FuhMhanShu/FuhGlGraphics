@@ -1,5 +1,7 @@
 #include "editor_app.hpp"
 
+#include "profiler.hpp"
+
 #include <fuhglgraphics/command/command.hpp>
 #include <fuhglgraphics/command/scene_commands.hpp>
 #include <fuhglgraphics/editor/transform_math.hpp>
@@ -203,6 +205,14 @@ void EditorApp::buildUi() {
         });
     }
     {
+        auto& page = rightTabs_->addPage<ui::Container>("Profiler");
+        page.padding = 2.f;
+        page.setLayout(std::make_unique<ui::VBoxLayout>());
+        profile_ = &page.add<ui::TextArea>();
+        profile_->readOnly = true;
+        profile_->sizeHint.stretch = 1.f;
+    }
+    {
         auto& page = rightTabs_->addPage<ui::Container>("Console");
         page.padding = 2.f;
         page.setLayout(std::make_unique<ui::VBoxLayout>());
@@ -379,6 +389,8 @@ void EditorApp::runCommand(const std::string& line) {
         return;
     }
     mcp::ToolHost host = doc_.makeToolHost();
+    host.renderGraph = [this] { return renderer_->postGraphInfo(); };
+    host.renderStats = [this] { return profileStatsJson(*renderer_); };
     std::string err;
     const io::Json res = mcp::callTool(name, args, host, &err);
     if (!err.empty()) out("  error: " + err);
@@ -856,6 +868,11 @@ void EditorApp::frame(float dt) {
         char buf[96];
         std::snprintf(buf, sizeof buf, "%s  %s  t = %.2f s", doc_.animationPaused() ? "paused" : "playing", doc_.animationClip().c_str(), doc_.animationTime());
         animLabel_->text.set(buf);
+    }
+    profileTimer_ += dt;
+    if (profile_ && profileTimer_ >= 0.5f && rightTabs_ && renderer_) {
+        profileTimer_ = 0.f;
+        profile_->text.set(formatProfile(*renderer_));
     }
     ui_.update(dt);
     ui_.layout();

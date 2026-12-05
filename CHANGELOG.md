@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (MCP + editor: profiler)
+
+- MCP tool `render_graph_info` (`ToolHost::renderGraph` / `renderStats`): passes with inputs/outputs/CPU+GPU ms, execution order, resources + VRAM, temporal and cluster stats; editor **Profiler** tab (`formatProfile`). Tests: `testRenderGraphInfoTool`, smoke.
+
 ### Added (editor: animation playback)
 
 - Animation tab: clips of imported glTF assets, Play/Pause/Stop; `EditorDocument::playAnimation/pauseAnimation/stopAnimation/tickAnimation` (poses by node name, CPU + GPU skin palettes, rest pose restored on stop). Smoke test plays the glTF fixture's `spin` clip.

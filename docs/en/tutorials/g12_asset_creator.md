@@ -31,7 +31,7 @@ they return the generated **data** and answer `"attached": false`.
 | Group | Tools |
 | --- | --- |
 | Scene | `scene_list_nodes`, `scene_add_node`, `scene_remove_node`, `scene_set_trs`, `scene_add_shape` (box/quad/sphere), `scene_add_light` |
-| Deferred-render settings | `render_list_effects` (all `render::Effect` + supported flag), `render_set_effect {effect, enabled}`, `render_get_settings`, `render_set_param {name, value}` (every `EffectParams` field, e.g. `bloomThreshold`, `tonemapOperator: "reinhard"`), `render_set_params {params:{...}}` |
+| Deferred-render settings | `render_list_effects` (all `render::Effect` + supported flag), `render_set_effect {effect, enabled}`, `render_get_settings`, `render_set_param {name, value}` (every `EffectParams` field, e.g. `bloomThreshold`, `tonemapOperator: "reinhard"`), `render_set_params {params:{...}}`, `render_graph_info` (profiler: render-graph passes with CPU/GPU ms, execution order, resources + VRAM, temporal and clustered-lighting stats; needs a renderer: editor console only, the stdio server reports an error) |
 | G13 water | `water_add_to_scene`, `water_get_params`, `water_set_params` (Gerstner `waves[]`, colors, foam, reflection strength, ...) |
 | Procedural G24–G31 | `procedural_noise` (value/perlin/simplex × 2D/3D + fbm/ridged/turbulence), `procedural_marching_cubes` (mandelbulb/sphere/box/blob fields), `procedural_lsystem` (tree/fern/bush), `procedural_wfc` (dungeon/city), `procedural_voronoi` (cells + extrusion), `procedural_sdf` (mandelbulb/roundedBox/sphere/box/cylinder), `procedural_creature` (quadruped/reptile), `procedural_worldgen` (landscape/city) — each with `attach: true` to add the result as a scene node |
 

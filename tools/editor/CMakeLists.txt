@@ -3,6 +3,7 @@
 add_library(fuhglgraphics_editor_app STATIC
     asset_thumbnailer.cpp
     editor_app.cpp
+    profiler.cpp
     viewport_view.cpp
 )
 target_include_directories(fuhglgraphics_editor_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

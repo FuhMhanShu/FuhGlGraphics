@@ -35,7 +35,7 @@ comes from the inspector, the gizmo, a menu, the MCP console or an external MCP 
   rotation in degrees, scale, light parameters), **Assets** (file browser: folders first, **Up** /
   **Refresh**, `.fasset` / `.glb` / `.gltf` / `.png` / `.jpg`; selecting shows a 128 px thumbnail - images decoded,
   models/scenes rendered by a private small `DeferredRenderer` (`asset_thumbnailer.*`, cached per path);
-  double-click enters a folder, opens a scene or imports a glTF), **Animation** (clips of imported glTF assets; Play / Pause / Stop, time readout; the pose is a runtime state - Stop restores the rest pose, CPU and GPU skinning are updated per frame by `EditorDocument::tickAnimation`), **Console** (`help`, `tools`, `<tool> {json}` against
+  double-click enters a folder, opens a scene or imports a glTF), **Animation** (clips of imported glTF assets; Play / Pause / Stop, time readout; the pose is a runtime state - Stop restores the rest pose, CPU and GPU skinning are updated per frame by `EditorDocument::tickAnimation`), **Profiler** (render-graph pass timings, frame time, graph VRAM, temporal and cluster stats, refreshed twice a second; the same data as the console tool `render_graph_info`), **Console** (`help`, `tools`, `<tool> {json}` against
   the in-process MCP catalog), **Log** (command log).
 
 ## Project format
@@ -67,5 +67,5 @@ picking, inspector edit + undo/redo, add/delete, shortcuts, console, assets, sav
 
 ## Open
 
-OS file drop (needs a drop callback in FuhGLCore's `Window`), profiler / render-graph panels, UI translations (the Qt UI had EN/DE).
+OS file drop (needs a drop callback in FuhGLCore's `Window`), UI translations (the Qt UI had EN/DE).
 See [EDITOR_ROADMAP.md](EDITOR_ROADMAP.md).
