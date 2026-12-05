@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (rendering 2.0: clustered lighting for glass)
+
+- With `lighting.clusteredLights` the G45 glass pass reads the same cluster lists as the lighting pass (all point/spot lights of the pixel's cluster, the sun stays on its own term) instead of the first 8 lights. Default path unchanged. `gl_smoke_clusters` checks that a 9th light lights the glass only on the clustered path.
+
 ### Added (MCP + editor: profiler)
 
 - MCP tool `render_graph_info` (`ToolHost::renderGraph` / `renderStats`): passes with inputs/outputs/CPU+GPU ms, execution order, resources + VRAM, temporal and cluster stats; editor **Profiler** tab (`formatProfile`). Tests: `testRenderGraphInfoTool`, smoke.

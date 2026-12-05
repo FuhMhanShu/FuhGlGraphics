@@ -269,6 +269,18 @@ uniform vec3 uSunColor;
 uniform int uLightCount;
 uniform vec3 uLightPos[8];
 uniform vec3 uLightCol[8];     // color * intensity
+// P4: clustered light lists (same textures / layout as the lighting pass, see deferred_glsl.hpp)
+uniform int uClustered;        // 1 = point/spot lights of this pixel's cluster instead of the first 8
+uniform sampler2D uClLights;
+uniform sampler2D uClTable;
+uniform sampler2D uClIndex;
+uniform int uClNx;
+uniform int uClTilePx;
+uniform int uClSlices;
+uniform int uClGlobalCount;
+uniform float uClZNear;
+uniform float uClLogRatio;
+uniform vec4 uClViewZ;
 out vec4 FragColor;
 
 float fresnelDielectric(float cosI, float eta) {
@@ -366,6 +378,37 @@ void main() {
         float NdotL = max(dot(N, uSunDir), 0.0);
         spec += uSunColor * ggx(max(dot(N, H), 0.0), a) * fresnelDielectric(max(dot(H, V), 0.0), uIor.g) * NdotL * 0.25;
     }
+    if (uClustered == 1) {
+        float depth = max(-dot(uClViewZ, vec4(vWorldPos, 1.0)), 0.0);
+        int slice = 0;
+        if (depth > uClZNear) slice = min(uClSlices - 1, int(log(depth / uClZNear) / uClLogRatio * float(uClSlices)));
+        ivec2 tile = ivec2(gl_FragCoord.xy) / uClTilePx;
+        vec4 tb = texelFetch(uClTable, ivec2(tile.x + tile.y * uClNx, slice), 0);
+        int offset = int(tb.x + 0.5);
+        int total = uClGlobalCount + int(tb.y + 0.5);
+        for (int k = 0; k < total; ++k) {
+            int e = k < uClGlobalCount ? k : offset + (k - uClGlobalCount);
+            int tx = e >> 2;
+            vec4 ent = texelFetch(uClIndex, ivec2(tx & 1023, tx >> 10), 0);
+            int li = int(ent[e & 3] + 0.5);
+            vec4 pI = texelFetch(uClLights, ivec2(0, li), 0);
+            vec4 col = texelFetch(uClLights, ivec2(1, li), 0);
+            vec4 dT = texelFetch(uClLights, ivec2(2, li), 0);
+            vec4 p0 = texelFetch(uClLights, ivec2(3, li), 0);
+            vec4 p1 = texelFetch(uClLights, ivec2(4, li), 0);
+            int t = int(dT.w + 0.5);
+            if (t == 1) continue; // directional: the sun term above covers it
+            vec3 Lv = pI.xyz - vWorldPos;
+            float dist = length(Lv);
+            vec3 L = Lv / max(dist, 1e-4);
+            float att = pI.w / max(p0.x + p0.y * dist + p0.z * dist * dist, 1e-5);
+            if (p0.w > 0.0) att *= clamp(1.0 - pow(clamp(dist / p0.w, 0.0, 1.0), 4.0), 0.0, 1.0);
+            if (t == 2) att *= smoothstep(p1.y, p1.x, dot(-L, normalize(dT.xyz)));
+            vec3 H = normalize(L + V);
+            float NdotL = max(dot(N, L), 0.0);
+            spec += col.rgb * att * ggx(max(dot(N, H), 0.0), a) * fresnelDielectric(max(dot(H, V), 0.0), uIor.g) * NdotL * 0.25;
+        }
+    } else
     for (int i = 0; i < 8; ++i) {
         if (i >= uLightCount) break;
         vec3 Lv = uLightPos[i] - vWorldPos;

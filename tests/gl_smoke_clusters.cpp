@@ -181,6 +181,39 @@ int main() {
     const double tCl300 = timeRender(8);
     std::fprintf(stderr, "gl_smoke_clusters: frame ms (llvmpipe %dx%d): UBO/64 %.1f, clustered/64 %.1f, clustered/300 %.1f\n", W, H, tUbo64, tCl64, tCl300);
 
+    // --- glass sees the lights of its cluster (the UBO path only feeds the first 8 point lights) ---
+    {
+        fuhgl::render::Mesh ball = fuhgl::render::makeSphere(1.2f)->buildMesh(40, {1.f, 1.f, 1.f});
+        std::vector<GlassItem> glass(1);
+        glass[0].mesh = &ball;
+        glass[0].model = fuhgl::math::translate({0.f, 1.6f, 6.f});
+        glass[0].material = crystalGlass();
+        glass[0].material.roughness = 0.4f; // broad highlights: the lit area is large enough to measure
+        std::vector<fuhgl::render::Light> lights;
+        lights.push_back(fuhgl::render::Light::directional({0.3f, -1.f, -0.4f}, {1.f, 0.95f, 0.9f}, 0.15f));
+        for (int i = 0; i < 8; ++i) // fill the glass pass's 8 slots with far, dim lights
+            lights.push_back(fuhgl::render::Light::point({-18.f + 4.f * static_cast<float>(i), 1.f, -22.f}, {1.f, 1.f, 1.f}, 6.f, 0.5f));
+        lights.push_back(fuhgl::render::Light::point({1.5f, 4.5f, 9.f}, {1.f, 0.9f, 0.8f}, 14.f, 60.f)); // the 9th: next to the ball
+        scene.lights = lights;
+        renderer.setGlass(&glass);
+        renderer.setEffectEnabled(Effect::Glass, true);
+        renderer.lighting.clusteredLights = false;
+        renderer.render(scene);
+        const auto glassUbo = grab();
+        renderer.lighting.clusteredLights = true;
+        renderer.render(scene);
+        const auto glassCl = grab();
+        int maxD = 0;
+        double meanD = 0;
+        diff(glassUbo, glassCl, maxD, meanD);
+        std::fprintf(stderr, "gl_smoke_clusters: glass UBO(8 lights) vs clustered: max diff %d mean %.4f, mean lum %.3f -> %.3f\n", maxD,
+                     meanD, meanLum(glassUbo), meanLum(glassCl));
+        expect(maxD > 20, "glass shows the 9th light only on the clustered path");
+        expect(meanLum(glassCl) > meanLum(glassUbo), "the extra light brightens the glass");
+        renderer.setGlass(nullptr);
+        renderer.setEffectEnabled(Effect::Glass, false);
+    }
+
     if (failures) return 1;
     std::fprintf(stderr, "gl_smoke_clusters: ok\n");
     return 0;
