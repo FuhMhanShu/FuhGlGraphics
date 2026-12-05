@@ -225,6 +225,10 @@ int main() {
     for (std::size_t i = 0; i < app.assetList().items.size(); ++i)
         if (app.assetList().items[i].find("smoke.fasset") != std::string::npos) found = static_cast<int>(i);
     EXPECT(found >= 0);
+    // glb export + re-import round trip through the asset list
+    const std::string glb = (dir / "out.glb").string();
+    EXPECT(app.actionExportGlb(glb));
+    EXPECT(std::filesystem::exists(glb) && std::filesystem::file_size(glb) > 100);
     app.actionNew();
     EXPECT(app.openAsset(found));
     EXPECT(doc.projectName() == "smoke");

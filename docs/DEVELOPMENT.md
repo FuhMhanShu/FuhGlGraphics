@@ -35,12 +35,12 @@ include/fuhglgraphics/   public API (headers)
                           CPU bake + RGBA16F 3D textures, units 17..23)
   scene/                  G9 scene graph (implemented: component.hpp, effects.hpp,
                           node.hpp, scene.hpp)
-  editor/                 G2+G11 Qt6 editor code (WITH_QT only): gl_viewport_widget.hpp =
-                          GL viewport widget (fps limiter, frame stats, screenshots)
+  editor/                 Editor core (Qt-free): document.hpp (EditorDocument), gizmo.hpp,
+                          transform_math.hpp
   tools/                  G12 executables (FUHGLGRAPHICS_BUILD_TOOLS=ON):
                           tools/mcp_server/ = fuhglgraphics_mcp_server (Qt-free stdio MCP server),
-                          tools/asset_creator/ = fuhglgraphics_asset_creator (Qt6, WITH_QT only;
-                          design in docs/ASSET_CREATOR.md)
+                          tools/editor/ = fuhglgraphics_editor (Qt-free editor on Window + G41 UI),
+                          tools/mcp_reference/ = Python reference MCP server (chat tool)
 src/                      implementations (PIMPL targets)
   version.cpp
   render/                 G3 implementation + GLSL (deferred_renderer.cpp, deferred_glsl.hpp)
@@ -52,8 +52,6 @@ src/                      implementations (PIMPL targets)
   scene/                  G9 implementation (component.cpp, effects.cpp, node.cpp, scene.cpp)
   mcp/                    G12 MCP implementation (jsonrpc.cpp, tool_catalog*.cpp, mcp_server.cpp)
   io/asset_cache.cpp      G11 asset cache
-editor/                   G2 editor Qt code (WITH_QT only): gl_viewport_widget.cpp (impl of
-                          include/fuhglgraphics/editor/gl_viewport_widget.hpp)
 examples/                 screenshot tools (render demo scenes headless to PNG):
                           screenshot/ = G3 demo (flat SceneView), scene_screenshot/ = G9
                           demo (scene graph + per-node effects), landscape_screenshot/ =
@@ -70,7 +68,6 @@ examples/                 screenshot tools (render demo scenes headless to PNG):
                           --focus 9 --no-dof --hud)
 tests/                    unit tests + gl smoke tests (own mini runner, no framework)
 cmake/                    package config template
-FuhGlGraphics.pro         qmake project (static library, alternative to CMake)
 README.md / README.de.md  project readme (English / German)
 SECURITY.md               vulnerability reporting policy
 docs/                     README.md (language picker), USER_GUIDE.md, DEVELOPMENT.md,
@@ -92,15 +89,13 @@ resources, profiling, shaders, materials, …) are in [ARCHITECTURE.md](ARCHITEC
   `struct Impl; std::unique_ptr<Impl>`, the `.cpp` defines it).
 - **No exceptions** for domain errors: fallible APIs return `bool` + info-log string.
 - **Namespace `fuhglgraphics`** (`fuhglgraphics::render`, `fuhglgraphics::io`, …).
-- **Qt only in `editor/` and `tools/`** — the library core builds Qt-free
-  (`-DFUHGLGRAPHICS_WITH_QT=OFF`).
+- **No Qt anywhere** — editor and tools use the engine's own window/UI stack.
 - GL loading, windowing and math come from FuhGLCore — do not re-implement them here.
 
 ## Build options
 
 | Option | Values | Default |
 |---|---|---|
-| `FUHGLGRAPHICS_WITH_QT` | ON/OFF | ON |
 | `FUHGLGRAPHICS_BUILD_TOOLS` | ON/OFF | ON |
 | `FUHGLGRAPHICS_BUILD_TESTS` | ON/OFF | ON |
 | `FUHGLGRAPHICS_BUILD_EXAMPLES` | ON/OFF | ON |
@@ -126,18 +121,9 @@ CMake resolves the direct FuhGLCore dependency in this order:
    `FUHGLGRAPHICS_FUHGLCORE_GIT_TAG` (default `main`).
 
 The library links `FuhGLCore::fuhglcore` PUBLIC; the installed
-`FuhGlGraphicsConfig.cmake` re-resolves FuhGLCore (and Qt6 when built WITH_QT) via
+`FuhGlGraphicsConfig.cmake` re-resolves FuhGLCore via
 `find_dependency`, so `find_package(FuhGlGraphics)` → `FuhGlGraphics::fuhglgraphics`
 works for consumers.
-
-**qmake alternative** (same sources, Qt build system): `qmake6
-"FUHGLCORE_DIR=/path/to/FuhGLCore" FuhGlGraphics.pro && make` builds the static library
-`libfuhglgraphics.a`. `FuhGlGraphics.pro` includes `$$FUHGLCORE_DIR/fuhglcore.pri` (which
-compiles the FuhGLCore sources into the target and `error()`s when `FUHGLCORE_DIR` is
-unset — qmake var > environment variable). `FUHGLGRAPHICS_WITH_QT=1` (default) adds
-`QT += widgets openglwidgets` + `automoc` + `FUHGLGRAPHICS_WITH_QT=1`; `0` builds the
-Qt-free headless core. Source lists use per-directory globs (no `**` — that expands to
-nothing on some Qt6 qmake versions).
 
 ## Tests
 
@@ -162,7 +148,7 @@ nothing on some Qt6 qmake versions).
   draws the panel top-left; no GL error).
   Unit tests for the pure parts live in `tests/test_render.cpp` / `tests/test_scene.cpp` /
   `tests/test_io.cpp` (JSON, base64, glTF fixtures incl. animations/skins/JOINTS_0/
-  WEIGHTS_0; PNG decode roundtrip when `WITH_QT=ON`) / `tests/test_particles.cpp`
+  WEIGHTS_0) / `tests/test_particles.cpp`
   (CpuSim emit/integrate/determinism) / `tests/test_anim.cpp` (channel sampling lerp/
   slerp/clamp, loop modes, applyTo node map, skinMeshCpu) / `tests/test_probes.cpp`
   (SH basis/projection/irradiance, ray-triangle, grid layout, CPU bake incl. occlusion
@@ -211,11 +197,10 @@ with `-DFUHGL_LINUX_BACKEND=EGL` so the surfaceless backend is compiled in).
 
 ## CI (`.github/workflows/ci.yml`)
 
-- `build-and-test` matrix: ubuntu-latest with `FUHGLGRAPHICS_WITH_QT=ON` (installs
-  `qt6-base-dev`), windows-latest and macos-latest with `OFF`; configure → build →
+- `build-and-test` matrix: ubuntu-latest, windows-latest, macos-latest; configure → build →
   `ctest -L unit`. FuhGLCore is resolved via the FetchContent fallback.
 - `gl-smoke` (ubuntu-latest): installs Mesa EGL (`libegl1 libgl1 libgl1-mesa-dri
-  libegl-mesa0`), configures with `-DFUHGLGRAPHICS_WITH_QT=OFF -DFUHGL_LINUX_BACKEND=EGL`
+  libegl-mesa0`), configures with `-DFUHGL_LINUX_BACKEND=EGL`
   (the EGL backend provides the surfaceless headless mode) and runs `ctest -L unit` and
   `FUHGL_BACKEND=surfaceless ctest -L gl_context` on llvmpipe.
 - `docs-screenshots` (ubuntu-latest): same Mesa setup, builds `fuhglgraphics_screenshot`

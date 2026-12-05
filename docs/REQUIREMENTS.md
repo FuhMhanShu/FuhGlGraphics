@@ -7,7 +7,7 @@ Code, comments and API docs are English.
 
 FuhGlGraphics is a cross-platform 2D/3D graphics framework with an asset
 importer, implemented as an application layer **on top of FuhGLCore**. Direct
-dependencies: FuhGLCore (G1) and Qt6 for editors/tools (G2). On top of that it
+dependencies: FuhGLCore (G1) only (Qt6, G2, was removed in 2026-12: the editor is Qt-free). On top of that it
 adds a new deferred renderer (G3) plus the roadmap items 1–8 (G4–G11). It does
 **not** implement its own GL loading, windowing or math — those come from
 FuhGLCore.
@@ -20,16 +20,16 @@ FuhGLCore.
 - No vendored third-party sample assets (the glTF format itself is
   royalty-free, but most sample models are CC-BY → own generated fixtures
   instead; the JSON parser has no external dependency).
-- The Qt editor stays minimal (viewport, scene tree, inspector, asset browser)
+- The editor stays minimal (viewport, scene tree, inspector, asset browser)
   — not an IDE. The library core remains Qt-free
-  (`-DFUHGLGRAPHICS_WITH_QT=OFF` for headless use).
+  (there is no Qt dependency any more).
 
 ## 3. Functional requirements
 
 | ID | Requirement | Details |
 |----|-------------|---------|
 | G1 | Direct FuhGLCore dependency | CMake resolution order: -DFUHGLGRAPHICS_FUHGLCORE_DIR=<path> (add_subdirectory) → find_package(FuhGLCore) → FetchContent fallback from github.com/FuhMhanShu/FuhGLCore (FUHGLGRAPHICS_FUHGLCORE_GIT_TAG, default main); link FuhGLCore::fuhglcore PUBLIC; installed config re-resolves via find_dependency |
-| G2 | Qt6 direct dependency (editors/tools) | option FUHGLGRAPHICS_WITH_QT=ON (default): find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGLWidgets), AUTOMOC, define FUHGLGRAPHICS_WITH_QT=1; used by editor/ (QOpenGLWidget viewport, asset browser, inspector, scene tree, gizmos); core stays Qt-free, headless = OFF; CI: Linux with Qt, win/mac OFF |
+| G2 | ~~Qt6 direct dependency (editors/tools)~~ **removed 2026-12** (Qt-free editor, [EDITOR.md](EDITOR.md)) | option FUHGLGRAPHICS_WITH_QT=ON (default): find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGLWidgets), AUTOMOC, define FUHGLGRAPHICS_WITH_QT=1; used by editor/ (QOpenGLWidget viewport, asset browser, inspector, scene tree, gizmos); core stays Qt-free, headless = OFF; CI: Linux with Qt, win/mac OFF |
 | G3 | New deferred renderer | fuhglgraphics::render::DeferredRenderer on FuhGLCore (DeferredPipeline/RenderGraph/PostChain): extended G-buffer (albedo+normal, rough/metal/AO, emissive, motion vectors, material ID for decals), lighting reusing FuhGLCore lights/shadows/IBL, own post chain (TAA→upscaling→tonemap) with per-effect toggles; capability gating like FuhGLCore F39/F40 |
 | G4 | glTF 2.0 asset loading (roadmap 1) | new io/ layer: fuhglgraphics::io::loadGltf(path) → list of FuhGLCore render::MeshData + materials (+nodes/skins for G6); glTF 2.0 core + textures + KHR_materials_pbrMetallicRoughness mapped onto FuhGLCore materials; accessors/bufferViews/buffers (embedded base64 data-URI + external .bin); images PNG/JPEG decoded to RGBA8 by the in-tree decoders (G2b; formerly Qt QImage when WITH_QT); samplers; primitives POSITION/NORMAL/UV/color/indices; own minimal JSON parser (no nlohmann); no vendored sample assets — own generated fixtures; composes with FuhGLCore F38 terrain + F41 LOD (loaded meshes as LOD stages; external models in showcase/examples instead of only procedural CSG); bool+log errors, no exceptions |
 | G5 | GPU particle system (roadmap 2) | compute-based (GL 4.3, same pattern as FuhGLCore GpuCuller): emitter+integrate+render as ParticleSystem (PIMPL); SSBOs + instanced billboards/meshes; F39-gated ≥4.3 + toggle, CPU fallback; upgrades vol-fog/DoF shots (smoke, sparks, pollen) |
@@ -39,7 +39,7 @@ FuhGLCore.
 | G9 | Scene graph + components (roadmap 6) | FuhGLCore scene.hpp is a flat DrawItem list; add lightweight graph: Node with local/world transform, children, components (mesh, light, camera, decal, particle emitter, probe), optional LodMesh; world AABBs for culling (F34 at nodes); glTF node mapping (G4) |
 | G10 | Smaller quickly-visible upgrades (roadmap 7) | MSAA wiring+test in G3 (DeferredRenderer has msaaSamples already), CSM contact hardening (penumbra), temporal upscaling (FSR1-style EASU+RCAS) after TAA, DoF bokeh shape instead of circular, CI screenshot perceptual diff (reference PNGs in docs/images/, PSNR/perceptual threshold), mini debug HUD (ImGui-like panel on FuhGLCore TextRenderer: fps, frame-time, effect toggles) |
 | G11 | Engine infrastructure (roadmap 8) | on-disk asset cache keyed by content hash (imported meshes/textures + baked IBL/env persist); JSON config system for F40 effect toggles/window/renderer (same minimal JSON parser as G4); minimal Qt editor (G2): gizmo+camera+scene tree+viewport |
-| G12 | Asset creator Qt tool | `tools/asset_creator/` executable `fuhglgraphics_asset_creator` (built with `FUHGLGRAPHICS_WITH_QT=ON` + new option `FUHGLGRAPHICS_BUILD_TOOLS`): create/load/edit assets with a data-structures panel (scene tree + inspector + asset browser), a viewport with editing tools on the G3 `DeferredRenderer`, and an LLM chat over MCP (stdio JSON-RPC 2.0, configurable server command). Project file = own `.fasset` JSON (`io::Json` + new `io::writeJson`, scene serialization in `scene/serialize.hpp`, MCP message helpers in `mcp/jsonrpc.hpp` — all Qt-free + unit tests). MVC, PIMPL, UI multilingual (English default, German first translation). Design: [docs/ASSET_CREATOR.md](ASSET_CREATOR.md) |
+| G12 | Asset creator (Qt tool replaced by the Qt-free `tools/editor`, 2026-12) | `tools/asset_creator/` executable `fuhglgraphics_asset_creator` (built with `FUHGLGRAPHICS_WITH_QT=ON` + new option `FUHGLGRAPHICS_BUILD_TOOLS`): create/load/edit assets with a data-structures panel (scene tree + inspector + asset browser), a viewport with editing tools on the G3 `DeferredRenderer`, and an LLM chat over MCP (stdio JSON-RPC 2.0, configurable server command). Project file = own `.fasset` JSON (`io::Json` + new `io::writeJson`, scene serialization in `scene/serialize.hpp`, MCP message helpers in `mcp/jsonrpc.hpp` — all Qt-free + unit tests). MVC, PIMPL, UI multilingual (English default, German first translation). Design: [docs/EDITOR.md](EDITOR.md) |
 | G14 | GPU skinning (GL >= 4.3) | `anim::GpuSkinner` (PIMPL): VAO with bind-pose vertices + JOINTS_0/WEIGHTS_0 float4 attributes (locations 5/6) + SSBO matrix palette (binding 0); G3 G-buffer pass skinning vertex shader (GLSL 430, `render::Effect::GpuSkinning`, capability-gated >= 4.3) draws the skinner instead of the plain mesh; CPU fallback (`skinMeshCpu`, G6) below 4.3 / when off; `FrameData::skins` parallel to `view.items` via `MeshEntry::gpuSkin`; glTF `instantiateGltf()` creates skinners for skinned primitives on GL >= 4.3 |
 | G15 | SSAO | post pass before lighting from the G-buffer (normal+depth), hemisphere kernel + depth compare into an R16F target sampled by the lighting pass (`Effect::Ssao`, unit 6) |
 | G16 | Screen-space reflections | post pass after lighting: raymarch the reflection vector against the G-buffer depth, sample the HDR scene, add with fresnel/roughness mask (`Effect::Ssr`) |
@@ -72,10 +72,10 @@ FuhGLCore.
 
 | ID | Requirement | Details |
 |----|-------------|---------|
-| N1 | Dependencies | FuhGLCore (direct, G1) + Qt6 (optional, opt-out via FUHGLGRAPHICS_WITH_QT=OFF, G2); otherwise only the C++17 standard library; the JSON parser and test fixtures live in-repo |
+| N1 | Dependencies | FuhGLCore (direct, G1); Qt6 (G2) was removed in 2026-12; otherwise only the C++17 standard library; the JSON parser and test fixtures live in-repo |
 | N2 | Performance | no allocations in the render path; GPU particles/skinning at GL 4.3 with CPU fallback (G5/G6); the asset cache avoids re-imports (G11) |
 | N3 | Code style | like FuhGLCore: C++17, compact code, English comments/Doxygen, PIMPL by default for GL/Qt resource classes, no exceptions for domain errors (bool + log), namespace fuhglgraphics |
-| N4 | Build | CMake ≥ 3.20, static library fuhglgraphics, install + export for find_package(FuhGlGraphics); options FUHGLGRAPHICS_WITH_QT / FUHGLGRAPHICS_BUILD_TESTS / FUHGLGRAPHICS_ENABLE_HARDENING / FUHGLGRAPHICS_FUHGLCORE_DIR / FUHGLGRAPHICS_FUHGLCORE_GIT_TAG; plus qmake via FuhGlGraphics.pro |
+| N4 | Build | CMake ≥ 3.20, static library fuhglgraphics, install + export for find_package(FuhGlGraphics); options FUHGLGRAPHICS_BUILD_TESTS / FUHGLGRAPHICS_ENABLE_HARDENING / FUHGLGRAPHICS_FUHGLCORE_DIR / FUHGLGRAPHICS_FUHGLCORE_GIT_TAG; plus qmake via FuhGlGraphics.pro |
 | N5 | Tests | mini test runner (no framework), labels unit + gl_context (headless EGL smoke); per feature: unit test + gl_smoke + tutorial en/de + CI screenshot + REQUIREMENTS/USER_GUIDE/README/CHANGELOG entries |
 | N6 | Documentation | README.md + README.de.md, docs/ with language picker, REQUIREMENTS / USER_GUIDE / DEVELOPMENT / Doxyfile, tutorials en+de, images/ |
 | N7 | Licensing | MIT repo; glTF royalty-free; no CC-BY assets vendored |
@@ -84,7 +84,7 @@ FuhGLCore.
 
 Same as FuhGLCore: OpenGL 3.3 core baseline (macOS ≤ 4.1); GL 4.3 gates G5 and
 GPU skinning (G6); GL 4.5 DSA/bindless used opportunistically. Windows WGL /
-Linux X11 + EGL / macOS Cocoa. The Qt6 editor runs on all three.
+Linux X11 + EGL / macOS Cocoa. The editor runs on all three.
 
 ## 6. Implementation status
 
@@ -271,7 +271,7 @@ Linux X11 + EGL / macOS Cocoa. The Qt6 editor runs on all three.
   bloom threshold adjustable via `bloomThreshold` since G17): implemented — see
   `tests/test_tonemap.cpp`, `tests/gl_smoke_tonemap.cpp`, `examples/tonemap_screenshot`,
   `docs/images/g23_tonemap_*.png` and the [G23 tutorial](en/tutorials/g23_tonemap.md).
-- **G12 — asset creator Qt tool + MCP** — implemented (phases P1–P5):
+- **G12 — asset creator + MCP** — implemented (phases P1–P5; the Qt tool was replaced by the Qt-free `fuhglgraphics_editor` in 2026-12, see [EDITOR.md](EDITOR.md); the text below is the historical record):
   `tools/asset_creator/` executable `fuhglgraphics_asset_creator` (built with
   `FUHGLGRAPHICS_WITH_QT=ON` + `FUHGLGRAPHICS_BUILD_TOOLS=ON`): MVC tool with scene tree +
   inspector + asset browser (left dock), a G3 `DeferredRenderer` viewport with orbit camera
@@ -295,7 +295,7 @@ Linux X11 + EGL / macOS Cocoa. The Qt6 editor runs on all three.
   `tests/test_mcp.cpp`, `tools/mcp_server/main.cpp`, CI MCP smoke (stdio tools/list +
   tools/call) and `xvfb-run ... --version`, `docs/images/` n/a (no screenshot),
   [G12 tutorial](en/tutorials/g12_asset_creator.md) and
-  [docs/ASSET_CREATOR.md](ASSET_CREATOR.md). P5 done: 3D gizmo (translate/rotate/scale with
+  [docs/EDITOR.md](EDITOR.md). P5 done: 3D gizmo (translate/rotate/scale with
   undoable drags, `tools/asset_creator/gizmo.*`), glTF thumbnails in the asset browser
   (`thumbnailer.*`, cached in `<project>/.cache/thumbs`), animation playback in the viewport
   (View menu / Space), glb export (`io::exportSceneGlb`, `io/glb_export.hpp` — pure CPU

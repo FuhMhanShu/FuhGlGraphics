@@ -15,9 +15,7 @@ G9-Szenengraphen mit dem G3-Deferred-Renderer rendern — inklusive Texturen.
   NORMAL, TEXCOORD_0, COLOR_0 + Indizes → FuhGLCore `render::MeshData`, 11 Floats/Vertex),
   Materialien über `KHR_materials_pbrMetallicRoughness` (baseColor-/Emissive-/Metallic-/
   Roughness-Faktoren, baseColor- + Normal-Texturen, alphaMode, doubleSided), Bilder
-  (externe Dateien oder GLB-eingebettet; PNG/JPEG via Qt `QImage` zu RGBA8 dekodiert bei
-  `WITH_QT=ON`, sonst mit Log übersprungen und das Material fällt auf seine Farb-Faktoren
-  zurück), Sampler, Nodes (TRS; `matrix` wird zu TRS dekomponiert), Scenes.
+  (externe Dateien oder GLB-eingebettet; PNG/JPEG mit den eingebauten Dekodern `io/png` + `io/jpeg` zu RGBA8 dekodiert), Sampler, Nodes (TRS; `matrix` wird zu TRS dekomponiert), Scenes.
   Mit Log übersprungen: Skins, Animationen, Morph Targets, Draco/meshopt, Punkte/Linien.
 - `io::instantiateGltf(asset, scene, gpu, parent)` — braucht einen aktuellen GL-Kontext.
   Bildet die Default-Scene auf den G9-Szenengraphen ab: ein `scene::Node` pro glTF-Node
@@ -77,7 +75,7 @@ Gradient-Sky-Cubemap + IBL-Environment, CSM-Schatten, God Rays) und schreibt hea
 PNG:
 
 ```bash
-cmake --build build --target fuhglgraphics_gltf_demo   # WITH_QT=ON-Build -> Texturen
+cmake --build build --target fuhglgraphics_gltf_demo
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_gltf_demo \
     --model /tmp/kenney/3d/pirate/ship-pirate-medium.glb \
     --out ship.png --width 1280 --height 720 --frames 24
@@ -104,16 +102,16 @@ Dasselbe Modell ohne Schatten (`--no-shadows`) — die Plaza ist gleichmäßig b
 
 ![G4 glTF-Truhe, Nahaufnahme](../../images/g4_gltf_chest.png)
 
-Nachbauen (braucht einen `WITH_QT=ON`-Build fürs Textur-Dekodieren):
-`cmake --build build-qt --target fuhglgraphics_gltf_demo`, dann
-`FUHGL_BACKEND=surfaceless QT_QPA_PLATFORM=offscreen ./build-qt/examples/fuhglgraphics_gltf_demo --model /tmp/kenney/3d/pirate/ship-pirate-medium.glb --out ship.png --width 1280 --height 720 --frames 24 [--no-shadows] [--no-ibl]`
+Nachbauen:
+`cmake --build build --target fuhglgraphics_gltf_demo`, dann
+`FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_gltf_demo --model /tmp/kenney/3d/pirate/ship-pirate-medium.glb --out ship.png --width 1280 --height 720 --frames 24 [--no-shadows] [--no-ibl]`
 (Exit-Code 2, wenn kein headless GL verfügbar ist).
 
 ## Tests
 
 - `tests/test_io.cpp` (Label `unit`): JSON-Parser, Base64, `loadGltf` auf generierten
   .gltf/.glb-Fixtures (data-URI + BIN-Chunk), Fehlerfälle, Matrix-Node-Dekomposition; mit
-  `WITH_QT=ON` zusätzlich PNG-Decode-Roundtrip über `QImage`.
+  
 - `tests/gl_smoke_gltf.cpp` (Label `gl_context`, ohne GL Skip mit 77): lädt die Fixture
   .glb, instanziiert, rendert über den G3-Renderer und prüft beleuchtete Pixel, Material-IDs
   pro Item, die Node-Weltmatrix auf den Draw-Items und die Material-Presets.

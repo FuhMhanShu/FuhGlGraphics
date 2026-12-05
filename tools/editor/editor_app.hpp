@@ -82,6 +82,7 @@ public:
     bool actionSave();
     bool actionSaveAs(const std::string& path);
     bool actionImportGltf(const std::string& path);
+    bool actionExportGlb(const std::string& path);
     void actionDelete();
     void actionAddShape(const std::string& shape);
     void actionAddLight(const std::string& type);

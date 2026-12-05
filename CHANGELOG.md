@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Removed (Qt)
+
+- **All Qt code is gone:** `tools/asset_creator/` (Qt6 asset creator, ~2 200 lines), `editor/gl_viewport_widget` (`QOpenGLWidget`), `tests/test_editor_widget.cpp`, `FuhGlGraphics.pro` / `asset_creator.pro` (qmake), the CMake option `FUHGLGRAPHICS_WITH_QT` (and its `find_package(Qt6)` / config-template dependency), the CI Qt jobs (Linux Qt matrix leg, asset creator smoke, Qt build for the glTF demo - it now uses the normal build, PNG/JPEG decode is built in since G2b). Replacement: `fuhglgraphics_editor` (Qt-free). Not ported (listed as open in docs/EDITOR.md): glTF thumbnails, animation playback, UI translations, external-process MCP client.
+- `tools/asset_creator/mcp_server.py` + test moved to `tools/mcp_reference/`; `docs/ASSET_CREATOR.md` replaced by `docs/EDITOR.md`.
+- Editor: File -> "Export glTF (.glb)..." (`io::exportSceneGlb`).
+
 ### Added (Editor 2.0: shortcuts + asset browser)
 
 - Editor "Console" tab (replaces the Qt chat/MCP panel): `help`, `tools`, `<tool> {json}` run through the in-process MCP catalog on the document's command stack (undoable). The external-process MCP client is dropped - external LLM clients use `fuhglgraphics_mcp_server`.

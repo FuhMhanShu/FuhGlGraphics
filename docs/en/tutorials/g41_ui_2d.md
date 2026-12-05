@@ -210,7 +210,6 @@ world space to recover the barycentric coordinates and interpolates the mesh UVs
 
 ## Extension ideas
 
-TTF atlas backend behind `ui::Font` (rasterized via Qt when `FUHGLGRAPHICS_WITH_QT=ON`;
-would also give real Unicode glyphs), multi-line text area, tab widget, UI layout
+TTF atlas backend behind `ui::Font` (would give real Unicode glyphs),  UI layout
 serialization via `io::json` (G19), MCP tools that drive UI state (`mcp::ToolHost` →
 `Property` → widgets).
