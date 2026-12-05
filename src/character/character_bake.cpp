@@ -452,7 +452,10 @@ void appendEyeballs(MeshStreams& m, const Skeleton& skel, int resolution) {
                 const std::uint32_t b = a + static_cast<std::uint32_t>(segs + 1);
                 // outward-facing CCW: e_theta x e_phi = e_r (the former order faced inward
                 // and was culled, the painted body eye showed instead)
-                m.indices.insert(m.indices.end(), {a, b, a + 1, a + 1, b, b + 1});
+                // the pole rings collapse to one point: skip the zero-area triangle there (its
+                // winding is rounding noise and flips with the eye position)
+                if (i > 0) m.indices.insert(m.indices.end(), {a, b, a + 1});
+                if (i < rings - 1) m.indices.insert(m.indices.end(), {a + 1, b, b + 1});
             }
         m.boundsMin = Vec3{std::fmin(m.boundsMin.x, c.x - r), std::fmin(m.boundsMin.y, c.y - r), std::fmin(m.boundsMin.z, c.z - r)};
         m.boundsMax = Vec3{std::fmax(m.boundsMax.x, c.x + r), std::fmax(m.boundsMax.y, c.y + r), std::fmax(m.boundsMax.z, c.z + r)};
@@ -1743,6 +1746,7 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
 
     HumanLook look = deriveHumanLook(traits, seed);
     if (zombie) look = zombifyLook(look, *zombie);
+    if (opt.nude) look.nude = true;
     const HumanBlueprint bpPaint = bp0;
     const Skeleton* baseSkel = &in.base.skel;
     const Anatomy* baseAn = &in.base.anatomy;
