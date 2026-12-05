@@ -460,7 +460,8 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
            BodyPart::Torso, Mu, torso, 1.2f);
     T.blob("abdomenCore", waist, W + Vec3{0.f, 0.f, -0.02f * waD}, 0.42f * waD,
            {0.5f * waW / (0.5f * waD) * 0.7f, 0.28f * bp.trunkLength / (0.5f * waD), 0.74f}, BodyPart::Torso, Mu, waist, 1.2f);
-    T.blob("pelvisCore", pelvis, Pv - Vec3{0.f, 0.f, 0.06f * hiD}, 0.45f * hiD, {0.5f * hiW / (0.5f * hiD) * 0.8f, 0.22f * bp.trunkLength / (0.5f * hiD), 0.7f},
+    T.blob("pelvisCore", pelvis, Pv - Vec3{0.f, 0.025f * H, 0.06f * hiD}, // reaches down to the crotch (sheet: ~0.46 H)
+           0.45f * hiD, {0.5f * hiW / (0.5f * hiD) * 0.8f, 0.22f * bp.trunkLength / (0.5f * hiD), 0.7f},
            BodyPart::Torso, Mu, pelvis, 1.2f);
     // (belly fat: the blueprint's "belly" node, converted to the fat layer above)
     // skull: cranium, face skeleton, mandible (part Head: inside the sculpted head)

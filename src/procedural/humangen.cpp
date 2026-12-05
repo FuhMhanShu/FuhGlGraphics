@@ -86,12 +86,13 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
     const float fat = clamp01(t.bodyFat);
     const float mus = clamp01(t.muscle);
 
-    // stature + head/leg proportions (head 1/4 of the body at birth -> ~1/7.5 adult)
+    // stature + head/leg proportions (head 1/4 of the body at birth -> 1/8 adult, body
+    // measurement sheet "Koerper_Bauanleitung": man 1.795 / 0.225, woman 1.675 / 0.21)
     const float H = statureAt(age, t.sex) * fuhgl::math::clamp(t.heightScale, 0.8f, 1.25f) * var(1u, 0.02f);
     bp.stature = H;
     const float headsPerBody =
         table({{0.f, 4.0f}, {1.f, 4.2f}, {3.f, 4.8f}, {6.f, 5.4f}, {10.f, 6.0f}, {15.f, 6.8f},
-               {20.f, 7.3f}}, age) + (male ? 0.2f : 0.f) * P;
+               {20.f, 7.95f}}, age);
     bp.headHeight = H / headsPerBody;
     const float legFrac =
         table({{0.f, 0.32f}, {1.f, 0.35f}, {3.f, 0.41f}, {6.f, 0.45f}, {10.f, 0.49f}, {15.f, 0.52f}}, age) +
@@ -103,8 +104,9 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
     // widths/depths (fractions of H): prepubertal sex-neutral -> adult dimorphic
     struct W { float sh, chW, chD, waW, waD, hiW, hiD; };
     const W kid{0.200f, 0.200f, 0.130f, 0.170f, 0.130f, 0.190f, 0.130f};
-    const W fem{0.205f, 0.200f, 0.130f, 0.160f, 0.115f, 0.225f, 0.140f};
-    const W mal{0.225f, 0.215f, 0.140f, 0.175f, 0.125f, 0.200f, 0.130f};
+    // (waists from the measurement sheet: man 0.151 x 0.104 H, woman 0.134 x 0.096 H)
+    const W fem{0.205f, 0.200f, 0.130f, 0.145f, 0.103f, 0.235f, 0.140f};
+    const W mal{0.225f, 0.215f, 0.140f, 0.160f, 0.110f, 0.200f, 0.130f};
     const W& ad = male ? mal : fem;
     const float baby = 1.f + 0.35f * bp.babyFat;
     const float f0 = fat - 0.35f;
@@ -119,7 +121,7 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
 
     // limbs (babies have relatively short arms; feet relatively long)
     const float armFac = lerpF(0.85f, 1.f, grown);
-    bp.upperArm = 0.186f * H * armFac;
+    bp.upperArm = 0.168f * H * armFac; // measurement sheet: shoulder-elbow 0.167 H
     bp.forearm = 0.146f * H * armFac;
     bp.hand = 0.108f * H * lerpF(0.95f, 1.f, grown) * (1.f + (male ? 0.035f : -0.045f) * P); // larger male hands
     bp.ankleHeight = lerpF(0.050f, 0.039f, grown) * H;
@@ -532,12 +534,13 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const std::string suf = sd == 0 ? "L" : "R";
-        const float hx = sx * 0.24f * bp.hipWidth;
+        const float hx = sx * 0.26f * bp.hipWidth; // hip joints 0.053-0.058 H off centre (sheet)
         const Vec3 hip{hx, yHip, -0.004f * H};
         const int l1 = b.add("hip" + suf, pelvis, hip, bp.thighR, {1.f, 1.f, 1.f}, BodyPart::LegUpper);
-        const Vec3 kn{hx * 0.8f, yHip - bp.thigh, 0.010f * H + 0.012f * H * bp.elderly};
+        // knees and ankles slightly outside the hips (sheet stance: 0.108 / 0.122 m vs 0.095)
+        const Vec3 kn{hx * 1.1f, yHip - bp.thigh, 0.010f * H + 0.012f * H * bp.elderly};
         const int l2 = b.add("knee" + suf, l1, kn, bp.kneeR, {0.9f, 0.9f, 0.9f}, BodyPart::LegLower);
-        const Vec3 an{hx * 0.8f, bp.ankleHeight, -0.004f * H};
+        const Vec3 an{hx * 1.2f, bp.ankleHeight, -0.004f * H};
         const int l3 = b.add("ankle" + suf, l2, an, bp.ankleR, {1.f, 1.f, 1.f}, BodyPart::Foot);
         const float toeR = 0.19f * bp.footLength;
         b.add("toe" + suf, l3, {an.x + sx * 0.01f * H, 0.55f * toeR, an.z + 0.55f * bp.footLength}, toeR,

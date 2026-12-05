@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (body measurement sheet "Koerper_Bauanleitung")
+
+- Adults are 8 head heights (sheet: man 1.795 / 0.225 m, woman 1.675 / 0.21 m); upper arm 0.168 H (was 0.186 H); hip joints 0.26 x hip width off centre, knees/ankles slightly outside the hips (sheet stance); narrower, shallower waists; female hips +0.01 H; pelvis core reaches lower (crotch).
+- Tools: `bauanleitung_compare.cpp/.py` (joints, trunk cross sections, limb radii vs. `Koerper_Masse.json`), `bauanleitung_overlay.py` (silhouette over the sheet's surface views); `silhouette_profile` takes the extra leg stance as 3rd argument.
+
 ### Changed (human sexual dimorphism, reference sheets)
 
 - Adult averages per sex: larger male hands/feet; male sloping forehead, broad square chin, lower jaw angle, larger nose, thinner lips, lower straighter brows; female vertical rounded forehead, narrower tapered jaw, small rounded chin, smaller nose, fuller lips, higher arched brows, slightly larger eyes.
