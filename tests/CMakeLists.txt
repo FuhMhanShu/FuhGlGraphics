@@ -49,6 +49,7 @@ add_executable(fuhglgraphics_tests
     test_ui_menu_textarea.cpp
     test_editor_document.cpp
     test_light_clusters.cpp
+    test_temporal.cpp
     test_profiler.cpp
     test_gpu_assets.cpp
     test_gpu_resources.cpp
@@ -380,6 +381,10 @@ add_executable(fuhglgraphics_gl_smoke_clusters gl_smoke_clusters.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_clusters PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_clusters COMMAND fuhglgraphics_gl_smoke_clusters)
 set_tests_properties(fuhglgraphics_gl_smoke_clusters PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+add_executable(fuhglgraphics_gl_smoke_temporal gl_smoke_temporal.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_temporal PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_temporal COMMAND fuhglgraphics_gl_smoke_temporal)
+set_tests_properties(fuhglgraphics_gl_smoke_temporal PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 add_executable(fuhglgraphics_gl_smoke_lighting gl_smoke_lighting.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_lighting PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_lighting COMMAND fuhglgraphics_gl_smoke_lighting)

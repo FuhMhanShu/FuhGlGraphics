@@ -186,8 +186,7 @@ bool DeferredRenderer::create(int width, int height, int msaaSamples) {
     const fuhgl::gl::Version v = fuhgl::gl::version();
     glMajor_ = v.major;
     glMinor_ = v.minor;
-    frameIndex_ = 0;
-    prevViewProj_ = fuhgl::math::Mat4{};
+    temporal_.reset(TemporalReset::Resize);
     profiler_.create(/*useGl=*/true); // Milestone A: GPU timestamps when available
     shaderGeneration_ = shaderLib_->generation();
     return createInternal();
@@ -197,8 +196,7 @@ void DeferredRenderer::resize(int width, int height) {
     if (width == width_ && height == height_) return;
     width_ = width;
     height_ = height;
-    frameIndex_ = 0;
-    prevViewProj_ = fuhgl::math::Mat4{};
+    temporal_.reset(TemporalReset::Resize);
     createInternal();
 }
 
@@ -209,8 +207,7 @@ void DeferredRenderer::setRenderScale(float scale) {
         return;
     }
     renderScale_ = s;
-    frameIndex_ = 0;
-    prevViewProj_ = fuhgl::math::Mat4{};
+    temporal_.reset(TemporalReset::Resize);
     createInternal();
 }
 
@@ -576,8 +573,7 @@ bool DeferredRenderer::reloadShaders() {
     std::unique_ptr<Impl> previous = std::move(impl_);
     const RenderGraphInfo previousDecl = graphDecl_;
     if (createInternal()) {
-        frameIndex_ = 0; // new targets: no TAA history
-        prevViewProj_ = fuhgl::math::Mat4{};
+        temporal_.reset(TemporalReset::Resize); // new targets: no TAA history
         shaderGeneration_ = shaderLib_->generation();
         return true;
     }
@@ -889,7 +885,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
 
     const fuhgl::math::Mat4 viewProj =
         fuhgl::math::jitterViewProj(scene.camera->viewProj(scene.aspect), scene.jitter);
-    const fuhgl::math::Mat4 prevViewProj = prevViewProj_;
+    const fuhgl::math::Mat4 prevViewProj = temporal_.prevViewProj();
 
     fuhgl::Program& prog = im.gbufferMat.program();
     prog.use();
@@ -1313,19 +1309,19 @@ void DeferredRenderer::renderGBufferPass() {
 
     // TAA: Halton subpixel jitter in NDC units, applied by the G-buffer pass
     if (effectEnabled(Effect::Taa)) {
-        s.jitter = taaJitterNdc(frameIndex_, internalWidth_, internalHeight_);
+        // a camera cut (teleport / violent turn) makes the history meaningless: start fresh
+        const fuhgl::math::Mat4 vwc = s.camera->view();
+        temporal_.observeCamera(s.camera->eye(), {-vwc(0, 2), -vwc(1, 2), -vwc(2, 2)}, temporalConfig);
+        s.jitter = taaJitterNdc(temporal_.frameIndex(), internalWidth_, internalHeight_);
     } else {
         s.jitter = {0.f, 0.f};
-        if (frameIndex_ != 0) {
-            frameIndex_ = 0;
-            prevViewProj_ = fuhgl::math::Mat4{};
-        }
+        if (temporal_.frameIndex() != 0) temporal_.reset(TemporalReset::Disabled);
     }
 
     curScene_ = &s;
     renderGBuffer(s, frame_.materialIds, frame_.skins, frame_.subsurface, frame_.simTint); // G14 skins + G33 SSS + 12d sim tint
     // remember this frame's (jittered) viewProj for next frame's motion vectors
-    prevViewProj_ = fuhgl::math::jitterViewProj(s.camera->viewProj(s.aspect), s.jitter);
+    temporal_.setPrevViewProj(fuhgl::math::jitterViewProj(s.camera->viewProj(s.aspect), s.jitter));
 }
 
 void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
@@ -1456,7 +1452,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         ProfileScopeGuard hudScope(&profiler_, "hud");
         drawHud();
     }
-    if (taaOn) ++frameIndex_;
+    if (taaOn) temporal_.advance();
     const auto t1 = std::chrono::steady_clock::now();
     lastFrameMs_ = std::chrono::duration<float, std::milli>(t1 - t0).count();
     hud_.frame(std::chrono::duration<double>(t1.time_since_epoch()).count());
@@ -1705,7 +1701,7 @@ void DeferredRenderer::setFireUniforms(fuhgl::Program& p, bool haze) const {
         }
     }
     p.setUniform(p.uniformLocation("uFireCount"), n);
-    p.setUniform("uFrame", static_cast<float>(frameIndex_ % 64));
+    p.setUniform("uFrame", static_cast<float>(temporal_.frameIndex() % 64));
 }
 
 // G44 volumetric fire: hdrP -> hdrFi (raymarched blackbody emission, see fx_glsl.hpp)
@@ -1812,7 +1808,7 @@ void DeferredRenderer::drawSsao(fuhgl::render::RenderGraph::PassContext& ctx) {
         p.setUniform("uBias", ssaoBias);
         p.setUniform("uIntensity", ssaoIntensity);
         p.setUniform(p.uniformLocation("uSamples"), samples);
-        p.setUniform("uRotSeed", static_cast<float>(frameIndex_ % 64) * 0.7f); // per-frame rotation
+        p.setUniform("uRotSeed", static_cast<float>(temporal_.frameIndex() % 64) * 0.7f); // per-frame rotation
         p.setUniform("uZNear", s.camera->zNear());
         p.setUniform("uZFar", s.camera->zFar());
     });
@@ -1839,7 +1835,7 @@ void DeferredRenderer::drawHbao(fuhgl::render::RenderGraph::PassContext& ctx) {
         p.setUniform(p.uniformLocation("uDirs"), std::min(std::max(hbaoDirections, 1), 16));
         p.setUniform(p.uniformLocation("uSteps"), std::min(std::max(hbaoSteps, 1), 8));
         p.setUniform("uPower", hbaoPower);
-        p.setUniform("uRotSeed", static_cast<float>(frameIndex_ % 64) * 0.7f); // per-frame rotation
+        p.setUniform("uRotSeed", static_cast<float>(temporal_.frameIndex() % 64) * 0.7f); // per-frame rotation
     });
 }
 
@@ -2089,7 +2085,7 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         p.setUniform("uShadowWorldWidth", shadowRadius_ * 2.f);
         p.setUniform("uMinVariance", shadowMinVariance);
         p.setUniform("uPcfRadius", shadowPcfRadius);
-        p.setUniform("uShadowRotation", static_cast<float>(frameIndex_ % 64) * 0.7f);
+        p.setUniform("uShadowRotation", static_cast<float>(temporal_.frameIndex() % 64) * 0.7f);
         const float mapSize = csm ? static_cast<float>(s.cascades->size())
                                   : static_cast<float>(s.shadowMap ? s.shadowMap->size() : 1024);
         p.setUniform("uNormalOffset", shadowNormalOffset * (shadowRadius_ * 2.f / mapSize));
@@ -2140,7 +2136,7 @@ void DeferredRenderer::drawGi(fuhgl::render::RenderGraph::PassContext& ctx) {
         p.setUniform(p.uniformLocation("uSteps"), std::min(std::max(giSteps, 1), 32));
         p.setUniform("uMaxDist", giMaxDist);
         p.setUniform("uThickness", giThickness);
-        p.setUniform("uRotSeed", static_cast<float>(frameIndex_ % 64) * 0.7f);
+        p.setUniform("uRotSeed", static_cast<float>(temporal_.frameIndex() % 64) * 0.7f);
     });
 }
 
@@ -2313,7 +2309,7 @@ void DeferredRenderer::drawTaa(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(1, "gMotion");
     ctx.bindInput(2, "taa");
     const bool taaOn = effectEnabled(Effect::Taa);
-    const float alpha = (frameIndex_ == 0 || !taaOn) ? 1.f : taaBlend;
+    const float alpha = (temporal_.frameIndex() == 0 || !taaOn) ? 1.f : taaBlend;
     drawFs(impl_->taaMat, [&](fuhgl::Program& p) {
         p.setUniform(p.uniformLocation("uCur"), 0);
         p.setUniform(p.uniformLocation("uMotion"), 1);
@@ -2529,8 +2525,7 @@ bool DeferredRenderer::addPostPass(const PostPass& pass) {
         }
     customPasses_.push_back(pass);
     if (width_ > 0) { // already created: structural change -> rebuild GL resources (like resize())
-        frameIndex_ = 0;
-        prevViewProj_ = fuhgl::math::Mat4{};
+        temporal_.reset(TemporalReset::Resize);
         return createInternal();
     }
     return true;
@@ -2542,8 +2537,7 @@ bool DeferredRenderer::removePostPass(const std::string& name) {
     if (it == customPasses_.end()) return false;
     customPasses_.erase(it);
     if (width_ > 0) {
-        frameIndex_ = 0;
-        prevViewProj_ = fuhgl::math::Mat4{};
+        temporal_.reset(TemporalReset::Resize);
         createInternal();
     }
     return true;
@@ -2624,8 +2618,7 @@ void DeferredRenderer::setWaterReflectionScale(float scale) {
         return;
     }
     waterReflectionScale = s;
-    frameIndex_ = 0;
-    prevViewProj_ = fuhgl::math::Mat4{};
+    temporal_.reset(TemporalReset::Resize);
     createInternal();
 }
 

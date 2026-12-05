@@ -21,6 +21,7 @@
 #include "debug_hud.hpp"
 #include "decals.hpp"
 #include "effects.hpp"
+#include "temporal.hpp"
 #include "fire.hpp"
 #include "glass.hpp"
 #include "gbuffer.hpp"
@@ -598,13 +599,16 @@ public:
     int glMinor() const { return glMinor_; }
 
     /// @brief Frames rendered with TAA so far (0 after reset) — introspection/tests.
-    unsigned frameIndex() const { return frameIndex_; }
-    /// @brief Drops the TAA history (next frame starts fresh): call on a camera cut or a jump
-    /// in lighting (e.g. switching the time of day), else the old image ghosts in for a while.
-    void resetTemporalHistory() {
-        frameIndex_ = 0;
-        prevViewProj_ = fuhgl::math::Mat4{};
-    }
+    unsigned frameIndex() const { return temporal_.frameIndex(); }
+    /// @brief Drops the TAA history (next frame starts fresh): call on a jump in lighting (e.g.
+    /// switching the time of day) or a scene swap, else the old image ghosts in for a while.
+    /// Camera cuts (teleports, violent turns) are detected automatically, see `temporalConfig`.
+    void resetTemporalHistory() { temporal_.reset(TemporalReset::Manual); }
+    /// @brief Shared temporal state (frame counter, previous viewProj, reset reasons): effects
+    /// with a feedback resource query `valid()` / `prevViewProj()` here.
+    const TemporalHistory& temporal() const { return temporal_; }
+    /// @brief Camera-cut detection thresholds of the temporal history.
+    TemporalConfig temporalConfig;
 
 private:
     struct Impl;
@@ -675,8 +679,7 @@ private:
     int internalWidth_ = 0, internalHeight_ = 0;
     ClusterStats clusterStats_;
     float renderScale_ = 1.f;
-    unsigned frameIndex_ = 0;
-    fuhgl::math::Mat4 prevViewProj_{};
+    TemporalHistory temporal_;
     WetSurface wetSurfaces_[kWetSurfaceSlots]{};
     const fuhgl::render::SceneView* curScene_ = nullptr;
 

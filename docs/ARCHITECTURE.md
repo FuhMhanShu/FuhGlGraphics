@@ -42,7 +42,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) + deterministic math layer (P3) + **wired**: the world pipeline's ~95 `std::` transcendental sites in 15 files (worldgen, roads, cities, houses, landmarks, vegetation, clutter, life, SDF, L-systems, bridges, materials, simulation) now run on `dmath::` with `-ffp-contract=off`; golden world hash pinned in `test_worldgen_determinism` | creature asset generators (43 sites, not part of the world hash): TODO; procedural reference shots must be re-rendered by CI once (hash break documented in CHANGELOG) |
 | Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
 | Clustered/tiled lighting | DONE (opt-in `lighting.clusteredLights`; §9 “16b”) | CPU binning + texelFetch lists, > 64 lights; default stays the UBO loop; open: shadow lights > 64, glass/water/particle passes still use the 64-light UBO |
-| Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
+| Temporal framework | DONE (`render::TemporalHistory`: frame counter, prev viewProj, reset reasons, automatic camera-cut detection; §9 “16c”) | only TAA keeps history today (SSR / volumetrics / AO are stateless): they can adopt `temporal()` when a temporal accumulation is added |
 | Command system + undo/redo (core) | DONE (13a core + scene CRUD with JSON replay; 13b MCP scene tools over commands; 13c `SceneEditor`; 13e undoable `GenerateWorldCommand` + `sim_save/load`; 13f `TerrainBrushCommand`; 13g material/effect command sets — all with tests + measurements) | command replay records for world generation (full-params): TODO |
 | MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; simulation tools exist (`sim_stats/save/load`, 13d); no render-graph tool (data exists via `postGraphInfo()`) |
 | Image decoding (PNG/JPEG) in the core (G2b) | DONE (`io/inflate` + `io/png` + `io/jpeg` + `io/image`; `test_io_image`, ~1 800 checks, measured 14.6–16.2 MPix/s) | Adam7 interlace, progressive JPEG, arithmetic coding and CMYK rejected by design; 16-bit PNG samples reduce to the high byte |
@@ -1085,7 +1085,7 @@ washed-out look (some dark foliage) render darker now; per-scene retuning is fol
 `gl_smoke_procedural`'s brightness threshold was lowered (orange blob centre is darker after the
 decode; its visibility check is unchanged).
 
-Next: per-scene light/exposure retuning, temporal framework (clustered light culling: 16b below).
+Next: per-scene light/exposure retuning (clustered light culling: 16b, temporal framework: 16c below).
 
 ### 16b — clustered lighting (opt-in)
 
@@ -1116,6 +1116,27 @@ Limits: glass / water / particle / fx passes still use the 64-light UBO (the fir
 needs 29 fragment texture units (falls back to the UBO path with a log line); the binning is
 CPU-side per frame (thousands of lights x ~3 000 clusters is fine, 100k lights would need a
 hierarchical or GPU build).
+
+### 16c - temporal framework
+
+Audit: only the TAA pass keeps frame-to-frame state (render-graph feedback resource `taa`,
+`prevViewProj` for the motion vectors, the frame counter that drives the Halton jitter and the
+noise rotation of SSAO/HBAO/shadows); SSR, volumetrics, bloom etc. are stateless. That state was
+spread over `frameIndex_` / `prevViewProj_` and ~12 hand-written resets. `render::TemporalHistory`
+(`render/temporal.hpp`, CPU, GL-free) now owns it: `frameIndex()`, `valid()`, `prevViewProj()`,
+`reset(reason)` (Manual / Resize / CameraCut / Disabled, counted: `resetCount`, `lastReset`) and
+`observeCamera()`, an **automatic camera-cut detection** (eye jump > `temporalConfig.cutDistance`
+= 100 units or view turn > `cutAngleDeg` = 75 degrees between two frames drops the history). Before,
+a teleport ghosted the old image into the new one for about a second unless the application
+called `resetTemporalHistory()`. `DeferredRenderer::temporal()` exposes the state, so an effect with
+a feedback resource only has to ask `valid()` / `prevViewProj()`.
+
+Measured (`tests/gl_smoke_temporal.cpp`): the first frame after a 400-unit teleport is identical
+to the first frame of a fresh renderer (mean difference 0.0000) while with `detectCuts = false`
+the previous image bleeds in (mean difference 0.72 on a 160x90 frame); a static camera never
+triggers a cut. The default render path is unchanged: the G9 scene screenshot is bit-identical
+to its reference (PSNR 99 dB), all 43 gl_context tests pass. `tests/test_temporal.cpp` covers the
+thresholds, the baseline restart after a cut, manual/resize bookkeeping.
 
 ## 10. Phase 17 groundwork — determinism
 

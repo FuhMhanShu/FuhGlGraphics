@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (rendering 2.0: temporal framework)
+
+- `render::TemporalHistory` (`render/temporal.hpp`): the renderer's shared temporal state (frame counter, previous viewProj, history-valid flag, counted reset reasons) replacing the scattered `frameIndex_` / `prevViewProj_` resets; `DeferredRenderer::temporal()`.
+- **Automatic camera-cut detection** (`DeferredRenderer::temporalConfig`: `detectCuts`, `cutDistance` 100 units, `cutAngleDeg` 75): a teleport or violent turn drops the TAA history instead of ghosting for ~1 s. Tests: `test_temporal`, `gl_smoke_temporal` (first frame after the cut == fresh renderer; ghosting without detection). Default screenshots unchanged (bit-identical).
+
 ### Added (rendering 2.0: clustered lighting)
 
 - `render::LightClusters` (`render/light_clusters.hpp`): CPU clustered light culling (64 px tiles x 16 exponential depth slices, sphere-AABB binning, global list for directional / unbounded lights), packed into RGBA32F textures; deterministic.
