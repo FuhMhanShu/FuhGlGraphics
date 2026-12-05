@@ -17,6 +17,7 @@
 
 #include <fuhglgraphics/command/command.hpp>
 #include <fuhglgraphics/io/json.hpp>
+#include <fuhglgraphics/render/render_graph_info.hpp>
 #include <fuhglgraphics/scene/effects.hpp>
 #include <fuhglgraphics/scene/scene.hpp>
 #include <fuhglgraphics/scene/serialize.hpp>
@@ -66,6 +67,12 @@ struct ToolHost {
     std::vector<std::unique_ptr<fuhgl::render::Mesh>>* meshArena = nullptr;
     /// @brief Owns CPU MeshData copies referenced by MeshEntry::meshData (picking).
     std::vector<std::unique_ptr<fuhgl::render::MeshData>>* meshDataArena = nullptr;
+    /// @brief Snapshot of the renderer's graph (passes, timings, resources) for `render_graph_info`;
+    /// empty = no renderer attached (the tool then reports an error).
+    std::function<render::RenderGraphInfo()> renderGraph;
+    /// @brief Optional extra renderer statistics merged into `render_graph_info` (temporal state,
+    /// clustered-lighting stats, frame time ...); returns a JSON object.
+    std::function<io::Json()> renderStats;
     int glMajor = 3, glMinor = 3;           ///< for capability reporting (render_list_effects)
 };
 

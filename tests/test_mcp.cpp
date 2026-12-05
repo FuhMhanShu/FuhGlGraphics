@@ -358,6 +358,44 @@ void testSimWeatherTools() {
     CHECK(mcp::callTool("weather_set", obj({{"type", jsonString("nope")}}), host, &err).isNull());
 }
 
+void testRenderGraphInfoTool() {
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    std::string err;
+    // no renderer attached: a clear error, no crash
+    io::Json none = mcp::callTool("render_graph_info", jsonObject({}), host, &err);
+    CHECK(none.isNull() && !err.empty());
+    err.clear();
+    host.renderGraph = [] {
+        render::RenderGraphInfo g;
+        render::RenderGraphInfo::Pass a, b;
+        a.name = "gbuffer"; a.outputs = {"albedo"}; a.ranLastFrame = true; a.cpuMs = 1.5; a.gpuMs = 2.0;
+        b.name = "bloom"; b.inputs = {"albedo"}; b.outputs = {"hdr"}; b.passthrough = true; b.ranLastFrame = false;
+        g.passes = {a, b};
+        g.order = {0, 1};
+        render::RenderGraphInfo::Resource r;
+        r.name = "albedo"; r.width = 16; r.height = 8; r.format = 0x8058; // GL_RGBA8
+        g.resources = {r};
+        g.aliasing = true;
+        return g;
+    };
+    host.renderStats = [] {
+        io::Json j = jsonObject({});
+        j.obj["frameMs"] = jsonNumber(3.25);
+        return j;
+    };
+    io::Json r = mcp::callTool("render_graph_info", jsonObject({}), host, &err);
+    CHECK(err.empty() && r.at("passes").isArray() && r.at("passes").arr.size() == 2);
+    CHECK(r.at("passes").arr[0].at("name").asString() == "gbuffer" && r.at("passes").arr[0].at("gpuMs").asNumber() == 2.0);
+    CHECK(r.at("passes").arr[1].at("passthrough").asBool() && !r.at("passes").arr[1].at("ranLastFrame").asBool());
+    CHECK(r.at("executionOrder").arr.size() == 2 && r.at("executionOrder").arr[1].asString() == "bloom");
+    CHECK(r.at("totalCpuMs").asNumber() == 1.5 && r.at("totalGpuMs").asNumber() == 2.0); // only passes that ran
+    CHECK(r.at("resources").arr.size() == 1 && r.at("resources").arr[0].at("bytes").asNumber() == 16.0 * 8 * 4);
+    CHECK(r.at("aliasing").asBool());
+    CHECK(r.at("frameMs").asNumber() == 3.25); // renderStats extras merged
+    CHECK(mcp::toolExists("render_graph_info"));
+}
+
 void testRenderTools() {
     scene::Scene scene;
     mcp::ToolHost host = makeHost(scene);
@@ -1042,6 +1080,7 @@ void runMcpTests() {
     testTerrainTools();
     testMaterialEffectTools();
     testRenderTools();
+    testRenderGraphInfoTool();
     testWaterTools();
     testProceduralTools();
     testMcpServer();

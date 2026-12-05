@@ -147,6 +147,60 @@ io::Json tRenderListEffects(const io::Json& /*a*/, ToolHost& host, std::string* 
     return payload({{"effects", jsonArray(std::move(fx))}});
 }
 
+io::Json tRenderGraphInfo(const io::Json& /*a*/, ToolHost& host, std::string* err) {
+    if (!host.renderGraph) {
+        if (err) *err = "no renderer attached to this tool host";
+        return jsonNull();
+    }
+    const render::RenderGraphInfo info = host.renderGraph();
+    auto names = [](const std::vector<std::string>& v) {
+        std::vector<io::Json> a;
+        for (const std::string& n : v) a.push_back(jsonString(n));
+        return jsonArray(std::move(a));
+    };
+    std::vector<io::Json> passes;
+    double cpu = 0.0, gpu = 0.0;
+    for (const auto& p : info.passes) {
+        if (p.ranLastFrame && p.cpuMs > 0.0) cpu += p.cpuMs;
+        if (p.ranLastFrame && p.gpuMs > 0.0) gpu += p.gpuMs;
+        passes.push_back(payload({{"name", jsonString(p.name)},
+                                  {"inputs", names(p.inputs)},
+                                  {"outputs", names(p.outputs)},
+                                  {"feedback", jsonBool(p.feedback)},
+                                  {"passthrough", jsonBool(p.passthrough)},
+                                  {"ranLastFrame", jsonBool(p.ranLastFrame)},
+                                  {"cpuMs", jsonNumber(p.cpuMs)},
+                                  {"gpuMs", jsonNumber(p.gpuMs)}}));
+    }
+    std::vector<io::Json> order;
+    for (int i : info.order)
+        if (i >= 0 && static_cast<std::size_t>(i) < info.passes.size()) order.push_back(jsonString(info.passes[static_cast<std::size_t>(i)].name));
+    std::vector<io::Json> res;
+    for (const auto& r : info.resources)
+        res.push_back(payload({{"name", jsonString(r.name)},
+                               {"width", jsonNumber(r.width)},
+                               {"height", jsonNumber(r.height)},
+                               {"bytes", jsonNumber(static_cast<double>(r.bytes()))},
+                               {"external", jsonBool(r.external)},
+                               {"aliasOf", jsonString(r.aliasOf)}}));
+    io::Json out = payload({{"passes", jsonArray(std::move(passes))},
+                            {"executionOrder", jsonArray(std::move(order))},
+                            {"resources", jsonArray(std::move(res))},
+                            {"totalCpuMs", jsonNumber(cpu)},
+                            {"totalGpuMs", jsonNumber(gpu)},
+                            {"ownedBytes", jsonNumber(static_cast<double>(info.ownedBytes()))},
+                            {"allocatedBytes", jsonNumber(static_cast<double>(info.allocatedBytes))},
+                            {"allocatedTextures", jsonNumber(info.allocatedTextures)},
+                            {"aliasing", jsonBool(info.aliasing)},
+                            {"undeclaredReads", jsonNumber(info.undeclaredReads)}});
+    if (host.renderStats) {
+        const io::Json extra = host.renderStats();
+        if (extra.type == io::Json::Type::Object)
+            for (const auto& kv : extra.obj) out.obj[kv.first] = kv.second;
+    }
+    return out;
+}
+
 io::Json tRenderSetEffect(const io::Json& a, ToolHost& host, std::string* err) {
     render::Effect e;
     if (!render::effectFromName(argStr(a, "effect"), e)) {
@@ -922,6 +976,8 @@ const std::vector<ToolDef>& catalog() {
                                    {"enabled", prop("boolean", "on/off, default true")}}, {"effect"})},
         {"render_get_settings", "Get the current renderer settings (effect list + all EffectParams).",
          tRenderGetSettings, schema({})},
+        {"render_graph_info", "Profiler: render-graph passes (inputs/outputs, CPU/GPU ms, ran last frame), execution order, resources + VRAM, temporal / clustered-lighting stats.",
+         tRenderGraphInfo, schema({})},
         {"render_set_param", "Set one deferred-render parameter by name (e.g. bloomThreshold, exposure, tonemapOperator, volumetricDensity).",
          tRenderSetParam, schema({{"name", prop("string", "parameter name (see render_get_settings params)")},
                                   {"value", prop("number", "number, bool, [x,y,z] array or operator name")}}, {"name", "value"})},

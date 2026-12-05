@@ -184,6 +184,13 @@ int main() {
         app.runCommand("tools");
         EXPECT(app.consoleOutput().lineCount() > n0 + 3);
         const std::size_t rows = app.sceneTree().rowCount();
+        // profiler: the MCP tool reports the real graph, the Profiler tab shows pass timings
+        const int nProf = app.consoleOutput().lineCount();
+        app.runCommand("render_graph_info");
+        EXPECT(app.consoleOutput().lineCount() > nProf && app.consoleOutput().text.get().find("\"passes\"") != std::string::npos);
+        app.frame(1.f); // > 0.5 s: the panel refreshes
+        EXPECT(app.profilerText().text.get().find("frame ") != std::string::npos &&
+               app.profilerText().text.get().find("temporal:") != std::string::npos);
         app.runCommand("scene_add_shape {\"shape\":\"box\",\"name\":\"viaConsole\"}");
         frames(app);
         EXPECT(command::findNodeByPath(doc.scene(), "viaConsole") != nullptr);

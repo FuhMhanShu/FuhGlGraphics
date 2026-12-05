@@ -1647,6 +1647,24 @@ void DeferredRenderer::drawGlass(fuhgl::render::RenderGraph::PassContext& ctx) {
         ++lc;
     }
     p.setUniform(p.uniformLocation("uLightCount"), lc);
+    // P4: with clustered lighting active the glass sees every point/spot light of its cluster
+    // (not just the first 8); the cluster textures of this frame are still bound on units 26..28
+    const bool glassClustered = clusterStats_.active;
+    p.setUniform(p.uniformLocation("uClustered"), glassClustered ? 1 : 0);
+    p.setUniform(p.uniformLocation("uClLights"), 26);
+    p.setUniform(p.uniformLocation("uClTable"), 27);
+    p.setUniform(p.uniformLocation("uClIndex"), 28);
+    if (glassClustered) {
+        const LightClusters& cl = im.clusters;
+        const fuhgl::math::Mat4 vw = s.camera->view();
+        p.setUniform(p.uniformLocation("uClNx"), cl.nx());
+        p.setUniform(p.uniformLocation("uClTilePx"), cl.tilePx());
+        p.setUniform(p.uniformLocation("uClSlices"), cl.nz());
+        p.setUniform(p.uniformLocation("uClGlobalCount"), cl.globalCount());
+        p.setUniform("uClZNear", cl.zNear());
+        p.setUniform("uClLogRatio", std::log(cl.zFar() / cl.zNear()));
+        p.setUniform("uClViewZ", fuhgl::math::Vec4{vw(0, 2), vw(1, 2), vw(2, 2), vw(3, 2)});
+    }
     // back to front by the distance of the item origin
     std::vector<const GlassItem*> order;
     for (const GlassItem& g : *glass_)

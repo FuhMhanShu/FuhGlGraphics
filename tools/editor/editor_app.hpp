@@ -62,6 +62,7 @@ public:
     ui::TreeView& sceneTree() { return *tree_; }
     ui::PropertyGrid& inspector() { return *inspector_; }
     ui::TextArea& log() { return *log_; }
+    ui::TextArea& profilerText() { return *profile_; }
 
     /// @brief Appends a line to the log tab (and the status bar).
     void logMessage(const std::string& s);
@@ -137,6 +138,8 @@ private:
     ui::TreeView* tree_ = nullptr;
     ui::PropertyGrid* inspector_ = nullptr;
     ui::TextArea* log_ = nullptr;
+    ui::TextArea* profile_ = nullptr;
+    float profileTimer_ = 1e9f;
     ui::Label* status_ = nullptr;
     ui::TabView* rightTabs_ = nullptr;
     ui::ListBox* assets_ = nullptr;
