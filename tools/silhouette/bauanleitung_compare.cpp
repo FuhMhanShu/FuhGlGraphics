@@ -43,6 +43,7 @@ int main(int argc, char** argv) {
     }
     auto sk = pg::applyPose(rest, pose);
     auto an = pg::deriveHumanAnatomy(bp);
+    if (argc > 2 && argv[2][0] == 'u') an.view = pg::AnatomyView::Muscles; // muscle layer only
     const float Href = male ? 1.795f : 1.675f, H = bp.stature, k = Href / H; // ours -> sheet
     const auto sdf = [&](V p) { return pg::anatomySdf(sk, an, p); };
     // extent of the skin from p along dir: the last inside point before a >= 1.5 cm gap (the
@@ -97,7 +98,7 @@ int main(int argc, char** argv) {
         }
         std::printf("\n");
     }
-    if (argc > 2)
+    if (argc > 2 && argv[2][0] == 'z')
         for (float ys = 0.98f; ys > 0.70f; ys -= 0.02f) {
             std::printf("zrow %.3f ", ys);
             for (float z = -0.15f; z <= 0.15f; z += 0.01f) std::printf("%c", sdf(V{0.09f / k, ys / k, z / k}) < 0.f ? '#' : '.');

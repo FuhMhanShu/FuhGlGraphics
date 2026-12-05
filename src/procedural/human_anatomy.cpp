@@ -148,7 +148,9 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
     const Vec3 sacrum{0.f, Pv.y - 0.01f * H, Pv.z - 0.4f * hiD};
     const Vec3 lumbar{0.f, W.y, W.z - 0.22f * waD};
     const Vec3 thor{0.f, C.y, C.z - 0.4f * chD};
-    const Vec3 c7{0.f, yS + 0.012f * H, zB + 0.06f * chD};
+    // C7 a little behind the neck centre (at the chest back it stood out as a hump at the
+    // nape: sheet back of the neck base z -0.07 m)
+    const Vec3 c7{0.f, yS + 0.012f * H, T.P(neck).z - 0.02f * H};
     const Vec3 atlas = hc + Vec3{0.f, -0.3f, -0.12f} * hh;
     const Vec3 ctl[7] = {sacrum - Vec3{0.f, 0.03f * H, 0.f}, sacrum, lumbar, thor, c7, atlas, atlas + Vec3{0.f, 0.05f * H, 0.f}};
     std::vector<Vec3> spine;
@@ -257,7 +259,7 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
             const float L = bp.footLength;
             const float zB = TO.z - 0.02f * L;           // ball line
             T.blob("heelPad" + S, an, Vec3{AN.x, 0.1f * L, HE.z - 0.02f * L}, 0.1f * L, {0.9f, 1.f, 1.15f}, BodyPart::Foot, Mu, an, 0.3f);
-            T.seg("ankleFlesh" + S, kn, sh2.at(0.82f, 0.f, 0.f), an, AN + Vec3{0.f, -0.008f * H, 0.004f * H}, 0.78f * bp.ankleR, 1.f,
+            T.seg("ankleFlesh" + S, kn, sh2.at(0.82f, 0.f, 0.f), an, AN + Vec3{0.f, -0.008f * H, 0.004f * H}, 0.7f * bp.ankleR, 1.f,
                   BodyPart::Foot, Mu, an, 0.5f, 0.85f * bp.ankleR);
             for (int k = 0; k < 3; ++k) {
                 const float o = static_cast<float>(k - 1);
@@ -417,10 +419,11 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
               0.024f * H * mus, 0.35f, BodyPart::LegLower, Mu, kn);
         T.seg("gastroL" + S, hp, KN + Vec3{0.f, 0.02f * H, -0.02f * H} + lg.l * (0.012f * H), kn, lg.at(0.45f, -0.026f * H, 0.01f * H),
               0.021f * H * mus, 0.35f, BodyPart::LegLower, Mu, kn);
-        T.seg("soleus" + S, kn, lg.at(0.2f, -0.012f * H, 0.f), kn, lg.at(0.82f, -0.014f * H, 0.f), 0.02f * H * mus, 0.4f,
+        // (ends higher and closer to the bone: the lower leg was 1-2 cm too deep vs. the sheet)
+        T.seg("soleus" + S, kn, lg.at(0.2f, -0.012f * H, 0.f), kn, lg.at(0.74f, -0.01f * H, 0.f), 0.02f * H * mus, 0.3f,
               BodyPart::LegLower, Mu, kn);
         if (heel >= 0)
-            T.seg("achilles" + S, kn, lg.at(0.62f, -0.024f * H, 0.f), an, T.P(heel) + Vec3{0.f, 0.012f * H, -0.004f * H}, 0.0065f * H,
+            T.seg("achilles" + S, kn, lg.at(0.62f, -0.018f * H, 0.f), an, T.P(heel) + Vec3{0.f, 0.012f * H, -0.004f * H}, 0.005f * H,
                   1.f, BodyPart::LegLower, Mu, an);
         T.seg("tibialisAnt" + S, kn, lg.at(0.08f, 0.009f * H, 0.012f * H), kn, lg.at(0.84f, 0.012f * H, 0.f), 0.013f * H * mus, 0.32f,
               BodyPart::LegLower, Mu, kn);

@@ -327,5 +327,8 @@ prints joints, trunk half widths/depths and limb radii scaled to the sheet statu
 `*_3_Oberflaeche_{vorne,links}` views. Measuring note: the skin SDF leaves the bones out, so
 limb extents are taken as the last inside point before a gap. After matching: head, neck,
 shoulder, elbow, wrist, hip within ~2 cm; knees ~3 cm low; trunk rows at shoulder height include
-the arms. Remaining: calves/ankles ~1-2 cm deep, upper back/trapezius stands out in profile,
-back of the skull ~1 cm short, female hips still slightly narrow.
+the arms. Follow-up (layer by layer): knee/ankle heights and neck/head depth in the joints, C7
+in the skeleton, soleus/Achilles in the muscles. Remaining: the female waist stays ~2-3 cm
+wide - its muscle layer is ~0.10 m half width (sheet skin 0.108), the skin hull bridges
+ribs and iliac crest (a smaller skin blend radius gained only 0.4 cm); lower legs ~1 cm deep
+from the skin hull; upper chest ~1 cm deep in front.

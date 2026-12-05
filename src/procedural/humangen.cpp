@@ -105,7 +105,7 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
     struct W { float sh, chW, chD, waW, waD, hiW, hiD; };
     const W kid{0.200f, 0.200f, 0.130f, 0.170f, 0.130f, 0.190f, 0.130f};
     // (waists from the measurement sheet: man 0.151 x 0.104 H, woman 0.134 x 0.096 H)
-    const W fem{0.205f, 0.200f, 0.130f, 0.145f, 0.103f, 0.235f, 0.140f};
+    const W fem{0.205f, 0.200f, 0.130f, 0.128f, 0.092f, 0.235f, 0.140f};
     const W mal{0.225f, 0.215f, 0.140f, 0.160f, 0.110f, 0.200f, 0.130f};
     const W& ad = male ? mal : fem;
     const float baby = 1.f + 0.35f * bp.babyFat;
@@ -124,8 +124,8 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
     bp.upperArm = 0.168f * H * armFac; // measurement sheet: shoulder-elbow 0.167 H
     bp.forearm = 0.146f * H * armFac;
     bp.hand = 0.108f * H * lerpF(0.95f, 1.f, grown) * (1.f + (male ? 0.035f : -0.045f) * P); // larger male hands
-    bp.ankleHeight = lerpF(0.050f, 0.039f, grown) * H;
-    const float kneeH = bp.ankleHeight + (bp.legLength - bp.ankleHeight) * 0.47f;
+    bp.ankleHeight = lerpF(0.050f, 0.047f, grown) * H; // sheet: ankle joint 0.047 H
+    const float kneeH = bp.ankleHeight + (bp.legLength - bp.ankleHeight) * 0.5f; // sheet: knee 0.281 H
     bp.thigh = bp.legLength - kneeH;
     bp.shin = kneeH - bp.ankleHeight;
     bp.footLength = lerpF(0.165f, 0.152f, grown) * H * (1.f + (male ? 0.035f : -0.05f) * P); // larger male feet
@@ -208,9 +208,10 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     }
 
     // neck + head (face toward +Z), forward stoop for the elderly
-    const int neck = b.add("neck", torso, {0.f, yShoulder + 0.35f * bp.neckLength, (0.004f + 0.04f * k) * H},
+    // (neck and head over the spine: sheet neck joint z -0.012 m, head centre z 0)
+    const int neck = b.add("neck", torso, {0.f, yShoulder + 0.35f * bp.neckLength, (-0.006f + 0.04f * k) * H},
                            bp.neckR, {1.f, 1.25f, 1.f}, BodyPart::Neck);
-    const Vec3 hc{0.f, yShoulder + bp.neckLength + 0.5f * hh - 0.02f * H * k, (0.012f + 0.07f * k) * H};
+    const Vec3 hc{0.f, yShoulder + bp.neckLength + 0.5f * hh - 0.02f * H * k, (0.001f + 0.07f * k) * H};
     const float rh = 0.5f * hh;
     // adult skull: breadth ~0.66, length ~0.92 head heights (a narrower, longer skull than a
     // ball; children keep the rounder shape)
