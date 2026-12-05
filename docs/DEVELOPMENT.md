@@ -43,7 +43,7 @@ include/fuhglgraphics/   public API (headers)
                           tools/mcp_reference/ = Python reference MCP server (chat tool)
 src/                      implementations (PIMPL targets)
   version.cpp
-  render/                 G3 implementation + GLSL (deferred_renderer.cpp, deferred_glsl.hpp)
+  render/                 G3 implementation (deferred_renderer.cpp); its GLSL is in shaders/
   io/                     G4 implementation (json.cpp, gltf.cpp)
   particles/              G5 implementation (particle_system.cpp, particle_glsl.hpp)
   anim/                   G6 implementation (animation.cpp)

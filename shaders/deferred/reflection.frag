@@ -1,0 +1,28 @@
+#version 330 core
+in vec3 vWorldPos;
+in vec3 vNormal;
+in vec3 vColor;
+in vec2 vUV;
+uniform vec3 uAlbedo;
+uniform int uUseTex;
+uniform sampler2D uMatTex;   // unit kTextureUnitAlbedo (3)
+uniform vec3 uCamPos;        // mirrored eye
+uniform vec3 uAmbient;
+uniform vec3 uSunDir;        // direction TO the sun
+uniform vec3 uSunIrradiance; // sun color * intensity
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+out vec4 FragColor;
+void main() {
+    vec3 albedo = uAlbedo * vColor;
+    if (uUseTex == 1) albedo *= texture(uMatTex, vUV).rgb;
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 L = normalize(uSunDir);
+    vec3 col = albedo * (uAmbient + uSunIrradiance * max(dot(N, L), 0.0));
+    vec3 H = normalize(L + V);
+    col += uSunIrradiance * pow(max(dot(N, H), 0.0), 64.0) * 0.6;
+    if (uFogDensity > 0.0)
+        col = mix(col, uFogColor, 1.0 - exp(-uFogDensity * length(vWorldPos - uCamPos)));
+    FragColor = vec4(col, 1.0);
+}

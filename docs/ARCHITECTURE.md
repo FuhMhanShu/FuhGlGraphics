@@ -24,7 +24,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Transient aliasing + read validation (A3) | DONE (whole graph) | G-buffer (MSAA + depth), shadow maps and the reflection target stay dedicated external resources |
 | Full frame render graph (A5) | DONE (`reflection`, `shadows`, `gbuffer` are self-targeted passes of the one graph, executed + culled + timed with the post chain; FuhGLCore F50 + stable pass order; 7 reference scenes byte-identical) | HUD/UI overlay is still drawn after the graph (TODO); G-buffer/shadow maps are not aliasing candidates |
 | GPU resource registry (A4) | DONE for renderer-owned resources | scene-owned systems (meshes, particle/probe/skin buffers) migrate as touched |
-| Shader library (B1) | DONE | GLSL still embedded C++ literals; move to `shaders/*.glsl` build-embedded files + material permutations: TODO (next B step) |
+| Shader library (B1) | DONE | renderer GLSL lives in `shaders/**` (embedded at build by `cmake/EmbedShaders.cmake`); particles/character GLSL still C++ literals; material permutations: TODO |
 | Material blocks/instances (B2a) | DONE | special materials (water/glass/fire/terrain) not yet mapped onto blocks |
 | Scene runtime hot paths (B3a) | DONE (−56 % instructions) | — |
 | Runtime scene view (B3b/B3c/B3d) | DONE (flat pre-order records, linear update, flat fill; opt-in incremental update via revision stamp; MCP scene queries directly on the records, B3d) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
@@ -160,7 +160,7 @@ local FuhGLCore via `-DFUHGLGRAPHICS_FUHGLCORE_DIR`. Headless GL: Mesa llvmpipe 
 |---|---|---|
 | 1 GPU resources | FuhGLCore RAII wrappers; every system allocates its own textures/FBOs | no central device/registry, no tracking, no transient pool |
 | 2 Render graph | FuhGLCore `RenderGraph` (F31): named resources, topological order, feedback (TAA), per-pass enable; the renderer's whole post chain (20 passes) runs on it | one owned texture per name (no aliasing), no auto-skip of pass-through passes, undeclared reads (see §3), G-buffer/shadows/reflection outside the graph |
-| 3 Shaders | GLSL as C++ string literals (`deferred_glsl.hpp` 2.1 k lines, `fx_glsl.hpp`, `particle_glsl.hpp`); compiled at `create()`, linked lazily by the driver | no files/includes/permutations/cache/hot reload |
+| 3 Shaders | renderer GLSL as files in `shaders/` embedded at build (`particle_glsl.hpp` and the character shaders still C++ literals); compiled at `create()`, linked lazily by the driver | no files/includes/permutations/cache/hot reload |
 | 4 Materials | `fuhgl::render::Material` presets + per-item uniforms; water/glass/fire/decals have their own parameter structs | no common parameter block / instances |
 | 5 Profiling | `lastFrameMs()` (CPU) + HUD; FuhGLCore has `Query` + debug-group helpers | → **done in step A1** (below) |
 | 6 Scene runtime | `scene::Scene` node graph → `FrameData` → `SceneView` items per frame | no SoA runtime arrays |
@@ -393,8 +393,17 @@ Measured (llvmpipe, Mesa's own shader cache disabled — the situation on driver
 
 Images: 109/112 CI reference shots bit-identical (the other 3 are non-deterministic already).
 
-Next in B: move the GLSL from C++ literals into `shaders/*.glsl` files embedded at build
-time (CMake), permutation sets per material feature, then the material system (B2).
+**Shader files.** The renderer's 38 GLSL blocks are plain files under `shaders/`
+(`shaders/deferred/...`, `shaders/fx/...`; virtual name = path relative to `shaders/`).
+`cmake/EmbedShaders.cmake` turns them into one generated source at build time (byte arrays,
+so no MSVC string-literal limit; re-run on every edit through the custom command's
+dependencies). `registerDeferredShaderSources()` adds the embedded set to the library; the two
+composer programs (`lighting.frag`, `ssr.frag`), `material/block.glsl` and FuhGLCore's shadow
+kit stay in C++. Files are ASCII-only (a test checks it). Rendering is bit-identical to the
+literal version (reference shots 99 dB, all GL tests pass).
+
+Next in B: move the remaining literals (particles, character) the same way, permutation sets
+per material feature, then the material system (B2).
 
 ### B2a — Material blocks (done)
 
