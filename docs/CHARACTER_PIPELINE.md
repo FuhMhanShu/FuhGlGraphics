@@ -339,6 +339,23 @@ the lower back - the midline had sunk ~6 cm above the sacrum and the buttocks be
 step. Remaining: lower legs ~1 cm deep from the skin hull; upper chest ~1 cm deep in
 front.
 
+### Voxel comparison with the measurement sheet
+
+`tools/silhouette/voxel_body.cpp` voxelizes the body (skin SDF, A-pose, sheet scale, 1 cm);
+`voxel_hull.py <sheet dir> Mann|Frau <bin> <prefix>` builds the voxel target - intersection of
+the extruded silhouettes of the front, left and 45 deg views (visual hull), the trunk tightened
+to the JSON superellipse cross sections - and prints IoU, volumes and the over/under volume per
+5 cm band, plus front/side projections and horizontal slices. `voxel_fit.py` runs a bounded
+(+-15 %) coordinate search on the blueprint proportions. The unbounded fit traded parameters
+against each other (male chest width x1.9 with the waist x0.5) and the bounded one gained
+only ~0.02 IoU - the visual hull overestimates concave regions and arms, so it serves as a
+measurement, not as an automatic fit. Fixes from it, layer by layer: chest depth and waist
+(blueprint, both sexes); shoulder joints 0.025 H below the shoulder line, behind the trunk
+centre, narrower (sheet joints now within 0.2 cm); neck joint z -0.012 m; acromion 2 cm above
+the joint, sternum top and clavicle heads further back, C7 over the neck centre (skeleton);
+trapezius slope lower, upper / lower trapezius thinner, upper chest further back (muscles).
+IoU woman 0.64 -> 0.67, man 0.65 -> 0.67; shoulder top and neck profile within 1-2 cm.
+
 ### Bind pose (A-pose) and clip posture
 
 Rig joints are built in the rigging A-pose of the measurement sheet: arms 40 deg from

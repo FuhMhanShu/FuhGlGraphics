@@ -105,8 +105,8 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
     struct W { float sh, chW, chD, waW, waD, hiW, hiD; };
     const W kid{0.200f, 0.200f, 0.130f, 0.170f, 0.130f, 0.190f, 0.130f};
     // (waists from the measurement sheet: man 0.151 x 0.104 H, woman 0.134 x 0.096 H)
-    const W fem{0.205f, 0.182f, 0.130f, 0.128f, 0.092f, 0.245f, 0.140f};
-    const W mal{0.225f, 0.215f, 0.140f, 0.160f, 0.110f, 0.200f, 0.130f};
+    const W fem{0.190f, 0.182f, 0.117f, 0.115f, 0.099f, 0.245f, 0.140f};
+    const W mal{0.212f, 0.215f, 0.135f, 0.144f, 0.118f, 0.200f, 0.130f};
     const W& ad = male ? mal : fem;
     const float baby = 1.f + 0.35f * bp.babyFat;
     const float f0 = fat - 0.35f;
@@ -209,7 +209,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
 
     // neck + head (face toward +Z), forward stoop for the elderly
     // (neck and head over the spine: sheet neck joint z -0.012 m, head centre z 0)
-    const int neck = b.add("neck", torso, {0.f, yShoulder + 0.35f * bp.neckLength, (-0.006f + 0.04f * k) * H},
+    const int neck = b.add("neck", torso, {0.f, yShoulder + 0.35f * bp.neckLength, (-0.007f + 0.04f * k) * H},
                            bp.neckR, {1.f, 1.25f, 1.f}, BodyPart::Neck);
     const Vec3 hc{0.f, yShoulder + bp.neckLength + 0.5f * hh - 0.02f * H * k, (0.001f + 0.07f * k) * H};
     const float rh = 0.5f * hh;
@@ -520,7 +520,8 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const std::string suf = sd == 0 ? "L" : "R";
-        const Vec3 sh{sx * 0.5f * bp.shoulderWidth, yShoulder - 0.035f * H, (0.004f + 0.025f * k) * H};
+        // (measurement sheet: joint 0.025 H below the shoulder line, slightly behind the trunk centre)
+        const Vec3 sh{sx * 0.5f * bp.shoulderWidth, yShoulder - 0.025f * H, (-0.0075f + 0.025f * k) * H};
         // joint ellipsoids ~ the link capsule radius (0.85 r) so joints do not bulge like
         // an action figure's ball joints
         const int s1 = b.add("shoulder" + suf, torso, sh, 1.1f * bp.upperArmR, {0.92f, 0.92f, 0.92f},

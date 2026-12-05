@@ -56,6 +56,8 @@ for step in (0.08, 0.04, 0.02):
         for k in KEYS:
             for d in (+step, -step):
                 g = dict(f); g[k] = f[k] * (1 + d)
+                if not 0.85 <= g[k] <= 1.15:  # proportions stay plausible (params trade off)
+                    continue
                 s = score(g)
                 if s > best + 1e-4:
                     best, f, improved = s, g, True

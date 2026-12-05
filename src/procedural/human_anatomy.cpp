@@ -115,7 +115,7 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
     const float hiW = bp.hipWidth, hiD = bp.hipDepth;
     const float zF = C.z + 0.5f * chD, zB = C.z - 0.5f * chD;
     const int shoulderL = T.find("shoulderL"), shoulderR = T.find("shoulderR");
-    const float yS = shoulderL >= 0 ? T.P(shoulderL).y + 0.035f * H : C.y + 0.2f * bp.trunkLength;
+    const float yS = shoulderL >= 0 ? T.P(shoulderL).y + 0.025f * H : C.y + 0.2f * bp.trunkLength;
     constexpr auto Sk = TissueLayer::Skeletal;      // subcutaneous bone (shows through the skin)
     constexpr auto Dp = TissueLayer::DeepBone;      // bone under the muscles
     constexpr auto Mu = TissueLayer::Muscle;
@@ -150,7 +150,7 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
     const Vec3 thor{0.f, C.y, C.z - 0.4f * chD};
     // C7 a little behind the neck centre (at the chest back it stood out as a hump at the
     // nape: sheet back of the neck base z -0.07 m)
-    const Vec3 c7{0.f, yS + 0.012f * H, T.P(neck).z - 0.02f * H};
+    const Vec3 c7{0.f, yS + 0.012f * H, T.P(neck).z - 0.002f * H};
     const Vec3 atlas = hc + Vec3{0.f, -0.3f, -0.12f} * hh;
     const Vec3 ctl[7] = {sacrum - Vec3{0.f, 0.03f * H, 0.f}, sacrum, lumbar, thor, c7, atlas, atlas + Vec3{0.f, 0.05f * H, 0.f}};
     std::vector<Vec3> spine;
@@ -181,7 +181,7 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
                cerv ? Sk : Dp, j); // nape: subcutaneous; trunk: in the erector groove
     }
     const float zCore = C.z + 0.44f * chD * 0.95f; // front of the chest core
-    const Vec3 sternTop{0.f, yS - 0.022f * H, zCore - 0.004f * H};
+    const Vec3 sternTop{0.f, yS - 0.022f * H, zCore - 0.02f * H}; // the cage slopes back toward the neck
     const Vec3 sternLow{0.f, C.y - 0.09f * H, zCore - 0.002f * H};
     T.seg("sternum", torso, sternTop, torso, sternLow, 0.011f * H, 0.85f, BodyPart::Torso, Dp, torso);
     for (int sd = 0; sd < 2; ++sd) {
@@ -208,9 +208,9 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
             T.chain("rib" + std::to_string(r) + S + "_", torso, pts, 0.0042f * H, BodyPart::Torso, Dp, torso);
         }
         // clavicle (gentle S) and scapula with its spine on the back
-        const Vec3 acrom = SH + Vec3{sx * 0.004f * H, 0.03f * H, -0.004f * H};
-        T.chain("clavicle" + S + "_", torso, {Vec3{sx * 0.02f * H, yS - 0.016f * H, zF - 0.02f * H},
-                                               Vec3{sx * 0.6f * std::fabs(acrom.x), yS - 0.004f * H, zF - 0.036f * H}, acrom},
+        const Vec3 acrom = SH + Vec3{sx * 0.004f * H, 0.012f * H, -0.004f * H}; // ~2 cm above the joint centre
+        T.chain("clavicle" + S + "_", torso, {Vec3{sx * 0.02f * H, yS - 0.016f * H, zF - 0.035f * H},
+                                               Vec3{sx * 0.6f * std::fabs(acrom.x), yS - 0.004f * H, zF - 0.045f * H}, acrom},
                 0.0048f * H, BodyPart::Torso, Sk, torso);
         T.blob("scapula" + S, torso, Vec3{sx * 0.072f * H, yS - 0.085f * H, zB + 0.012f * H}, 0.05f * H, {0.75f, 1.2f, 0.12f},
                BodyPart::Torso, Dp, torso);
@@ -371,15 +371,15 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
             T.blob("serratus" + std::to_string(k) + S, torso,
                    Vec3{sx * (0.34f - (male ? 0.f : 0.012f * P) * static_cast<float>(k)) * chW, C.y - (0.01f + 0.028f * static_cast<float>(k)) * H, C.z + 0.18f * chD}, 0.008f * H * mus,
                    {0.6f, 0.75f, 1.2f}, BodyPart::Torso, Mu, torso);
-        T.seg("trapUpper" + S, neck, c7 + Vec3{sx * 0.012f * H, 0.035f * H, -0.004f * H}, torso, acrom - Vec3{sx * 0.02f * H, 0.006f * H, 0.014f * H},
-              0.014f * H * mus, 0.5f, BodyPart::Neck, Mu, neck);
+        T.seg("trapUpper" + S, neck, c7 + Vec3{sx * 0.012f * H, 0.025f * H, -0.004f * H}, torso, acrom - Vec3{sx * 0.02f * H, 0.006f * H, 0.014f * H},
+              0.012f * H * mus, 0.5f, BodyPart::Neck, Mu, neck);
         // trapezius slope neck -> shoulder (the shoulders were a flat shelf without it)
-        T.blob("trapSlope" + S, torso, Vec3{sx * 0.065f * H, yS + 0.004f * H, C.z - 0.18f * chD}, 0.036f * H * mus,
-               {1.55f, 0.55f, 1.05f}, BodyPart::Torso, Mu, torso);
+        T.blob("trapSlope" + S, torso, Vec3{sx * 0.065f * H, yS - 0.012f * H, C.z - 0.18f * chD}, 0.036f * H * mus,
+               {1.55f, 0.5f, 1.05f}, BodyPart::Torso, Mu, torso);
         T.seg("trapMid" + S, torso, c7 + Vec3{0.f, -0.03f * H, -0.004f * H}, torso, acrom + Vec3{-sx * 0.035f * H, -0.02f * H, -0.03f * H},
               0.018f * H * mus, 0.55f, BodyPart::Torso, Mu, torso);
         T.seg("trapLow" + S, torso, thor + Vec3{0.f, -0.08f * H, -0.012f * H}, torso, Vec3{sx * 0.06f * H, yS - 0.06f * H, zB + 0.03f * H},
-              0.016f * H * mus, 0.5f, BodyPart::Torso, Mu, torso);
+              0.01f * H * mus, 0.5f, BodyPart::Torso, Mu, torso); // a thin sheet over the erectors
         T.seg("erector" + S, pelvis, sacrum + Vec3{sx * 0.024f * H, 0.02f * H, 0.006f * H}, torso,
               thor + Vec3{sx * 0.022f * H, 0.04f * H, 0.006f * H}, 0.016f * H * mus, 0.55f, BodyPart::Torso, Mu, waist);
         // abdomen: rectus (4 segments = "six pack"), external oblique
@@ -459,7 +459,7 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
                      BodyPart::Neck, Mu, neck);
     // upper chest under the clavicles (clavicular pectoral heads, platysma): no pit between
     // the neck and the chest
-    T.blob("upperChest", torso, Vec3{0.f, yS - 0.03f * H, zF - 0.03f * H}, 0.03f * H, {2.4f, 0.75f, 0.7f},
+    T.blob("upperChest", torso, Vec3{0.f, yS - 0.035f * H, zF - 0.05f * H}, 0.03f * H, {2.4f, 0.75f, 0.7f},
            BodyPart::Torso, Mu, torso);
     T.blob("chestCore", torso, C, 0.44f * chD, {0.5f * chW / (0.5f * chD) * 0.9f, 0.36f * bp.trunkLength / (0.5f * chD), 0.8f},
            BodyPart::Torso, Mu, torso, 1.2f);
