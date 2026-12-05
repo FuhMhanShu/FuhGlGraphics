@@ -12,6 +12,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `scene/scene_query.hpp`: `findNodes()` over the RuntimeView records (name/component/depth/subtree/AABB box/sphere filters, nearest-first sort) + path helpers.
 - MCP tools `scene_find`, `scene_select` (`ToolHost::selection`), `scene_inspect`, `scene_query`; 101k nodes answer in 0.2–3 ms.
 
+### Added (B4e: glTF materials/images/animations as derived assets)
+
+- glTF importer v3: the derived blob gets an `FGGX` trailer (`assets/gltf_pack.hpp`) with the used decoded images (GLB-embedded included), materials, per-primitive material indices and animation clips; the mesh pack is unchanged (old readers ignore the trailer).
+- `GpuAssets::requestMaterials()` / `requestAnimations()` + `GpuMaterialAsset` / `GpuAnimationAsset` (async, dedup by derived key, registry-tracked textures, reload/release/clear).
+
 ### Fixed
 
 - Windows: `character_screenshot` uses `_putenv_s` instead of `setenv` (build error under MSVC).

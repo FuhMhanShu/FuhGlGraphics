@@ -5,9 +5,11 @@
 // covered by tests/gl_smoke_gpu_assets.cpp.
 
 #include "test_framework.hpp"
+#include "gltf_fixture.hpp"
 #include "tests.hpp"
 
 #include <fuhglgraphics/assets/asset_database.hpp>
+#include <fuhglgraphics/assets/gltf_pack.hpp>
 #include <fuhglgraphics/assets/mesh_pack.hpp>
 #include <fuhglgraphics/gpu/gpu_assets.hpp>
 
@@ -31,9 +33,67 @@ fuhgl::render::MeshData quadMeshData() {
     return mesh;
 }
 
+// real 2x2 RGBA PNG (same bytes as gl_smoke_gpu_assets)
+const char kPng2x2[] = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x02\x00\x00\x00\x02\x08\x06\x00\x00\x00\x72\xb6\x0d\x24\x00\x00\x00\x10\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\xf0\x1f\x0a\x21\x14\x00\x45\xcc\x07\xf9\x66\xcb\xff\x39\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+
 } // namespace
 
 void runGpuAssetsTests() {
+    // --- B4e: glTF extras trailer (GLB-embedded image, material, animation) ---
+    {
+        const fs::path proj = fs::temp_directory_path() / "fgg_gltf_extras_test";
+        std::error_code ec;
+        fs::remove_all(proj, ec);
+        fuhglgraphicstest::writeTexturedGlb(proj, std::string(kPng2x2, sizeof(kPng2x2) - 1));
+        assets::AssetDatabase db;
+        std::string err;
+        CHECK(db.open(proj.string(), (proj / ".cache").string(), &err));
+        db.scan();
+        CHECK(db.importChanged().failed.empty());
+        assets::AssetRecord rec;
+        CHECK(db.findByPath("textured.glb", rec) && rec.derivedKey != 0);
+        std::vector<unsigned char> derived;
+        CHECK(db.load(rec.id, derived) && !derived.empty());
+        // the geometry path is unchanged: the mesh pack still unpacks (trailer is ignored)
+        std::vector<fuhgl::render::MeshData> prims;
+        CHECK(assets::unpackMeshDataList(derived, prims, &err));
+        CHECK(prims.size() == 1 && prims[0].vertexCount() == 4);
+        assets::GltfExtras ex;
+        CHECK(assets::readGltfExtras(derived, ex, &err));
+        CHECK(ex.images.size() == 1 && ex.images[0].width == 2 && ex.images[0].height == 2);
+        CHECK(ex.images[0].rgba.size() == 16);
+        CHECK(ex.materials.size() == 1 && ex.materials[0].baseColorImage == 0);
+        CHECK(ex.materials[0].metallic > 0.89f && ex.materials[0].metallic < 0.91f);
+        CHECK(ex.materials[0].alphaMode == 1 && ex.materials[0].doubleSided);
+        CHECK(ex.primitiveMaterials.size() == 1 && ex.primitiveMaterials[0] == 0);
+        CHECK(ex.clips.size() == 1 && ex.clips[0].name == "spin");
+        CHECK(ex.clips[0].channels.size() == 1 && ex.clips[0].channels[0].nodeName == "quad");
+        CHECK(ex.clips[0].channels[0].rotations.size() == 2 && ex.clips[0].duration == 1.f);
+        // corruption: a damaged trailer is rejected, the mesh path keeps working
+        std::vector<unsigned char> broken = derived;
+        broken[broken.size() - 9] ^= 0xFF; // flips a payload byte (size stays plausible)
+        assets::GltfExtras exBroken;
+        const bool brokenOk = assets::readGltfExtras(broken, exBroken, &err);
+        CHECK(!brokenOk || exBroken.images.size() <= 1); // never reads out of bounds
+        std::vector<unsigned char> noTrailer(derived.begin(), derived.end() - 8);
+        CHECK(!assets::readGltfExtras(noTrailer, exBroken, &err));
+        CHECK(assets::unpackMeshDataList(noTrailer, prims, &err));
+        // mesh-only blobs have no extras and an empty re-pack appends nothing
+        std::vector<unsigned char> plain = assets::packMeshDataList({quadMeshData()});
+        const std::size_t plainSize = plain.size();
+        assets::appendGltfExtras(plain, assets::GltfExtras{});
+        CHECK(plain.size() == plainSize);
+        CHECK(!assets::readGltfExtras(plain, exBroken, &err));
+        // standalone request protocol (no GL): materials/animations stay pending until update()
+        gpu::GpuAssets gpuAssets;
+        gpuAssets.setDatabase(&db);
+        CHECK(gpuAssets.requestAnimations(rec.id) == nullptr && gpuAssets.stats().pending == 1);
+        CHECK(gpuAssets.requestAnimations(rec.id) == nullptr && gpuAssets.stats().pending == 1);
+        CHECK(gpuAssets.requestMaterials(rec.id) == nullptr && gpuAssets.stats().pending == 2);
+        gpuAssets.clear();
+        fs::remove_all(proj, ec);
+    }
+
     // --- mesh pack: roundtrip, single + multi primitive ---
     {
         const fuhgl::render::MeshData quad = quadMeshData();

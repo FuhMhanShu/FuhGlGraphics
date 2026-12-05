@@ -29,7 +29,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Scene runtime hot paths (B3a) | DONE (−56 % instructions) | — |
 | Runtime scene view (B3b/B3c/B3d) | DONE (flat pre-order records, linear update, flat fill; opt-in incremental update via revision stamp; MCP scene queries directly on the records, B3d) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
 | Asset database (B4a) | DONE (source → derived, ids, dependency graph, incremental import) | — |
-| GPU asset pipeline (B4b/B4c) | DONE for meshes + textures incl. PNG/JPEG import (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | GpuMaterial/GpuAnimation kinds, shader library reading through the database: TODO (asset browser: MCP tools done, B4d) |
+| GPU asset pipeline (B4b/B4c) | DONE for meshes + textures incl. PNG/JPEG import (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | glTF materials + GLB-embedded images + animation clips as derived data (`GpuMaterialAsset`/`GpuAnimationAsset`, B4e): DONE; shader library reading through the database: TODO (asset browser: MCP tools done, B4d) |
 | GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
 | Scene instancing through batches (C2a), LOD batches (C2b) | DONE | — |
 | World streaming (G42 + C3a + C4) | DONE for terrain/vegetation/props/buildings/cities (cities opt-in via `streamCities`) | upload budget, LRU region cache, telemetry (`stats()`), registry done; no async *GPU* upload (GL-thread copy only): PARTIAL |
@@ -582,7 +582,22 @@ and `asset_import` (scan + incremental import). Qt-free, so the Qt-free editor (
 and LLMs share one view of the project; the edit → dependent re-import loop is tested
 (`test_mcp.cpp::testAssetTools`).
 
-Next in B4: GpuMaterial/GpuAnimation asset kinds, the shader library reading sources through the database.
+**B4e — glTF materials, embedded images, animations as derived data (done):** the glTF
+importer is now version 3. The derived blob stays the mesh pack ("FGGM"), followed by an
+optional trailer `[payload][u32 size]["FGGX"]` (`assets/gltf_pack.hpp`): the decoded images the
+materials use (GLB-embedded ones included, remapped compactly), the material subset (factors +
+image indices, glTF texture → image already resolved), the material of every primitive and the
+animation clips (`anim::AnimationClip`, node-name keyed). Old readers (`unpackMeshDataList`) ignore
+the trailer, so the mesh path is untouched; everything is content-hash keyed, i.e. an edited
+embedded image or clip re-imports, dedups and reloads like geometry. `GpuAssets` gets
+`requestMaterials(id)` → `GpuMaterialAsset` (mipmapped GL textures tracked in the registry,
+preset `Material`s pointing into them, `materialOfPrimitive(i)`) and `requestAnimations(id)` →
+`GpuAnimationAsset` (clips for `AnimationPlayer`, no GL objects); same async protocol, dedup by
+derived key (sharers keep one texture set; the last owner frees it), `release/clear/reloadIfChanged`
+cover all four kinds. Tests: `test_gpu_assets.cpp` (trailer roundtrip/corruption, mesh path
+unchanged) and `gl_smoke_gpu_assets.cpp` (embedded PNG → GL texture, dedup, registry, release).
+
+Next in B4: the shader library reading sources through the database.
 
 ## 5. Milestone C — GPU culling, indirect rendering, LOD, streaming
 
