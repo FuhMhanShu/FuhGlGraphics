@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (B3d: scene queries on the runtime view)
+
+- `scene/scene_query.hpp`: `findNodes()` over the RuntimeView records (name/component/depth/subtree/AABB box/sphere filters, nearest-first sort) + path helpers.
+- MCP tools `scene_find`, `scene_select` (`ToolHost::selection`), `scene_inspect`, `scene_query`; 101k nodes answer in 0.2–3 ms.
+
 ### Fixed
 
 - Windows: `character_screenshot` uses `_putenv_s` instead of `setenv` (build error under MSVC).

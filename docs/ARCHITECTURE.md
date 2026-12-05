@@ -27,7 +27,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Shader library (B1) | DONE | GLSL still embedded C++ literals; move to `shaders/*.glsl` build-embedded files + material permutations: TODO (next B step) |
 | Material blocks/instances (B2a) | DONE | special materials (water/glass/fire/terrain) not yet mapped onto blocks |
 | Scene runtime hot paths (B3a) | DONE (−56 % instructions) | — |
-| Runtime scene view (B3b/B3c) | DONE (flat pre-order records, linear update, flat fill; opt-in incremental update via revision stamp) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
+| Runtime scene view (B3b/B3c/B3d) | DONE (flat pre-order records, linear update, flat fill; opt-in incremental update via revision stamp; MCP scene queries directly on the records, B3d) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
 | Asset database (B4a) | DONE (source → derived, ids, dependency graph, incremental import) | — |
 | GPU asset pipeline (B4b/B4c) | DONE for meshes + textures incl. PNG/JPEG import (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | GpuMaterial/GpuAnimation kinds, shader library reading through the database: TODO (asset browser: MCP tools done, B4d) |
 | GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
@@ -491,6 +491,30 @@ detected automatically):
 Measured (Release, llvmpipe container, 100 000 mesh nodes): idle 0.0000 ms, one moving leaf
 0.66 ms, full recompute 31.8 ms. Tests: incremental result == full result bit-for-bit
 (world matrices + AABBs) after leaf/inner/mesh-entry/structure edits, update counters.
+
+### B3d — Scene queries on the runtime view (done)
+
+`scene/scene_query.hpp` (pure CPU): `findNodes(RuntimeView, SceneQuery)` is one linear pass over
+the flat pre-order records — filters for exact/substring name, component kind (`mesh`, `light`,
+`camera`, …), depth range, subtree (`under`), world-AABB box or sphere, optional nearest-first
+sort, `limit` with an exact `total`; `nodePath` / `resolveNode` / `subtreeEnd` give "root/a/b"
+addressing (a bare name resolves to the first pre-order match, like the older scene_* tools).
+No database in between (InMemDB was evaluated and dropped): the structure the renderer traverses
+is the structure that is queried, so answers cannot drift from what is drawn.
+
+MCP tools (`tool_catalog_scene_query.cpp`, all call `updateWorldTransforms()` first so bounds are
+current): **`scene_find`** (the filters above, hits with path/components/position/bounds),
+**`scene_select`** (`set|add|remove|clear|get` by `paths` and/or the same filters; the selection
+is `ToolHost::selection`, paths resolved lazily — removed nodes stay listed with `exists:false`),
+**`scene_inspect`** (one node: TRS, world position, bounds, parent/children, components with key
+fields; default target = first selected node), **`scene_query`** (statistics: node count, max
+depth, component counts, world bounds, optionally for a subtree). Read-only apart from the
+selection, so they need no command-stack routing.
+
+Measured (Release, llvmpipe container, 101 000 nodes): name substring 3.3 ms, component filter
+2.1 ms, box 0.9 ms, sphere + distance sort 1.1 ms, subtree 0.24 ms. Tests: `test_mcp.cpp`
+(`testSceneQueryTools`: filters, spatial queries, limit/total, selection modes, inspect, edit
+→ next query follows, path/subtree helpers).
 
 ### B4a — Asset database (done)
 

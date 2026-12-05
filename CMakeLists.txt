@@ -72,6 +72,7 @@ add_library(fuhglgraphics STATIC
     src/command/terrain_commands.cpp
     src/scene/node.cpp
     src/scene/runtime_view.cpp
+    src/scene/scene_query.cpp
     src/scene/scene.cpp
     src/world/streaming.cpp
     src/world/simulation.cpp
@@ -88,6 +89,7 @@ add_library(fuhglgraphics STATIC
     src/mcp/jsonrpc.cpp
     src/mcp/tool_catalog.cpp
     src/mcp/tool_catalog_procedural.cpp
+    src/mcp/tool_catalog_scene_query.cpp
     src/mcp/mcp_server.cpp
     src/particles/particle_system.cpp
     src/anim/animation.cpp

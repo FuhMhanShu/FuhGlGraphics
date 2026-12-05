@@ -16,6 +16,7 @@
 #include <fuhglgraphics/mcp/mcp_server.hpp>
 #include <fuhglgraphics/mcp/tool_catalog.hpp>
 #include <fuhglgraphics/scene/component.hpp>
+#include <fuhglgraphics/scene/scene_query.hpp>
 #include <fuhglgraphics/scene/serialize.hpp>
 #include <fuhglgraphics/water/water_surface.hpp>
 #include <fuhglgraphics/weather/weather.hpp>
@@ -39,6 +40,12 @@ namespace {
 
 io::Json obj(std::initializer_list<std::pair<const std::string, io::Json>> items) {
     return jsonObject(std::map<std::string, io::Json>(items));
+}
+
+io::Json vec3(std::initializer_list<double> v) {
+    std::vector<io::Json> a;
+    for (double x : v) a.push_back(jsonNumber(x));
+    return jsonArray(std::move(a));
 }
 
 void testJsonRpc() {
@@ -874,6 +881,104 @@ void testAssetCache() {
 } // namespace
 
 /// B4d: asset browser tools over the AssetDatabase (list/filter, info with dependencies, import).
+void testSceneQueryTools() {
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    std::string err;
+    auto call = [&](const char* tool, io::Json args) { err.clear(); return mcp::callTool(tool, args, host, &err); };
+    // tree:  root / world / {house_a (box), house_b (box), lamp (light)} , root / far (box)
+    call("scene_add_node", obj({{"name", jsonString("world")}}));
+    // GL-free mesh nodes: a MeshComponent entry with an explicit local AABB (what a real mesh would
+    // provide through its bounding sphere) — the data-only shape tool attaches nothing without a GL mesh
+    scene::Node* world = nullptr;
+    for (const auto& c : scene.root().children()) if (c->name() == "world") world = c.get();
+    CHECK(world != nullptr);
+    auto addBox = [&](scene::Node& parent, const char* name, float x) {
+        scene::Node& n = parent.createChild(name);
+        n.translation = {x, 0.f, 0.f};
+        scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(nullptr);
+        e.hasAabb = true;
+        e.aabbMin = {-1.f, -1.f, -1.f};
+        e.aabbMax = {1.f, 1.f, 1.f};
+    };
+    addBox(*world, "house_a", 0.f);
+    addBox(*world, "house_b", 10.f);
+    call("scene_add_light", obj({{"type", jsonString("point")}, {"name", jsonString("lamp")}, {"parent", jsonString("world")},
+                                 {"translation", vec3({5, 3, 0})}}));
+    addBox(scene.root(), "far", 100.f);
+
+    // --- scene_query: statistics straight from the runtime view ---
+    io::Json r = call("scene_query", jsonObject({}));
+    CHECK(!r.isNull() && r.at("nodes").asInt(0) == 6 && r.at("maxDepth").asInt(0) == 2);
+    CHECK(r.at("components").at("light").asInt(0) == 1);
+    r = call("scene_query", obj({{"under", jsonString("world")}}));
+    CHECK(r.at("nodes").asInt(0) == 4);
+
+    // --- scene_find: name / component / depth / subtree ---
+    r = call("scene_find", obj({{"nameContains", jsonString("HOUSE")}}));
+    CHECK(r.at("total").asInt(0) == 2 && r.at("nodes").arr[0].at("path").asString() == "root/world/house_a");
+    r = call("scene_find", obj({{"component", jsonString("light")}}));
+    CHECK(r.at("total").asInt(0) == 1 && r.at("nodes").arr[0].at("name").asString() == "lamp");
+    r = call("scene_find", obj({{"under", jsonString("world")}, {"maxDepth", jsonNumber(1)}}));
+    CHECK(r.at("total").asInt(0) == 1 && r.at("nodes").arr[0].at("name").asString() == "world");
+    r = call("scene_find", obj({{"under", jsonString("nope")}}));
+    CHECK(r.isNull() && !err.empty());
+    // spatial: box around the origin hits house_a only (lamp has no bounds, house_b is at x=10)
+    r = call("scene_find", obj({{"boxMin", vec3({-2, -2, -2})}, {"boxMax", vec3({2, 2, 2})}, {"component", jsonString("mesh")}}));
+    CHECK(r.at("total").asInt(0) == 1 && r.at("nodes").arr[0].at("name").asString() == "house_a");
+    // sphere + distance sort around x=9: house_b first, then house_a (radius reaches both), world group node
+    r = call("scene_find", obj({{"center", vec3({9, 0, 0})}, {"radius", jsonNumber(10)}, {"component", jsonString("mesh")},
+                                {"nearTo", vec3({9, 0, 0})}}));
+    CHECK(r.at("count").asInt(0) == 2 && r.at("nodes").arr[0].at("name").asString() == "house_b");
+    CHECK(r.at("nodes").arr[0].at("distance").asNumber(99) < r.at("nodes").arr[1].at("distance").asNumber(0));
+    r = call("scene_find", obj({{"component", jsonString("mesh")}, {"limit", jsonNumber(1)}}));
+    CHECK(r.at("total").asInt(0) == 3 && r.at("count").asInt(0) == 1); // total counts past the limit
+    r = call("scene_find", obj({{"boxMin", vec3({0, 0, 0})}}));
+    CHECK(r.isNull() && !err.empty()); // boxMin without boxMax
+
+    // --- scene_select: set/add/remove/get/clear, by path and by filter ---
+    r = call("scene_select", obj({{"paths", jsonArray({jsonString("house_b")})}}));
+    CHECK(r.at("count").asInt(0) == 1 && r.at("selection").arr[0].at("path").asString() == "root/world/house_b");
+    r = call("scene_select", obj({{"mode", jsonString("add")}, {"component", jsonString("light")}}));
+    CHECK(r.at("count").asInt(0) == 2);
+    r = call("scene_select", obj({{"mode", jsonString("add")}, {"paths", jsonArray({jsonString("root/world/house_b")})}}));
+    CHECK(r.at("count").asInt(0) == 2); // no duplicates
+    r = call("scene_select", obj({{"mode", jsonString("remove")}, {"paths", jsonArray({jsonString("house_b")})}}));
+    CHECK(r.at("count").asInt(0) == 1 && r.at("selection").arr[0].at("path").asString() == "root/world/lamp");
+    r = call("scene_select", obj({{"paths", jsonArray({jsonString("ghost")})}}));
+    CHECK(r.isNull() && !err.empty());
+    CHECK(host.selection.size() == 1); // a failed call leaves the selection alone
+
+    // --- scene_inspect: default target = first selected node; details of the components ---
+    r = call("scene_inspect", jsonObject({}));
+    CHECK(r.at("name").asString() == "lamp" && r.at("selected").asBool(false) && r.at("parent").asString() == "root/world");
+    CHECK(r.at("components").arr.size() == 1 && r.at("components").arr[0].at("kind").asString() == "light" &&
+          r.at("components").arr[0].at("type").asString() == "point");
+    CHECK(r.at("worldPosition").arr[0].asNumber(0) > 4.9 && r.at("worldPosition").arr[0].asNumber(0) < 5.1);
+    r = call("scene_inspect", obj({{"path", jsonString("root/far")}}));
+    CHECK(r.at("depth").asInt(-1) == 1 && r.at("components").arr[0].at("kind").asString() == "mesh" &&
+          r.at("boundsMax").arr[0].asNumber(0) > 100.9);
+    CHECK(call("scene_inspect", obj({{"path", jsonString("root/zzz")}})).isNull());
+
+    // --- the structure follows edits: removing a node updates the next query ---
+    call("scene_remove_node", obj({{"name", jsonString("far")}}));
+    r = call("scene_query", jsonObject({}));
+    CHECK(r.at("nodes").asInt(0) == 5);
+    r = call("scene_select", obj({{"mode", jsonString("get")}}));
+    CHECK(r.at("count").asInt(0) == 1);
+    host.selection.push_back("root/far"); // stale path stays listed, flagged as missing
+    r = call("scene_select", obj({{"mode", jsonString("get")}}));
+    CHECK(r.at("selection").arr[1].at("exists").asBool(true) == false);
+
+    // --- pure helpers: pre-order subtree ranges + path resolution agree with the tool view ---
+    const scene::RuntimeView& view = scene.runtimeView();
+    std::uint32_t rec = 0;
+    CHECK(scene::resolveNode(view, "root/world/house_a", rec) && scene::nodePath(view, rec) == "root/world/house_a");
+    CHECK(scene::subtreeEnd(view, 0) == view.size());
+    CHECK(scene::resolveNode(view, "world", rec) && scene::subtreeEnd(view, rec) - rec == 4);
+    CHECK(!scene::resolveNode(view, "root/house_a", rec)); // not a direct child of root
+}
+
 void testAssetTools() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / "fgg_mcp_assets";
@@ -941,5 +1046,6 @@ void runMcpTests() {
     testProceduralTools();
     testMcpServer();
     testAssetCache();
+    testSceneQueryTools();
     testAssetTools();
 }
