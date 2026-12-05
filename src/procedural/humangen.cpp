@@ -369,15 +369,15 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     const float tipY = yTip, tipZ = surfZ(0.f, tipY) + lerpF(0.025f, 0.042f, g) * noseS;
     const int bridge = feat("noseBridge", head, 0.f, -0.05f, surfZ(0.f, -0.05f) - 0.006f, 0.022f * noseS,
                             {0.65f, 1.f, 0.9f}); // narrow dorsum (sheet)
-    const int noseTip = b.add("nose", bridge, at(0.f, tipY, tipZ), 0.025f * hh * noseS,
+    const int noseTip = b.add("nose", bridge, at(0.f, tipY, tipZ), 0.022f * hh * noseS,
                               {0.78f, 0.75f, 0.85f}, BodyPart::Head); // slim, defined tip (sheet)
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         // nose wing: linked to the tip (the capsule tip -> ala is the alar rim), hugging the tip
-        const int ala = feat(sd == 0 ? "alaL" : "alaR", noseTip, sx * 0.036f * noseS, yAla, tipZ - 0.045f * noseS,
+        const int ala = feat(sd == 0 ? "alaL" : "alaR", noseTip, sx * 0.031f * noseS, yAla, tipZ - 0.045f * noseS,
              0.023f * noseS, {0.9f, 0.8f, 1.1f});
         b.s.nodes[static_cast<std::size_t>(ala)].linkToParent = true;
-        b.s.nodes[static_cast<std::size_t>(ala)].radius = 0.018f * hh * noseS;
+        b.s.nodes[static_cast<std::size_t>(ala)].radius = 0.016f * hh * noseS;
         carve(sd == 0 ? "nostrilL" : "nostrilR", noseTip, sx * 0.024f * noseS, yNostril, tipZ - 0.02f * noseS,
               0.0095f * noseS, {1.2f, 0.7f, 1.4f});
     }
@@ -407,7 +407,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         // the lids after they are united: the lid margins follow its outline. The upper arch
         // peaks toward the nose, the outer corner sits slightly higher than the inner one.
         const int fis = carve("fissure" + suf, head, ec.x + sx * 0.1f * er, ec.y + 0.06f * er, ec.z + 0.82f * er,
-                              1.f * er, {1.1f, 0.42f - 0.03f * ma + 0.04f * fe, 0.45f}); // stays over the eyeball (inner corner)
+                              1.f * er, {1.1f, 0.35f - 0.03f * ma + 0.04f * fe, 0.45f}); // slim almond (reference sheet) // stays over the eyeball (inner corner)
         b.s.nodes[static_cast<std::size_t>(fis)].lateCarve = true;
         // brows (heavier with the male brow ridge), cheekbones (+ infant cheek fat)
         const float brow = 0.045f + 0.02f * bp.browRidge;
@@ -461,7 +461,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     // mouth slit that runs out into the corner (commissure) creases
     const float yS = 0.5f * (yLipU + yLipL);                 // stomion (mouth line)
     const float mw = lerpF(0.09f, 0.112f, g) * (male ? 1.f : 0.97f); // half mouth width (reference 0.22)
-    const auto lipZAt = [&](float x, float y, float depth) { return surfZ(x, y) - depth; };
+    const auto lipZAt = [&](float x, float y, float depth) { return surfZ(x, y) - depth + 0.006f; }; // lips project (reference profile)
     // each lip: full in the middle, tapering in two segments per side toward the corners
     // (uniform cylinders ended in round caps with highlights at the corners)
     const float mx = mw / 0.11f; // width scale of the lip layout
@@ -640,7 +640,7 @@ HumanLook deriveHumanLook(const HumanTraits& t, unsigned seed) {
         L.skin = fuhgl::math::lerp(L.skin, Vec3{lum, lum, lum}, 0.22f) * 1.08f; // saturation ~0.3
     }
     L.skin = fuhgl::math::lerp(L.skin, Vec3{0.80f, 0.74f, 0.70f} * (L.skin.x + 0.1f), 0.15f * elderly);
-    L.lips = fuhgl::math::lerp(L.skin, Vec3{0.62f, 0.27f, 0.29f} * (0.55f + 0.5f * L.skin.x), 0.7f);
+    L.lips = fuhgl::math::lerp(L.skin, Vec3{0.58f, 0.22f, 0.24f} * (0.55f + 0.5f * L.skin.x), 0.85f); // distinct vermilion (reference)
     // hair: blond..brown..black, greying from ~40, white at ~80
     const float ht = clamp01(t.hairTone);
     const Vec3 hairRamp[3] = {{0.78f, 0.62f, 0.36f}, {0.32f, 0.20f, 0.11f}, {0.05f, 0.04f, 0.035f}};
@@ -1198,7 +1198,7 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                     const float onLip = (1.f - fuhgl::math::smoothstep(-0.002f, 0.002f, edge)) *
                                         (1.f - fuhgl::math::smoothstep(0.012f * hh / 0.23f, 0.016f * hh / 0.23f, dl));
                     const float toLine = std::fabs(p.y - mouthY) / (0.03f * hh);
-                    Vec3 lc = look.lips * lerpF(0.72f, 1.05f, clamp01(toLine));
+                    Vec3 lc = look.lips * Vec3{1.f, 0.9f, 0.92f} * lerpF(0.62f, 0.92f, clamp01(toLine)); // clearly darker, redder than the skin (reference)
                     if (p.y < mouthY) lc = lc * 1.05f;
                     const float corner = fuhgl::math::smoothstep(0.09f, 0.115f, bx);
                     col = fuhgl::math::lerp(col, lc, onLip * (1.f - corner));
@@ -1223,7 +1223,7 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                     const float bt = clamp01((bx - 0.055f) / 0.21f);
                     const float arch = bp.sex == Sex::Male ? 0.028f - 0.012f * bp.puberty : 0.028f + 0.008f * bp.puberty; // straight male, arched female brows
                     const float browY = browQ - 0.007f + arch * std::sin(fuhgl::math::kPi * std::fmin(1.f, bt * 1.15f));
-                    const float thick = lerpF(0.04f, 0.018f, bt) * (bp.sex == Sex::Male ? 1.25f : 1.f) * lerpF(0.6f, 1.f, adult);
+                    const float thick = lerpF(0.024f, 0.011f, bt) * (bp.sex == Sex::Male ? 1.25f : 1.f) * lerpF(0.6f, 1.f, adult);
                     const float browM = (1.f - fuhgl::math::smoothstep(thick * 0.6f, thick, std::fabs(q.y - browY))) *
                                         fuhgl::math::smoothstep(0.045f, 0.06f, bx) * (1.f - fuhgl::math::smoothstep(0.255f, 0.275f, bx)) * front;
                     const float strands = 0.88f + 0.12f * std::sin(q.x * 180.f + q.y * 90.f + 3.f * fine);

@@ -11,6 +11,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - Adult averages per sex: larger male hands/feet; male sloping forehead, broad square chin, lower jaw angle, larger nose, thinner lips, lower straighter brows; female vertical rounded forehead, narrower tapered jaw, small rounded chin, smaller nose, fuller lips, higher arched brows, slightly larger eyes.
 - Skull (anatomy): male supraorbital ridges, larger mastoids, ~90 deg gonion, lower rectangular orbits, broad mental protuberance; female rounder orbits, obtuse jaw angle, pointed chin.
+- Face vs. reference comparison: painted vermilion outline with a cupid's bow (two peaks, centre notch) instead of the prim-distance band, darker/redder lips that project a little; ear lobes tucked to the head; mandible line no longer in the soft lower-face blend and the head joins the neck with a smaller radius (crisper jaw line); slimmer almond eye fissure, thin brows, slimmer nose.
 - `CharacterBakeOptions::nude`; `character_screenshot <prefix> sheet` renders orthographic front/side/back A-pose sheets on white with even lighting (same scale for both sexes).
 
 ### Changed (human anatomy: feet, head)

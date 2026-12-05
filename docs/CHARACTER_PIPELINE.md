@@ -309,3 +309,9 @@ from the hip width). Individuals vary; these are averages.
 Reference sheets: `fuhglgraphics_character_screenshot <prefix> sheet` writes
 `<prefix>_sheet_{m,f}_{front,side,back}.png` - orthographic (same scale), A-pose (bind pose),
 nude, bald, white background, soft even lighting without shadows.
+
+Lips: the vermilion border is painted from an analytic outline (upper border with two
+cupid's-bow peaks and a centre notch, lower border an arc, both scaled by lip fullness); the
+lip prims only bound it. Lip geometry stays smoothly blended (crisp blends showed the single
+lip blobs, separate philtrum blobs left crease lines). Per-vertex paint still steps the border
+at ~1 mm.
