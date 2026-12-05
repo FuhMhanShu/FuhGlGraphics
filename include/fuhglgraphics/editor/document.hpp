@@ -8,6 +8,7 @@
 /// signals: front ends poll `revision()` (monotonic, bumps on every successful command and on
 /// `markChanged()`) to refresh panels / the viewport.
 
+#include <fuhglgraphics/anim/animation.hpp>
 #include <fuhglgraphics/command/scene_editor.hpp>
 #include <fuhglgraphics/io/asset_cache.hpp>
 #include <fuhglgraphics/io/gltf.hpp>
@@ -60,6 +61,22 @@ public:
     /// @brief Loads a .gltf/.glb below `parent` (nullptr = root). Needs a current GL context.
     bool loadGltf(const std::string& path, scene::Node* parent, std::string* err = nullptr);
 
+    // --- animation playback (clips of imported glTF assets; runtime pose, not part of the undo history) ---
+    /// @brief Names of all clips of all imported assets (sorted, unique).
+    std::vector<std::string> animationClips() const;
+    /// @brief Plays `clip` on every imported asset that has it (others stop). False when unknown.
+    bool playAnimation(const std::string& clip, anim::LoopMode loop = anim::LoopMode::Loop, float speed = 1.f);
+    void pauseAnimation(bool paused) { animPaused_ = paused; }
+    bool animationPaused() const { return animPaused_; }
+    /// @brief Stops playback and restores the rest pose captured at the first play().
+    void stopAnimation();
+    bool animationPlaying() const { return !animClip_.empty(); }
+    const std::string& animationClip() const { return animClip_; }
+    float animationTime() const;
+    /// @brief Advances the players, applies the pose to the nodes and updates the skins (needs a
+    /// current GL context for GPU/CPU skinning uploads). No-op while stopped or paused.
+    void tickAnimation(float dt);
+
     /// @brief MCP tool host bound to this document (call with a current GL context for mesh
     /// attach / water create / glTF; render + scene + water-param tools are GL-free).
     mcp::ToolHost makeToolHost();
@@ -92,6 +109,16 @@ private:
     std::vector<std::unique_ptr<fuhgl::render::Mesh>> meshArena_;
     std::vector<std::unique_ptr<fuhgl::render::MeshData>> meshDataArena_;
     std::vector<std::unique_ptr<io::GltfGpuResources>> gltfResources_;
+    struct RestTrs {
+        scene::Node* node;
+        fuhgl::math::Vec3 t;
+        fuhgl::math::Quat r;
+        fuhgl::math::Vec3 s;
+    };
+    std::vector<RestTrs> animRest_;
+    std::string animClip_;
+    bool animPaused_ = false;
+    void skinAsset(io::GltfGpuResources& res);
     std::map<const fuhgl::render::Mesh*, io::Json> meshSpecs_; ///< resolver spec per procedural mesh (saved into .fasset)
     std::map<const fuhgl::render::Mesh*, const fuhgl::render::MeshData*> pickData_; ///< CPU triangles of document-made meshes
     std::uint64_t external_ = 0;
