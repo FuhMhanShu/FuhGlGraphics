@@ -277,9 +277,17 @@ sculpted head (part Head/Hair prims) is its own SDF channel: it gets no subcutan
 0.6 x the skin blend radius. Skull narrower/shallower with a fuller crown, ears close to the
 head (top at the brows, lobe at the nose base), slimmer neck (sternocleidomastoid origin
 closer to the midline). Current state: skull width/height within ~0.02 head heights; side
-depth ~0.05 too deep (male), neck ~0.1 too wide in front.
+depth ~0.05 too deep (male), neck ~0.05 too wide in front.
+
+Face layout from the reference fronts (fraction of head height from the top): brows 0.42,
+eyes 0.51, nose base 0.67, mouth line 0.79; interpupillary 0.28, nose 0.155 and mouth 0.22
+wide. Brows, eyes, cheekbones, cheeks, nasion and brow ridge sit relative to the eye line
+(`ey`), ears with their top at the brows. Lips stand out of the profile, chin projects,
+smaller jaw angles. Measured on the baked male: brows 0.41, eyes 0.505, nose base 0.65,
+mouth 0.77. `character_screenshot <prefix> faces` renders bald head close-ups (front, side,
+3/4) of the baked man/woman (`FUHGL_FACE_DIST` = camera distance in m).
 
 **Open points (next steps)**: remaining crease at the outer thigh, shoulder/trapezius
-still lumpy, chest seam on the female breast; face: nose a little long, eye region hollow,
-jaw line under the chin not crisp. Head refinement is skipped for one lineup character
+still lumpy, chest seam on the female breast; face: dark under-eye bags (cheek pads/AO),
+mouth corners smeared, ear lobes flare a little, jaw line under the chin not crisp. Head refinement is skipped for one lineup character
 (zombie: a second loop in front of the neck at the cut plane, pre-existing).

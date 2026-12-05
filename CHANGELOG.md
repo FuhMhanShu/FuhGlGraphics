@@ -10,6 +10,8 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 ### Changed (human anatomy: feet, head)
 
 - Foot flesh replaces the toe/heel/ankle joint blobs (heel pad, sole rays, instep, five toes); metatarsals mirror per side.
+- Face layout matched to the reference heads (eyes at half head height, narrower eyes/nose/mouth, protruding lips, projecting chin); `character_screenshot <prefix> faces` head close-ups.
+- Eyeball spheres skip the zero-area pole triangles (their winding was rounding noise).
 - Tissue bodies: the sculpted head is its own SDF channel without the fat offset (thinner ears/nose, smaller skull), matched against `tools/silhouette/reference_head` (`head_profile.cpp`, `head_compare.py`); slimmer neck.
 
 ### Added (Editor 2.0 groundwork: UI <-> Window)

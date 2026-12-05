@@ -595,6 +595,26 @@ int main(int argc, char** argv) {
         if (!renderAnatomy((prefix + "_anatomy_female.png").c_str(), woman, 11u, 520)) return 1;
         return 0;
     }
+    if (argc > 2 && std::string(argv[2]) == "faces") { // head close-ups: front, side, 3/4 (bald, like the reference heads)
+        for (const bool male : {true, false}) {
+            pg::HumanTraits t = male ? man : woman;
+            t.hair = pg::HairStyle::Bald;
+            const ch::CharacterAsset a = ch::bakeHumanCharacter(t, male ? 5u : 11u);
+            const m::Vec3 head = a.skeleton.bindPos[static_cast<std::size_t>(a.skeleton.find("head"))];
+            const std::vector<AssetGpu> g = {uploadAsset(a)};
+            const Instance i{&a, "idle", 0.f, {}, m::Mat4{}};
+            const char* names[3] = {"front", "side", "q"};
+            const float yaws[3] = {0.f, 1.3f, 0.6f};
+            const char* fd = std::getenv("FUHGL_FACE_DIST");
+            const float dist = fd ? static_cast<float>(std::atof(fd)) : 1.9f;
+            for (int v = 0; v < 3; ++v) {
+                const m::Vec3 eye = head + m::Vec3{-std::sin(yaws[v]) * dist, 0.0f, std::cos(yaws[v]) * dist};
+                const std::string fn = prefix + "_face_" + (male ? "m_" : "f_") + names[v] + ".png";
+                if (!render(fn.c_str(), 800, 800, {i}, g, eye, head + m::Vec3{0.f, -0.04f, 0.f}, 15.f, true)) return 1;
+            }
+        }
+        return 0;
+    }
     const ch::CharacterAsset aWoman = ch::bakeHumanCharacter(woman, 11u);
     const ch::CharacterAsset aMan = ch::bakeHumanCharacter(man, 5u);
     const ch::CharacterAsset aZombie = ch::bakeHumanCharacter(man, 23u, {}, &zp);

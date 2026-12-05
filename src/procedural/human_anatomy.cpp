@@ -428,7 +428,7 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
               BodyPart::LegLower, Mu, kn);
         (void)rK;
         // neck: sternocleidomastoid from behind the ear to the sternum
-        T.seg("sternoMast" + S, head, hc + Vec3{sx * 0.15f, -0.22f, -0.1f} * hh, torso, sternTop + Vec3{sx * 0.012f * H, 0.f, 0.f},
+        T.seg("sternoMast" + S, head, hc + Vec3{sx * 0.15f, -0.12f, -0.13f} * hh, torso, sternTop + Vec3{sx * 0.012f * H, 0.f, 0.f},
               (male ? 0.0065f : 0.0052f) * H, 0.5f, BodyPart::Neck, Mu, neck);
         // jaw muscles (part Head: not part of the skin hull, the face keeps its sculpted shape)
         T.seg("masseter" + S, head, hc + Vec3{sx * 0.26f, -0.05f, 0.12f} * hh, head, hc + Vec3{sx * 0.22f, -0.3f, 0.02f} * hh,
