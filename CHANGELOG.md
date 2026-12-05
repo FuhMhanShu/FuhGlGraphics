@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Editor 2.0: Qt-free editor app)
+
+- `tools/editor` (`fuhglgraphics_editor`): the first Qt-free editor - Window + G41 UI + G3 renderer on top of `editor::EditorDocument`. Menu bar (File/Edit/Add/View), scene `TreeView`, `PropertyGrid` inspector (name, position/rotation(deg)/scale, light), tabs (Assets/Log), console `TextArea`, status bar. Viewport: orbit/pan/zoom, click picking, translate/rotate/scale gizmo, keys W/E/R/F/Delete. Every edit is a command (undo/redo, edit log); shapes/lights via the MCP tools; `.fasset` save/open. CLI: `fuhglgraphics_editor [project.fasset] [--screenshot out.png --frames N --select NODE]` (headless with `FUHGL_BACKEND=surfaceless`).
+- `EditorDocument::resolveShape` / `bindPickData`: shapes (box/quad/sphere) keep their CPU triangles so scene tools, demo scene and opened documents are pickable.
+- Test: `fuhglgraphics_editor_smoke` (label `gl_context`; skipped without GL) drives the whole editor with UI events: picking, inspector edit + undo/redo, add/delete, save/open round trip.
+
 ### Added (Editor 2.0: MenuBar, ContextMenu, TextArea)
 
 - `ui::MenuBar` / `ui::ContextMenu` (`ui/menu.hpp`): drop-down and right-click popups on the UiRoot popup mechanism; items with action callback, shortcut hint, check marks, separators, disabled state; keyboard (Up/Down/Left/Right/Enter/Esc), hover switching between menus; `ContextMenu::openAt` clamps into the window. One menu level (no sub-menus yet).
@@ -20,6 +26,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `ui::PropertyGrid` (`ui/property_grid.hpp`): inspector = scrolling list of collapsible categories with float / int / bool / string / enum / vec3 / colour rows (keyed; `set*()` updates without callbacks and never overwrites a field being edited; clamping, number validation, `setReadOnly`).
 - `ui::LineEdit::committed` now also fires when the field loses focus with a changed text (inspector style); Enter resets the baseline so it fires once.
 - G41 screenshot shows the tabbed inspector and a split view. Test: `test_ui_containers`.
+
 ### Added (Editor 2.0: Qt-free editor core)
 
 - `editor::EditorDocument` (`editor/document.hpp`): model of an editing session without Qt - scene + mesh arenas + `command::SceneEditor` (selection, undoable edits, edit log), `.fasset` new/open/save, glTF import, MCP `ToolHost`, asset cache, monotonic `revision()` / `dirty()` (front ends poll instead of Qt signals).

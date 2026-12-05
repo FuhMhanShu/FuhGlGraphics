@@ -1,0 +1,97 @@
+// fuhglgraphics_editor - Editor 2.0 (Qt-free): window + G41 UI + G3 renderer on the editor core.
+//
+// Usage: fuhglgraphics_editor [project.fasset] [--width W] [--height H]
+//        fuhglgraphics_editor --screenshot out.png [project.fasset] [--frames N] [--width W] [--height H]
+//        [--select node/path]  (the screenshot mode renders headless - surfaceless EGL - and exits 2 without a GL context)
+
+#include "editor_app.hpp"
+
+#include <fuhgl/fuhgl.hpp>
+
+#include "../../examples/screenshot/png_writer.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct Args {
+    std::string project, screenshot, select;
+    int width = 1600, height = 900, frames = 8;
+};
+
+Args parseArgs(int argc, char** argv) {
+    Args a;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) a.screenshot = argv[++i];
+        else if (std::strcmp(argv[i], "--select") == 0 && i + 1 < argc) a.select = argv[++i];
+        else if (std::strcmp(argv[i], "--width") == 0 && i + 1 < argc) a.width = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--height") == 0 && i + 1 < argc) a.height = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) a.frames = std::atoi(argv[++i]);
+        else if (argv[i][0] != '-') a.project = argv[i];
+    }
+    return a;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    using namespace fuhglgraphics;
+    const Args args = parseArgs(argc, argv);
+    const bool headless = !args.screenshot.empty();
+    if (headless) {
+#ifndef _WIN32
+        if (!std::getenv("FUHGL_BACKEND")) setenv("FUHGL_BACKEND", "surfaceless", 0);
+#else
+        if (!std::getenv("FUHGL_BACKEND")) _putenv_s("FUHGL_BACKEND", "surfaceless");
+#endif
+    }
+
+    fuhgl::Window window;
+    fuhgl::WindowHints hints;
+    if (!window.create("FuhGlGraphics Editor", headless ? 64 : args.width, headless ? 64 : args.height, hints)) {
+        std::fprintf(stderr, "editor: no GL context / window\n");
+        return 2;
+    }
+    if (!fuhgl::gl::version().atLeast(3, 3)) {
+        std::fprintf(stderr, "editor: context below GL 3.3\n");
+        return 2;
+    }
+
+    editor::EditorApp app;
+    if (!app.init(args.width, args.height, headless ? nullptr : &window)) return 1;
+    if (!app.openStartup(args.project)) {
+        if (headless) return 1; // interactive mode keeps running with the error in the log
+    }
+
+    if (headless) {
+        if (!args.select.empty()) app.selectNode(args.select);
+        for (int i = 0; i < args.frames; ++i) app.frame(1.f / 60.f);
+        app.renderer().output().bind();
+        std::vector<unsigned char> pixels(static_cast<std::size_t>(args.width) * static_cast<std::size_t>(args.height) * 4, 0);
+        fuhgl::gl::readPixels(0, 0, args.width, args.height, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, pixels.data());
+        if (!screenshot::writePng(args.screenshot.c_str(), pixels.data(), args.width, args.height)) {
+            std::fprintf(stderr, "editor: failed to write %s\n", args.screenshot.c_str());
+            return 1;
+        }
+        std::fprintf(stderr, "editor: wrote %s (%dx%d, %d frames, GL %d.%d)\n", args.screenshot.c_str(), args.width,
+                     args.height, args.frames, fuhgl::gl::version().major, fuhgl::gl::version().minor);
+        return 0;
+    }
+
+    auto last = std::chrono::steady_clock::now();
+    while (!window.shouldClose() && !app.shouldQuit()) {
+        window.pollEvents();
+        const auto now = std::chrono::steady_clock::now();
+        const float dt = std::min(0.1f, std::chrono::duration<float>(now - last).count());
+        last = now;
+        app.frame(dt);
+        app.present();
+        window.swapBuffers();
+    }
+    return 0;
+}

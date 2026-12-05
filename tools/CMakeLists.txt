@@ -5,6 +5,7 @@
 # - fuhglgraphics_asset_creator: the Qt6 asset creator tool — only with FUHGLGRAPHICS_WITH_QT=ON.
 
 add_subdirectory(mcp_server)
+add_subdirectory(editor)
 
 if(FUHGLGRAPHICS_WITH_QT)
     add_subdirectory(asset_creator)

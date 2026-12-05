@@ -19,19 +19,10 @@ namespace fuhglgraphics::editor {
 
 namespace {
 
-/// Shape-spec resolver for the MCP scene_add_shape tool: box/quad via scene::defaultShapeResolver,
-/// sphere via fuhgl::render::makeSphere. Needs a current GL context (creates real GL meshes).
-std::unique_ptr<fuhgl::render::Mesh> shapeResolver(const io::Json& spec) {
-    if (spec.at("shape").asString() == "sphere") {
-        const float radius = static_cast<float>(spec.at("radius").asNumber(1.0));
-        const io::Json& c = spec.at("color");
-        const fuhgl::math::Vec3 color{static_cast<float>(c.arr.size() > 0 ? c.arr[0].asNumber(0.8) : 0.8),
-                                      static_cast<float>(c.arr.size() > 1 ? c.arr[1].asNumber(0.8) : 0.8),
-                                      static_cast<float>(c.arr.size() > 2 ? c.arr[2].asNumber(0.85) : 0.85)};
-        return std::make_unique<fuhgl::render::Mesh>(
-            fuhgl::render::makeSphere(radius)->buildMesh(32, color, fuhgl::render::SolidUv::Spherical));
-    }
-    return scene::defaultShapeResolver(spec);
+fuhgl::math::Vec3 vec3Or(const io::Json& j, const fuhgl::math::Vec3& dflt) {
+    if (j.type != io::Json::Type::Array || j.arr.size() < 3) return dflt;
+    return {static_cast<float>(j.arr[0].asNumber(dflt.x)), static_cast<float>(j.arr[1].asNumber(dflt.y)),
+            static_cast<float>(j.arr[2].asNumber(dflt.z))};
 }
 
 std::string baseName(const std::string& path) {
@@ -69,6 +60,7 @@ void EditorDocument::resetContent() {
     const std::uint64_t r = revision();
     scene_.root().clearChildren();
     meshArena_.clear();
+    pickData_.clear();
     meshDataArena_.clear();
     gltfResources_.clear();
     activeWater_ = nullptr;
@@ -98,28 +90,69 @@ void EditorDocument::buildDemoScene() {
     root.effects.params.shadowCenter = {0.f, 2.f, 0.f};
     root.effects.params.shadowRadius = 30.f;
 
-    auto groundMesh = std::make_unique<fuhgl::render::Mesh>();
-    fuhgl::render::shapes::quad(*groundMesh, 20.f, {0.32f, 0.34f, 0.36f});
-    fuhgl::render::Mesh* groundPtr = groundMesh.get();
-    meshArena_.push_back(std::move(groundMesh));
+    auto addMesh = [this](fuhgl::render::MeshData data) {
+        auto mesh = std::make_unique<fuhgl::render::Mesh>();
+        mesh->setMeshData(data);
+        auto md = std::make_unique<fuhgl::render::MeshData>(std::move(data));
+        pickData_[mesh.get()] = md.get();
+        meshDataArena_.push_back(std::move(md));
+        fuhgl::render::Mesh* ptr = mesh.get();
+        meshArena_.push_back(std::move(mesh));
+        return ptr;
+    };
     scene::Node& ground = root.createChild("ground");
-    scene::MeshEntry& ge = ground.attach<scene::MeshComponent>().addMesh(groundPtr);
+    scene::MeshEntry& ge = ground.attach<scene::MeshComponent>().addMesh(addMesh(fuhgl::render::shapes::quadData(20.f, {0.32f, 0.34f, 0.36f})));
     ge.localOffset = fuhgl::math::rotateX(-fuhgl::math::kPi * 0.5f);
     ge.castShadow = false;
     ge.materialId = 1;
 
-    auto boxMesh = std::make_unique<fuhgl::render::Mesh>();
-    fuhgl::render::shapes::box(*boxMesh, {0.6f, 0.6f, 0.6f}, {0.85f, 0.55f, 0.25f});
-    fuhgl::render::Mesh* boxPtr = boxMesh.get();
-    meshArena_.push_back(std::move(boxMesh));
     scene::Node& hero = root.createChild("hero");
     hero.translation = {0.f, 0.6f, 0.f};
-    scene::MeshEntry& he = hero.attach<scene::MeshComponent>().addMesh(boxPtr);
+    scene::MeshEntry& he = hero.attach<scene::MeshComponent>().addMesh(addMesh(fuhgl::render::shapes::boxData({0.6f, 0.6f, 0.6f}, {0.85f, 0.55f, 0.25f})));
     he.materialId = 2;
+    bindPickData();
 
     scene::Node& sun = root.createChild("sun");
     sun.attach<scene::LightComponent>().light =
         fuhgl::render::Light::directional({-0.6f, -0.8f, -0.4f}, {1.f, 0.9f, 0.75f}, 3.f);
+}
+
+std::unique_ptr<fuhgl::render::Mesh> EditorDocument::resolveShape(const io::Json& spec) {
+    if (spec.type != io::Json::Type::Object) return nullptr;
+    const std::string shape = spec.at("shape").asString();
+    const fuhgl::math::Vec3 color = vec3Or(spec.at("color"), {0.8f, 0.8f, 0.85f});
+    fuhgl::render::MeshData data;
+    if (shape == "box") {
+        data = fuhgl::render::shapes::boxData(vec3Or(spec.at("halfExtents"), {0.5f, 0.5f, 0.5f}), color);
+    } else if (shape == "quad") {
+        data = fuhgl::render::shapes::quadData(static_cast<float>(spec.at("halfSize").asNumber(0.5)), color);
+    } else if (shape == "sphere") {
+        data = fuhgl::render::makeSphere(static_cast<float>(spec.at("radius").asNumber(1.0)))
+                   ->buildMeshData(32, color, fuhgl::render::SolidUv::Spherical);
+    } else {
+        return nullptr;
+    }
+    auto mesh = std::make_unique<fuhgl::render::Mesh>();
+    if (!mesh->create()) return nullptr;
+    mesh->setMeshData(data);
+    auto md = std::make_unique<fuhgl::render::MeshData>(std::move(data));
+    pickData_[mesh.get()] = md.get();
+    meshDataArena_.push_back(std::move(md));
+    return mesh;
+}
+
+static void bindPickRec(scene::Node& n, const std::map<const fuhgl::render::Mesh*, const fuhgl::render::MeshData*>& map) {
+    if (auto* mc = n.find<scene::MeshComponent>())
+        for (scene::MeshEntry& e : mc->meshes)
+            if (!e.meshData && e.mesh) {
+                auto it = map.find(e.mesh);
+                if (it != map.end()) e.meshData = it->second;
+            }
+    for (const auto& ch : n.children()) bindPickRec(*ch, map);
+}
+
+void EditorDocument::bindPickData() {
+    if (!pickData_.empty()) bindPickRec(scene_.root(), pickData_);
 }
 
 bool EditorDocument::open(const std::string& path, std::string* err) {
@@ -143,10 +176,11 @@ bool EditorDocument::open(const std::string& path, std::string* err) {
     }
     resetContent();
     std::string serr;
-    if (!scene::sceneFromJson(scene_, *sceneJson, &shapeResolver, meshArena_, &serr)) {
+    if (!scene::sceneFromJson(scene_, *sceneJson, [this](const io::Json& spec) { return resolveShape(spec); }, meshArena_, &serr)) {
         if (err) *err = "scene load failed: " + serr;
         return false;
     }
+    bindPickData();
     projectPath_ = path;
     projectName_ = baseName(path);
     std::string cerr;
@@ -217,7 +251,7 @@ mcp::ToolHost EditorDocument::makeToolHost() {
     host.water = activeWater_;
     host.meshArena = &meshArena_;
     host.meshDataArena = &meshDataArena_;
-    host.meshResolver = &shapeResolver;
+    host.meshResolver = [this](const io::Json& spec) { return resolveShape(spec); };
     host.meshDataResolver = [](const fuhgl::render::MeshData& md) {
         auto m = std::make_unique<fuhgl::render::Mesh>();
         m->setMeshData(md); // needs a current GL context

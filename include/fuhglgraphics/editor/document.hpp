@@ -15,6 +15,7 @@
 #include <fuhglgraphics/scene/scene.hpp>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -70,6 +71,13 @@ public:
     /// @brief Small demo scene (ground quad, hero box, sun; needs a current GL context).
     void buildDemoScene();
 
+    /// @brief Shape-spec -> GL mesh (box|quad|sphere) that also keeps the CPU triangles, so the
+    /// shapes are pickable (scene::pick needs MeshEntry::meshData). Needs a current GL context.
+    std::unique_ptr<fuhgl::render::Mesh> resolveShape(const io::Json& spec);
+    /// @brief Links MeshEntry::meshData for every entry whose mesh this document created (call
+    /// after edits that add meshes: scene tools, open). Cheap no-op when everything is linked.
+    void bindPickData();
+
     std::vector<std::unique_ptr<fuhgl::render::Mesh>>& meshArena() { return meshArena_; }
     std::vector<std::unique_ptr<fuhgl::render::MeshData>>& meshDataArena() { return meshDataArena_; }
     std::vector<std::unique_ptr<io::GltfGpuResources>>& gltfResources() { return gltfResources_; }
@@ -84,6 +92,7 @@ private:
     std::vector<std::unique_ptr<fuhgl::render::Mesh>> meshArena_;
     std::vector<std::unique_ptr<fuhgl::render::MeshData>> meshDataArena_;
     std::vector<std::unique_ptr<io::GltfGpuResources>> gltfResources_;
+    std::map<const fuhgl::render::Mesh*, const fuhgl::render::MeshData*> pickData_; ///< CPU triangles of document-made meshes
     std::uint64_t external_ = 0;
     std::uint64_t savedRevision_ = 0;
     std::uint64_t base_ = 0;       ///< revision offset kept across newDocument()/open() (monotonic)

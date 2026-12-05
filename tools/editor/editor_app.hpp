@@ -1,0 +1,125 @@
+#pragma once
+
+/// @file editor_app.hpp
+/// @brief Editor 2.0 (Qt-free) application: window + G41 UI + G3 renderer on top of the
+/// editor::EditorDocument core. Layout: menu bar, left scene tree, centre 3D viewport (the
+/// renderer shows the scene behind the transparent ViewportView), right inspector / log tabs,
+/// status bar. Every edit goes through the document's command stack (undo/redo, edit log).
+
+#include "viewport_view.hpp"
+
+#include <fuhglgraphics/editor/document.hpp>
+#include <fuhglgraphics/editor/gizmo.hpp>
+#include <fuhglgraphics/render/deferred_renderer.hpp>
+#include <fuhglgraphics/ui/ui_root.hpp>
+#include <fuhglgraphics/ui/window_input.hpp>
+
+#include <fuhgl/window.hpp>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace fuhglgraphics::ui {
+class MenuBar;
+class TreeView;
+class PropertyGrid;
+class TextArea;
+class Label;
+class Panel;
+class TabView;
+} // namespace fuhglgraphics::ui
+
+namespace fuhglgraphics::editor {
+
+class EditorApp {
+public:
+    EditorApp();
+    ~EditorApp();
+    EditorApp(const EditorApp&) = delete;
+    EditorApp& operator=(const EditorApp&) = delete;
+
+    /// @brief Creates renderer + UI at `width` x `height` (current GL context required).
+    /// `window` != nullptr attaches mouse/keyboard input (interactive mode); nullptr = headless.
+    bool init(int width, int height, fuhgl::Window* window);
+    /// @brief Loads a project given on the command line (empty = demo scene).
+    bool openStartup(const std::string& path);
+    void resize(int width, int height);
+    /// @brief One frame: sync panels, update the UI, render scene + UI into the renderer output.
+    void frame(float dt);
+    /// @brief Presents the last frame in the default framebuffer.
+    void present();
+    bool shouldQuit() const { return quit_; }
+
+    EditorDocument& document() { return doc_; }
+    ui::UiRoot& ui() { return ui_; }
+    ViewportView& viewport() { return *viewport_; }
+    render::DeferredRenderer& renderer() { return *renderer_; }
+    ui::TreeView& sceneTree() { return *tree_; }
+    ui::PropertyGrid& inspector() { return *inspector_; }
+    ui::TextArea& log() { return *log_; }
+
+    /// @brief Appends a line to the log tab (and the status bar).
+    void logMessage(const std::string& s);
+
+    // --- actions (menu + MCP/tests) -------------------------------------------------------
+    void actionNew();
+    bool actionOpen(const std::string& path);
+    bool actionSave();
+    bool actionSaveAs(const std::string& path);
+    bool actionImportGltf(const std::string& path);
+    void actionDelete();
+    void actionAddShape(const std::string& shape);
+    void actionAddLight(const std::string& type);
+    void actionFocusSelected();
+    void actionQuit() { quit_ = true; }
+    /// @brief Selects a node by name path ("" = scene root).
+    void selectNode(const std::string& path) { selectPath(path); }
+
+private:
+    void buildUi();
+    void buildMenus();
+    void syncFromDocument();
+    void syncTree();
+    void syncInspector(bool forceRebuild);
+    void rebuildInspector(scene::Node* n, const std::string& path);
+    void refreshInspectorValues(scene::Node* n);
+    void syncLog();
+    void syncMenus();
+    void selectPath(const std::string& path);
+    void showPathDialog(const std::string& title, const std::string& initial, std::function<void(const std::string&)> ok);
+    void commitTransform(const std::string& path, const fuhgl::math::Vec3* t, const fuhgl::math::Quat* r,
+                         const fuhgl::math::Vec3* s);
+    void updateTitle();
+
+    EditorDocument doc_;
+    GizmoOverlay gizmo_;
+    std::unique_ptr<render::DeferredRenderer> renderer_;
+    ui::UiRoot ui_;
+    std::unique_ptr<ui::WindowInput> input_;
+    fuhgl::Window* window_ = nullptr;
+    int width_ = 0, height_ = 0;
+    bool glReady_ = false, quit_ = false;
+
+    ui::MenuBar* menuBar_ = nullptr;
+    ui::TreeView* tree_ = nullptr;
+    ui::PropertyGrid* inspector_ = nullptr;
+    ui::TextArea* log_ = nullptr;
+    ui::Label* status_ = nullptr;
+    ui::TabView* rightTabs_ = nullptr;
+    ViewportView* viewport_ = nullptr;
+    ui::Panel* dialog_ = nullptr;
+    ui::Panel* pendingClose_ = nullptr;
+
+    std::uint64_t seenRevision_ = ~0ull;
+    std::uint64_t seenLog_ = 0;
+    std::string seenSelection_;
+    std::string inspectedPath_;
+    bool inspectedLight_ = false;
+    bool syncing_ = false;
+    std::vector<std::string> treePaths_;   ///< tree id -> node path (id 0 = root)
+    std::vector<std::string> treeShape_;   ///< structure signature of the last tree build
+    std::string lastTitle_;
+};
+
+} // namespace fuhglgraphics::editor
