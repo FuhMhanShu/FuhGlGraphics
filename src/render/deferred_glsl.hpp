@@ -883,6 +883,18 @@ uniform mat4 uInvViewProj;   // camera viewProj inverse: depth -> world position
 uniform vec3 uCamPos;
 uniform vec3 uAmbient;
 uniform int uLightCount;
+// P4 clustered lighting: per-cluster light lists (render/light_clusters.hpp); off = UBO loop
+uniform int uClustered;          // 1 = iterate the cluster's light list instead of the UBO
+uniform sampler2D uClLights;     // 5 RGBA32F texels per light (LightBlock layout), row = light
+uniform sampler2D uClTable;      // (offset, count) per cluster; x = tile x + tile y * nx, y = slice
+uniform sampler2D uClIndex;      // 4 light indices per texel, 1024 texels per row
+uniform int uClNx;
+uniform int uClTilePx;
+uniform int uClSlices;
+uniform int uClGlobalCount;
+uniform float uClZNear;
+uniform float uClLogRatio;       // log(zFar / zNear)
+uniform vec4 uClViewZ;           // view-matrix row 2: view depth = -dot(uClViewZ, vec4(worldPos, 1))
 uniform vec3 uSkyTop;
 uniform vec3 uSkyBottom;
 uniform vec3 uFogColor;
@@ -1198,38 +1210,87 @@ vec3 pbrAmbient(vec3 albedo, float metallic, float roughness, float ao, vec3 N, 
     }
     return diff + spec;
 }
+// light data variant of lightVector (clustered path reads the light from textures)
+void lightVectorData(vec4 pI, vec4 dT, vec4 p0, vec4 p1, vec3 worldPos, out vec3 L, out float atten) {
+    int t = int(dT.w + 0.5);
+    if (t == 1) { // directional
+        L = normalize(-dT.xyz);
+        atten = pI.w;
+    } else {
+        vec3 toL = pI.xyz - worldPos;
+        float d = length(toL);
+        L = toL / max(d, 1e-5);
+        atten = pI.w / max(p0.x + p0.y * d + p0.z * d * d, 1e-5);
+        if (p0.w > 0.0) atten *= clamp(1.0 - pow(clamp(d / p0.w, 0.0, 1.0), 4.0), 0.0, 1.0);
+        if (t == 2) { // spot
+            float c = dot(-L, normalize(dT.xyz));
+            atten *= smoothstep(p1.y, p1.x, c);
+        }
+    }
+}
+// one light's contribution (shared by the UBO loop and the clustered loop)
+vec3 lightContribution(int i, vec3 L, float atten, vec3 lcol, vec3 albedo, float metallic, float roughness,
+                       float sss, vec3 N, vec3 worldPos, vec3 V) {
+    float sh = 1.0;
+    if (uShadowEnabled == 1 && i == uShadowLightIndex)
+        sh = mix(1.0, shadowFactor(worldPos, N, L), uShadowStrength);
+    if (uPointShadows == 1 && i == uPointShadowLightIndex)
+        sh *= mix(1.0, pointShadowFactor(worldPos, N, L), uPointShadowStrength);
+    if (uContactShadows == 1 && i == uShadowLightIndex) {
+        vec3 viewPos = (uView * vec4(worldPos, 1.0)).xyz;
+        vec3 dirView = normalize((uView * vec4(L, 0.0)).xyz);
+        float jitter = fract(dot(gl_FragCoord.xy, vec2(0.5, 0.25)));
+        float cs = contactShadow(viewPos, dirView, uContactShadowMaxDist, uContactShadowThickness,
+                                 uContactShadowSteps, jitter);
+        sh *= mix(1.0, cs, uContactShadowStrength);
+    }
+    vec3 direct = pbrDirect(albedo, metallic, roughness, N, V, L, lcol * atten) * sh;
+    if (sss > 0.0) {
+        // G33 thin-object SSS: wrapped diffuse (light bleeding around the terminator) +
+        // backlit translucency (light seen through the object against the view)
+        float wrap = 0.5;
+        float ndlW = clamp((dot(N, L) + wrap) / (1.0 + wrap), 0.0, 1.0);
+        vec3 Hv = normalize(L + N * uSssDistortion);
+        float trans = pow(clamp(dot(V, -Hv), 0.0, 1.0), uSssPower) * uSssScale;
+        direct += albedo * lcol * atten * sh * sss * (1.0 - metallic) *
+                  (ndlW * ndlW * 0.5 + trans * uSssThickness);
+    }
+    return direct;
+}
 vec3 shade(vec3 albedo, float metallic, float roughness, float ao, float sss, vec3 N, vec3 worldPos, vec3 V) {
     roughness = max(roughness, uMinRoughness);
     vec3 acc = pbrAmbient(albedo, metallic, roughness, ao, N, V, worldPos);
+    if (uClustered == 1) {
+        // P4: globals (directional / unbounded) + the lights of this pixel's cluster
+        float depth = max(-dot(uClViewZ, vec4(worldPos, 1.0)), 0.0);
+        int slice = 0;
+        if (depth > uClZNear) slice = min(uClSlices - 1, int(log(depth / uClZNear) / uClLogRatio * float(uClSlices)));
+        ivec2 tile = ivec2(gl_FragCoord.xy) / uClTilePx;
+        vec4 tb = texelFetch(uClTable, ivec2(tile.x + tile.y * uClNx, slice), 0);
+        int offset = int(tb.x + 0.5);
+        int total = uClGlobalCount + int(tb.y + 0.5);
+        for (int k = 0; k < total; ++k) {
+            int e = k < uClGlobalCount ? k : offset + (k - uClGlobalCount);
+            int tx = e >> 2;
+            vec4 ent = texelFetch(uClIndex, ivec2(tx & 1023, tx >> 10), 0);
+            int i = int(ent[e & 3] + 0.5);
+            vec4 pI = texelFetch(uClLights, ivec2(0, i), 0);
+            vec4 col = texelFetch(uClLights, ivec2(1, i), 0);
+            vec4 dT = texelFetch(uClLights, ivec2(2, i), 0);
+            vec4 p0 = texelFetch(uClLights, ivec2(3, i), 0);
+            vec4 p1 = texelFetch(uClLights, ivec2(4, i), 0);
+            vec3 L;
+            float atten;
+            lightVectorData(pI, dT, p0, p1, worldPos, L, atten);
+            acc += lightContribution(i, L, atten, col.rgb, albedo, metallic, roughness, sss, N, worldPos, V);
+        }
+        return acc;
+    }
     for (int i = 0; i < uLightCount && i < 64; ++i) {
         vec3 L;
         float atten;
         lightVector(i, worldPos, L, atten);
-        float sh = 1.0;
-        if (uShadowEnabled == 1 && i == uShadowLightIndex)
-            sh = mix(1.0, shadowFactor(worldPos, N, L), uShadowStrength);
-        if (uPointShadows == 1 && i == uPointShadowLightIndex)
-            sh *= mix(1.0, pointShadowFactor(worldPos, N, L), uPointShadowStrength);
-        if (uContactShadows == 1 && i == uShadowLightIndex) {
-            vec3 viewPos = (uView * vec4(worldPos, 1.0)).xyz;
-            vec3 dirView = normalize((uView * vec4(L, 0.0)).xyz);
-            float jitter = fract(dot(gl_FragCoord.xy, vec2(0.5, 0.25)));
-            float cs = contactShadow(viewPos, dirView, uContactShadowMaxDist, uContactShadowThickness,
-                                     uContactShadowSteps, jitter);
-            sh *= mix(1.0, cs, uContactShadowStrength);
-        }
-        vec3 direct = pbrDirect(albedo, metallic, roughness, N, V, L, lightColor[i].rgb * atten) * sh;
-        if (sss > 0.0) {
-            // G33 thin-object SSS: wrapped diffuse (light bleeding around the terminator) +
-            // backlit translucency (light seen through the object against the view)
-            float wrap = 0.5;
-            float ndlW = clamp((dot(N, L) + wrap) / (1.0 + wrap), 0.0, 1.0);
-            vec3 Hv = normalize(L + N * uSssDistortion);
-            float trans = pow(clamp(dot(V, -Hv), 0.0, 1.0), uSssPower) * uSssScale;
-            direct += albedo * lightColor[i].rgb * atten * sh * sss * (1.0 - metallic) *
-                      (ndlW * ndlW * 0.5 + trans * uSssThickness);
-        }
-        acc += direct;
+        acc += lightContribution(i, L, atten, lightColor[i].rgb, albedo, metallic, roughness, sss, N, worldPos, V);
     }
     return acc;
 }
