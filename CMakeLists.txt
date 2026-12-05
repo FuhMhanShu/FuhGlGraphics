@@ -97,6 +97,8 @@ add_library(fuhglgraphics STATIC
     src/anim/animation.cpp
     src/anim/gpu_skinner.cpp
     src/probes/light_probes.cpp
+    src/editor/gizmo.cpp
+    src/editor/document.cpp
     src/water/water_surface.cpp
     src/water/sea_state.cpp
     src/procedural/marching_cubes.cpp

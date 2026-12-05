@@ -20,6 +20,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `ui::PropertyGrid` (`ui/property_grid.hpp`): inspector = scrolling list of collapsible categories with float / int / bool / string / enum / vec3 / colour rows (keyed; `set*()` updates without callbacks and never overwrites a field being edited; clamping, number validation, `setReadOnly`).
 - `ui::LineEdit::committed` now also fires when the field loses focus with a changed text (inspector style); Enter resets the baseline so it fires once.
 - G41 screenshot shows the tabbed inspector and a split view. Test: `test_ui_containers`.
+### Added (Editor 2.0: Qt-free editor core)
+
+- `editor::EditorDocument` (`editor/document.hpp`): model of an editing session without Qt - scene + mesh arenas + `command::SceneEditor` (selection, undoable edits, edit log), `.fasset` new/open/save, glTF import, MCP `ToolHost`, asset cache, monotonic `revision()` / `dirty()` (front ends poll instead of Qt signals).
+- `editor::GizmoOverlay` moved from `tools/asset_creator` into the library (`editor/gizmo.hpp`, Qt-free); the asset creator keeps a compatibility alias. Test: `test_editor_document`.
 
 ### Added (Editor 2.0: TreeView)
 

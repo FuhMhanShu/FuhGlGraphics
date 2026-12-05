@@ -47,6 +47,7 @@ add_executable(fuhglgraphics_tests
     test_ui_tree_view.cpp
     test_ui_containers.cpp
     test_ui_menu_textarea.cpp
+    test_editor_document.cpp
     test_profiler.cpp
     test_gpu_assets.cpp
     test_gpu_resources.cpp
