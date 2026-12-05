@@ -2,6 +2,7 @@
 // layout pass, render.
 
 #include <fuhglgraphics/ui/ui_root.hpp>
+#include <fuhglgraphics/ui/text_area.hpp>
 #include <fuhglgraphics/ui/widgets.hpp>
 
 #include <algorithm>
@@ -106,6 +107,9 @@ void UiRoot::focus(Widget* w) {
         if (auto* le = dynamic_cast<LineEdit*>(t)) {
             le->clipboardGet = clipboardGet;
             le->clipboardSet = clipboardSet;
+        } else if (auto* ta = dynamic_cast<TextArea*>(t)) {
+            ta->clipboardGet = clipboardGet;
+            ta->clipboardSet = clipboardSet;
         }
     };
     if (focused_ == w) { // same widget: still (re)wire the clipboard callbacks

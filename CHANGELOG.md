@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Editor 2.0: MenuBar, ContextMenu, TextArea)
+
+- `ui::MenuBar` / `ui::ContextMenu` (`ui/menu.hpp`): drop-down and right-click popups on the UiRoot popup mechanism; items with action callback, shortcut hint, check marks, separators, disabled state; keyboard (Up/Down/Left/Right/Enter/Esc), hover switching between menus; `ContextMenu::openAt` clamps into the window. One menu level (no sub-menus yet).
+- `ui::TextArea` (`ui/text_area.hpp`): multi-line editor / log view - caret + selection (keyboard + mouse drag), Up/Down with preferred column, Home/End/PageUp/PageDown, word jumps, clipboard (wired by `UiRoot::focus`), wheel + scrollbar indicator, UTF-8 code-point stepping; `readOnly`, `append()`, `stickToBottom`, `maxLines` for logs/chat. No undo / wrapping yet.
+- G41 screenshot: menu bar with open File menu, console TextArea. Test: `test_ui_menu_textarea`.
+
 ### Added (Editor 2.0: TabView, SplitView, PropertyGrid)
 
 - `ui::TabView` (`ui/containers.hpp`): tab bar + pages (`addPage<T>(title)`), `current` property, click + Left/Right keys, only the current page is laid out/visible.

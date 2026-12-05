@@ -112,6 +112,8 @@
 #include <fuhglgraphics/ui/batch2d.hpp>
 #include <fuhglgraphics/ui/widget.hpp>
 #include <fuhglgraphics/ui/containers.hpp>
+#include <fuhglgraphics/ui/menu.hpp>
+#include <fuhglgraphics/ui/text_area.hpp>
 #include <fuhglgraphics/ui/property_grid.hpp>
 #include <fuhglgraphics/ui/tree_view.hpp>
 #include <fuhglgraphics/ui/widgets.hpp>

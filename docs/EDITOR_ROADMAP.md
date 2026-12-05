@@ -52,7 +52,8 @@ and — since G2b — image decoding (`io/inflate`, `io/png`, `io/jpeg`, `io/ima
 4. **Missing UI widgets** (list above), each with unit tests + a screenshot. **Done:** TreeView
    (`ui/tree_view.hpp`, scene-tree capable: lazy children, 100k rows, shown in the G41 screenshot).
    TabView, SplitView, PropertyGrid (`ui/containers.hpp`, `ui/property_grid.hpp`; `LineEdit` commits on blur).
-   **Open:** MenuBar / context menu, TextArea, drag & drop, in-UI file browser.
+   MenuBar + ContextMenu (`ui/menu.hpp`), TextArea (`ui/text_area.hpp`).
+   **Open:** drag & drop, in-UI file browser, sub-menus, TextArea undo/wrap.
 5. **New editor `tools/editor`** on Window + UI + renderer: viewport, scene tree, inspector,
    asset browser (AssetDatabase), chat/MCP panel, profiler/graph views (A1).
 6. **MCP overhaul** (phase 15): scene / world / simulation API on the commands (incl. phase 12c:
