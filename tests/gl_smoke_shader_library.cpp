@@ -4,6 +4,7 @@
 // fresh library (and a corrupted entry falls back to compiling), and hot reload picks up an
 // edited override file — a broken edit keeps the previous programs. Skips (77) without GL 3.3.
 
+#include <fuhglgraphics/assets/asset_database.hpp>
 #include <fuhglgraphics/graphics.hpp>
 #include <fuhglgraphics/shader/shader_library.hpp>
 #include <filesystem>
@@ -182,6 +183,28 @@ int main() {
     writeTonemap(text);
     expect(renderer.reloadShadersIfChanged() && centre() == base, "restored");
     lib.setSourceDirectory("");
+
+    // --- B4: the same hot reload with the sources living in a project asset database ---
+    {
+        fuhglgraphics::assets::AssetDatabase db;
+        expect(db.open(tmp.string(), (tmp / "assetcache").string()), "asset database opens over the exported project");
+        db.scan();
+        db.importChanged();
+        lib.attachAssets(&db, "src/");
+        expect(renderer.reloadShaders(), "reload with sources from the database");
+        expect(centre() == base, "database sources render identically");
+        expect(!renderer.reloadShadersIfChanged(), "database: no change -> no reload");
+        std::string dbRed = text;
+        dbRed.replace(at, std::strlen("FragColor = vec4(c, 1.0);"), "FragColor = vec4(0.0, 1.0, 0.0, 1.0);");
+        { std::ofstream(tonemap, std::ios::trunc) << dbRed; }
+        expect(renderer.reloadShadersIfChanged(), "database: edited tonemap detected (rescan + content hash)");
+        const auto greenPx = centre();
+        expect(greenPx[0] == 0 && greenPx[1] == 255 && greenPx[2] == 0, "database edit visible (green)");
+        { std::ofstream(tonemap, std::ios::trunc) << text; }
+        expect(renderer.reloadShadersIfChanged() && centre() == base, "database: restored");
+        lib.attachAssets(nullptr);
+        expect(renderer.reloadShaders() && centre() == base, "detached: embedded sources again");
+    }
     fs::remove_all(tmp, ec);
 
     expect(fuhgl::gl::functions().glGetError() == 0, "no GL error");

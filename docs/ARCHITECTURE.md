@@ -29,7 +29,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Scene runtime hot paths (B3a) | DONE (−56 % instructions) | — |
 | Runtime scene view (B3b/B3c/B3d) | DONE (flat pre-order records, linear update, flat fill; opt-in incremental update via revision stamp; MCP scene queries directly on the records, B3d) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
 | Asset database (B4a) | DONE (source → derived, ids, dependency graph, incremental import) | — |
-| GPU asset pipeline (B4b/B4c) | DONE for meshes + textures incl. PNG/JPEG import (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | glTF materials + GLB-embedded images + animation clips as derived data (`GpuMaterialAsset`/`GpuAnimationAsset`, B4e): DONE; shader library reading through the database: TODO (asset browser: MCP tools done, B4d) |
+| GPU asset pipeline (B4b/B4c) | DONE for meshes + textures incl. PNG/JPEG import (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | glTF materials + GLB-embedded images + animation clips as derived data (`GpuMaterialAsset`/`GpuAnimationAsset`, B4e): DONE; shader library reading through the database (B4f): DONE (asset browser: MCP tools done, B4d) |
 | GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
 | Scene instancing through batches (C2a), LOD batches (C2b) | DONE | — |
 | World streaming (G42 + C3a + C4) | DONE for terrain/vegetation/props/buildings/cities (cities opt-in via `streamCities`) | upload budget, LRU region cache, telemetry (`stats()`), registry done; no async *GPU* upload (GL-thread copy only): PARTIAL |
@@ -598,7 +598,20 @@ derived key (sharers keep one texture set; the last owner frees it), `release/cl
 cover all four kinds. Tests: `test_gpu_assets.cpp` (trailer roundtrip/corruption, mesh path
 unchanged) and `gl_smoke_gpu_assets.cpp` (embedded PNG → GL texture, dedup, registry, release).
 
-Next in B4: the shader library reading sources through the database.
+### B4f — shader library through the asset database (done)
+
+`ShaderLibrary::attachAssets(db, "shaders/")` adds the project database as a source layer:
+lookup order **override directory > database > embedded**. Names map to `<prefix><name>`;
+the library reads the *source* file (`AssetDatabase::readSource`), not the include-flattened
+derived data, so its own preprocessor keeps the `file:line` origin mapping of compiler logs.
+Change tracking uses the database content hash (a stamp next to the override mtime):
+`pollChanges()` rescans the project (`autoScan`) and bumps `generation()`, so
+`DeferredRenderer::reloadShadersIfChanged()` hot-reloads project shaders exactly like override
+files; a database file shadows an embedded source of the same name, `sourceNames()` lists both.
+Nothing changes without `attachAssets` (embedded stays the default). Tests: unit
+(`test_shader_library`: precedence, includes via db, hash change detection, detach) and
+`gl_smoke_shader_library` (renderer hot reload from the database incl. restore/detach).
+Open: `.glsl` derived data (flattened) is still unused by the library.
 
 ## 5. Milestone C — GPU culling, indirect rendering, LOD, streaming
 

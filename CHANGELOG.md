@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (B4f: shader library through the asset database)
+
+- `ShaderLibrary::attachAssets(db, prefix)`, `assets()`, `watchSource()`; lookup override dir > database > embedded; database content-hash change tracking in `pollChanges()` (hot reload of project shaders).
+- `AssetDatabase::readSource()` (raw source text of a project file).
+- Tests: `test_shader_library` (db layer), `gl_smoke_shader_library` (renderer hot reload from the database).
+
 ### Added (12e: simulation integration)
 
 - `world::SimulationRuntime`: fixed-step driver (frame clamp, backlog cap, pause), weather or manual drivers, field-atlas upload, `FireComponent` node pool.
