@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Editor 2.0: shortcuts + asset browser)
+
+- Editor: global shortcuts Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / Ctrl+S / Ctrl+O / Ctrl+N / Ctrl+Q (`EditorApp::handleShortcut`, via `WindowInput::onUnhandled`); undo/redo release the focused field so the inspector shows the restored value.
+- Editor "Assets" tab: lists `.fasset` / `.glb` / `.gltf` under the project dir (or cwd, depth <= 3); double-click opens a scene or imports a glTF; rescanned when the project changes. Smoke test extended.
+
 ### Added (Editor 2.0: Qt-free editor app)
 
 - `tools/editor` (`fuhglgraphics_editor`): the first Qt-free editor - Window + G41 UI + G3 renderer on top of `editor::EditorDocument`. Menu bar (File/Edit/Add/View), scene `TreeView`, `PropertyGrid` inspector (name, position/rotation(deg)/scale, light), tabs (Assets/Log), console `TextArea`, status bar. Viewport: orbit/pan/zoom, click picking, translate/rotate/scale gizmo, keys W/E/R/F/Delete. Every edit is a command (undo/redo, edit log); shapes/lights via the MCP tools; `.fasset` save/open. CLI: `fuhglgraphics_editor [project.fasset] [--screenshot out.png --frames N --select NODE]` (headless with `FUHGL_BACKEND=surfaceless`).

@@ -4,6 +4,7 @@
 // Exit codes: 0 ok, 1 failure, 77 skipped (no GL context).
 
 #include "editor_app.hpp"
+#include <fuhglgraphics/ui/widgets.hpp>
 
 #include <fuhglgraphics/command/scene_commands.hpp>
 #include <fuhglgraphics/ui/property_grid.hpp>
@@ -136,6 +137,30 @@ int main() {
         EXPECT(doc.editor().undo());
     }
 
+    // --- keyboard shortcuts: Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z
+    {
+        auto ctrl = [](int k, int extra = 0) {
+            ui::Event e = key(k);
+            e.modifiers = ui::ModCtrl | extra;
+            return e;
+        };
+        app.selectNode("hero");
+        app.actionAddShape("quad");
+        int guard = 0;
+        // every Ctrl+Z removes exactly one command from the undo stack and Ctrl+Y puts it back
+        EXPECT(doc.editor().canUndo() && !doc.editor().canRedo());
+        EXPECT(app.handleShortcut(ctrl('Z')));
+        EXPECT(doc.editor().canRedo());
+        EXPECT(app.handleShortcut(ctrl('Y')));
+        EXPECT(!doc.editor().canRedo());
+        EXPECT(app.handleShortcut(ctrl('Z', ui::ModShift)) == true); // Ctrl+Shift+Z = redo (nothing left)
+        EXPECT(!doc.editor().canRedo());
+        EXPECT(!app.handleShortcut(key('Z'))); // no Ctrl: not a shortcut
+        while (command::findNodeByPath(doc.scene(), "quad") && doc.editor().undo() && ++guard < 8) {}
+        EXPECT(command::findNodeByPath(doc.scene(), "quad") == nullptr);
+        frames(app);
+    }
+
     // --- add a shape + a light through the MCP tools (undoable) ------------------------------
     const std::size_t before = app.sceneTree().rowCount();
     app.actionAddShape("sphere");
@@ -175,6 +200,16 @@ int main() {
     frames(app);
     EXPECT(command::findNodeByPath(doc.scene(), "box") != nullptr);
     EXPECT(!doc.dirty() && doc.projectName() == "smoke");
+    // asset browser lists the saved file and opens it on activation
+    app.refreshAssets();
+    int found = -1;
+    for (std::size_t i = 0; i < app.assetList().items.size(); ++i)
+        if (app.assetList().items[i].find("smoke.fasset") != std::string::npos) found = static_cast<int>(i);
+    EXPECT(found >= 0);
+    app.actionNew();
+    EXPECT(app.openAsset(found));
+    EXPECT(doc.projectName() == "smoke");
+    EXPECT(!app.openAsset(-1));
     EXPECT(!app.actionOpen((dir / "missing.fasset").string()));
     EXPECT(app.log().lineCount() > 3); // commands + actions were logged
 

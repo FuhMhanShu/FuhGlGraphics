@@ -28,6 +28,7 @@ class TextArea;
 class Label;
 class Panel;
 class TabView;
+class ListBox;
 } // namespace fuhglgraphics::ui
 
 namespace fuhglgraphics::editor {
@@ -63,7 +64,16 @@ public:
     void logMessage(const std::string& s);
 
     // --- actions (menu + MCP/tests) -------------------------------------------------------
+    void refreshAssets();                 ///< scans the project dir (or cwd) for .fasset/.glb/.gltf
+    bool openAsset(int index);            ///< .fasset -> open, glTF -> import
+    ui::ListBox& assetList() { return *assets_; }
     void actionNew();
+    void actionOpenDialog();
+    void actionSaveInteractive();
+    void actionUndo();
+    void actionRedo();
+    /// Global Ctrl+Z/Y/S/O/N/Q (also wired to WindowInput::onUnhandled); true when handled.
+    bool handleShortcut(const ui::Event& e);
     bool actionOpen(const std::string& path);
     bool actionSave();
     bool actionSaveAs(const std::string& path);
@@ -107,6 +117,9 @@ private:
     ui::TextArea* log_ = nullptr;
     ui::Label* status_ = nullptr;
     ui::TabView* rightTabs_ = nullptr;
+    ui::ListBox* assets_ = nullptr;
+    std::vector<std::string> assetFiles_;
+    std::string assetsFor_; ///< project path the asset list was scanned for
     ViewportView* viewport_ = nullptr;
     ui::Panel* dialog_ = nullptr;
     ui::Panel* pendingClose_ = nullptr;
