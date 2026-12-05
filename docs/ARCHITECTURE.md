@@ -36,14 +36,15 @@ system counts as DONE only when it ships with tests and a measurement.
 | Instanced vegetation streaming (C3b/C3c) | DONE | city house pools (C5 `cityHouseVariants` + C5b `instancedHouses`, both opt-in): DONE incl. GPU instancing; GPU upload: worker-side bounding spheres + sliced `glBufferSubData` (F51, `uploadSliceBytes`) DONE — truly parallel upload (shared context / mapped staging) still TODO |
 | World pipeline stages + parallel vegetation (11a/11b) | DONE | — |
 | Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | — |
-| Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP sim query/control on top: P3 |
+| Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP `sim_*` tools exist (13d) |
 | Live sim → GPU terrain (12d) | DONE (RGBA16F field atlas + G-buffer `simTint` sampling, opt-in `--live-sim`) | per-pixel wetness darkening via the G22 post effect stays global (camera sample): TODO |
+| Simulation integration (12e) | DONE (`SimulationRuntime` fixed-step driver + FireComponent pool; `WorldStreamer::setSimulation`: live terrain tint + vegetation follows `survives()`) | tree/bush *burn-down visuals* (a charred model instead of vanishing): TODO |
 | World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) + deterministic math layer (P3) + **wired**: the world pipeline's ~95 `std::` transcendental sites in 15 files (worldgen, roads, cities, houses, landmarks, vegetation, clutter, life, SDF, L-systems, bridges, materials, simulation) now run on `dmath::` with `-ffp-contract=off`; golden world hash pinned in `test_worldgen_determinism` | creature asset generators (43 sites, not part of the world hash): TODO; procedural reference shots must be re-rendered by CI once (hash break documented in CHANGELOG) |
 | Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
 | Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
 | Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
 | Command system + undo/redo (core) | DONE (13a core + scene CRUD with JSON replay; 13b MCP scene tools over commands; 13c `SceneEditor`; 13e undoable `GenerateWorldCommand` + `sim_save/load`; 13f `TerrainBrushCommand`; 13g material/effect command sets — all with tests + measurements) | command replay records for world generation (full-params): TODO |
-| MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; no simulation query/control; no render-graph tool (data exists via `postGraphInfo()`) |
+| MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; simulation tools exist (`sim_stats/save/load`, 13d); no render-graph tool (data exists via `postGraphInfo()`) |
 | Image decoding (PNG/JPEG) in the core (G2b) | DONE (`io/inflate` + `io/png` + `io/jpeg` + `io/image`; `test_io_image`, ~1 800 checks, measured 14.6–16.2 MPix/s) | Adam7 interlace, progressive JPEG, arithmetic coding and CMYK rejected by design; 16-bit PNG samples reduce to the high byte |
 | Qt-free editor 2.0 | PARTIAL (image decoding done, G2b) | Qt still required for the asset creator + the `QOpenGLWidget` viewport (EDITOR_ROADMAP) |
 | SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
@@ -920,6 +921,30 @@ tint or sample the sim fields in its shader).
 * the state hash (`WorldSimulation::hash()`) stays the determinism fingerprint on top.
 
 Open (12d+): MCP simulation query/control on top of this (P3).
+
+### 12e — simulation integration (done)
+
+The simulation now runs inside the frame loop and drives the world instead of a bake step:
+
+* `world::SimulationRuntime` (`world/sim_runtime.hpp`): **frame dt → fixed-step accumulator →
+  `WorldSimulation::step()`**. Drivers come from the `WeatherSystem` (`SimInputs::fromWeather`)
+  or manual `SimInputs`. A long frame is clamped (`maxFrameDt` 0.25 s) and a backlog beyond
+  `maxStepsPerUpdate` is dropped (counted), so the loop cannot spiral; the same total time yields the same
+  whole steps independent of the frame split (tested), pause accumulates nothing. After stepping
+  it uploads the field atlas (`gpu::SimFieldTexture::update`, once per changed step count) and
+  syncs a **node pool of `FireComponent`s** (fires = merged burning blocks, strongest N also as lights;
+  nodes are reused, the count changes only when needed);
+* `WorldStreamer::setSimulation(sim)`: terrain chunk entries opt into `simTint`
+  (live drought/ash tint, no per-chunk rebake); vegetation instances carry their placement id
+  and are **re-filtered through `WorldSimulation::survives()` every `simVegetationInterval`
+  fixed steps** (0 = off, default). Only the affected batches are marked dirty; the rebuild uses
+  the existing sliced upload (F51), so the re-filter costs no extra frame spike
+  (`StreamStats::vegetationRefilters`);
+* GL smoke: 6 ignitions on the 160 m test world burn instances 65 → 26; the batch counts equal the
+  placements that survive the current state; interval 0 draws every plant.
+
+Determinism: nothing here adds randomness — same seed + params + inputs + step count = same world and same
+visible plants.
 
 ### 12d — live sim → GPU (done)
 

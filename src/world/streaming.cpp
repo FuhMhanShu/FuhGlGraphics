@@ -1,5 +1,7 @@
 #include "fuhglgraphics/world/streaming.hpp"
 
+#include "fuhglgraphics/world/simulation.hpp"
+
 #ifndef FUHGL_MESH_UPLOAD_F51
 #error "FuhGLCore with F51 (precomputed bounding sphere + sliced mesh upload) is required"
 #endif
@@ -455,7 +457,9 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
     auto batch = [&](const std::vector<PlacedMesh>& list, ChunkMeshKind kind) {
         MeshData merged;
         const bool vegetation = kind == ChunkMeshKind::Trees || kind == ChunkMeshKind::Bushes;
+        std::uint32_t placement = kind == ChunkMeshKind::Bushes ? kBushIdBase : 0u;
         for (const PlacedMesh& pm : list) {
+            const std::uint32_t placementId = placement++;
             if (!inChunk(pm.position)) continue;
             if (p.instancedVegetation && vegetation && pm.prototype >= 0) {
                 // C3c: an instance of the shared prototype (same transform as appendTransformed)
@@ -468,6 +472,7 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
                 }
                 ci->world.push_back(fuhgl::math::translate(pm.position) * fuhgl::math::rotateY(pm.rotY) *
                                     fuhgl::math::scale(Vec3{pm.scale, pm.scale, pm.scale}));
+                ci->ids.push_back(placementId);
                 continue;
             }
             appendTransformed(merged, w.meshOf(pm), pm.position, pm.rotY, pm.scale, pm.tint);
@@ -910,6 +915,7 @@ void WorldStreamer::attach(ChunkData&& data, std::vector<std::vector<fuhgl::rend
         }
         scene::MeshEntry& e = g.mc->addLodMesh(lod);
         if (md.kind == ChunkMeshKind::Clutter) e.castShadow = false;
+        if (sim_ && md.kind == ChunkMeshKind::Terrain) e.simTint = true; // 12e: live drought/burn tint
         if (setup_) setup_(e, md.kind, md.building, md.city, md.cityBuilding);
         ++r.meshCount;
     }
@@ -1082,6 +1088,18 @@ void WorldStreamer::update(const Vec3& camPos) {
 
 void WorldStreamer::syncInstanceBatches() {
     bool changed = false;
+    const int interval = scheduler_->params().simVegetationInterval;
+    const bool filterVegetation = sim_ && interval > 0;
+    if (filterVegetation) {
+        // 12e: the simulation advanced far enough -> every vegetation prototype is re-filtered
+        const std::uint64_t epoch = sim_->stepCount() / static_cast<std::uint64_t>(interval);
+        if (epoch != simEpoch_) {
+            simEpoch_ = epoch;
+            for (auto& kv : protos_)
+                if (!isHouseProtoKey(kv.first) && kv.second.batch) kv.second.dirty = true;
+            if (!protos_.empty()) ++stats_.vegetationRefilters;
+        }
+    }
     for (auto& kv : protos_) {
         Proto& pr = kv.second;
         if (!pr.dirty) continue;
@@ -1092,8 +1110,14 @@ void WorldStreamer::syncInstanceBatches() {
         for (const auto& rkv : resident_)
             for (const ChunkInstances& ci : rkv.second.instances)
                 if (ci.prototype == id) {
-                    all.insert(all.end(), ci.world.begin(), ci.world.end());
                     pr.kind = ci.kind;
+                    if (filterVegetation && ci.ids.size() == ci.world.size()) {
+                        // 12e: a placement survives or not depending on the simulation state at its cell
+                        for (std::size_t k = 0; k < ci.world.size(); ++k)
+                            if (sim_->survives(ci.world[k].m[12], ci.world[k].m[14], ci.ids[k])) all.push_back(ci.world[k]);
+                    } else {
+                        all.insert(all.end(), ci.world.begin(), ci.world.end());
+                    }
                 }
         if (!pr.batch && !all.empty()) {
             // first use: the LOD chain comes from the prototype worker; until it is ready the
