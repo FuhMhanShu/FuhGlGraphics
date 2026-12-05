@@ -105,7 +105,7 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
     struct W { float sh, chW, chD, waW, waD, hiW, hiD; };
     const W kid{0.200f, 0.200f, 0.130f, 0.170f, 0.130f, 0.190f, 0.130f};
     // (waists from the measurement sheet: man 0.151 x 0.104 H, woman 0.134 x 0.096 H)
-    const W fem{0.205f, 0.200f, 0.130f, 0.128f, 0.092f, 0.235f, 0.140f};
+    const W fem{0.205f, 0.182f, 0.130f, 0.128f, 0.092f, 0.245f, 0.140f};
     const W mal{0.225f, 0.215f, 0.140f, 0.160f, 0.110f, 0.200f, 0.130f};
     const W& ad = male ? mal : fem;
     const float baby = 1.f + 0.35f * bp.babyFat;

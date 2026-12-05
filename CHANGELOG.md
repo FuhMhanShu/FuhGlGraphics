@@ -26,6 +26,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - Skeleton: C7 placed just behind the neck centre (the cervical spinous processes stood out as a hump at the nape).
 - Muscles: soleus ends higher and closer to the bone, thinner Achilles tendon and ankle flesh (lower leg ~0.5 cm less deep).
 - Female waist blueprint 0.128 x 0.092 H.
+- Female waist/flanks (skeleton -> muscles): chest blueprint 0.182 H, conical rib cage (lower ribs narrower), latissimus/latWing/serratus follow it, ilium and gluteus medius lower; hips 0.245 H. Sheet deltas: waist +2.7 -> +1.2 cm, hip line 0.985 m +2.4 -> +0.5 cm.
 - Adults are 8 head heights (sheet: man 1.795 / 0.225 m, woman 1.675 / 0.21 m); upper arm 0.168 H (was 0.186 H); hip joints 0.26 x hip width off centre, knees/ankles slightly outside the hips (sheet stance); narrower, shallower waists; female hips +0.01 H; pelvis core reaches lower (crotch).
 - Tools: `bauanleitung_compare.cpp/.py` (joints, trunk cross sections, limb radii vs. `Koerper_Masse.json`), `bauanleitung_overlay.py` (silhouette over the sheet's surface views); `silhouette_profile` takes the extra leg stance as 3rd argument.
 
