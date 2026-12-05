@@ -1,0 +1,605 @@
+#include "editor_app.hpp"
+
+#include <fuhglgraphics/command/command.hpp>
+#include <fuhglgraphics/command/scene_commands.hpp>
+#include <fuhglgraphics/editor/transform_math.hpp>
+#include <fuhglgraphics/mcp/tool_catalog.hpp>
+#include <fuhglgraphics/scene/component.hpp>
+#include <fuhglgraphics/scene/node.hpp>
+#include <fuhglgraphics/ui/containers.hpp>
+#include <fuhglgraphics/ui/menu.hpp>
+#include <fuhglgraphics/ui/overlay.hpp>
+#include <fuhglgraphics/ui/property_grid.hpp>
+#include <fuhglgraphics/ui/text_area.hpp>
+#include <fuhglgraphics/ui/tree_view.hpp>
+#include <fuhglgraphics/ui/widgets.hpp>
+
+#include <fuhgl/gl/framebuffer.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+
+namespace fuhglgraphics::editor {
+
+using fuhgl::math::Quat;
+using fuhgl::math::Vec3;
+
+namespace {
+
+constexpr float kDeg = 57.29577951308232f;
+constexpr float kRad = 0.017453292519943295f;
+
+void collectPaths(const scene::Scene& sc, scene::Node& n, std::vector<std::string>& paths, std::vector<std::string>& shape,
+                  int depth) {
+    paths.push_back(command::nodePath(sc, &n));
+    shape.push_back(std::to_string(depth) + ":" + n.name());
+    for (const auto& ch : n.children()) collectPaths(sc, *ch, paths, shape, depth + 1);
+}
+
+} // namespace
+
+EditorApp::EditorApp() = default;
+
+EditorApp::~EditorApp() {
+    input_.reset();
+    if (glReady_) gizmo_.release();
+}
+
+bool EditorApp::init(int width, int height, fuhgl::Window* window) {
+    width_ = std::max(64, width);
+    height_ = std::max(64, height);
+    window_ = window;
+    renderer_ = std::make_unique<render::DeferredRenderer>();
+    if (!renderer_->create(width_, height_, 0)) {
+        std::fprintf(stderr, "editor: DeferredRenderer::create failed (GL >= 3.3 needed)\n");
+        return false;
+    }
+    renderer_->enableCsmShadows(1024, 4);
+    renderer_->skyTop = {0.10f, 0.22f, 0.50f};
+    renderer_->skyBottom = {0.98f, 0.80f, 0.58f};
+    if (!gizmo_.create()) {
+        std::fprintf(stderr, "editor: gizmo meshes failed\n");
+        return false;
+    }
+    glReady_ = true;
+    if (!ui_.create()) {
+        std::fprintf(stderr, "editor: UiRoot::create failed\n");
+        return false;
+    }
+    ui_.setSize(width_, height_);
+    buildUi();
+    if (!renderer_->addPostPass(ui::makeOverlayPass(ui_))) {
+        std::fprintf(stderr, "editor: overlay pass failed\n");
+        return false;
+    }
+    if (window_) {
+        input_ = std::make_unique<ui::WindowInput>(ui_);
+        input_->attach(*window_);
+        input_->onResize = [this](int w, int h) { resize(w, h); };
+    }
+    viewport_->doc = &doc_;
+    viewport_->gizmo = &gizmo_;
+    ui_.layout();
+    return true;
+}
+
+bool EditorApp::openStartup(const std::string& path) {
+    if (path.empty()) {
+        doc_.newDocument(true);
+        logMessage("new scene");
+        return true;
+    }
+    return actionOpen(path);
+}
+
+void EditorApp::resize(int width, int height) {
+    width_ = std::max(64, width);
+    height_ = std::max(64, height);
+    if (renderer_) renderer_->resize(width_, height_);
+    ui_.setSize(width_, height_);
+}
+
+void EditorApp::logMessage(const std::string& s) {
+    if (log_) log_->append(s);
+    if (status_) status_->text.set(s);
+}
+
+// ------------------------------------------------------------------------------ UI build
+
+void EditorApp::buildUi() {
+    ui::Container& root = ui_.root;
+    root.padding = 0.f;
+    auto col = std::make_unique<ui::VBoxLayout>();
+    col->spacing = 0.f;
+    root.setLayout(std::move(col));
+
+    menuBar_ = &root.add<ui::MenuBar>();
+    menuBar_->sizeHint.prefH = 22.f;
+    buildMenus();
+
+    auto& mainSplit = root.add<ui::SplitView>();
+    mainSplit.sizeHint.stretch = 1.f;
+    mainSplit.ratio = 0.2f;
+    mainSplit.handle = 5.f;
+
+    // left: scene tree
+    auto& left = mainSplit.add<ui::Panel>();
+    left.title = "Scene";
+    left.setLayout(std::make_unique<ui::VBoxLayout>());
+    tree_ = &left.add<ui::TreeView>();
+    tree_->sizeHint.stretch = 1.f;
+    tree_->selected.onChanged().connect([this] {
+        if (syncing_) return;
+        const std::int64_t id = tree_->selected.get();
+        if (id >= 0 && static_cast<std::size_t>(id) < treePaths_.size()) selectPath(treePaths_[static_cast<std::size_t>(id)]);
+    });
+
+    // right of the tree: viewport | tabs
+    auto& rightSplit = mainSplit.add<ui::SplitView>();
+    rightSplit.ratio = 0.74f;
+    rightSplit.handle = 5.f;
+    viewport_ = &rightSplit.add<ViewportView>();
+    rightTabs_ = &rightSplit.add<ui::TabView>();
+    rightTabs_->background = ui_.theme.panelBg;
+    inspector_ = &rightTabs_->addPage<ui::PropertyGrid>("Inspector");
+    {
+        auto& logPage = rightTabs_->addPage<ui::Container>("Log");
+        logPage.padding = 2.f;
+        logPage.setLayout(std::make_unique<ui::VBoxLayout>());
+        log_ = &logPage.add<ui::TextArea>();
+        log_->readOnly = true;
+        log_->stickToBottom = true;
+        log_->maxLines = 500;
+        log_->sizeHint.stretch = 1.f;
+    }
+
+    status_ = &root.add<ui::Label>();
+    status_->sizeHint.prefH = 18.f;
+    status_->text.set("ready");
+
+    viewport_->onPicked = [this](scene::Node* n) { selectPath(n ? command::nodePath(doc_.scene(), n) : std::string()); };
+    viewport_->onStatus = [this](const std::string& s) { if (status_) status_->text.set(s); };
+    viewport_->onDeleteRequested = [this] { actionDelete(); };
+    viewport_->onFocusRequested = [this] { actionFocusSelected(); };
+    viewport_->onGizmoCommitted = [this](scene::Node* n, const ViewportView::Trs& a, const ViewportView::Trs& b) {
+        if (!n) return;
+        const std::string path = command::nodePath(doc_.scene(), n);
+        n->translation = a.t; // restore the start state: the command captures "before" from the node
+        n->rotation = a.r;
+        n->scale = a.s;
+        commitTransform(path, &b.t, &b.r, &b.s);
+    };
+}
+
+void EditorApp::buildMenus() {
+    ui::MenuList& file = menuBar_->addMenu("File");
+    file.add("New scene", [this] { actionNew(); }, "Ctrl+N");
+    file.add("Open...", [this] {
+        showPathDialog("Open project (.fasset)", doc_.projectPath(), [this](const std::string& p) { actionOpen(p); });
+    }, "Ctrl+O");
+    file.add("Save", [this] {
+        if (doc_.projectPath().empty())
+            showPathDialog("Save project as (.fasset)", "scene.fasset", [this](const std::string& p) { actionSaveAs(p); });
+        else actionSave();
+    }, "Ctrl+S");
+    file.add("Save as...", [this] {
+        showPathDialog("Save project as (.fasset)", doc_.projectPath().empty() ? "scene.fasset" : doc_.projectPath(),
+                       [this](const std::string& p) { actionSaveAs(p); });
+    });
+    file.addSeparator();
+    file.add("Import glTF...", [this] {
+        showPathDialog("Import glTF / GLB", "model.glb", [this](const std::string& p) { actionImportGltf(p); });
+    });
+    file.addSeparator();
+    file.add("Quit", [this] { actionQuit(); }, "Ctrl+Q");
+
+    ui::MenuList& edit = menuBar_->addMenu("Edit");
+    edit.add("Undo", [this] { ui_.focus(nullptr); std::string e; if (!doc_.editor().undo(&e) && !e.empty()) logMessage(e); }, "Ctrl+Z");
+    edit.add("Redo", [this] { std::string e; if (!doc_.editor().redo(&e) && !e.empty()) logMessage(e); }, "Ctrl+Y");
+    edit.addSeparator();
+    edit.add("Delete selected", [this] { actionDelete(); }, "Del");
+
+    ui::MenuList& add = menuBar_->addMenu("Add");
+    add.add("Empty node", [this] {
+        std::string err;
+        const std::string parent = doc_.editor().selectedPath();
+        if (scene::Node* n = doc_.editor().createNode(parent, "node", &err)) {
+            selectPath(command::nodePath(doc_.scene(), n));
+            logMessage("added " + n->name());
+        } else logMessage(err);
+    });
+    add.add("Box", [this] { actionAddShape("box"); });
+    add.add("Sphere", [this] { actionAddShape("sphere"); });
+    add.add("Quad", [this] { actionAddShape("quad"); });
+    add.addSeparator();
+    add.add("Point light", [this] { actionAddLight("point"); });
+    add.add("Directional light", [this] { actionAddLight("directional"); });
+    add.add("Spot light", [this] { actionAddLight("spot"); });
+
+    ui::MenuList& view = menuBar_->addMenu("View");
+    view.add("Focus selected", [this] { actionFocusSelected(); }, "F");
+    view.add("Reset camera", [this] { viewport_->orbit = ViewportView::Orbit{}; });
+    ui::MenuItem& tr = view.add("Gizmo: translate", [this] { gizmo_.setMode(GizmoOverlay::Mode::Translate); }, "W");
+    (void)tr;
+    view.add("Gizmo: rotate", [this] { gizmo_.setMode(GizmoOverlay::Mode::Rotate); }, "E");
+    view.add("Gizmo: scale", [this] { gizmo_.setMode(GizmoOverlay::Mode::Scale); }, "R");
+}
+
+// ------------------------------------------------------------------------------ actions
+
+void EditorApp::actionNew() {
+    doc_.newDocument(true);
+    gizmo_.setTarget(nullptr);
+    logMessage("new scene");
+}
+
+bool EditorApp::actionOpen(const std::string& path) {
+    std::string err;
+    if (!doc_.open(path, &err)) {
+        logMessage("open failed: " + err);
+        return false;
+    }
+    gizmo_.setTarget(nullptr);
+    logMessage("opened " + path);
+    return true;
+}
+
+bool EditorApp::actionSave() {
+    std::string err;
+    if (!doc_.save(&err)) {
+        logMessage("save failed: " + (err.empty() ? std::string("no path") : err));
+        return false;
+    }
+    logMessage("saved " + doc_.projectPath());
+    return true;
+}
+
+bool EditorApp::actionSaveAs(const std::string& path) {
+    std::string err;
+    if (!doc_.save(path, &err)) {
+        logMessage("save failed: " + err);
+        return false;
+    }
+    logMessage("saved " + path);
+    return true;
+}
+
+bool EditorApp::actionImportGltf(const std::string& path) {
+    std::string err;
+    scene::Node* parent = doc_.editor().selected();
+    if (!doc_.loadGltf(path, parent, &err)) {
+        logMessage("import failed: " + err);
+        return false;
+    }
+    logMessage("imported " + path);
+    return true;
+}
+
+void EditorApp::actionDelete() {
+    const std::string p = doc_.editor().selectedPath();
+    if (p.empty()) {
+        logMessage("nothing selected");
+        return;
+    }
+    std::string err;
+    if (!doc_.editor().deleteNode(p, &err)) logMessage("delete failed: " + err);
+    else logMessage("deleted " + p);
+}
+
+void EditorApp::actionAddShape(const std::string& shape) {
+    mcp::ToolHost host = doc_.makeToolHost();
+    io::Json args;
+    args.type = io::Json::Type::Object;
+    io::Json s;
+    s.type = io::Json::Type::String;
+    s.str = shape;
+    args.obj["shape"] = s;
+    io::Json nm;
+    nm.type = io::Json::Type::String;
+    nm.str = shape;
+    args.obj["name"] = nm;
+    io::Json t;
+    t.type = io::Json::Type::Array;
+    for (double v : {0.0, 0.6, 0.0}) {
+        io::Json n;
+        n.type = io::Json::Type::Number;
+        n.number = v;
+        t.arr.push_back(n);
+    }
+    args.obj["translation"] = t;
+    std::string err;
+    mcp::callTool("scene_add_shape", args, host, &err);
+    logMessage(err.empty() ? "added " + shape : "add failed: " + err);
+}
+
+void EditorApp::actionAddLight(const std::string& type) {
+    mcp::ToolHost host = doc_.makeToolHost();
+    io::Json args;
+    args.type = io::Json::Type::Object;
+    io::Json s;
+    s.type = io::Json::Type::String;
+    s.str = type;
+    args.obj["type"] = s;
+    io::Json nm;
+    nm.type = io::Json::Type::String;
+    nm.str = type + "_light";
+    args.obj["name"] = nm;
+    std::string err;
+    mcp::callTool("scene_add_light", args, host, &err);
+    logMessage(err.empty() ? "added " + type + " light" : "add failed: " + err);
+}
+
+void EditorApp::actionFocusSelected() {
+    scene::Node* n = doc_.editor().selected();
+    if (!n) return;
+    doc_.scene().updateWorldTransforms();
+    const fuhgl::math::Mat4 w = n->worldMatrix();
+    viewport_->frame({w(3, 0), w(3, 1), w(3, 2)}, 2.f);
+}
+
+void EditorApp::commitTransform(const std::string& path, const Vec3* t, const Quat* r, const Vec3* s) {
+    scene::Node* n = command::findNodeByPath(doc_.scene(), path);
+    if (!n) return;
+    std::string err;
+    if (!doc_.editor().setTransform(path, t ? *t : n->translation, r ? *r : n->rotation, s ? *s : n->scale, &err))
+        logMessage("edit failed: " + err);
+}
+
+void EditorApp::selectPath(const std::string& path) {
+    doc_.editor().select(path);
+    seenSelection_ = "\x01"; // force the panels to follow
+}
+
+// ------------------------------------------------------------------------------ dialogs
+
+void EditorApp::showPathDialog(const std::string& title, const std::string& initial,
+                               std::function<void(const std::string&)> ok) {
+    if (dialog_) pendingClose_ = dialog_;
+    auto& p = ui_.root.add<ui::Panel>();
+    dialog_ = &p;
+    p.title = title;
+    p.movable = true;
+    const float w = 480.f, h = 100.f;
+    p.rect = {(static_cast<float>(width_) - w) * 0.5f, 80.f, w, h};
+    p.setLayout(std::make_unique<ui::VBoxLayout>());
+    auto& edit = p.add<ui::LineEdit>();
+    edit.text.set(initial);
+    edit.caret = edit.anchor = initial.size();
+    auto& row = p.add<ui::Container>();
+    row.padding = 0.f;
+    row.sizeHint.prefH = 24.f;
+    row.setLayout(std::make_unique<ui::HBoxLayout>());
+    auto& okBtn = row.add<ui::Button>();
+    okBtn.text.set("OK");
+    auto& cancel = row.add<ui::Button>();
+    cancel.text.set("Cancel");
+    ui::Panel* self = &p;
+    ui::LineEdit* editPtr = &edit;
+    auto close = [this, self] { pendingClose_ = self; };
+    okBtn.clicked.connect([this, editPtr, ok, close] {
+        const std::string v = editPtr->text.get();
+        close();
+        if (!v.empty()) ok(v);
+    });
+    edit.committed.connect([this, editPtr, ok, close] {
+        const std::string v = editPtr->text.get();
+        close();
+        if (!v.empty()) ok(v);
+    });
+    cancel.clicked.connect(close);
+    ui_.layout();
+    ui_.focus(&edit);
+}
+
+// ------------------------------------------------------------------------------ syncing
+
+void EditorApp::syncMenus() {
+    if (ui::MenuList* edit = menuBar_->menu(1)) {
+        edit->items[0].enabled = doc_.editor().canUndo();
+        edit->items[1].enabled = doc_.editor().canRedo();
+        edit->items[3].enabled = !doc_.editor().selectedPath().empty();
+    }
+}
+
+void EditorApp::syncTree() {
+    std::vector<std::string> paths, shape;
+    collectPaths(doc_.scene(), doc_.scene().root(), paths, shape, 0);
+    if (shape != treeShape_) {
+        // remember expansion by path, rebuild, restore
+        std::vector<std::string> open;
+        for (std::size_t i = 0; i < treePaths_.size(); ++i)
+            if (const ui::TreeNode* tn = tree_->find(static_cast<std::int64_t>(i)))
+                if (tn->expanded) open.push_back(treePaths_[i]);
+        syncing_ = true;
+        tree_->clear();
+        treePaths_ = paths;
+        std::vector<std::int64_t> parentStack;
+        std::vector<int> depthStack;
+        for (std::size_t i = 0; i < paths.size(); ++i) {
+            const int d = shape[i][0] - '0' == 0 ? 0 : std::atoi(shape[i].c_str());
+            while (!depthStack.empty() && depthStack.back() >= d) {
+                depthStack.pop_back();
+                parentStack.pop_back();
+            }
+            const std::string label = shape[i].substr(shape[i].find(':') + 1);
+            tree_->add(parentStack.empty() ? -1 : parentStack.back(), static_cast<std::int64_t>(i), i == 0 ? "Scene" : label);
+            parentStack.push_back(static_cast<std::int64_t>(i));
+            depthStack.push_back(d);
+            if (i == 0 || std::find(open.begin(), open.end(), paths[i]) != open.end())
+                if (ui::TreeNode* tn = tree_->find(static_cast<std::int64_t>(i))) tn->expanded = true;
+        }
+        tree_->setDirty();
+        treeShape_ = shape;
+        syncing_ = false;
+        seenSelection_ = "\x01";
+    }
+}
+
+void EditorApp::syncInspector(bool force) {
+    scene::Node* n = doc_.editor().selected();
+    const std::string path = doc_.editor().selectedPath();
+    const bool isRoot = path.empty();
+    const bool hasLight = n && n->find<scene::LightComponent>() != nullptr;
+    if (force || path != inspectedPath_ || hasLight != inspectedLight_) {
+        rebuildInspector(isRoot ? nullptr : n, path);
+        inspectedPath_ = path;
+        inspectedLight_ = hasLight;
+    }
+    if (n && !isRoot) refreshInspectorValues(n);
+}
+
+void EditorApp::rebuildInspector(scene::Node* n, const std::string& path) {
+    ui::PropertyGrid& g = *inspector_;
+    g.clear();
+    gizmo_.setTarget(n);
+    if (!n) return;
+    const Vec3 t = n->translation, s = n->scale;
+    const Euler e = toEuler(n->rotation);
+    const float rot[3] = {e.pitch * kDeg, e.yaw * kDeg, e.roll * kDeg};
+    g.beginCategory("Node");
+    g.addString("name", "Name", n->name(), nullptr);
+    g.setReadOnly("name", true);
+    g.beginCategory("Transform");
+    const float tp[3] = {t.x, t.y, t.z}, sp[3] = {s.x, s.y, s.z};
+    g.addVec3("t", "Position", tp, [this, path](const float* v) {
+        const Vec3 nv{v[0], v[1], v[2]};
+        commitTransform(path, &nv, nullptr, nullptr);
+    });
+    g.addVec3("r", "Rotation", rot, [this, path](const float* v) {
+        const Quat q = fuhgl::math::fromEuler(v[1] * kRad, v[0] * kRad, v[2] * kRad);
+        commitTransform(path, nullptr, &q, nullptr);
+    });
+    g.addVec3("s", "Scale", sp, [this, path](const float* v) {
+        const Vec3 nv{v[0], v[1], v[2]};
+        commitTransform(path, nullptr, nullptr, &nv);
+    });
+    if (auto* lc = n->find<scene::LightComponent>()) {
+        g.beginCategory("Light");
+        const float col[4] = {lc->light.color.x, lc->light.color.y, lc->light.color.z, 1.f};
+        auto edit = [this, path](std::function<void(fuhgl::render::Light&)> fn) {
+            scene::Node* node = command::findNodeByPath(doc_.scene(), path);
+            auto* c = node ? node->find<scene::LightComponent>() : nullptr;
+            if (!c) return;
+            const fuhgl::render::Light before = c->light;
+            fuhgl::render::Light after = before;
+            fn(after);
+            std::string err;
+            doc_.editor().executeCommand(std::make_unique<command::LambdaCommand>(
+                "edit light", [path, after, this](std::string*) {
+                    if (auto* nn = command::findNodeByPath(doc_.scene(), path))
+                        if (auto* cc = nn->find<scene::LightComponent>()) cc->light = after;
+                    return true;
+                },
+                [path, before, this] {
+                    if (auto* nn = command::findNodeByPath(doc_.scene(), path))
+                        if (auto* cc = nn->find<scene::LightComponent>()) cc->light = before;
+                }), &err);
+        };
+        g.addColor("lcolor", "Color", col, [edit](const float* v) {
+            edit([v0 = v[0], v1 = v[1], v2 = v[2]](fuhgl::render::Light& l) { l.color = {v0, v1, v2}; });
+        });
+        g.addFloat("lint", "Intensity", lc->light.intensity, [edit](float v) { edit([v](fuhgl::render::Light& l) { l.intensity = v; }); }, 0.f, 10000.f);
+        if (lc->light.type != fuhgl::render::LightType::Directional)
+            g.addFloat("lrange", "Range", lc->light.range, [edit](float v) { edit([v](fuhgl::render::Light& l) { l.range = v; }); }, 0.f, 10000.f);
+    }
+    if (auto* mc = n->find<scene::MeshComponent>()) {
+        g.beginCategory("Mesh");
+        g.addInt("mcount", "Entries", static_cast<int>(mc->meshes.size()), nullptr);
+        g.setReadOnly("mcount", true);
+    }
+}
+
+void EditorApp::refreshInspectorValues(scene::Node* n) {
+    ui::PropertyGrid& g = *inspector_;
+    const float tp[3] = {n->translation.x, n->translation.y, n->translation.z};
+    const float sp[3] = {n->scale.x, n->scale.y, n->scale.z};
+    const Euler e = toEuler(n->rotation);
+    const float rot[3] = {e.pitch * kDeg, e.yaw * kDeg, e.roll * kDeg};
+    g.setVec3("t", tp);
+    g.setVec3("r", rot);
+    g.setVec3("s", sp);
+    if (auto* lc = n->find<scene::LightComponent>()) {
+        const float col[4] = {lc->light.color.x, lc->light.color.y, lc->light.color.z, 1.f};
+        g.setColor("lcolor", col);
+        g.setFloat("lint", lc->light.intensity);
+        g.setFloat("lrange", lc->light.range);
+    }
+}
+
+void EditorApp::syncLog() {
+    for (const command::LogEntry& le : doc_.editor().commands().log()) {
+        if (le.sequence < seenLog_) continue;
+        seenLog_ = le.sequence + 1;
+        const char* act = le.action == command::LogEntry::Action::Execute ? "do" : (le.action == command::LogEntry::Action::Undo ? "undo" : "redo");
+        logMessage(std::string(act) + " " + le.command + (le.ok ? "" : " FAILED: " + le.err));
+    }
+}
+
+void EditorApp::updateTitle() {
+    const std::string t = std::string(doc_.dirty() ? "* " : "") + doc_.projectName() + " - FuhGlGraphics Editor";
+    if (t != lastTitle_ && window_) {
+        lastTitle_ = t;
+        window_->setTitle(t);
+    }
+}
+
+void EditorApp::syncFromDocument() {
+    const std::uint64_t rev = doc_.revision();
+    const std::string sel = doc_.editor().selectedPath();
+    const bool revChanged = rev != seenRevision_;
+    const bool selChanged = sel != seenSelection_;
+    if (!revChanged && !selChanged) return;
+    seenRevision_ = rev;
+    doc_.bindPickData();
+    syncLog();
+    syncTree();
+    // keep the tree selection in step with the document selection
+    syncing_ = true;
+    const auto it = std::find(treePaths_.begin(), treePaths_.end(), sel);
+    if (it != treePaths_.end()) tree_->select(static_cast<std::int64_t>(it - treePaths_.begin()));
+    syncing_ = false;
+    syncInspector(false);
+    seenSelection_ = sel;
+    syncMenus();
+    updateTitle();
+}
+
+// ------------------------------------------------------------------------------ frame
+
+void EditorApp::frame(float dt) {
+    if (pendingClose_) {
+        ui::Panel* p = pendingClose_;
+        pendingClose_ = nullptr;
+        if (p == dialog_) dialog_ = nullptr;
+        ui_.remove(*p);
+    }
+    syncFromDocument();
+    ui_.update(dt);
+    ui_.layout();
+    if (input_) input_->update();
+
+    viewport_->frameW = width_;
+    viewport_->frameH = height_;
+    viewport_->pixelScale = ui_.logicalWidth() > 0.f ? static_cast<float>(width_) / ui_.logicalWidth() : 1.f;
+    viewport_->applyOrbit();
+
+    scene::Scene& sc = doc_.scene();
+    sc.updateWorldTransforms();
+    scene::FrameData frame;
+    sc.fillFrame(frame, &viewport_->camera, width_, height_, true);
+    if (gizmo_.created() && gizmo_.target()) {
+        gizmo_.updateForTarget(viewport_->camera);
+        gizmo_.appendToFrame(frame, viewport_->camera, width_, height_);
+    }
+    frame.effects.applyTo(*renderer_);
+    renderer_->render(frame.view, &frame.materialIds, &frame.castShadow, nullptr, nullptr, &frame.decals, frame.water,
+                      &frame.skins);
+}
+
+void EditorApp::present() {
+    fuhgl::Framebuffer::blitToDefault(renderer_->output(), width_, height_);
+}
+
+} // namespace fuhglgraphics::editor

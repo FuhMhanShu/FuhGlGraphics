@@ -1,4 +1,4 @@
-#include "gizmo.hpp"
+#include <fuhglgraphics/editor/gizmo.hpp>
 
 #include <fuhglgraphics/scene/component.hpp>
 #include <fuhglgraphics/scene/node.hpp>
@@ -9,9 +9,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace assetcreator {
-
-using namespace fuhglgraphics;
+namespace fuhglgraphics::editor {
 
 namespace {
 
@@ -241,4 +239,4 @@ void GizmoOverlay::dragTo(const fuhgl::Camera& cam, int w, int h, float px, floa
     }
 }
 
-} // namespace assetcreator
+} // namespace fuhglgraphics::editor

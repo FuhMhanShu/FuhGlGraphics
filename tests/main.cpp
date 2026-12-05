@@ -51,6 +51,8 @@ int main() {
     runUiTreeViewTests();
     runUiContainersTests();
     runUiMenuTextAreaTests();
+    runEditorDocumentTests();
+    runEditorTransformMathTests();
     runProfilerTests();
     runGpuAssetsTests();
     runSimFieldsTests();

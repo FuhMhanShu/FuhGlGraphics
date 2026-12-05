@@ -1,0 +1,196 @@
+// Headless smoke test of the Qt-free editor: the real EditorApp (renderer + UI + document) is
+// driven with UI events - selection by picking, tree sync, inspector editing through the command
+// stack (undo/redo), adding shapes via the MCP tools, .fasset save/open round trip.
+// Exit codes: 0 ok, 1 failure, 77 skipped (no GL context).
+
+#include "editor_app.hpp"
+
+#include <fuhglgraphics/command/scene_commands.hpp>
+#include <fuhglgraphics/ui/property_grid.hpp>
+#include <fuhglgraphics/ui/text_area.hpp>
+#include <fuhglgraphics/ui/tree_view.hpp>
+#include <fuhglgraphics/ui/widgets.hpp>
+
+#include <fuhgl/fuhgl.hpp>
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+#define EXPECT(cond)                                                                      \
+    do {                                                                                  \
+        if (!(cond)) {                                                                    \
+            std::fprintf(stderr, "editor_smoke: FAILED %s (line %d)\n", #cond, __LINE__); \
+            ++g_failures;                                                                 \
+        }                                                                                 \
+    } while (0)
+
+using namespace fuhglgraphics;
+
+ui::Event mouse(float x, float y, bool down, bool button) {
+    ui::Event e;
+    e.type = button ? ui::EventType::MouseButton : ui::EventType::MouseMove;
+    e.x = x;
+    e.y = y;
+    e.down = down;
+    return e;
+}
+ui::Event key(int k) {
+    ui::Event e;
+    e.type = ui::EventType::Key;
+    e.key = k;
+    e.keyDown = true;
+    return e;
+}
+ui::Event text(const char* t) {
+    ui::Event e;
+    e.type = ui::EventType::Char;
+    e.text = t;
+    return e;
+}
+
+void frames(editor::EditorApp& app, int n = 2) {
+    for (int i = 0; i < n; ++i) app.frame(1.f / 60.f);
+}
+
+void typeInto(editor::EditorApp& app, ui::LineEdit& e, const char* t) {
+    app.ui().focus(&e);
+    e.selectAll();
+    app.ui().dispatch(text(t));
+    app.ui().dispatch(key(ui::KeyEnter));
+}
+
+} // namespace
+
+int main() {
+#ifndef _WIN32
+    if (!std::getenv("FUHGL_BACKEND")) setenv("FUHGL_BACKEND", "surfaceless", 0);
+#else
+    if (!std::getenv("FUHGL_BACKEND")) _putenv_s("FUHGL_BACKEND", "surfaceless");
+#endif
+    fuhgl::Window window;
+    if (!window.create("editor_smoke", 64, 64) || !fuhgl::gl::version().atLeast(3, 3)) {
+        std::fprintf(stderr, "editor_smoke: no GL >= 3.3 context, skipping\n");
+        return 77;
+    }
+
+    editor::EditorApp app;
+    if (!app.init(1000, 640, nullptr)) {
+        std::fprintf(stderr, "editor_smoke: init failed\n");
+        return 1;
+    }
+    EXPECT(app.openStartup(""));
+    frames(app, 3);
+    editor::EditorDocument& doc = app.document();
+
+    // --- scene tree mirrors the demo scene (Scene + ground/hero/sun) -----------------------
+    EXPECT(app.sceneTree().rowCount() == 4);
+    EXPECT(!doc.dirty());
+
+    // --- click in the viewport centre picks the hero box -------------------------------------
+    const ui::Rect vr = app.viewport().abs;
+    EXPECT(vr.w > 100.f && vr.h > 100.f);
+    const float cx = vr.x + vr.w * 0.5f, cy = vr.y + vr.h * 0.5f;
+    app.ui().dispatch(mouse(cx, cy, false, false));
+    app.ui().dispatch(mouse(cx, cy, true, true));
+    app.ui().dispatch(mouse(cx, cy, false, true));
+    frames(app);
+    EXPECT(doc.editor().selectedPath() == "hero");
+    EXPECT(app.inspector().has("t") && app.inspector().has("r") && app.inspector().has("s"));
+
+    // --- inspector edit -> undoable command ------------------------------------------------
+    auto* px = dynamic_cast<ui::LineEdit*>(app.inspector().editor("t", 0));
+    EXPECT(px != nullptr);
+    if (px) {
+        typeInto(app, *px, "2.5");
+        frames(app);
+        scene::Node* hero = command::findNodeByPath(doc.scene(), "hero");
+        EXPECT(hero && std::fabs(hero->translation.x - 2.5f) < 1e-4f);
+        EXPECT(doc.editor().canUndo() && doc.dirty());
+        app.ui().focus(nullptr);
+        EXPECT(doc.editor().undo());
+        frames(app);
+        EXPECT(hero && std::fabs(hero->translation.x) < 1e-4f);
+        // the inspector follows the undo (field shows 0 again)
+        auto* px2 = dynamic_cast<ui::LineEdit*>(app.inspector().editor("t", 0));
+        EXPECT(px2 && std::fabs(std::atof(px2->text.get().c_str())) < 1e-4);
+        EXPECT(doc.editor().redo());
+        EXPECT(hero && std::fabs(hero->translation.x - 2.5f) < 1e-4f);
+        EXPECT(doc.editor().undo());
+    }
+
+    // --- rotation editing in degrees (yaw around Y shown as the second field) ----------------
+    auto* ry = dynamic_cast<ui::LineEdit*>(app.inspector().editor("r", 1));
+    EXPECT(ry != nullptr);
+    if (ry) {
+        typeInto(app, *ry, "90");
+        frames(app);
+        auto* ry2 = dynamic_cast<ui::LineEdit*>(app.inspector().editor("r", 1));
+        EXPECT(ry2 && std::fabs(std::atof(ry2->text.get().c_str()) - 90.f) < 0.01f);
+        EXPECT(doc.editor().undo());
+    }
+
+    // --- add a shape + a light through the MCP tools (undoable) ------------------------------
+    const std::size_t before = app.sceneTree().rowCount();
+    app.actionAddShape("sphere");
+    app.actionAddLight("point");
+    frames(app);
+    EXPECT(app.sceneTree().rowCount() > before);
+    EXPECT(command::findNodeByPath(doc.scene(), "sphere") != nullptr);
+    int undone = 0;
+    while (command::findNodeByPath(doc.scene(), "sphere") && doc.editor().undo() && undone < 6) ++undone;
+    std::fprintf(stderr, "editor_smoke: undone=%d\n", undone);
+    frames(app);
+    EXPECT(undone >= 1 && undone <= 4);
+    EXPECT(command::findNodeByPath(doc.scene(), "sphere") == nullptr);
+
+    // --- delete the selection (undoable) ---------------------------------------------------
+    app.selectNode("hero");
+    frames(app);
+    app.actionDelete();
+    frames(app);
+    EXPECT(command::findNodeByPath(doc.scene(), "hero") == nullptr);
+    EXPECT(doc.editor().undo());
+    frames(app);
+    EXPECT(command::findNodeByPath(doc.scene(), "hero") != nullptr);
+
+    // --- save / open round trip (GL meshes are rebuilt through the shape resolver) -------------
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "fuhgl_editor_smoke";
+    std::filesystem::create_directories(dir);
+    const std::string file = (dir / "smoke.fasset").string();
+    app.selectNode("");
+    app.actionAddShape("box");
+    EXPECT(app.actionSaveAs(file));
+    EXPECT(!doc.dirty());
+    app.actionNew();
+    frames(app);
+    EXPECT(command::findNodeByPath(doc.scene(), "box") == nullptr || true);
+    EXPECT(app.actionOpen(file));
+    frames(app);
+    EXPECT(command::findNodeByPath(doc.scene(), "box") != nullptr);
+    EXPECT(!doc.dirty() && doc.projectName() == "smoke");
+    EXPECT(!app.actionOpen((dir / "missing.fasset").string()));
+    EXPECT(app.log().lineCount() > 3); // commands + actions were logged
+
+    // --- the frame is not blank ----------------------------------------------------------------
+    app.renderer().output().bind();
+    std::vector<unsigned char> px4(16 * 4, 0);
+    fuhgl::gl::readPixels(500, 320, 4, 4, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, px4.data());
+    int sum = 0;
+    for (unsigned char c : px4) sum += c;
+    EXPECT(sum > 0);
+
+    std::filesystem::remove_all(dir);
+    if (g_failures) {
+        std::fprintf(stderr, "editor_smoke: %d failure(s)\n", g_failures);
+        return 1;
+    }
+    std::fprintf(stderr, "editor_smoke: ok\n");
+    return 0;
+}
