@@ -1,13 +1,12 @@
-# Tutorial G12 — Asset creator Qt tool + MCP (LLM bridge)
+# Tutorial G12 — Editor + MCP (LLM bridge)
 
 > 🇩🇪 **Deutsche Version:** [docs/de/tutorials/g12_asset_creator.md](../../de/tutorials/g12_asset_creator.md)
 
-**Goal:** the G12 tool `fuhglgraphics_asset_creator` (`tools/asset_creator/`, built with
-`FUHGLGRAPHICS_WITH_QT=ON` + `FUHGLGRAPHICS_BUILD_TOOLS=ON`): create/load/edit assets with a
-data-structures dock (scene tree + inspector + asset browser), a viewport rendered by the G3
-`DeferredRenderer`, and an LLM chat over **MCP** — where the MCP surface also exposes the
+**Goal:** the G12 editor `fuhglgraphics_editor` (`tools/editor/`, Qt-free): create/load/edit assets with a
+scene tree + inspector + asset browser, a viewport rendered by the G3
+`DeferredRenderer`, and an **MCP** console — where the MCP surface also exposes the
 **procedural functions (G24–G31)** and the **deferred-render settings (incl. G13 water)**.
-Design: [docs/ASSET_CREATOR.md](../ASSET_CREATOR.md). The Qt-free MCP layer lives in the
+Design: [docs/EDITOR.md](../../EDITOR.md). The Qt-free MCP layer lives in the
 library: `include/fuhglgraphics/mcp/`.
 
 ## 1. The MCP layer (Qt-free, unit-tested — `mcp/`)
@@ -39,7 +38,7 @@ they return the generated **data** and answer `"attached": false`.
 ## 2. Standalone MCP server (headless, Qt-free)
 
 `tools/mcp_server` builds `fuhglgraphics_mcp_server` — speaks MCP on stdio, so **any** MCP
-client (or the asset creator via a server command) can use the catalog; headless it serves
+client  can use the catalog; headless it serves
 scene/render/water/procedural-data tools (attach answers `attached: false` without GL):
 
 ```bash
@@ -55,35 +54,25 @@ printf '%s\n' \
 # id 5 -> {"preset":"dungeon","cells":[{"x":0,"z":0,"tile":"pillar","rot":2}, ...], ...}
 ```
 
-## 3. The asset creator tool
+## 3. The editor
 
 ```bash
-fuhglgraphics_asset_creator [--project scene.fasset] [--lang en|de]
+fuhglgraphics_editor [scene.fasset] [--screenshot out.png --frames N --select NODE]
 ```
 
-- **Left dock:** scene tree (add child/shape/light/water, load glTF, remove), inspector
-  (name, TRS, per-node effect toggles, common renderer params, G13 water params), asset
-  browser (project folder; double-click a `.gltf/.glb` to load it under the selection;
-  P5: `.gltf/.glb` rows show rendered **thumbnails** cached in `<project>/.cache/thumbs`).
-- **Center:** G3 viewport — orbit camera (left-drag rotate, right/middle-drag pan, wheel
-  zoom), click to pick (`scene::pick`), all edits as `QUndoCommand`s (undo/redo in the Edit
-  menu). P5: a **3D gizmo** on the selected node (View menu or `T`/`R`/`S` for
-  translate/rotate/scale — drag the colored axes/rings, the center cube = screen-plane move
-  / uniform scale; each drag is one undoable command) and **animation playback**
-  (View → Play animation or `Space`; node TRS at play start is restored on stop).
-- **Right dock:** MCP chat. Settings dialog: server command — an external MCP server
-  (stdio, JSON-RPC 2.0; API keys come from the environment, never from the project file)
-  or `builtin`, which serves the in-repo catalog **in-process** against the open document.
-  Type a message to chat, or call a tool directly: `/procedural_lsystem {"preset":"tree","attach":true}`.
-  Tool results carrying an `assetAction` object are applied as undoable commands
-  (LLM → editor bridge).
-- **Project file:** own `.fasset` JSON (`io::Json` + `scene::serialize` + `io::writeJson`);
-  imported assets are content-hash cached in `<project>/.cache` (G11 `io::AssetCache`).
-  **Export:** File → "Export glTF (.glb)..." writes the scene as glTF 2.0 binary via
-  `io::exportSceneGlb` (pure CPU, no GL context needed; mesh entries with CPU `meshData`
-  are exported, mesh-less entries are skipped and reported; round-trips through
-  `io::loadGltf`).
-- **UI language:** English default, German first translation (`--lang de`, QTranslator).
+Qt-free (FuhGLCore window + G41 UI + G3 renderer), see [docs/EDITOR.md](../../EDITOR.md):
+
+- **Left:** scene tree. **Center:** G3 viewport - orbit camera (right-drag rotate, middle-drag
+  pan, wheel zoom), click to pick (`scene::pick`), translate/rotate/scale gizmo (`W`/`E`/`R`; one
+  undoable command per drag). **Right tabs:** Inspector (name, TRS, light), Assets (project
+  folder: `.fasset`/`.glb`/`.gltf`, double-click opens/imports), Console, Log.
+- **Edits are commands:** Ctrl+Z / Ctrl+Y undo/redo; the same command stack serves MCP.
+- **Console tab:** `help`, `tools`, `<tool> {json}` against the in-process catalog, e.g.
+  `procedural_lsystem {"preset":"tree","attach":true}`; external LLM clients use
+  `fuhglgraphics_mcp_server`.
+- **Project file:** `.fasset` JSON (`scene::serialize` + `io::writeJson`). **Export:** File ->
+  "Export glTF (.glb)..." via `io::exportSceneGlb` (pure CPU; mesh-less entries are skipped and
+  reported; round-trips through `io::loadGltf`).
 
 ## 4. Library-side JSON for render settings (G11 config)
 
@@ -99,4 +88,4 @@ files and by any JSON renderer config.
   resolver), the stdio server end-to-end over stringstreams, `io::AssetCache`.
 - CI `build-and-test`: stdio smoke of `fuhglgraphics_mcp_server` (initialize → tools/list
   → `render_set_param` / `procedural_noise` / `procedural_wfc`) and
-  `xvfb-run fuhglgraphics_asset_creator --version` (Linux WITH_QT job).
+  `fuhglgraphics_editor_smoke` (label `gl_context`).

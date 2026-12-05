@@ -4,7 +4,7 @@
 [FuhGLCore](https://github.com/FuhMhanShu/FuhGLCore).** FuhGlGraphics is the application
 layer above FuhGLCore's GL/window/math core: it adds a new deferred renderer, glTF 2.0
 asset loading, a scene graph, GPU particles, animation, light probes, decals and engine
-infrastructure (asset cache, JSON config, minimal Qt6 editor) — see the agreed
+infrastructure (asset cache, JSON config, Qt-free editor) — see the agreed
 requirements [G1–G11](docs/REQUIREMENTS.md).
 
 > 🇩🇪 **Deutsche Version:** [README.de.md](README.de.md) · Deutsche Doku: [docs/de/](docs/de/tutorials/README.md)
@@ -17,12 +17,8 @@ requirements [G1–G11](docs/REQUIREMENTS.md).
   this order: `-DFUHGLGRAPHICS_FUHGLCORE_DIR=<path>` (local checkout, `add_subdirectory`)
   → `find_package(FuhGLCore)` (installed) → FetchContent fallback from
   `github.com/FuhMhanShu/FuhGLCore` (`FUHGLGRAPHICS_FUHGLCORE_GIT_TAG`, default `main`).
-  Linked as `FuhGLCore::fuhglcore` (PUBLIC). In qmake projects:
-  `qmake6 "FUHGLCORE_DIR=/path/to/FuhGLCore" ...` + `include($$FUHGLCORE_DIR/fuhglcore.pri)`.
-- **Qt6 (direct, optional)** — only for editors/tools (`editor/`, built with
-  `FUHGLGRAPHICS_WITH_QT=ON`, default). CMake: `find_package(Qt6 COMPONENTS Widgets
-  OpenGLWidgets)`; qmake: `QT += widgets openglwidgets`. The library core stays Qt-free;
-  build with `-DFUHGLGRAPHICS_WITH_QT=OFF` for headless use.
+  Linked as `FuhGLCore::fuhglcore` (PUBLIC).
+- **No Qt.** Editor, tools and tests only use the engine's own stack (FuhGLCore window + G41 UI + G3 renderer).
 - Otherwise only the C++17 standard library (own minimal JSON parser, own DEFLATE/zlib +
   PNG + baseline JPEG decoders for glTF textures, own test fixtures — no nlohmann, no
   vendored CC-BY sample assets).
@@ -35,7 +31,7 @@ so far — one row per requirement, with tutorial and screenshot (all screenshot
 
 | Req | Feature | Tutorial | Screenshot |
 | --- | ------- | -------- | ---------- |
-| G1 | FuhGLCore dependency wiring (CMake/qmake) | — | — |
+| G1 | FuhGLCore dependency wiring (CMake) | — | — |
 | G3 | Deferred renderer `render::DeferredRenderer`: extended G-buffer (albedo+normal, metallic/roughness/AO, emissive, motion vectors, material ID), PBR lighting on FuhGLCore lights/shadows/IBL, post chain (TAA → FSR1-style upscale → ACES tonemap) with per-effect toggles | [G3](docs/en/tutorials/g3_deferred_renderer.md) | [g3_deferred_1280x720.png](docs/images/g3_deferred_1280x720.png) |
 | G4 | glTF 2.0 asset loading: `io::loadGltf()` (.gltf/.glb, own JSON parser) + `io::instantiateGltf()` onto the G9 scene graph | [G4](docs/en/tutorials/g4_gltf_loader.md) | [g4_gltf_ship.png](docs/images/g4_gltf_ship.png) |
 | G5 | GPU particles `particles::ParticleSystem` (compute on GL >= 4.3, CPU fallback) as G9 `ParticleEmitterComponent`, rendered in the G3 "particles" post pass | [G5](docs/en/tutorials/g5_particles.md) | [g5_particles_fire.png](docs/images/g5_particles_fire.png) |
@@ -63,7 +59,7 @@ so far — one row per requirement, with tutorial and screenshot (all screenshot
 | G29 | SDF / 3D fractals: `procedural::sdf` primitives + `smoothMin` + `mandelbulb` DE; `procedural::meshFromSdf` meshes any SDF via G25 marching cubes | [G29](docs/en/tutorials/g29_mandelbulb.md) | [g29_mandelbulb_wide.png](docs/images/g29_mandelbulb_wide.png) |
 | G30 | Procedural creatures: `procedural::Skeleton` graph + `creatureSdf` smooth-min SDF + simplex detail; `meshCreature` via G25 with curvature in the vertex color; `bakeCreatureMaps` object-space noise skin maps | [G30](docs/en/tutorials/g30_creature.md) | [g30_creature_wide.png](docs/images/g30_creature_wide.png) |
 | G31 | World generator `procedural::generateWorld(WorldGenParams)`: a whole world "aus einem Guss" (`Mode::World` / `worldPresetParams()`: terrain + WFC city on a leveled plate with a street gate + villages + hamlets with road-facing houses on pads, one road network), or a landscape (spline relief, terracing, rivers, Whittaker biomes, G37 vegetation) or WFC city (street-facing procedural houses with real rooms, metric-UV POM materials per facade/roof — brick, plaster, stone, timber, adobe, concrete; climate-aware: no stone houses in the tropics — selectable/wet roads); deterministic per seed | [G31](docs/en/tutorials/g31_worldgen.md) | [g31_worldgen_world_map.png](docs/images/g31_worldgen_world_map.png) |
-| G12 | Asset creator Qt tool `fuhglgraphics_asset_creator` + MCP: scene tree/inspector/asset browser, G3 viewport with picking, LLM chat over stdio JSON-RPC 2.0; the MCP catalog (`mcp/`) exposes the procedural G24–G31 functions, the deferred-render settings (`Effect`/`EffectParams`) and the G13 water params; Qt-free stdio MCP server `fuhglgraphics_mcp_server`; `.fasset` JSON projects, G11 asset cache | [G12](docs/en/tutorials/g12_asset_creator.md) | — |
+| G12 | Editor + MCP (the Qt asset creator was replaced by the Qt-free `fuhglgraphics_editor`): scene tree/inspector/asset browser, G3 viewport with picking, LLM chat over stdio JSON-RPC 2.0; the MCP catalog (`mcp/`) exposes the procedural G24–G31 functions, the deferred-render settings (`Effect`/`EffectParams`) and the G13 water params; Qt-free stdio MCP server `fuhglgraphics_mcp_server`; `.fasset` JSON projects, G11 asset cache | [G12](docs/en/tutorials/g12_asset_creator.md) | — |
 | G37 | Ecophysiological vegetation generator `procedural::VegetationGenerator` — life forms (tree / shrub / palm), climate-picked species families (conifer, oak, poplar, willow, acacia, rainforest emergent …), eco-driven grass tufts + world scatter (`procedural/grass.hpp`): Space Colonization toward light attractors (open tree → broad crown, dense stand → self-pruning, tall trunk, small top crown), climate→geometry rules (drip tips / needles / thorns / succulents / wind-flagged), Da Vinci pipe-model radii, leaf & bark shader params (age, autumn ramp, G33 SSS, moss on the wet side); G31 landscape trees use it | [G37](docs/en/tutorials/g37_vegetation.md) | [g37_vegetation_wide.png](docs/images/g37_vegetation_wide.png) |
 | G38 | Weather system `weather::WeatherSystem` (seeded CPU state machine: smooth transitions clear→storm, time-of-day sun path with seasons, moon phases + moonlight, stars, wetness lag, lightning schedule) as `scene::WeatherComponent` → `FrameData::weather` → `DeferredRenderer::render(..., weather)`: `Effect::Sky` procedural sky + clouds, `Effect::Lightning` flash + bolt, G21 volumetric coverage + G22 wetness + eye-adaptation exposure + weather-scaled god rays / lens flare, rain via `weather::makeRainEmitter` (G5); day/night cycle of a generated world (`worldgen_screenshot --mode daycycle`); volumetric clouds, rain streaks, surface-dependent wetness (cobbles mirror, meadows stay matte; `--mode rain`); G19 serialization | [G38](docs/en/tutorials/g38_weather.md) | [g38_weather_rain.png](docs/images/g38_weather_rain.png) |
 | G40 | Flexible custom post passes `render::DeferredRenderer::PostPass` (`addPostPass`/`removePostPass`/`setPostPassEnabled`, `"@chain"` chain input) appended after the tonemap (`tonemap` → custom → `comic` → `present`), all stage resources reusable as pass inputs; built-in `Effect::ComicLook` comic/cel look (posterize + Sobel ink edges) as example, `examples/comic_screenshot` | [G40](docs/en/tutorials/g40_custom_post_passes.md) | [g40_comic_on.png](docs/images/g40_comic_on.png) |
@@ -73,7 +69,7 @@ so far — one row per requirement, with tutorial and screenshot (all screenshot
 | G45 | Glass `render::GlassMaterial` / `scene::GlassComponent`, `Effect::Glass` forward pass: exact dielectric Fresnel, Snell refraction with dispersion (Cauchy fit from IOR + Abbe number), thin panes vs. solid lens bodies (second refraction at the back → a crystal ball shows the scene upside down), Beer–Lambert absorption, frosted glass, GGX highlights, sky + screen-space reflections | [G45](docs/en/tutorials/g43_g45_sea_fire_glass.md) | [g45_zombie_cave_glass.png](docs/images/g45_zombie_cave_glass.png) |
 
 Next: **G12 P5 polish** (3D gizmo, thumbnails) — see [REQUIREMENTS.md](docs/REQUIREMENTS.md)
-and [ASSET_CREATOR.md](docs/ASSET_CREATOR.md); **G11** is partially in place
+and [EDITOR.md](docs/EDITOR.md); **G11** is partially in place
 (`io::AssetCache` content-hash cache, `scene::effectsToJson` JSON render config,
 `editor::GlViewportWidget`).
 Baseline: OpenGL 3.3 core (GL 4.3 gates GPU particles/skinning, macOS ≤ 4.1), inherited
@@ -82,15 +78,14 @@ from FuhGLCore.
 ## Build
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DFUHGLGRAPHICS_WITH_QT=OFF \
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
     -DFUHGLGRAPHICS_FUHGLCORE_DIR=/path/to/FuhGLCore   # optional, see above
 cmake --build build
 ctest --test-dir build --output-on-failure -L unit
 cmake --install build --prefix <prefix>   # provides find_package(FuhGlGraphics)
 ```
 
-Options: `-DFUHGLGRAPHICS_WITH_QT=ON|OFF` (default ON),
-`-DFUHGLGRAPHICS_BUILD_TESTS=ON` (default), `-DFUHGLGRAPHICS_BUILD_EXAMPLES=ON` (default;
+Options: `-DFUHGLGRAPHICS_BUILD_TESTS=ON` (default), `-DFUHGLGRAPHICS_BUILD_EXAMPLES=ON` (default;
 screenshot tool in `examples/`), `-DFUHGLGRAPHICS_ENABLE_HARDENING=ON` (default;
 compiler/linker hardening flags, see [DEVELOPMENT.md](docs/DEVELOPMENT.md)),
 `-DFUHGLGRAPHICS_FUHGLCORE_DIR=<path>`, `-DFUHGLGRAPHICS_FUHGLCORE_GIT_TAG=<ref>`.
@@ -102,9 +97,6 @@ find_package(FuhGlGraphics REQUIRED)
 target_link_libraries(your_app PRIVATE FuhGlGraphics::fuhglgraphics)
 ```
 
-**qmake alternative** (Qt build system): `qmake6 "FUHGLCORE_DIR=/path/to/FuhGLCore"
-FuhGlGraphics.pro && make` builds the static library `libfuhglgraphics.a`.
-`FUHGLGRAPHICS_WITH_QT=0` (qmake var) builds the Qt-free headless core.
 
 ## Documentation
 

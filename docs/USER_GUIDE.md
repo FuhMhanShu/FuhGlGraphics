@@ -9,10 +9,7 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   math itself — `fuhgl::gl`, `fuhgl::Window`, `fuhgl::math` and the FuhGLCore pipelines
   come from [FuhGLCore](https://github.com/FuhMhanShu/FuhGLCore). FuhGlGraphics links
   `FuhGLCore::fuhglcore` PUBLIC, so consumers get it transitively.
-- **Qt6 for editors/tools (G2).** The library core is Qt-free; Qt6 (`Widgets`,
-  `OpenGLWidgets`) is only used by `editor/` — a minimal editor with viewport
-  (`QOpenGLWidget`), scene tree, inspector and asset browser. Build headless with
-  `-DFUHGLGRAPHICS_WITH_QT=OFF`.
+- **No Qt.** Editor and tools use FuhGLCore's window plus the G41 UI; the whole repository builds without Qt.
 - **Deferred renderer (G3).** `fuhglgraphics::render::DeferredRenderer` builds on FuhGLCore's
   `RenderGraph` + `ShadowMap`/`CascadeShadowMap`/`Environment` with an extended G-buffer
   (albedo+normal, metallic/roughness/AO, emissive, motion vectors, material ID — see
@@ -399,23 +396,21 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   (`include/fuhglgraphics/io/asset_cache.hpp`) is the on-disk asset cache keyed by the
   FNV-1a 64 content hash (`open(dir)`, `put(path)`, `get(hash, ext)`); the JSON config for
   render settings is `scene::effectsToJson`/`effectsFromJson`/`setEffectParam` (in
-  `scene/serialize.hpp`, also used by `.fasset` and the MCP render tools). The minimal Qt
-  editor building block is `editor::GlViewportWidget`; the full editor surface is the G12
-  asset creator below.
-- **Asset creator + MCP (G12).** `fuhglgraphics_asset_creator` (`tools/asset_creator/`,
-  built with `FUHGLGRAPHICS_WITH_QT=ON` + `FUHGLGRAPHICS_BUILD_TOOLS=ON`):
-  `fuhglgraphics_asset_creator [--project scene.fasset] [--lang en|de]` — scene tree +
-  inspector + asset browser, G3-renderer viewport (orbit camera, click-picking), LLM chat
-  over MCP. The Qt-free MCP layer `mcp/` (`mcp::jsonrpc`, `mcp::tool_catalog`,
-  `mcp::mcp_server`) is usable without Qt; `fuhglgraphics_mcp_server` (`tools/mcp_server/`)
-  serves the catalog on stdio to any MCP client. The catalog tools: `scene_*`
+  `scene/serialize.hpp`, also used by `.fasset` and the MCP render tools). The editor
+  core is `editor::EditorDocument`; the editor itself is `fuhglgraphics_editor` below.
+- **Editor + MCP (G12).** `fuhglgraphics_editor [scene.fasset] [--screenshot out.png --frames N
+  --select NODE]` (`tools/editor/`, built with `FUHGLGRAPHICS_BUILD_TOOLS=ON`, Qt-free): menu
+  bar, scene tree, inspector, G3-renderer viewport (orbit/pan/zoom, click-picking, gizmo), asset
+  browser, MCP console, undo/redo (Ctrl+Z/Y) and Ctrl+S/O/N. The MCP layer `mcp/`
+  (`mcp::jsonrpc`, `mcp::tool_catalog`, `mcp::mcp_server`); `fuhglgraphics_mcp_server`
+  (`tools/mcp_server/`) serves the catalog on stdio to any MCP client. The catalog tools: `scene_*`
   (list/add/remove/set_trs/add_shape/add_light), `render_list_effects` / `render_set_effect` /
   `render_get_settings` / `render_set_param` / `render_set_params` (deferred-render settings),
   `water_add_to_scene` / `water_get_params` / `water_set_params` (G13), and the procedural
   `procedural_noise` / `procedural_marching_cubes` / `procedural_lsystem` / `procedural_wfc` /
   `procedural_voronoi` / `procedural_sdf` / `procedural_creature` / `procedural_worldgen`
   (G24–G31; `attach:true` adds the generated mesh as a scene node when the host has GL
-  resolvers). Quick start: [G12 tutorial](en/tutorials/g12_asset_creator.md).
+  resolvers). Details: [EDITOR.md](EDITOR.md), [G12 tutorial](en/tutorials/g12_asset_creator.md).
 
 ## Error handling
 

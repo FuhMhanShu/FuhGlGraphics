@@ -3,6 +3,7 @@
 #include <fuhglgraphics/command/command.hpp>
 #include <fuhglgraphics/command/scene_commands.hpp>
 #include <fuhglgraphics/editor/transform_math.hpp>
+#include <fuhglgraphics/io/glb_export.hpp>
 #include <fuhglgraphics/mcp/tool_catalog.hpp>
 #include <fuhglgraphics/scene/component.hpp>
 #include <fuhglgraphics/scene/node.hpp>
@@ -222,6 +223,9 @@ void EditorApp::buildMenus() {
     file.add("Import glTF...", [this] {
         showPathDialog("Import glTF / GLB", "model.glb", [this](const std::string& p) { actionImportGltf(p); });
     });
+    file.add("Export glTF (.glb)...", [this] {
+        showPathDialog("Export glTF binary (.glb)", "scene.glb", [this](const std::string& p) { actionExportGlb(p); });
+    });
     file.addSeparator();
     file.add("Quit", [this] { actionQuit(); }, "Ctrl+Q");
 
@@ -403,6 +407,17 @@ bool EditorApp::actionSaveAs(const std::string& path) {
         return false;
     }
     logMessage("saved " + path);
+    return true;
+}
+
+bool EditorApp::actionExportGlb(const std::string& path) {
+    int skipped = 0;
+    std::string err;
+    if (!io::exportSceneGlb(doc_.scene(), path, &skipped, &err)) {
+        logMessage("export failed: " + err);
+        return false;
+    }
+    logMessage("exported " + path + " (" + std::to_string(skipped) + " mesh-less entries skipped)");
     return true;
 }
 

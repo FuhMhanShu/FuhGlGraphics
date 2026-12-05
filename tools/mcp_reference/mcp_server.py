@@ -10,7 +10,7 @@ Speaks MCP over **stdio** (line-delimited JSON-RPC 2.0, the MCP stdio
 transport) so the asset creator's chat panel can connect to it with the
 server command:
 
-    python3 tools/asset_creator/mcp_server.py
+    python3 tools/mcp_reference/mcp_server.py
 
 and exposes tools that combine LLM chat with FuhGlGraphics features:
 
@@ -37,7 +37,7 @@ and exposes tools that combine LLM chat with FuhGlGraphics features:
 
 Optional loopback HTTP mode for direct editor control (no stdio client):
 
-    python3 tools/asset_creator/mcp_server.py --http 8765
+    python3 tools/mcp_reference/mcp_server.py --http 8765
     GET  http://127.0.0.1:8765/health
     GET  http://127.0.0.1:8765/tools
     POST http://127.0.0.1:8765/call   {"name": "inspect_gltf", "arguments": {"path": "..."}}

@@ -212,7 +212,6 @@ in Weltkoordinaten erneut aus (baryzentrische Koordinaten) und interpoliert die 
 
 ## Erweiterungsideen
 
-TTF-Atlas-Backend hinter `ui::Font` (über Qt rasterisieren bei `FUHGLGRAPHICS_WITH_QT=ON`;
-brächte auch echte Unicode-Glyphen), mehrzeiliges Textfeld, Tab-Widget,
+TTF-Atlas-Backend hinter `ui::Font` (brächte echte Unicode-Glyphen),
 UI-Layout-Serialisierung über `io::json` (G19), MCP-Tools, die UI-Zustand treiben
 (`mcp::ToolHost` → `Property` → Widgets).

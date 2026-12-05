@@ -3,7 +3,7 @@
 > 🇬🇧 **English version:** [docs/en/tutorials/g19_serialization.md](../../en/tutorials/g19_serialization.md)
 
 **Ziel:** eine G9-`scene::Scene` als JSON speichern und laden — Basis für speicherbare Demos und
-die `.fasset`-Projektdateien des Asset Creators (G12). `scene/serialize.hpp` wandelt den
+die `.fasset`-Projektdateien des Editors (G12). `scene/serialize.hpp` wandelt den
 Szenengraphen nach/von `io::Json` um: Node-Hierarchie (Name + Translation/Rotation/Scale),
 per-Node-Effekte (Liste + Parameter), Instancing sowie die reinen Daten-Komponenten —
 `MeshComponent`-Einträge (Material-Parameter, materialId, castShadow, localOffset),
