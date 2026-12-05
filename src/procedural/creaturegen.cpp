@@ -421,15 +421,15 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
         if (an.view == AnatomyView::Muscles) d = sminK(tMuscle, tBone, 0.3f * an.muscleBlendK);
         return d;
     }
-    tSkin = sminK(tSkin, tLimb[2], 0.8f * tissueK);
-    tSkin = sminK(tSkin, tLimb[3], 0.8f * tissueK);
-    tSkin = sminK(tSkin, tLimb[0], 0.3f * tissueK);
-    tSkin = sminK(tSkin, tLimb[1], 0.3f * tissueK);
+    tSkin = sminK(tSkin, tLimb[2], 1.f * tissueK);
+    tSkin = sminK(tSkin, tLimb[3], 1.f * tissueK);
+    tSkin = sminK(tSkin, tLimb[0], 0.5f * tissueK);
+    tSkin = sminK(tSkin, tLimb[1], 0.5f * tissueK);
     if (tSkin < 1e8f || tBoneHull < 1e8f || tFat < 1e8f) {
         // skin over the tissue body: smooth hull of the muscles, subcutaneous bones (skull,
         // clavicles, iliac crest, knees, shins, ankles) and fat pads, plus the fat layer
         float tb = sminK(tSkin, tFat, tissueK);
-        tb = sminK(tb, tBoneHull, 0.35f * tissueK);
+        tb = sminK(tb, tBoneHull, 0.6f * tissueK);
         dSkin = sminK(dSkin, tb, an.skinBlendK);
         // (deep bones and head tissue stay out of the surface; the hull already holds the muscles)
         dBone = sminK(dBone, tBoneHull, an.boneBlendK);

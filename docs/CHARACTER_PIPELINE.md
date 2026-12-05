@@ -260,9 +260,9 @@ occupancy; `compare.py` measures widths/depths per height fraction like on the s
 overlays (red both, blue model only, grey reference only). Build the profiler against
 `libfuhglgraphics.a` + `libfuhglcore.a` (C++17). Current state: crotch height, leg/arm
 positions and the front widths of waist and hips are within ~0.01–0.02 H; the torso is still
-~0.03 H too deep (side view), female hips/buttocks a bit full, limbs ~10 % thick, feet wide.
+~0.02 H too deep (side view), calves ~0.01 H thick; the lower belly recedes to the pubis (no box
+edge at the groin), softer limb/bone blends.
 
-**Open points (next steps)**: torso still box-like (waist taper, male V-shape, female
-curves), thigh-to-hip transition too narrow at the top, hands/feet still mitten/block
-shapes, ears beside the head too large, a bulge under the male chin, faint lines on the
-chest in the skin view.
+**Open points (next steps)**: crease lines at the outer hip/thigh and on the chest,
+flat shoulder shelf, hands/feet still mitten/block shapes, ears beside the head too large,
+a bulge under the male chin.
