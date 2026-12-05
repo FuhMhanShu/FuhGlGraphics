@@ -1,5 +1,7 @@
 #include "fuhglgraphics/shader/shader_library.hpp"
+#include "fuhglgraphics/assets/asset_database.hpp"
 
+#include <algorithm>
 #include <fuhgl/gl/loader.hpp>
 #include <fuhgl/gl/program.hpp>
 #include <fuhgl/gl/shader.hpp>
@@ -189,15 +191,58 @@ std::string ShaderLibrary::source(const std::string& name, bool* found) const {
         if (found) *found = true;
         return ss.str();
     }
+    std::string fromDb;
+    if (readFromAssets(n, fromDb)) {
+        if (found) *found = true;
+        return fromDb;
+    }
     const auto it = embedded_.find(n);
     if (found) *found = it != embedded_.end();
     return it != embedded_.end() ? it->second : std::string();
+}
+
+void ShaderLibrary::attachAssets(assets::AssetDatabase* db, const std::string& pathPrefix, bool autoScan) {
+    std::lock_guard<std::recursive_mutex> l(mutex_);
+    assets_ = db;
+    assetPrefix_ = pathPrefix;
+    assetAutoScan_ = autoScan;
+    watched_.clear(); // stamps change meaning: re-read on the next build/poll
+}
+
+assets::AssetDatabase* ShaderLibrary::assets() const {
+    std::lock_guard<std::recursive_mutex> l(mutex_);
+    return assets_;
+}
+
+bool ShaderLibrary::readFromAssets(const std::string& name, std::string& out) const {
+    if (!assets_ || !assets_->isOpen()) return false;
+    assets::AssetRecord rec;
+    const std::string rel = assetPrefix_ + name;
+    return assets_->findByPath(rel, rec) && assets_->readSource(rel, out);
+}
+
+long long ShaderLibrary::stampOf(const std::string& name) const {
+    const long long m = fileMtime(overridePath(name));
+    if (m != -1) return m;
+    if (assets_ && assets_->isOpen()) {
+        assets::AssetRecord rec;
+        if (assets_->findByPath(assetPrefix_ + name, rec)) return static_cast<long long>(rec.contentHash & 0x7fffffffffffffffull);
+    }
+    return -1; // embedded
 }
 
 std::vector<std::string> ShaderLibrary::sourceNames() const {
     std::lock_guard<std::recursive_mutex> l(mutex_);
     std::vector<std::string> names;
     for (const auto& kv : embedded_) names.push_back(kv.first);
+    if (assets_ && assets_->isOpen()) {
+        for (const assets::AssetRecord& r : assets_->records())
+            if (r.type == assets::AssetType::Shader && r.path.compare(0, assetPrefix_.size(), assetPrefix_) == 0) {
+                const std::string n = r.path.substr(assetPrefix_.size());
+                if (!embedded_.count(n)) names.push_back(n);
+            }
+        std::sort(names.begin(), names.end());
+    }
     return names;
 }
 
@@ -422,7 +467,7 @@ void ShaderLibrary::writeDisk(std::uint64_t key, const Binary& b) {
 }
 
 void ShaderLibrary::watch(const std::string& name) {
-    watched_[name] = fileMtime(overridePath(name)); // -1 = embedded (no override file)
+    watched_[name] = stampOf(name); // -1 = embedded (no override file / database entry)
 }
 
 bool ShaderLibrary::build(fuhgl::Program& target, const ProgramDesc& desc, std::string* log) {
@@ -540,11 +585,17 @@ std::size_t ShaderLibrary::memoryCacheBytes() const {
     return b;
 }
 
+void ShaderLibrary::watchSource(const std::string& name) {
+    std::lock_guard<std::recursive_mutex> l(mutex_);
+    watch(normalizeName(name));
+}
+
 bool ShaderLibrary::pollChanges() {
     std::lock_guard<std::recursive_mutex> l(mutex_);
     bool changed = false;
+    if (assets_ && assetAutoScan_ && assets_->isOpen()) assets_->scan();
     for (auto& kv : watched_) {
-        const long long now = fileMtime(overridePath(kv.first));
+        const long long now = stampOf(kv.first);
         if (now != kv.second) {
             kv.second = now;
             changed = true;

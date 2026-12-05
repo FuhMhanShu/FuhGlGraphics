@@ -9,6 +9,11 @@
 ///   (C++ strings) are the default; setSourceDirectory(dir) lets files under `dir` with the
 ///   same relative name override them — exportSources(dir) writes the embedded set there to
 ///   start editing. Disk files are watched for hot reload (pollChanges()).
+/// - **Asset database** (B4): attachAssets(db, "shaders/") resolves names through the project's
+///   AssetDatabase (`<prefix><name>`): lookup order is override directory > database > embedded.
+///   Change tracking uses the database's content hash (pollChanges() rescans the project), so a
+///   shader edited in the project folder hot-reloads like an override file, and a database
+///   file shadows an embedded source of the same name.
 /// - **Preprocessing** (pure CPU, unit-testable): `#include "name"` (relative to the including
 ///   file first, then from the library root; `#pragma once`; cycles and depth > 32 are
 ///   errors), `#version` stays first (the root's, or the first one found in an include;
@@ -33,6 +38,10 @@
 namespace fuhgl {
 class Program;
 } // namespace fuhgl
+
+namespace fuhglgraphics::assets {
+class AssetDatabase;
+} // namespace fuhglgraphics::assets
 
 namespace fuhglgraphics::shader {
 
@@ -114,6 +123,11 @@ public:
     /// ("" = none). Overridden files are watched by pollChanges().
     void setSourceDirectory(const std::string& dir);
     std::string sourceDirectory() const;
+    /// @brief Resolves sources through a project database as well (nullptr = detach). Names map
+    /// to `<pathPrefix><name>`; the database is not owned and must outlive the library (or be
+    /// detached). With `autoScan`, pollChanges() calls db->scan() first.
+    void attachAssets(assets::AssetDatabase* db, const std::string& pathPrefix = "shaders/", bool autoScan = true);
+    assets::AssetDatabase* assets() const;
     /// @brief Writes every embedded source to `dir/<name>` (creating directories). Returns
     /// the number of files written, -1 on error.
     int exportSources(const std::string& dir) const;
@@ -141,6 +155,9 @@ public:
     /// @brief Checks the modification time of every override file a built program used;
     /// returns true (and bumps generation()) when any changed since it was read.
     bool pollChanges();
+    /// @brief Starts watching a source for pollChanges() without a build (build() does this
+    /// for every file a program used).
+    void watchSource(const std::string& name);
     /// @brief Incremented by every detected change — owners compare it to rebuild.
     std::uint64_t generation() const;
     /// @brief Files (virtual names) the last build of program `programName` depended on.
@@ -163,11 +180,16 @@ private:
     void writeDisk(std::uint64_t key, const Binary& b);
     void watch(const std::string& name);
     std::string overridePath(const std::string& name) const;
+    bool readFromAssets(const std::string& name, std::string& out) const;
+    long long stampOf(const std::string& name) const; // override mtime, else database hash, else -1
 
     mutable std::recursive_mutex mutex_;
     std::map<std::string, std::string> embedded_;
     std::string sourceDir_;
     std::string binaryDir_;
+    assets::AssetDatabase* assets_ = nullptr;
+    std::string assetPrefix_;
+    bool assetAutoScan_ = true;
     bool memoryCache_ = true;
     std::map<std::uint64_t, Binary> binaries_;
     std::map<std::string, long long> watched_; ///< override file -> mtime when read

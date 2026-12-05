@@ -636,6 +636,19 @@ bool AssetDatabase::load(const AssetId& id, std::vector<unsigned char>& out) con
     return key != 0 && readFile(impl_->derived(key), out);
 }
 
+bool AssetDatabase::readSource(const std::string& path, std::string& out) const {
+    fs::path root;
+    {
+        std::lock_guard<std::mutex> l(impl_->mutex);
+        if (!impl_->open) return false;
+        root = impl_->root;
+    }
+    std::vector<unsigned char> bytes;
+    if (!readFile(root / normalizeRel(path), bytes)) return false;
+    out.assign(bytes.begin(), bytes.end());
+    return true;
+}
+
 std::future<std::vector<unsigned char>> AssetDatabase::loadAsync(const AssetId& id) const {
     return std::async(std::launch::async, [this, id]() {
         std::vector<unsigned char> out;

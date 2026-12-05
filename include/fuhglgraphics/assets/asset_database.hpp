@@ -134,6 +134,10 @@ public:
     // --- loading --------------------------------------------------------------------------
     /// @brief Derived bytes of an imported asset (false when not imported / missing).
     bool load(const AssetId& id, std::vector<unsigned char>& out) const;
+    /// @brief The *source* text of a project file (path relative to the root) — for consumers
+    /// that do their own processing (the shader library keeps include line origins). false
+    /// when the file does not exist or the database is closed.
+    bool readSource(const std::string& path, std::string& out) const;
     /// @brief load() on a worker thread (the database must outlive the future).
     std::future<std::vector<unsigned char>> loadAsync(const AssetId& id) const;
 
