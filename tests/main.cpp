@@ -48,6 +48,7 @@ int main() {
     runWeatherTests();
     runUiTests();
     runUiWindowInputTests();
+    runUiTreeViewTests();
     runProfilerTests();
     runGpuAssetsTests();
     runSimFieldsTests();

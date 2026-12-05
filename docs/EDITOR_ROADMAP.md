@@ -49,7 +49,9 @@ and — since G2b — image decoding (`io/inflate`, `io/png`, `io/jpeg`, `io/ima
    callbacks into UI events (modifiers, text, wheel, HiDPI pointer scale, clipboard, per-widget
    cursor via `Widget::cursorKind()`, `onUnhandled` hook for the 3D view). Limits: no IME /
    dead keys on X11/Wayland, Wayland text is US-layout only, X11 clipboard without INCR.
-4. **Missing UI widgets** (list above), each with unit tests + a screenshot.
+4. **Missing UI widgets** (list above), each with unit tests + a screenshot. **Done:** TreeView
+   (`ui/tree_view.hpp`, scene-tree capable: lazy children, 100k rows, shown in the G41 screenshot).
+   **Open:** PropertyGrid, MenuBar / context menu, Tabs, Splitter, TextArea, drag & drop, in-UI file browser.
 5. **New editor `tools/editor`** on Window + UI + renderer: viewport, scene tree, inspector,
    asset browser (AssetDatabase), chat/MCP panel, profiler/graph views (A1).
 6. **MCP overhaul** (phase 15): scene / world / simulation API on the commands (incl. phase 12c:

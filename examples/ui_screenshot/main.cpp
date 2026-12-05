@@ -217,6 +217,35 @@ int main(int argc, char** argv) {
     bar.value = 0.65f;
     bar.showText = true;
 
+    // an editor-style scene tree (TreeView): nested nodes, one selected, a collapsed branch
+    auto& scenePanel = hud.root.add<ui::Panel>();
+    scenePanel.rect = {10.f, 96.f, 300.f, 250.f};
+    scenePanel.title = "Scene";
+    scenePanel.setLayout(std::make_unique<ui::VBoxLayout>());
+    auto& tree = scenePanel.add<ui::TreeView>();
+    tree.sizeHint.stretch = 1.f;
+    {
+        std::int64_t id = 0;
+        const std::int64_t world = id++, terrain = id++, lights = id++, sun = id++, lamp = id++, actors = id++;
+        const std::int64_t knight = id++, wizard = id++, sword = id++, props = id++, tree1 = id++, tree2 = id++;
+        tree.add(-1, world, "World");
+        tree.add(world, terrain, "Terrain 512 x 512");
+        tree.add(world, lights, "Lights");
+        tree.add(lights, sun, "Sun (directional)");
+        tree.add(lights, lamp, "Torch (point)");
+        tree.add(world, actors, "Characters");
+        tree.add(actors, knight, "Knight");
+        tree.add(knight, sword, "Sword");
+        tree.add(actors, wizard, "Wizard");
+        tree.add(world, props, "Vegetation");
+        tree.add(props, tree1, "Oak 01");
+        tree.add(props, tree2, "Oak 02");
+        tree.find(world)->expanded = true;
+        tree.find(lights)->expanded = true;
+        tree.find(actors)->expanded = true;
+        tree.select(sun);
+    }
+
     // a movable settings window showing the rest of the widget set
     auto& win = hud.root.add<ui::Panel>();
     win.rect = {static_cast<float>(args.width) - 390.f, 10.f, 380.f, 470.f};
