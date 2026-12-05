@@ -314,7 +314,10 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
                 const Vec3 ab = prim.b - prim.a;
                 const float l2 = fuhgl::math::dot(ab, ab);
                 const float t = l2 > 1e-12f ? fuhgl::math::clamp(fuhgl::math::dot(p - prim.a, ab) / l2, 0.f, 1.f) : 0.f;
-                const float prof = prim.tendon + (1.f - prim.tendon) * std::pow(std::fmax(0.f, std::sin(fuhgl::math::kPi * t)), 0.6f);
+                // zero slope at both ends (s^2 (3 - 2 s)): a steep profile end left a C1 kink in
+                // the field where t clamps -> thin crease lines at every muscle end
+                const float sn = std::fmax(0.f, std::sin(fuhgl::math::kPi * t));
+                const float prof = prim.tendon + (1.f - prim.tendon) * sn * sn * (3.f - 2.f * sn);
                 pd = fuhgl::math::length((p - prim.a) - ab * t) - (prim.ra + (prim.rb - prim.ra) * t) * prof;
             } else {
                 pd = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
@@ -331,7 +334,7 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
                     tMuscle = sminK(tMuscle, pd, an.muscleBlendK * prim.blend * 0.5f);
                     if (prim.part == BodyPart::Head) break;
                     {
-                        const bool arm = prim.part == BodyPart::ArmUpper || prim.part == BodyPart::ArmLower;
+                        const bool arm = prim.part == BodyPart::ArmUpper || prim.part == BodyPart::ArmLower || prim.part == BodyPart::Hand;
                         const bool leg = prim.part == BodyPart::LegUpper || prim.part == BodyPart::LegLower;
                         const float cx = prim.capsule ? 0.5f * (prim.a.x + prim.b.x) : prim.a.x;
                         if (arm || leg) {

@@ -509,7 +509,14 @@ void main() {
     o = vec4(pow(lin / (1.0 + lin), vec3(1.0 / 2.2)) * 1.25, 1.0);
 })GLSL"}}, "anatomy");
     const float h = bp.stature;
-    const m::Vec3 eye{0.f, 0.52f * h, 4.3f * h}, tgt{0.f, 0.5f * h, 0.f};
+    m::Vec3 eye{0.f, 0.52f * h, 4.3f * h}, tgt{0.f, 0.5f * h, 0.f};
+    // FUHGL_ANATOMY_CLOSE=<height fraction>[,<x: -1 skeleton, 0 muscles, 1 skin>[,<distance/H>]]: close-up
+    if (const char* cl = std::getenv("FUHGL_ANATOMY_CLOSE")) {
+        float fy = 0.75f, fx = 1.f, dist = 1.5f;
+        std::sscanf(cl, "%f,%f,%f", &fy, &fx, &dist);
+        eye = {fx * spacing, fy * h, dist * h};
+        tgt = {fx * spacing, fy * h, 0.f};
+    }
     const m::Mat4 vp = m::perspective(0.36f, static_cast<float>(W) / H, 0.1f, 50.f) * m::lookAt(eye, tgt, {0.f, 1.f, 0.f});
     G().glUseProgram(prog);
     G().glUniformMatrix4fv(0, 1, GL_FALSE, vp.m);

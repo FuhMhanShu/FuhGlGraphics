@@ -263,6 +263,12 @@ positions and the front widths of waist and hips are within ~0.01–0.02 H; the 
 ~0.02 H too deep (side view), calves ~0.01 H thick; the lower belly recedes to the pubis (no box
 edge at the groin), softer limb/bone blends.
 
-**Open points (next steps)**: crease lines at the outer hip/thigh and on the chest,
-flat shoulder shelf, hands/feet still mitten/block shapes, ears beside the head too large,
-a bulge under the male chin.
+Muscle bellies use a zero-slope fusiform profile (no crease lines where a muscle ends);
+hands get per-finger flesh segments (palm ray + three phalanges, thumb with thenar), the
+wrist/hand joints no longer add blobs. `FUHGL_ANATOMY_CLOSE="<fy>,<fx>,<dist>"` renders a
+close-up in the anatomy screenshot.
+
+**Open points (next steps)**: remaining crease at the outer thigh, shoulder/trapezius
+still lumpy, feet still block/boot shaped, ears too large, chest seam on the female
+breast. Head refinement is skipped for one lineup character (a second loop in front of
+the neck at the cut plane, pre-existing, not caused by the anatomy work).

@@ -521,7 +521,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         const int l3 = b.add("ankle" + suf, l2, an, bp.ankleR, {1.f, 1.f, 1.f}, BodyPart::Foot);
         const float toeR = 0.19f * bp.footLength;
         b.add("toe" + suf, l3, {an.x + sx * 0.01f * H, 0.55f * toeR, an.z + 0.55f * bp.footLength}, toeR,
-              {0.82f, 0.55f, 1.6f}, BodyPart::Foot);
+              {0.82f, 0.48f, 1.6f}, BodyPart::Foot);
         const float heelR = 0.16f * bp.footLength;
         b.add("heel" + suf, l3, {an.x, heelR, an.z - 0.12f * bp.footLength}, heelR, {0.9f, 1.f, 1.1f},
               BodyPart::Foot);
