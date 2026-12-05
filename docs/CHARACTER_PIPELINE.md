@@ -288,6 +288,9 @@ mouth 0.77. `character_screenshot <prefix> faces` renders bald head close-ups (f
 3/4) of the baked man/woman (`FUHGL_FACE_DIST` = camera distance in m).
 
 **Open points (next steps)**: remaining crease at the outer thigh, shoulder/trapezius
-still lumpy, chest seam on the female breast; face: dark under-eye bags (cheek pads/AO),
-mouth corners smeared, ear lobes flare a little, jaw line under the chin not crisp. Head refinement is skipped for one lineup character
+still lumpy, chest seam on the female breast; face: lip shapes still soft (no crisp
+vermilion border / cupid's bow), ear lobes flare a little, jaw line under the chin not crisp.
+(Fixed: eye bags = the lower lid shell stood 6-9 mm proud of the eyeball, now thinner and set
+back; the socket carve is no wider than the lids; the lip paint stays on the lip bodies;
+cheekbones sit lateral of the eyes.) Head refinement is skipped for one lineup character
 (zombie: a second loop in front of the neck at the cut plane, pre-existing).

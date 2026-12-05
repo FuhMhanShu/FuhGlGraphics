@@ -269,6 +269,8 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     const float yNostril = lerpF(-0.15f, -0.18f, g);
     const float yLipU = lerpF(-0.215f, -0.277f, g), yLipL = lerpF(-0.255f, -0.319f, g); // closed mouth line -0.298
     const float yChin = lerpF(-0.37f, -0.40f, g);
+    // eye line: half the head height (top..chin) like the reference heads
+    const float eyeLine = lerpF(-0.045f, -0.057f, g);
     // cranium: the brain case, kept low and wide (a high, narrow dome reads as an egg)
     b.add("cranium", head, hc + Vec3{0.f, 0.14f, -0.08f} * hh, 0.37f * hh, Vec3{0.78f, 0.82f, 0.95f} * lerpF(1.04f, 1.f, g), // full crown at the back
           BodyPart::Head);
@@ -299,7 +301,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
                              0.068f * hh * jawS * lerpF(0.8f, 1.f, g), {0.9f, 0.8f, 1.1f}, BodyPart::Head);
         b.s.nodes[static_cast<std::size_t>(jl)].linkToParent = false;
         // cheekbones (zygomatic arch): width at the eye line
-        const int zy = b.add(sd == 0 ? "zygoL" : "zygoR", head, at(sx * 0.21f, -0.11f, 0.1f), 0.075f * hh,
+        const int zy = b.add(sd == 0 ? "zygoL" : "zygoR", head, at(sx * 0.235f, eyeLine - 0.03f, 0.03f), 0.065f * hh, // lateral of the eye: below it read as eye bags
                              {1.f, 0.7f, 1.f}, BodyPart::Head);
         b.s.nodes[static_cast<std::size_t>(zy)].linkToParent = false;
     }
@@ -379,13 +381,13 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     const float eyeR = lerpF(0.06f, 0.056f, g) * hh; // ~25 mm eyeball (sheet: wide, open eyes)
     const float er = eyeR / hh;
     // reference heads: eyes at half the head height (top..chin), interpupillary 0.28
-    const float ex = 0.138f, ey = lerpF(-0.045f, -0.057f, g);
+    const float ex = 0.138f, ey = eyeLine;
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const std::string suf = sd == 0 ? "L" : "R";
         const float zs = surfZ(ex, ey);
         const Vec3 ec{sx * ex, ey, zs - 1.0f * er};
-        carve("socket" + suf, head, ec.x, ec.y + 0.004f, zs + 0.1f * er, 1.3f * er, {1.5f, 0.8f, 0.7f});
+        carve("socket" + suf, head, ec.x, ec.y + 0.004f, zs + 0.1f * er, 1.3f * er, {1.18f, 0.74f, 0.7f}); // no wider than the lids
         b.add("eye" + suf, head, at(ec.x, ec.y, ec.z), eyeR, {1.f, 1.f, 1.f}, BodyPart::Eye);
         // lid shells offset up/down from the eyeball: they leave a ~0.75 r almond opening
         // (the upper lid droops a little with age)
@@ -394,8 +396,9 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         // almond: the upper lid arch peaks slightly toward the nose, the lower lid is flatter
         feat("lidUpper" + suf, head, ec.x - sx * 0.12f * er, ec.y + (0.7f - droop) * er, ec.z, 1.05f * er,
              {1.3f, 1.f, 1.f}); // covers the iris top
-        feat("lidLower" + suf, head, ec.x + sx * 0.08f * er, ec.y - 0.9f * er, ec.z - 0.02f * er, 0.98f * er,
-             {1.28f, 0.85f, 1.f});
+        // thin lower lid hugging the eyeball (a full-size shell stood 6-9 mm proud: eye bags)
+        feat("lidLower" + suf, head, ec.x + sx * 0.08f * er, ec.y - 0.8f * er, ec.z - 0.14f * er, 0.97f * er,
+             {1.26f, 0.68f, 1.f});
         // almond eye fissure (sheet: ~0.16 head heights wide, ~0.4 of that high), cut through
         // the lids after they are united: the lid margins follow its outline. The upper arch
         // peaks toward the nose, the outer corner sits slightly higher than the inner one.
@@ -408,7 +411,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         const float ck = lerpF(0.065f, 0.05f, g) * (1.f + 0.45f * bp.babyFat);
         // cheek "apple" just below the cheekbone (lower cheek fat reads as jowls)
         // cheek apple halfway between eye and nose base (photos); higher it pushes the lower lid up
-        feat("cheek" + suf, head, sx * 0.16f, ey - 0.125f, surfZ(0.16f, ey - 0.125f) - 0.065f, ck, {1.1f, 0.85f, 0.8f});
+        feat("cheek" + suf, head, sx * 0.16f, ey - 0.15f, surfZ(0.16f, ey - 0.15f) - 0.07f, 0.8f * ck, {1.1f, 0.85f, 0.8f});
         // ears with a carved concha
         // ear (proportion sheet): top at the eye line, lobe at the nose base -> ~0.2 head
         // heights long, close to the head (seen from the front it barely shows beside the
@@ -455,20 +458,20 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     // each lip: full in the middle, tapering in two segments per side toward the corners
     // (uniform cylinders ended in round caps with highlights at the corners)
     const float mx = mw / 0.11f; // width scale of the lip layout
-    feat("lipUpper", head, 0.f, yS + 0.02f, lipZAt(0.f, yS + 0.02f, 0.0f), 0.02f * lipS, {1.3f, 0.6f, 0.8f});
-    feat("lipLower", chin, 0.f, yS - 0.025f, lipZAt(0.f, yS - 0.025f, 0.002f), 0.024f * lipS, {1.4f, 0.65f, 0.8f});
+    feat("lipUpper", head, 0.f, yS + 0.02f, lipZAt(0.f, yS + 0.018f, 0.0f), 0.017f * lipS, {1.3f, 0.52f, 0.8f});
+    feat("lipLower", chin, 0.f, yS - 0.025f, lipZAt(0.f, yS - 0.025f, 0.002f), 0.021f * lipS, {1.4f, 0.65f, 0.8f});
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const std::string suf = sd == 0 ? "L" : "R";
         const float xa = sx * 0.036f * mx, xb = sx * 0.068f * mx;
-        feat("lipUpperA" + suf, head, xa, yS + 0.017f, lipZAt(xa, yS + 0.017f, 0.004f), 0.018f * lipS, {1.5f, 0.55f, 0.75f});
+        feat("lipUpperA" + suf, head, xa, yS + 0.017f, lipZAt(xa, yS + 0.016f, 0.004f), 0.015f * lipS, {1.5f, 0.55f, 0.75f});
         feat("lipUpperB" + suf, head, xb, yS + 0.011f, lipZAt(xb, yS + 0.011f, 0.011f), 0.011f * lipS, {1.7f, 0.55f, 0.7f});
-        feat("lipLowerA" + suf, chin, xa * 1.08f, yS - 0.022f, lipZAt(xa * 1.08f, yS - 0.022f, 0.005f), 0.02f * lipS,
+        feat("lipLowerA" + suf, chin, xa * 1.08f, yS - 0.022f, lipZAt(xa * 1.08f, yS - 0.022f, 0.005f), 0.018f * lipS,
              {1.5f, 0.6f, 0.75f});
         feat("lipLowerB" + suf, chin, xb, yS - 0.012f, lipZAt(xb, yS - 0.012f, 0.011f), 0.011f * lipS, {1.6f, 0.55f, 0.7f});
     }
     // the mouth slit (1-2 mm, cut into the lips) running out into the corner creases
-    carve("mouthSlit", head, 0.f, yS, lipZAt(0.f, yS, -0.012f), mw * 0.95f, {1.f, 0.055f, 0.3f});
+    carve("mouthSlit", head, 0.f, yS, lipZAt(0.f, yS, -0.012f), mw * 0.85f, {1.f, 0.05f, 0.3f});
     if (bp.browRidge > 0.1f)
         feat("browRidge", head, 0.f, ey + 0.067f, surfZ(0.f, ey + 0.067f) - 0.04f, 0.05f * (0.4f + 0.6f * bp.browRidge),
              {3.2f, 0.55f, 0.8f});
@@ -1163,7 +1166,8 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                     for (const Skeleton::Prim& lp : skel.prims())
                         if (!lp.carve && lp.node >= 0 && region[static_cast<std::size_t>(lp.node)] == Lips)
                             dl = std::fmin(dl, primDistance(lp, p));
-                    const float onLip = 1.f - fuhgl::math::smoothstep(0.004f * hh / 0.23f, 0.009f * hh / 0.23f, dl);
+                    // tight to the lip bodies: a wider band painted a pink rim around the mouth
+                    const float onLip = 1.f - fuhgl::math::smoothstep(0.0025f * hh / 0.23f, 0.0055f * hh / 0.23f, dl);
                     const float toLine = std::fabs(p.y - mouthY) / (0.03f * hh);
                     Vec3 lc = look.lips * lerpF(0.72f, 1.05f, clamp01(toLine));
                     if (p.y < mouthY) lc = lc * 1.05f;
