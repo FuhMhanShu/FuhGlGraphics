@@ -246,6 +246,63 @@ int main(int argc, char** argv) {
         tree.select(sun);
     }
 
+    // editor shell widgets: TabView with an inspector (PropertyGrid), SplitView with two panes
+    auto& editPanel = hud.root.add<ui::Panel>();
+    editPanel.rect = {320.f, 96.f, 340.f, 300.f};
+    editPanel.title = "Editor";
+    editPanel.setLayout(std::make_unique<ui::VBoxLayout>());
+    auto& menuBar = editPanel.add<ui::MenuBar>();
+    menuBar.sizeHint.prefH = 22.f;
+    {
+        ui::MenuList& file = menuBar.addMenu("File");
+        file.add("New scene", nullptr, "Ctrl+N");
+        file.add("Open...", nullptr, "Ctrl+O");
+        file.add("Save", nullptr, "Ctrl+S").enabled = false;
+        file.addSeparator();
+        ui::MenuItem& grid = file.add("Show grid");
+        grid.checkable = true;
+        grid.checked = true;
+        file.add("Quit", nullptr, "Ctrl+Q");
+        ui::MenuList& edit = menuBar.addMenu("Edit");
+        edit.add("Undo", nullptr, "Ctrl+Z");
+        edit.add("Redo", nullptr, "Ctrl+Y");
+        menuBar.addMenu("View").add("Reset layout");
+    }
+    auto& tabs = editPanel.add<ui::TabView>();
+    tabs.sizeHint.stretch = 1.f;
+    auto& inspector = tabs.addPage<ui::PropertyGrid>("Inspector");
+    tabs.addPage<ui::Container>("Assets");
+    tabs.addPage<ui::Container>("Log");
+    {
+        const float pos[3] = {12.5f, 0.f, -4.f}, rot[3] = {0.f, 35.f, 0.f}, col[4] = {1.f, 0.82f, 0.45f, 1.f};
+        inspector.beginCategory("Transform");
+        inspector.addVec3("pos", "Position", pos, nullptr);
+        inspector.addVec3("rot", "Rotation", rot, nullptr);
+        inspector.addFloat("scale", "Scale", 1.f, nullptr, 0.01f, 100.f);
+        inspector.beginCategory("Light");
+        inspector.addColor("color", "Color", col, nullptr);
+        inspector.addFloat("intensity", "Intensity", 3.5f, nullptr, 0.f, 100.f);
+        inspector.addBool("shadow", "Cast shadow", true, nullptr);
+        inspector.addEnum("mode", "Type", {"Directional", "Point", "Spot"}, 0, nullptr);
+        inspector.beginCategory("Tags", false);
+        inspector.addString("tag", "Tag", "sun", nullptr);
+    }
+    auto& splitPanel = hud.root.add<ui::Panel>();
+    splitPanel.rect = {320.f, 410.f, 340.f, 140.f};
+    splitPanel.title = "SplitView (drag the divider)";
+    splitPanel.setLayout(std::make_unique<ui::VBoxLayout>());
+    auto& split = splitPanel.add<ui::SplitView>();
+    split.sizeHint.stretch = 1.f;
+    split.ratio = 0.4f;
+    {
+        auto& left = split.add<ui::Container>();
+        left.background = {0.12f, 0.14f, 0.18f, 1.f};
+        left.add<ui::Label>().text = "Viewport";
+        auto& console = split.add<ui::TextArea>();
+        console.readOnly = true;
+        for (int i = 0; i < 12; ++i) console.append("[info] chunk " + std::to_string(i) + " streamed");
+    }
+
     // a movable settings window showing the rest of the widget set
     auto& win = hud.root.add<ui::Panel>();
     win.rect = {static_cast<float>(args.width) - 390.f, 10.f, 380.f, 470.f};
@@ -328,6 +385,8 @@ int main(int argc, char** argv) {
         hover.x = vsync.abs.x + 30.f;
         hover.y = vsync.abs.center().y;
         hud.dispatch(hover);
+        menuBar.open(0); // File menu drop-down next to the open combo popup
+        hud.layout();
         hud.update(1.f); // past the tooltip delay
     }
     if (!renderer.addPostPass(ui::makeOverlayPass(hud))) {

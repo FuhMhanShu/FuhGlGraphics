@@ -7,6 +7,20 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Editor 2.0: MenuBar, ContextMenu, TextArea)
+
+- `ui::MenuBar` / `ui::ContextMenu` (`ui/menu.hpp`): drop-down and right-click popups on the UiRoot popup mechanism; items with action callback, shortcut hint, check marks, separators, disabled state; keyboard (Up/Down/Left/Right/Enter/Esc), hover switching between menus; `ContextMenu::openAt` clamps into the window. One menu level (no sub-menus yet).
+- `ui::TextArea` (`ui/text_area.hpp`): multi-line editor / log view - caret + selection (keyboard + mouse drag), Up/Down with preferred column, Home/End/PageUp/PageDown, word jumps, clipboard (wired by `UiRoot::focus`), wheel + scrollbar indicator, UTF-8 code-point stepping; `readOnly`, `append()`, `stickToBottom`, `maxLines` for logs/chat. No undo / wrapping yet.
+- G41 screenshot: menu bar with open File menu, console TextArea. Test: `test_ui_menu_textarea`.
+
+### Added (Editor 2.0: TabView, SplitView, PropertyGrid)
+
+- `ui::TabView` (`ui/containers.hpp`): tab bar + pages (`addPage<T>(title)`), `current` property, click + Left/Right keys, only the current page is laid out/visible.
+- `ui::SplitView`: two panes with a draggable divider (horizontal/vertical, `ratio`, min sizes, resize cursor, keeps the proportion on resize); nest for docking-style layouts.
+- `ui::PropertyGrid` (`ui/property_grid.hpp`): inspector = scrolling list of collapsible categories with float / int / bool / string / enum / vec3 / colour rows (keyed; `set*()` updates without callbacks and never overwrites a field being edited; clamping, number validation, `setReadOnly`).
+- `ui::LineEdit::committed` now also fires when the field loses focus with a changed text (inspector style); Enter resets the baseline so it fires once.
+- G41 screenshot shows the tabbed inspector and a split view. Test: `test_ui_containers`.
+
 ### Added (Editor 2.0: TreeView)
 
 - `ui::TreeView` (`ui/tree_view.hpp`): hierarchical list with expand/collapse, single selection (`selected` = node id), keyboard (arrows, Home/End, PageUp/Down, Enter, Space) and mouse (arrow, double click), lazy children (`loadChildren`), scrollbar, O(1) `add()`/`find()` (id index, owned `unique_ptr` children: stable node addresses), only visible rows drawn (100k rows: build 3.7 ms). The G41 screenshot shows a scene tree.

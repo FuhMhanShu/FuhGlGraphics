@@ -64,3 +64,5 @@ void runMathDeterministicTests();
 void runWorldgenDeterminismTests();
 void runUiWindowInputTests();
 void runUiTreeViewTests();
+void runUiContainersTests();
+void runUiMenuTextAreaTests();

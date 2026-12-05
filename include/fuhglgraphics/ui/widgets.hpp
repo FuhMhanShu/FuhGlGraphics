@@ -143,7 +143,7 @@ public:
 class LineEdit : public Widget {
 public:
     Property<std::string> text;
-    Signal committed;
+    Signal committed;                                       ///< Enter, or focus lost with a changed text
     std::function<bool(const std::string&)> validator;      ///< false = reject the edit
     bool valid = true;                                      ///< last edit passed the validator
     std::function<std::string()> clipboardGet;             ///< wired to UiRoot's clipboard by focus()
@@ -174,6 +174,7 @@ public:
 private:
     mutable float scrollX_ = 0.f;
     bool dragging_ = false;
+    std::string textAtFocus_;                  ///< text when focus entered / last commit (commit-on-blur)
     std::string displayText() const;           ///< glyphs as drawn (password -> '*')
     std::size_t glyphIndex(std::size_t byteIndex) const;
     std::size_t byteIndexAtX(float absX) const;
