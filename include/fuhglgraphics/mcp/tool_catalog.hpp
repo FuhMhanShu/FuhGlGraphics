@@ -53,6 +53,9 @@ struct ToolHost {
     weather::WeatherSystem* weather = nullptr;
     /// @brief Optional asset database (asset_list / asset_info / asset_import tools).
     assets::AssetDatabase* assets = nullptr;
+    /// @brief B3d: the scene_select selection as "root/a/b" paths (resolved lazily against the
+    /// scene's runtime view; paths of removed nodes stay listed with exists:false).
+    std::vector<std::string> selection;
     /// @brief Shape-spec -> GL mesh (like scene::defaultShapeResolver); empty = data-only.
     scene::MeshResolver meshResolver;
     /// @brief MeshData -> GL mesh (procedural attach); empty = data-only.

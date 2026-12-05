@@ -248,6 +248,10 @@ inline MeshData boxMeshData(const Vec3& half, const Vec3& color) {
 // --- tool implementations (one TU each group) -------------------------------------------
 
 io::Json tSceneList(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSceneFind(const io::Json& a, ToolHost& host, std::string* err);    // B3d (tool_catalog_scene_query.cpp)
+io::Json tSceneSelect(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSceneInspect(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSceneQuery(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tSceneAddNode(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tSceneRemoveNode(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tSceneSetTrs(const io::Json& a, ToolHost& host, std::string* err);
