@@ -122,7 +122,28 @@ struct Instance {
     float time = 0.f;
     std::vector<std::pair<std::string, float>> morphs;
     m::Mat4 model;
+    float armDeg = -1.f; ///< >= 0: upper arms posed to this angle from vertical (A-pose sheets)
 };
+
+/// @brief Rotates both arms (all joints below the shoulders) in the frontal plane so the
+/// upper arm stands `deg` from vertical (model-space pose).
+void poseArms(const ch::SkeletonData& sk, ch::JointPose& pose, float deg) {
+    for (const char* s : {"L", "R"}) {
+        const int sh = sk.find(std::string("shoulder") + s), el = sk.find(std::string("elbow") + s);
+        if (sh < 0 || el < 0) continue;
+        const m::Vec3 c = pose.pos[static_cast<std::size_t>(sh)], d = pose.pos[static_cast<std::size_t>(el)] - c;
+        const float sx = c.x > 0.f ? 1.f : -1.f;
+        const float a = sx * (deg * 3.14159265f / 180.f - std::atan2(sx * d.x, -d.y));
+        const m::Quat q = m::fromAxisAngle(a, {0.f, 0.f, 1.f});
+        for (std::size_t j = 0; j < sk.jointCount(); ++j) {
+            bool under = static_cast<int>(j) == sh;
+            for (int p = sk.parent[j]; p >= 0 && !under; p = sk.parent[static_cast<std::size_t>(p)]) under = p == sh;
+            if (!under) continue;
+            pose.pos[j] = c + q * (pose.pos[j] - c);
+            pose.rot[j] = q * pose.rot[j];
+        }
+    }
+}
 
 /// @brief GPU state of one character asset (shared textures, per-LOD programs).
 struct AssetGpu {
@@ -173,6 +194,7 @@ void drawInstance(const Instance& in, const AssetGpu& gpu, const m::Mat4& viewPr
     const int ci = a.findClip(in.clip);
     if (ci >= 0) ch::sampleRetargetedClip(a.skeleton, sk, a.clips[static_cast<std::size_t>(ci)], in.time, pose);
     else { pose.pos = sk.bindPos; pose.rot.assign(sk.jointCount(), m::Quat{}); }
+    if (in.armDeg >= 0.f) poseArms(sk, pose, in.armDeg);
     std::vector<m::Mat4> mats;
     std::vector<ch::DualQuat> dqs;
     ch::skinningPalette(sk, pose, mats, &dqs);
@@ -616,13 +638,13 @@ int main(int argc, char** argv) {
             o.nude = true;
             const ch::CharacterAsset a = ch::bakeHumanCharacter(t, male ? 5u : 11u, o);
             const std::vector<AssetGpu> g = {uploadAsset(a)};
-            const Instance i{&a, "bind", 0.f, {}, m::Mat4{}}; // no such clip: bind pose (A-pose), neutral face
+            const Instance i{&a, "bind", 0.f, {}, m::Mat4{}, 40.f}; // bind pose, arms 40 deg (sheet A-pose), neutral face
             const char* names[3] = {"front", "side", "back"};
             const m::Vec3 dirs[3] = {{0.f, 0.f, 1.f}, {1.f, 0.f, 0.f}, {0.f, 0.f, -1.f}}; // side: facing left
             const m::Vec3 tgt{0.f, 0.9f, 0.f};
             for (int v = 0; v < 3; ++v) {
                 const std::string fn = prefix + "_sheet_" + (male ? "m_" : "f_") + names[v] + ".png";
-                if (!render(fn.c_str(), 640, 1100, {i}, g, tgt + dirs[v] * 2.5f, tgt, 15.f, false)) return 1;
+                if (!render(fn.c_str(), 1000, 1100, {i}, g, tgt + dirs[v] * 2.5f, tgt, 15.f, false)) return 1;
             }
         }
         return 0;

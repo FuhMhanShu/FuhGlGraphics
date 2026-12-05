@@ -696,13 +696,21 @@ void testZombieHuman() {
     CHECK(z.findClip("attack") >= 0 && z.findClip("walk") >= 0 && z.findClip("idle") >= 0);
     CHECK(z.findClip("run") < 0);
     CHECK(z.materials.eye.milkiness > 0.5f);
-    // bind pose: arms hang (clean skinning); the clips raise them
+    // bind pose: rigging A-pose (arms 40 deg, clean skinning); the clips raise them forward
     const int sh = z.skeleton.find("shoulderL"), wr = z.skeleton.find("wristL");
     CHECK(z.skeleton.bindPos[static_cast<std::size_t>(wr)].y < z.skeleton.bindPos[static_cast<std::size_t>(sh)].y - 0.3f);
     ch::JointPose pose;
     const ch::CharacterClip& walk = z.clips[static_cast<std::size_t>(z.findClip("walk"))];
     ch::sampleRetargetedClip(z.skeleton, z.skeleton, walk, 0.2f, pose);
-    CHECK(pose.pos[static_cast<std::size_t>(wr)].y > z.skeleton.bindPos[static_cast<std::size_t>(wr)].y + 0.2f);
+    CHECK(pose.pos[static_cast<std::size_t>(wr)].y > z.skeleton.bindPos[static_cast<std::size_t>(wr)].y + 0.05f);
+    // non-zombie humans: the clips lower the arms from the A-pose bind
+    {
+        const ch::CharacterAsset h = ch::bakeHumanCharacter(t, 9u, smallOptions());
+        const int hw = h.skeleton.find("wristL");
+        ch::JointPose hp;
+        ch::sampleRetargetedClip(h.skeleton, h.skeleton, h.clips[static_cast<std::size_t>(h.findClip("idle"))], 0.f, hp);
+        CHECK(hp.pos[static_cast<std::size_t>(hw)].y < h.skeleton.bindPos[static_cast<std::size_t>(hw)].y - 0.05f);
+    }
     // the raised zombie arms drive the shoulder flexion corrective
     std::vector<fuhgl::math::Mat4> mats;
     std::vector<ch::DualQuat> dqs;

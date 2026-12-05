@@ -950,10 +950,12 @@ void testHumanModes() {
     paintHuman(wsurf, ws, hb, wl, wa);
     SurfaceMasks bsurf = extractSurface(bare, wa, 48);
     paintHuman(bsurf, bare, hb, wl, wa);
-    const auto maxAbsX = [](const SurfaceMasks& s) {
+    // (at shoulder height and above: in the A-pose bind the hands reach further out)
+    const float yShoulderPlates = ws.worldPos(nodeIndex(ws, "shoulderL")).y;
+    const auto maxAbsX = [&](const SurfaceMasks& s) {
         float m = 0.f;
         for (unsigned i = 0; i < s.mesh.vertexCount(); ++i)
-            m = std::fmax(m, std::fabs(s.mesh.vertices[i * 11]));
+            if (s.mesh.vertices[i * 11 + 1] >= yShoulderPlates) m = std::fmax(m, std::fabs(s.mesh.vertices[i * 11]));
         return m;
     };
     CHECK(maxAbsX(wsurf) > maxAbsX(bsurf) + 0.005f);
