@@ -27,7 +27,7 @@ and — since G2b — image decoding (`io/inflate`, `io/png`, `io/jpeg`, `io/ima
 
 ## Gaps
 
-- FuhGLCore window: Unicode text input (char callback), clipboard, cursor shapes, DPI scale.
+- ~~FuhGLCore window: Unicode text input (char callback), clipboard, cursor shapes~~ (F52, done); DPI scale: derive from `framebufferWidth()/width()` (handled by `ui::WindowInput`).
 - UI widgets: TreeView, PropertyGrid (inspector), MenuBar / context menu, Tabs, Splitter /
   docking, multi-line TextArea (chat, logs), drag & drop, in-UI file browser (no native
   dialogs).
@@ -44,8 +44,11 @@ and — since G2b — image decoding (`io/inflate`, `io/png`, `io/jpeg`, `io/ima
    so glTF textures work without Qt. Limits kept on purpose (Adam7, progressive JPEG,
    arithmetic coding, CMYK are rejected with a message), covered by `test_io_image`
    (≈ 1 800 checks) against generated PNGs and independent-encoder JPEGs.
-3. **FuhGLCore window**: text input, clipboard, cursor shapes (FuhGLCore PR first, feature macro
-   in FuhGlGraphics like F48/F49).
+3. **DONE (FuhGLCore F52 + `ui::WindowInput`)** — window text input (Unicode `char` callback),
+   clipboard, cursor shapes, extended key set; `ui/window_input.hpp` translates the window's
+   callbacks into UI events (modifiers, text, wheel, HiDPI pointer scale, clipboard, per-widget
+   cursor via `Widget::cursorKind()`, `onUnhandled` hook for the 3D view). Limits: no IME /
+   dead keys on X11/Wayland, Wayland text is US-layout only, X11 clipboard without INCR.
 4. **Missing UI widgets** (list above), each with unit tests + a screenshot.
 5. **New editor `tools/editor`** on Window + UI + renderer: viewport, scene tree, inspector,
    asset browser (AssetDatabase), chat/MCP panel, profiler/graph views (A1).

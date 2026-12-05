@@ -47,7 +47,8 @@ public:
     Signal clicked;
 
     Button();
-    bool onEvent(const Event& e) override;
+    CursorKind cursorKind() const override { return enabled ? CursorKind::Hand : CursorKind::Arrow; }
+        bool onEvent(const Event& e) override;
     fuhgl::math::Vec2 desiredSize() const override;
     void render(Batch2D& b, const Theme& th, float ox, float oy) const override;
 };
@@ -61,7 +62,8 @@ public:
     std::string label;
 
     Checkbox();
-    bool onEvent(const Event& e) override;
+    CursorKind cursorKind() const override { return enabled ? CursorKind::Hand : CursorKind::Arrow; }
+        bool onEvent(const Event& e) override;
     fuhgl::math::Vec2 desiredSize() const override;
     void render(Batch2D& b, const Theme& th, float ox, float oy) const override;
 
@@ -114,7 +116,8 @@ public:
     float normalized() const;
     void setValue(float v);   ///< clamps to [min, max] and snaps to `step`
     void setFromX(float x);   ///< maps an absolute cursor x onto [min, max]
-    bool onEvent(const Event& e) override;
+    CursorKind cursorKind() const override { return enabled ? CursorKind::Hand : CursorKind::Arrow; }
+        bool onEvent(const Event& e) override;
     void render(Batch2D& b, const Theme& th, float ox, float oy) const override;
 
 private:
@@ -159,7 +162,8 @@ public:
     void selectAll();
     void deleteSelection();
     void insert(const std::string& t);
-    bool onEvent(const Event& e) override;
+    CursorKind cursorKind() const override { return enabled ? CursorKind::IBeam : CursorKind::Arrow; }
+        bool onEvent(const Event& e) override;
     void onFocusChanged(bool focusIn) override;
     fuhgl::math::Vec2 desiredSize() const override;
     void render(Batch2D& b, const Theme& th, float ox, float oy) const override;
@@ -194,7 +198,8 @@ public:
     float maxScroll() const;
     /// @brief Scrolls so item `i` is fully visible.
     void ensureVisible(int i);
-    bool onEvent(const Event& e) override;
+    CursorKind cursorKind() const override { return enabled ? CursorKind::Hand : CursorKind::Arrow; }
+        bool onEvent(const Event& e) override;
     void render(Batch2D& b, const Theme& th, float ox, float oy) const override;
 
     int hoveredItem() const { return hoverItem_; }
@@ -223,7 +228,8 @@ public:
     ComboBox();
     bool isOpen() const { return open_; }
     void setOpen(bool o);
-    bool onEvent(const Event& e) override;
+    CursorKind cursorKind() const override { return enabled ? CursorKind::Hand : CursorKind::Arrow; }
+        bool onEvent(const Event& e) override;
     void onFocusChanged(bool focusIn) override;
     fuhgl::math::Vec2 desiredSize() const override;
     void render(Batch2D& b, const Theme& th, float ox, float oy) const override;

@@ -68,6 +68,8 @@ public:
     /// @brief Handles one input event (absolute cursor coords in e.x/e.y). true = handled;
     /// unhandled Key/Char/Wheel events bubble to the parent.
     virtual bool onEvent(const Event&) { return false; }
+    /// @brief Cursor shown while the pointer is over this widget (interactive widgets override).
+    virtual CursorKind cursorKind() const { return CursorKind::Arrow; }
     /// @brief Called by UiRoot when the keyboard focus enters (true) or leaves (false).
     virtual void onFocusChanged(bool) {}
     /// @brief Queues this widget's primitives. (ox, oy) = absolute content origin of the parent.
