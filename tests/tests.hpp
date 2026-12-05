@@ -63,3 +63,4 @@ void runProceduralLandmarkTests();
 void runMathDeterministicTests();
 void runWorldgenDeterminismTests();
 void runUiWindowInputTests();
+void runUiTreeViewTests();
