@@ -5,6 +5,7 @@
 
 #include <fuhglgraphics/graphics.hpp>
 #include <fuhglgraphics/gpu/gpu_resources.hpp>
+#include <fuhglgraphics/world/simulation.hpp>
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
@@ -349,5 +350,85 @@ int main() {
         return 1;
     }
     std::fprintf(stderr, "gl_smoke_streaming: OK\n");
+    // 12e: simulation-coupled streaming (live terrain tint opt-in + vegetation follows survives())
+    {
+        procedural::WorldGenParams vp = wp;
+        vp.vegetationVariants = 2;
+        vp.treeCount = 120; // enough plants for a visible thinning
+        vp.bushCount = 120;
+        const procedural::GeneratedWorld vw = procedural::generateWorld(vp);
+        world::WorldSimulation sim;
+        expect(sim.init(vw), "simulation initializes from the world");
+        world::StreamParams ip = sp;
+        ip.instancedVegetation = true;
+        ip.workerThreads = 0;
+        ip.simVegetationInterval = 1;
+        const fuhgl::math::Vec3 camA{-60.f, 10.f, -60.f};
+        auto countInstances = [](const world::WorldStreamer& st) {
+            std::size_t n = 0;
+            for (const fuhglgraphics::render::InstanceBatch* b : st.instanceBatches()) n += static_cast<std::size_t>(b->instanceCount());
+            return n;
+        };
+        auto expectedSurvivors = [&](const world::WorldStreamer& st) {
+            std::size_t n = 0;
+            for (int pass = 0; pass < 2; ++pass) {
+                const auto& list = pass == 0 ? vw.trees : vw.bushes;
+                std::uint32_t id = pass == 0 ? 0u : world::kBushIdBase;
+                for (const auto& pm : list) {
+                    const std::uint32_t pid = id++;
+                    const world::ChunkCoord c = world::chunkAt(vw, ip.chunksPerSide, pm.position.x, pm.position.z);
+                    if (pm.prototype >= 0 && st.isResident(c) && sim.survives(pm.position.x, pm.position.z, pid)) ++n;
+                }
+            }
+            return n;
+        };
+        world::WorldStreamer streamer(vw, worldNode, ip);
+        streamer.setSimulation(&sim);
+        streamer.preload(camA);
+        const std::size_t before = countInstances(streamer);
+        expect(before > 0 && before == expectedSurvivors(streamer), "pristine simulation: every plant survives");
+        // terrain chunk entries opted into the live field atlas
+        std::size_t tinted = 0;
+        std::vector<const scene::Node*> stack{&worldNode};
+        while (!stack.empty()) {
+            const scene::Node* n = stack.back();
+            stack.pop_back();
+            for (const scene::MeshComponent* mc : n->findAll<scene::MeshComponent>())
+                for (const scene::MeshEntry& e : mc->meshes) tinted += e.simTint ? 1u : 0u;
+            for (const auto& ch : n->children()) stack.push_back(ch.get());
+        }
+        expect(tinted > 0, "terrain chunks sample the live simulation atlas");
+        // a dry spell and three ignitions at placed trees, then wind-driven fire
+        world::SimInputs dry;
+        dry.sun = 1.f; dry.airTemperature = 0.8f; dry.windSpeed = 6.f;
+        for (int i = 0; i < 300; ++i) sim.step(dry, 1.f);
+        int lit = 0;
+        for (const auto& pm : vw.trees) {
+            if (lit < 6 && sim.ignite(pm.position.x, pm.position.z)) ++lit;
+        }
+        for (int i = 0; i < 160; ++i) sim.step(dry, 1.f);
+        for (int g = 0; g < 8; ++g) streamer.update(camA); // the epoch changed -> batches are re-filtered
+        const std::size_t after = countInstances(streamer);
+        std::fprintf(stderr, "gl_smoke_streaming: 12e %d ignitions, %llu burning cells, instances %zu -> %zu, refilters %u\n",
+                     lit, static_cast<unsigned long long>(sim.stats().burningCells + sim.stats().burntCells), before, after,
+                     streamer.stats().vegetationRefilters);
+        expect(streamer.stats().vegetationRefilters >= 1, "the simulation advance triggered a re-filter");
+        expect(after == expectedSurvivors(streamer), "batch instances == plants that survive the current simulation state");
+        expect(after <= before, "burning never adds plants");
+        // off by default: the same simulation without the interval keeps every plant
+        world::StreamParams off = ip;
+        off.simVegetationInterval = 0;
+        world::WorldStreamer plain(vw, worldNode, off);
+        plain.setSimulation(&sim);
+        plain.preload(camA);
+        std::size_t all = 0;
+        for (const auto* list : {&vw.trees, &vw.bushes})
+            for (const auto& pm : *list) {
+                const world::ChunkCoord c = world::chunkAt(vw, ip.chunksPerSide, pm.position.x, pm.position.z);
+                if (pm.prototype >= 0 && plain.isResident(c)) ++all;
+            }
+        expect(countInstances(plain) == all, "simVegetationInterval = 0 draws every placed plant");
+    }
+
     return 0;
 }

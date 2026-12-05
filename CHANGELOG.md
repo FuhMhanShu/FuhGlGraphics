@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (12e: simulation integration)
+
+- `world::SimulationRuntime`: fixed-step driver (frame clamp, backlog cap, pause), weather or manual drivers, field-atlas upload, `FireComponent` node pool.
+- `WorldStreamer::setSimulation()`: terrain chunks sample the live sim atlas (`simTint`); vegetation instances are re-filtered via `WorldSimulation::survives()` every `StreamParams::simVegetationInterval` steps (default 0 = off; `StreamStats::vegetationRefilters`).
+- Tests: `testSimulationRuntime` (frame-split independence, cap, pause, fire nodes), GL smoke block in `gl_smoke_streaming`.
+
 ### Added (B3d: scene queries on the runtime view)
 
 - `scene/scene_query.hpp`: `findNodes()` over the RuntimeView records (name/component/depth/subtree/AABB box/sphere filters, nearest-first sort) + path helpers.
