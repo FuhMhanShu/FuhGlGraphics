@@ -6,6 +6,7 @@
 /// renderer shows the scene behind the transparent ViewportView), right inspector / log tabs,
 /// status bar. Every edit goes through the document's command stack (undo/redo, edit log).
 
+#include "asset_thumbnailer.hpp"
 #include "viewport_view.hpp"
 
 #include <fuhglgraphics/editor/document.hpp>
@@ -30,6 +31,7 @@ class Panel;
 class TabView;
 class ListBox;
 class LineEdit;
+class Image;
 } // namespace fuhglgraphics::ui
 
 namespace fuhglgraphics::editor {
@@ -68,9 +70,24 @@ public:
     /// Console tab: `help`, `tools`, `<tool> {json}` through the in-process MCP catalog.
     void runCommand(const std::string& line);
     ui::TextArea& consoleOutput() { return *consoleOut_; }
-    void refreshAssets();                 ///< scans the project dir (or cwd) for .fasset/.glb/.gltf
-    bool openAsset(int index);            ///< .fasset -> open, glTF -> import
+    /// Asset browser: lists the current directory (folders first, ".." = parent); files shown are
+    /// .fasset/.glb/.gltf/.png/.jpg. The directory follows the project when it changes.
+    void refreshAssets();
+    void browseTo(const std::string& dir);   ///< changes the browsed directory (false-safe: ignores non-dirs)
+    const std::string& browseDir() const { return browseDir_; }
+    /// Entry `index`: folder -> enter it, .fasset -> open, glTF -> import, image -> no-op (false).
+    bool openAsset(int index);
+    /// Shows the thumbnail of entry `index` in the preview (nullptr texture for folders/unsupported).
+    void previewAsset(int index);
+    bool assetIsDir(int index) const;
+    std::string assetPath(int index) const;
+    const fuhgl::Texture* previewTexture() const;
     ui::ListBox& assetList() { return *assets_; }
+    // --- animation tab (clips of imported glTF assets) ---
+    ui::ListBox& clipList() { return *clips_; }
+    bool actionPlayClip(const std::string& name);  ///< plays on the selected asset(s); false = unknown clip
+    void actionTogglePause();
+    void actionStopAnimation();
     void actionNew();
     void actionOpenDialog();
     void actionSaveInteractive();
@@ -125,7 +142,19 @@ private:
     ui::ListBox* assets_ = nullptr;
     ui::TextArea* consoleOut_ = nullptr;
     ui::LineEdit* consoleIn_ = nullptr;
-    std::vector<std::string> assetFiles_;
+    struct AssetEntry {
+        std::string path;
+        bool dir = false;
+    };
+    std::vector<AssetEntry> assetEntries_;
+    std::string browseDir_;
+    ui::Label* browseLabel_ = nullptr;
+    ui::Image* preview_ = nullptr;
+    ui::ListBox* clips_ = nullptr;
+    ui::Label* animLabel_ = nullptr;
+    std::vector<std::string> clipNames_;
+    void refreshClips();
+    std::unique_ptr<AssetThumbnailer> thumbs_;
     std::string assetsFor_; ///< project path the asset list was scanned for
     ViewportView* viewport_ = nullptr;
     ui::Panel* dialog_ = nullptr;

@@ -12,6 +12,7 @@
 #include <fuhgl/render/mesh.hpp>
 #include <fuhgl/render/solid.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 
@@ -31,6 +32,39 @@ std::string baseName(const std::string& path) {
     const std::size_t dot = f.find_last_of('.');
     if (dot != std::string::npos && dot > 0) f.erase(dot);
     return f;
+}
+
+io::Json numJ(double d) {
+    io::Json v;
+    v.type = io::Json::Type::Number;
+    v.number = d;
+    return v;
+}
+io::Json vec3J(const fuhgl::math::Vec3& v) {
+    io::Json a;
+    a.type = io::Json::Type::Array;
+    a.arr = {numJ(v.x), numJ(v.y), numJ(v.z)};
+    return a;
+}
+io::Json specBase(const char* shape, const fuhgl::math::Vec3& color) {
+    io::Json j;
+    j.type = io::Json::Type::Object;
+    io::Json s;
+    s.type = io::Json::Type::String;
+    s.str = shape;
+    j.obj["shape"] = s;
+    j.obj["color"] = vec3J(color);
+    return j;
+}
+io::Json boxSpec(const fuhgl::math::Vec3& he, const fuhgl::math::Vec3& color) {
+    io::Json j = specBase("box", color);
+    j.obj["halfExtents"] = vec3J(he);
+    return j;
+}
+io::Json quadSpec(float halfSize, const fuhgl::math::Vec3& color) {
+    io::Json j = specBase("quad", color);
+    j.obj["halfSize"] = numJ(halfSize);
+    return j;
 }
 
 } // namespace
@@ -61,6 +95,10 @@ void EditorDocument::resetContent() {
     scene_.root().clearChildren();
     meshArena_.clear();
     pickData_.clear();
+    meshSpecs_.clear();
+    animRest_.clear();
+    animClip_.clear();
+    animPaused_ = false;
     meshDataArena_.clear();
     gltfResources_.clear();
     activeWater_ = nullptr;
@@ -90,25 +128,26 @@ void EditorDocument::buildDemoScene() {
     root.effects.params.shadowCenter = {0.f, 2.f, 0.f};
     root.effects.params.shadowRadius = 30.f;
 
-    auto addMesh = [this](fuhgl::render::MeshData data) {
+    auto addMesh = [this](fuhgl::render::MeshData data, io::Json spec) {
         auto mesh = std::make_unique<fuhgl::render::Mesh>();
         mesh->setMeshData(data);
         auto md = std::make_unique<fuhgl::render::MeshData>(std::move(data));
         pickData_[mesh.get()] = md.get();
+        meshSpecs_[mesh.get()] = std::move(spec);
         meshDataArena_.push_back(std::move(md));
         fuhgl::render::Mesh* ptr = mesh.get();
         meshArena_.push_back(std::move(mesh));
         return ptr;
     };
     scene::Node& ground = root.createChild("ground");
-    scene::MeshEntry& ge = ground.attach<scene::MeshComponent>().addMesh(addMesh(fuhgl::render::shapes::quadData(20.f, {0.32f, 0.34f, 0.36f})));
+    scene::MeshEntry& ge = ground.attach<scene::MeshComponent>().addMesh(addMesh(fuhgl::render::shapes::quadData(20.f, {0.32f, 0.34f, 0.36f}), quadSpec(20.f, {0.32f, 0.34f, 0.36f})));
     ge.localOffset = fuhgl::math::rotateX(-fuhgl::math::kPi * 0.5f);
     ge.castShadow = false;
     ge.materialId = 1;
 
     scene::Node& hero = root.createChild("hero");
     hero.translation = {0.f, 0.6f, 0.f};
-    scene::MeshEntry& he = hero.attach<scene::MeshComponent>().addMesh(addMesh(fuhgl::render::shapes::boxData({0.6f, 0.6f, 0.6f}, {0.85f, 0.55f, 0.25f})));
+    scene::MeshEntry& he = hero.attach<scene::MeshComponent>().addMesh(addMesh(fuhgl::render::shapes::boxData({0.6f, 0.6f, 0.6f}, {0.85f, 0.55f, 0.25f}), boxSpec({0.6f, 0.6f, 0.6f}, {0.85f, 0.55f, 0.25f})));
     he.materialId = 2;
     bindPickData();
 
@@ -137,6 +176,7 @@ std::unique_ptr<fuhgl::render::Mesh> EditorDocument::resolveShape(const io::Json
     mesh->setMeshData(data);
     auto md = std::make_unique<fuhgl::render::MeshData>(std::move(data));
     pickData_[mesh.get()] = md.get();
+    meshSpecs_[mesh.get()] = spec;
     meshDataArena_.push_back(std::move(md));
     return mesh;
 }
@@ -208,7 +248,10 @@ bool EditorDocument::save(const std::string& path, std::string* err) {
     j.obj["format"] = str("fuhglgraphics-asset");
     j.obj["version"] = num(1);
     j.obj["name"] = str(baseName(path));
-    j.obj["scene"] = scene::sceneToJson(scene_);
+    j.obj["scene"] = scene::sceneToJson(scene_, [this](const fuhgl::render::Mesh* m) {
+        const auto it = meshSpecs_.find(m);
+        return it == meshSpecs_.end() ? io::Json{} : it->second;
+    });
     std::string werr;
     if (!io::writeJsonFile(path, j, &werr)) {
         if (err) *err = werr;
@@ -241,6 +284,100 @@ bool EditorDocument::loadGltf(const std::string& path, scene::Node* parent, std:
     gltfResources_.push_back(std::move(gpu));
     markChanged();
     return true;
+}
+
+// ------------------------------------------------------------------------------ animation
+
+std::vector<std::string> EditorDocument::animationClips() const {
+    std::vector<std::string> names;
+    for (const auto& res : gltfResources_)
+        for (const anim::AnimationClip& c : res->player.clips())
+            if (std::find(names.begin(), names.end(), c.name) == names.end()) names.push_back(c.name);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+bool EditorDocument::playAnimation(const std::string& clip, anim::LoopMode loop, float speed) {
+    bool any = false;
+    for (auto& res : gltfResources_) {
+        if (res->player.clip(clip)) {
+            if (animRest_.empty() || !animationPlaying()) {
+                // capture the rest pose of this asset's nodes once (restored on stop)
+                for (scene::Node* n : res->nodePtrs)
+                    if (n) animRest_.push_back({n, n->translation, n->rotation, n->scale});
+            }
+            any = res->player.play(clip, loop, speed) || any;
+        } else {
+            res->player.stop();
+        }
+    }
+    if (!any) return false;
+    animClip_ = clip;
+    animPaused_ = false;
+    return true;
+}
+
+void EditorDocument::stopAnimation() {
+    for (auto& res : gltfResources_) res->player.stop();
+    for (const RestTrs& r : animRest_) {
+        r.node->translation = r.t;
+        r.node->rotation = r.r;
+        r.node->scale = r.s;
+    }
+    scene_.updateWorldTransforms();
+    for (auto& res : gltfResources_) skinAsset(*res);
+    animRest_.clear();
+    animClip_.clear();
+    animPaused_ = false;
+}
+
+float EditorDocument::animationTime() const {
+    for (const auto& res : gltfResources_)
+        if (res->player.isPlaying()) return res->player.time();
+    return 0.f;
+}
+
+void EditorDocument::skinAsset(io::GltfGpuResources& res) {
+    for (std::size_t si = 0; si < res.skeletons.size(); ++si) {
+        anim::Skeleton& sk = res.skeletons[si];
+        std::vector<const scene::Node*> joints;
+        joints.reserve(sk.jointNodes.size());
+        for (int j : sk.jointNodes)
+            joints.push_back(j >= 0 && static_cast<std::size_t>(j) < res.nodePtrs.size() ? res.nodePtrs[static_cast<std::size_t>(j)] : nullptr);
+        sk.updatePalette(joints);
+    }
+    for (auto& sm : res.skinnedMeshes) {
+        if (sm.skin < 0 || static_cast<std::size_t>(sm.skin) >= res.skeletons.size()) continue;
+        const anim::Skeleton& sk = res.skeletons[static_cast<std::size_t>(sm.skin)];
+        if (sm.gpuSkin) {
+            sm.gpuSkin->uploadPalette(sk.palette);
+            continue;
+        }
+        if (sm.node < 0 || static_cast<std::size_t>(sm.node) >= res.nodePtrs.size() || !res.nodePtrs[static_cast<std::size_t>(sm.node)]) continue;
+        scene::MeshComponent* mc = res.nodePtrs[static_cast<std::size_t>(sm.node)]->find<scene::MeshComponent>();
+        if (!mc || sm.primitive >= mc->meshes.size() || !mc->meshes[sm.primitive].mesh) continue;
+        fuhgl::render::MeshData out;
+        anim::skinMeshCpu(sm.base, sm.weights, sk.palette, out);
+        mc->meshes[sm.primitive].mesh->setMeshData(out);
+    }
+}
+
+void EditorDocument::tickAnimation(float dt) {
+    if (animClip_.empty() || animPaused_) return;
+    bool moved = false;
+    for (auto& res : gltfResources_) {
+        if (!res->player.isPlaying()) continue;
+        res->player.update(dt);
+        std::map<std::string, scene::Node*> byName;
+        for (scene::Node* n : res->nodePtrs)
+            if (n) byName[n->name()] = n;
+        res->player.applyTo(byName);
+        moved = true;
+    }
+    if (!moved) return;
+    scene_.updateWorldTransforms();
+    for (auto& res : gltfResources_)
+        if (res->player.isPlaying()) skinAsset(*res);
 }
 
 mcp::ToolHost EditorDocument::makeToolHost() {

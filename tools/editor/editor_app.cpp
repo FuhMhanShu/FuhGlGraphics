@@ -153,13 +153,54 @@ void EditorApp::buildUi() {
         auto& page = rightTabs_->addPage<ui::Container>("Assets");
         page.padding = 2.f;
         page.setLayout(std::make_unique<ui::VBoxLayout>());
-        auto& refresh = page.add<ui::Button>();
+        auto& bar = page.add<ui::Container>();
+        bar.sizeHint.prefH = 22.f;
+        bar.setLayout(std::make_unique<ui::HBoxLayout>());
+        auto& up = bar.add<ui::Button>();
+        up.text.set("Up");
+        up.sizeHint.prefW = 40.f;
+        up.clicked.connect([this] { browseTo(std::filesystem::path(browseDir_).parent_path().generic_string()); });
+        auto& refresh = bar.add<ui::Button>();
         refresh.text.set("Refresh");
-        refresh.sizeHint.prefH = 22.f;
-        refresh.clicked.connect([this] { refreshAssets(); });
+        refresh.sizeHint.prefW = 70.f;
+        refresh.clicked.connect([this] { if (thumbs_) thumbs_->clear(); refreshAssets(); });
+        browseLabel_ = &bar.add<ui::Label>();
+        browseLabel_->sizeHint.stretch = 1.f;
         assets_ = &page.add<ui::ListBox>();
         assets_->sizeHint.stretch = 1.f;
         assets_->activated.connect([this] { openAsset(assets_->selected.get()); });
+        assets_->selected.onChanged().connect([this] { previewAsset(assets_->selected.get()); });
+        preview_ = &page.add<ui::Image>();
+        preview_->sizeHint.prefH = static_cast<float>(AssetThumbnailer::kSize);
+    }
+    {
+        auto& page = rightTabs_->addPage<ui::Container>("Animation");
+        page.padding = 2.f;
+        page.setLayout(std::make_unique<ui::VBoxLayout>());
+        auto& bar = page.add<ui::Container>();
+        bar.sizeHint.prefH = 22.f;
+        bar.setLayout(std::make_unique<ui::HBoxLayout>());
+        auto& play = bar.add<ui::Button>();
+        play.text.set("Play");
+        play.clicked.connect([this] {
+            const int i = clips_->selected.get();
+            if (i >= 0 && static_cast<std::size_t>(i) < clipNames_.size()) actionPlayClip(clipNames_[static_cast<std::size_t>(i)]);
+        });
+        auto& pause = bar.add<ui::Button>();
+        pause.text.set("Pause");
+        pause.clicked.connect([this] { actionTogglePause(); });
+        auto& stop = bar.add<ui::Button>();
+        stop.text.set("Stop");
+        stop.clicked.connect([this] { actionStopAnimation(); });
+        animLabel_ = &page.add<ui::Label>();
+        animLabel_->sizeHint.prefH = 18.f;
+        animLabel_->text.set("no clips (import a glTF with animations)");
+        clips_ = &page.add<ui::ListBox>();
+        clips_->sizeHint.stretch = 1.f;
+        clips_->activated.connect([this] {
+            const int i = clips_->selected.get();
+            if (i >= 0 && static_cast<std::size_t>(i) < clipNames_.size()) actionPlayClip(clipNames_[static_cast<std::size_t>(i)]);
+        });
     }
     {
         auto& page = rightTabs_->addPage<ui::Container>("Console");
@@ -348,29 +389,106 @@ void EditorApp::runCommand(const std::string& line) {
 void EditorApp::refreshAssets() {
     if (!assets_) return;
     namespace fs = std::filesystem;
-    assetFiles_.clear();
+    if (browseDir_.empty()) browseDir_ = doc_.projectPath().empty() ? std::string(".") : doc_.projectDir();
+    assetEntries_.clear();
     assets_->items.clear();
+    std::vector<AssetEntry> dirs, files;
     std::error_code ec;
-    const std::string dirStr = doc_.projectPath().empty() ? std::string(".") : doc_.projectDir();
-    const fs::path dir(dirStr.empty() ? "." : dirStr);
-    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it.depth() > 3) { it.disable_recursion_pending(); continue; }
-        if (!it->is_regular_file(ec)) continue;
-        std::string ext = it->path().extension().string();
-        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (ext != ".fasset" && ext != ".glb" && ext != ".gltf") continue;
-        assetFiles_.push_back(it->path().generic_string());
+    const fs::path dir(browseDir_.empty() ? "." : browseDir_);
+    for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().generic_string();
+        if (name.empty() || name[0] == '.') continue;
+        if (it->is_directory(ec)) { dirs.push_back({it->path().generic_string(), true}); continue; }
+        if (!it->is_regular_file(ec) || !AssetThumbnailer::supported(name)) continue;
+        files.push_back({it->path().generic_string(), false});
     }
-    std::sort(assetFiles_.begin(), assetFiles_.end());
-    for (const std::string& f : assetFiles_) assets_->items.push_back(f);
+    auto byName = [](const AssetEntry& a, const AssetEntry& b) { return a.path < b.path; };
+    std::sort(dirs.begin(), dirs.end(), byName);
+    std::sort(files.begin(), files.end(), byName);
+    for (auto& d : dirs) assetEntries_.push_back(std::move(d));
+    for (auto& f : files) assetEntries_.push_back(std::move(f));
+    for (const AssetEntry& e : assetEntries_) {
+        const std::string name = fs::path(e.path).filename().generic_string();
+        assets_->items.push_back(e.dir ? "[" + name + "]" : name);
+    }
+    if (browseLabel_) browseLabel_->text.set(browseDir_);
+    assets_->scroll = 0.f;
     assets_->selected.set(-1);
+    previewAsset(-1);
+}
+
+void EditorApp::browseTo(const std::string& dir) {
+    std::error_code ec;
+    const std::string d = dir.empty() ? std::string(".") : dir;
+    if (!std::filesystem::is_directory(d, ec)) return;
+    browseDir_ = d;
+    refreshAssets();
+}
+
+bool EditorApp::assetIsDir(int index) const {
+    return index >= 0 && static_cast<std::size_t>(index) < assetEntries_.size() && assetEntries_[static_cast<std::size_t>(index)].dir;
+}
+
+std::string EditorApp::assetPath(int index) const {
+    if (index < 0 || static_cast<std::size_t>(index) >= assetEntries_.size()) return {};
+    return assetEntries_[static_cast<std::size_t>(index)].path;
+}
+
+const fuhgl::Texture* EditorApp::previewTexture() const { return preview_ ? preview_->tex : nullptr; }
+
+void EditorApp::previewAsset(int index) {
+    if (!preview_) return;
+    preview_->tex = nullptr;
+    if (index < 0 || static_cast<std::size_t>(index) >= assetEntries_.size() || assetEntries_[static_cast<std::size_t>(index)].dir ||
+        !glReady_)
+        return;
+    if (!thumbs_) thumbs_ = std::make_unique<AssetThumbnailer>();
+    preview_->tex = thumbs_->get(assetEntries_[static_cast<std::size_t>(index)].path);
 }
 
 bool EditorApp::openAsset(int index) {
-    if (index < 0 || static_cast<std::size_t>(index) >= assetFiles_.size()) return false;
-    const std::string& f = assetFiles_[static_cast<std::size_t>(index)];
-    const bool scene = f.size() > 7 && f.compare(f.size() - 7, 7, ".fasset") == 0;
-    return scene ? actionOpen(f) : actionImportGltf(f);
+    if (index < 0 || static_cast<std::size_t>(index) >= assetEntries_.size()) return false;
+    const AssetEntry e = assetEntries_[static_cast<std::size_t>(index)];
+    if (e.dir) {
+        browseTo(e.path);
+        return true;
+    }
+    const std::string& f = e.path;
+    if (f.size() > 7 && f.compare(f.size() - 7, 7, ".fasset") == 0) return actionOpen(f);
+    const bool glb = f.size() > 4 && f.compare(f.size() - 4, 4, ".glb") == 0;
+    const bool gltf = f.size() > 5 && f.compare(f.size() - 5, 5, ".gltf") == 0;
+    if (glb || gltf) return actionImportGltf(f);
+    return false;
+}
+
+void EditorApp::refreshClips() {
+    if (!clips_) return;
+    std::vector<std::string> names = doc_.animationClips();
+    if (names == clipNames_) return;
+    clipNames_ = std::move(names);
+    clips_->items = clipNames_;
+    clips_->selected.set(clipNames_.empty() ? -1 : 0);
+    if (clipNames_.empty()) animLabel_->text.set("no clips (import a glTF with animations)");
+}
+
+bool EditorApp::actionPlayClip(const std::string& name) {
+    if (!doc_.playAnimation(name)) {
+        logMessage("unknown clip " + name);
+        return false;
+    }
+    logMessage("playing " + name);
+    return true;
+}
+
+void EditorApp::actionTogglePause() {
+    if (!doc_.animationPlaying()) return;
+    doc_.pauseAnimation(!doc_.animationPaused());
+}
+
+void EditorApp::actionStopAnimation() {
+    if (!doc_.animationPlaying()) return;
+    doc_.stopAnimation();
+    logMessage("animation stopped");
 }
 
 void EditorApp::actionNew() {
@@ -708,8 +826,9 @@ void EditorApp::syncFromDocument() {
     if (!revChanged && !selChanged) return;
     seenRevision_ = rev;
     doc_.bindPickData();
-    if (doc_.projectPath() != assetsFor_) { assetsFor_ = doc_.projectPath(); refreshAssets(); }
+    if (doc_.projectPath() != assetsFor_) { assetsFor_ = doc_.projectPath(); browseDir_.clear(); refreshAssets(); }
     syncLog();
+    refreshClips();
     syncTree();
     // keep the tree selection in step with the document selection
     syncing_ = true;
@@ -732,6 +851,12 @@ void EditorApp::frame(float dt) {
         ui_.remove(*p);
     }
     syncFromDocument();
+    doc_.tickAnimation(dt);
+    if (animLabel_ && doc_.animationPlaying()) {
+        char buf[96];
+        std::snprintf(buf, sizeof buf, "%s  %s  t = %.2f s", doc_.animationPaused() ? "paused" : "playing", doc_.animationClip().c_str(), doc_.animationTime());
+        animLabel_->text.set(buf);
+    }
     ui_.update(dt);
     ui_.layout();
     if (input_) input_->update();
