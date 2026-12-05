@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Editor 2.0 groundwork: UI <-> Window)
+
+- `ui::WindowInput` (`ui/window_input.hpp`): attaches a `fuhgl::Window` to a `UiRoot` (mouse, wheel, keys with modifier tracking, Unicode text, resize/HiDPI pointer scale, system clipboard, hovered-widget cursor shape, `onUnhandled` hook); `toUiKey()`, `toWindowCursor()`.
+- `ui::CursorKind` + `Widget::cursorKind()` (Button/Checkbox/Slider/ComboBox/ListBox: hand, LineEdit: I-beam).
+- Requires FuhGLCore F52 (`FUHGL_WINDOW_TEXT_F52`, `#error` guard). Test: `test_ui_window_input`.
+
 ### Added (B4f: shader library through the asset database)
 
 - `ShaderLibrary::attachAssets(db, prefix)`, `assets()`, `watchSource()`; lookup override dir > database > embedded; database content-hash change tracking in `pollChanges()` (hot reload of project shaders).

@@ -136,6 +136,7 @@ add_library(fuhglgraphics STATIC
     src/ui/widgets.cpp
     src/ui/ui_root.cpp
     src/ui/overlay.cpp
+    src/ui/window_input.cpp
 )
 add_library(FuhGlGraphics::fuhglgraphics ALIAS fuhglgraphics)
 
