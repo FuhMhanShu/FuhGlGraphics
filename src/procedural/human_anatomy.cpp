@@ -123,7 +123,7 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
 
     // the torso / limb joints keep their rig role, the anatomy replaces their blobs
     for (const char* nm : {"torso", "waist", "pelvis", "gluteL", "gluteR", "neck", "neckTop", "shoulderL", "shoulderR",
-                           "elbowL", "elbowR", "hipL", "hipR", "kneeL", "kneeR", "wristL", "wristR", "handL", "handR"}) {
+                           "elbowL", "elbowR", "hipL", "hipR", "kneeL", "kneeR", "wristL", "wristR", "handL", "handR", "toeL", "toeR", "heelL", "heelR", "ankleL", "ankleR"}) {
         const int j = T.find(nm);
         if (j >= 0) skel.nodes[static_cast<std::size_t>(j)].noGeometry = true;
     }
@@ -246,11 +246,37 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
             T.blob("talus" + S, an, AN, 0.012f * H, {1.f, 0.8f, 1.1f}, BodyPart::Foot, Dp, an);
             T.blob("calcaneus" + S, an, HE + Vec3{0.f, 0.004f * H, 0.f}, 0.013f * H, {0.8f, 0.9f, 1.3f}, BodyPart::Foot, Dp, an);
             for (int m = 0; m < 5; ++m) {
-                const float sp = (static_cast<float>(m) - 2.f) * 0.011f * H;
+                const float sp = sx * (static_cast<float>(m) - 2.f) * 0.011f * H; // m = 0: big toe, medial
                 const Vec3 base = AN + Vec3{sp * 0.4f, -0.4f * (AN.y - 0.01f * H), 0.035f * H};
                 const Vec3 tip = Vec3{TO.x + sp, 0.012f * H, TO.z + 0.005f * H};
                 T.seg("metatarsal" + std::to_string(m) + S, an, base, toe, tip, (m == 0 ? 0.0055f : 0.004f) * H, 1.f,
                       BodyPart::Foot, Dp, an);
+            }
+            // foot flesh (replaces the toe/heel joint blobs): heel pad, three sole rays from the
+            // heel to the ball (flat sole, wide ball), instep over the arch, five toes
+            const float L = bp.footLength;
+            const float zB = TO.z - 0.02f * L;           // ball line
+            T.blob("heelPad" + S, an, Vec3{AN.x, 0.1f * L, HE.z - 0.02f * L}, 0.1f * L, {0.9f, 1.f, 1.15f}, BodyPart::Foot, Mu, an, 0.3f);
+            T.seg("ankleFlesh" + S, kn, sh2.at(0.82f, 0.f, 0.f), an, AN + Vec3{0.f, -0.008f * H, 0.004f * H}, 0.78f * bp.ankleR, 1.f,
+                  BodyPart::Foot, Mu, an, 0.5f, 0.85f * bp.ankleR);
+            for (int k = 0; k < 3; ++k) {
+                const float o = static_cast<float>(k - 1);
+                const float rb = (k == 0 ? 0.075f : 0.068f) * L;
+                T.seg("soleRay" + std::to_string(k) + S, an, Vec3{AN.x + sx * o * 0.035f * L, 0.085f * L, HE.z + 0.04f * L}, an,
+                      Vec3{TO.x + sx * o * 0.1f * L, rb + 0.004f * L, zB - 0.015f * L * (o + 1.f)}, 0.085f * L, 1.f,
+                      BodyPart::Foot, Mu, an, 0.3f, rb);
+            }
+            T.seg("instep" + S, an, AN + Vec3{0.f, -0.03f * L, 0.08f * L}, an, Vec3{TO.x - sx * 0.02f * L, 0.12f * L, zB - 0.2f * L},
+                  0.085f * L, 1.f, BodyPart::Foot, Mu, an, 0.3f, 0.07f * L);
+            for (int m = 0; m < 5; ++m) {
+                const float big = m == 0 ? 1.f : 0.f;
+                const float x = TO.x + sx * (m == 0 ? -0.105f : -0.035f + 0.045f * static_cast<float>(m - 1)) * L;
+                const float z0 = zB - 0.03f * L * static_cast<float>(m);
+                const float len = (big > 0.f ? 0.2f : 0.17f - 0.02f * static_cast<float>(m - 1)) * L;
+                const float r = (big > 0.f ? 0.043f : 0.034f - 0.0025f * static_cast<float>(m - 1)) * L;
+                T.seg("toeFlesh" + std::to_string(m) + S, toe, Vec3{x, r + 0.006f * L, z0}, toe,
+                      Vec3{x + sx * 0.01f * L * static_cast<float>(m), 0.85f * r + 0.002f * L, z0 + len}, r, 1.f,
+                      BodyPart::Foot, Mu, toe, 0.14f, 0.85f * r);
             }
         }
         // humerus, radius + ulna, hand
@@ -402,8 +428,8 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
               BodyPart::LegLower, Mu, kn);
         (void)rK;
         // neck: sternocleidomastoid from behind the ear to the sternum
-        T.seg("sternoMast" + S, head, hc + Vec3{sx * 0.24f, -0.16f, -0.06f} * hh, torso, sternTop + Vec3{sx * 0.012f * H, 0.f, 0.f},
-              0.0065f * H, 0.5f, BodyPart::Neck, Mu, neck);
+        T.seg("sternoMast" + S, head, hc + Vec3{sx * 0.15f, -0.22f, -0.1f} * hh, torso, sternTop + Vec3{sx * 0.012f * H, 0.f, 0.f},
+              (male ? 0.0065f : 0.0052f) * H, 0.5f, BodyPart::Neck, Mu, neck);
         // jaw muscles (part Head: not part of the skin hull, the face keeps its sculpted shape)
         T.seg("masseter" + S, head, hc + Vec3{sx * 0.26f, -0.05f, 0.12f} * hh, head, hc + Vec3{sx * 0.22f, -0.3f, 0.02f} * hh,
               0.045f * hh, 0.6f, BodyPart::Head, Mu, head);
@@ -422,9 +448,9 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
     }
     // neck core (deep neck muscles), larynx; torso cores: the volumes inside the rib cage,
     // abdomen and pelvis that hold the blueprint silhouette (intercostals, viscera, iliacus)
-    T.seg("neckCore", head, atlas + Vec3{0.f, 0.f, 0.02f * H}, torso, Vec3{0.f, yS - 0.005f * H, C.z - 0.06f * chD},
-          0.86f * bp.neckR, 0.92f, BodyPart::Neck, Mu, neck);
-    if (male) T.blob("larynx", neck, Vec3{0.f, yS + 0.035f * H, C.z + 0.3f * chD}, 0.0045f * H * P + 1e-4f, {1.f, 1.3f, 1.f},
+    T.seg("neckCore", head, atlas + Vec3{0.f, 0.f, 0.01f * H}, torso, Vec3{0.f, yS - 0.005f * H, C.z - 0.06f * chD},
+          0.7f * bp.neckR, 0.92f, BodyPart::Neck, Mu, neck);
+    if (male) T.blob("larynx", neck, Vec3{0.f, yS + 0.035f * H, C.z + 0.2f * chD}, 0.003f * H * P + 1e-4f, {1.f, 1.3f, 1.f},
                      BodyPart::Neck, Mu, neck);
     // upper chest under the clavicles (clavicular pectoral heads, platysma): no pit between
     // the neck and the chest
@@ -438,7 +464,7 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
            BodyPart::Torso, Mu, pelvis, 1.2f);
     // (belly fat: the blueprint's "belly" node, converted to the fat layer above)
     // skull: cranium, face skeleton, mandible (part Head: inside the sculpted head)
-    T.blob("cranium", head, hc + Vec3{0.f, 0.08f, -0.04f} * hh, 0.42f * hh, {0.76f, 0.84f, 1.05f}, BodyPart::Head, Sk, head);
+    T.blob("cranium", head, hc + Vec3{0.f, 0.08f, -0.03f} * hh, 0.4f * hh, {0.72f, 0.84f, 0.98f}, BodyPart::Head, Sk, head);
     T.blob("maxillaBone", head, hc + Vec3{0.f, -0.17f, 0.26f} * hh, 0.12f * hh, {0.95f, 0.9f, 0.75f}, BodyPart::Head, Sk, head);
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;

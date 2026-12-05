@@ -281,6 +281,10 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     const float margin = an.skinBlendK + an.fatThickness + an.sagAmp +
                          2.f * (an.detailAmp + an.scaleAmp) + 0.05f;
     float dBone = 1e9f, dMuscle = 1e9f, dSkin = 1e9f;
+    // tissue bodies: the sculpted head (+ hair cap) is its own channel, joined to the neck
+    // tissue with a small radius (the full skin radius swelled jaw and skull ~1 cm)
+    float dHead = 1e9f;
+    const bool tissueBody = an.tissueSkinK > 0.f;
     float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, dBoneX = 1e9f, carveK = 0.f, eyeK = 0.f;
     float overKw = 0.f, overW = 0.f; // distance-weighted overlay blend radius (continuous)
     float dLate = 1e9f, lateK = 0.f;  // carves after the overlays (eye fissures)
@@ -395,9 +399,10 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
         const bool keratin = isKeratinPart(prim.part);
         // per-node blend factor (SkeletonNode::blend): < 1 keeps e.g. the face crisp
         const float kSkin = an.skinBlendK * prim.blend;
+        float& dS = tissueBody && (prim.part == BodyPart::Head || prim.part == BodyPart::Hair) ? dHead : dSkin;
         if (prim.capsule) {
             const float pd = capsuleSdf(p, prim.a, prim.b, prim.ra, prim.rb);
-            dSkin = sminK(dSkin, pd, kSkin);
+            dS = sminK(dS, pd, kSkin);
             const float pm = muscleCapsuleSdf(p, prim.a, prim.b, prim.ra, prim.rb);
             dMuscle = keratin ? std::fmin(dMuscle, pm) // keratin stays sharp (k ~ 0)
                               : sminK(dMuscle, pm, an.muscleBlendK * prim.blend);
@@ -411,7 +416,7 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
                 pd -= an.sagAmp * under *
                       std::exp(-std::fmax(0.f, p.y) / std::fmax(1e-3f, an.sagHeight));
             }
-            dSkin = sminK(dSkin, pd, kSkin);
+            dS = sminK(dS, pd, kSkin);
             const float pb = keratin ? pd // horn/claw anchors at full radius, hard union
                                      : ellipsoidSdf(p, prim.a, prim.ra * an.boneRadiusScale,
                                                     prim.ell);
@@ -438,6 +443,9 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
         dBone = sminK(dBone, tBoneHull, an.boneBlendK);
     }
     dSkin -= an.fatThickness; // subcutaneous fat layer
+    // the sculpted head already is the skin surface (no fat offset: it thickened ears, nose
+    // and skull ~8 mm all around)
+    if (dHead < 1e8f) dSkin = sminK(dSkin, dHead, 0.6f * an.skinBlendK);
     float dFlesh = sminK(dMuscle, dSkin, an.muscleBlendK);
     // zombie mode: rotten wounds carve the flesh layers; the bone layer stays and shows
     if (an.woundDepth > 0.f) dFlesh += an.woundDepth * woundMask(an, p, nz);

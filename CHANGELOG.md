@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (human anatomy: feet, head)
+
+- Foot flesh replaces the toe/heel/ankle joint blobs (heel pad, sole rays, instep, five toes); metatarsals mirror per side.
+- Tissue bodies: the sculpted head is its own SDF channel without the fat offset (thinner ears/nose, smaller skull), matched against `tools/silhouette/reference_head` (`head_profile.cpp`, `head_compare.py`); slimmer neck.
+
 ### Added (Editor 2.0 groundwork: UI <-> Window)
 
 - `ui::WindowInput` (`ui/window_input.hpp`): attaches a `fuhgl::Window` to a `UiRoot` (mouse, wheel, keys with modifier tracking, Unicode text, resize/HiDPI pointer scale, system clipboard, hovered-widget cursor shape, `onUnhandled` hook); `toUiKey()`, `toWindowCursor()`.

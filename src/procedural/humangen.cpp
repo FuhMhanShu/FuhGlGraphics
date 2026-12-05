@@ -212,12 +212,12 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     const float rh = 0.5f * hh;
     // adult skull: breadth ~0.66, length ~0.92 head heights (a narrower, longer skull than a
     // ball; children keep the rounder shape)
-    const Vec3 headEll{lerpF(0.86f, 0.66f, grown), 1.f, lerpF(0.98f, 0.92f, grown)};
+    const Vec3 headEll{lerpF(0.86f, 0.62f, grown), 1.f, lerpF(0.98f, 0.78f, grown)}; // reference heads
     const Vec3 headR = headEll * rh;
     // the skull ellipsoid stops short of the chin (y 0.86): jaw angles, mandible line and
     // chin shape the lower face (a full-height ellipsoid rounds it into a ball); features
     // still use the full-height ellipsoid `headR` as their depth guess
-    const int head = b.add("head", neck, hc + Vec3{0.f, 0.07f, -0.02f} * hh, rh,
+    const int head = b.add("head", neck, hc + Vec3{0.f, 0.07f, -0.04f} * hh, rh,
                            Vec3{headEll.x, 0.8f, headEll.z}, BodyPart::Head);
     // no neck->head link capsule: it tapered from the neck radius up to the head radius and
     // turned chin and neck into one cone. The neck column instead ends at the skull base
@@ -270,17 +270,17 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     const float yLipU = lerpF(-0.215f, -0.277f, g), yLipL = lerpF(-0.255f, -0.319f, g); // closed mouth line -0.298
     const float yChin = lerpF(-0.37f, -0.40f, g);
     // cranium: the brain case, kept low and wide (a high, narrow dome reads as an egg)
-    b.add("cranium", head, at(0.f, 0.08f, -0.06f), 0.37f * hh, Vec3{0.88f, 0.82f, 1.08f} * lerpF(1.04f, 1.f, g),
+    b.add("cranium", head, hc + Vec3{0.f, 0.14f, -0.08f} * hh, 0.37f * hh, Vec3{0.82f, 0.82f, 0.95f} * lerpF(1.04f, 1.f, g), // full crown at the back
           BodyPart::Head);
     // face mass: the soft-tissue volume of the face (brows to chin, cheekbone width ~0.6 head
     // heights, rounded forward). It replaces the full-radius sphere the old head->child link
     // capsules put into every head (ball / egg shape, crease lines on the cheeks).
     // (it ends above the jaw line: the jaw, chin and the set-back neck shape the underside)
-    b.add("faceMass", head, at(0.f, -0.06f, 0.06f), 0.4f * hh,
+    b.add("faceMass", head, at(0.f, -0.06f, 0.03f), 0.4f * hh,
           Vec3{lerpF(0.85f, 0.78f, g), 0.78f, 0.95f}, BodyPart::Head);
     // back of the skull (occiput) and flat temples/forehead plane
-    b.add("occiput", head, at(0.f, -0.04f, -0.2f), 0.3f * hh, Vec3{0.92f, 0.85f, 0.85f}, BodyPart::Head);
-    b.add("forehead", head, at(0.f, 0.17f, 0.12f), 0.27f * hh, Vec3{1.f, 0.72f, 0.62f}, BodyPart::Head);
+    b.add("occiput", head, at(0.f, -0.04f, male ? -0.19f : -0.15f), 0.3f * hh, Vec3{0.86f, 0.85f, 0.8f}, BodyPart::Head);
+    b.add("forehead", head, at(0.f, 0.17f, 0.08f), 0.27f * hh, Vec3{1.f, 0.72f, 0.62f}, BodyPart::Head);
     // maxilla / dental arch: the narrow volume behind the lips (the skull no longer reaches
     // down there, so the lower face tapers from the cheekbones to the chin)
     b.add("maxilla", head, at(0.f, -0.245f, ellZ(0.f, -0.245f) - 0.13f), 0.13f * hh, Vec3{1.05f, 0.85f, 0.8f},
@@ -291,8 +291,8 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         // unlinked: a head->jaw link capsule left a visible crease from temple to jaw angle
-        const int jw = b.add(sd == 0 ? "jawL" : "jawR", head, at(sx * ((male ? 0.155f : 0.14f) + 0.04f * bp.jaw), -0.33f, 0.0f), // gonion below the ear lobe
-                             (0.085f + 0.03f * bp.jaw) * hh * lerpF(0.7f, 1.f, g), {0.82f, 1.f, 1.15f}, BodyPart::Head);
+        const int jw = b.add(sd == 0 ? "jawL" : "jawR", head, at(sx * ((male ? 0.14f : 0.125f) + 0.03f * bp.jaw), -0.33f, 0.0f), // gonion below the ear lobe
+                             (0.075f + 0.025f * bp.jaw) * hh * lerpF(0.7f, 1.f, g), {0.82f, 1.f, 1.15f}, BodyPart::Head);
         b.s.nodes[static_cast<std::size_t>(jw)].linkToParent = false;
         const int jl = b.add(sd == 0 ? "jawLineL" : "jawLineR", head,
                              at(sx * ((male ? 0.115f : 0.095f) + 0.02f * bp.jaw), yChin + 0.05f, ellZ(0.105f, yChin + 0.05f) - 0.075f),
@@ -323,7 +323,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         const std::string& pn = probe.nodes[i].name;
         const bool lower = pn == "chin" || pn == "jawL" || pn == "jawR" || pn == "jawLineL" || pn == "jawLineR" ||
                            pn == "maxilla" || pn == "faceMass" || pn == "head";
-        probe.nodes[i].blend = lower ? 0.9f : 0.55f;
+        probe.nodes[i].blend = lower ? 1.15f : 0.55f;
     }
     probe.finalize();
     const Anatomy probeAn = deriveHumanAnatomy(bp);
@@ -361,9 +361,9 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     // a slender dorsum (narrow capsule from the nasion) ending in a small, defined tip; the
     // wings sit back and low beside the tip (a big tip sphere reads as a bulbous nose)
     const float tipY = yTip, tipZ = surfZ(0.f, tipY) + lerpF(0.025f, 0.05f, g) * noseS;
-    const int bridge = feat("noseBridge", head, 0.f, 0.02f, surfZ(0.f, 0.02f) - 0.004f, 0.018f * noseS,
+    const int bridge = feat("noseBridge", head, 0.f, 0.02f, surfZ(0.f, 0.02f) - 0.006f, 0.026f * noseS,
                             {0.65f, 1.f, 0.9f}); // narrow dorsum (sheet)
-    const int noseTip = b.add("nose", bridge, at(0.f, tipY, tipZ), 0.021f * hh * noseS,
+    const int noseTip = b.add("nose", bridge, at(0.f, tipY, tipZ), 0.029f * hh * noseS,
                               {0.78f, 0.75f, 0.85f}, BodyPart::Head); // slim, defined tip (sheet)
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
@@ -371,7 +371,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         const int ala = feat(sd == 0 ? "alaL" : "alaR", noseTip, sx * 0.043f * noseS, yAla, tipZ - 0.045f * noseS,
              0.023f * noseS, {0.9f, 0.8f, 1.1f});
         b.s.nodes[static_cast<std::size_t>(ala)].linkToParent = true;
-        b.s.nodes[static_cast<std::size_t>(ala)].radius = 0.015f * hh * noseS;
+        b.s.nodes[static_cast<std::size_t>(ala)].radius = 0.021f * hh * noseS;
         carve(sd == 0 ? "nostrilL" : "nostrilR", noseTip, sx * 0.024f * noseS, yNostril, tipZ - 0.02f * noseS,
               0.0095f * noseS, {1.2f, 0.7f, 1.4f});
     }
@@ -413,8 +413,8 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         // heights long, close to the head (seen from the front it barely shows beside the
         // cheeks). Everything below is scaled by es around the ear center.
         const float es = 0.78f;
-        const float earY = -0.07f;
-        const float earX = surfX(earY, -0.03f) + 0.008f;
+        const float earY = -0.035f; // reference: top at the brows, lobe at the nose base
+        const float earX = surfX(earY, -0.03f) + 0.004f; // close to the head (reference)
         const Vec3 ec0 = hc + Vec3{sx * earX * hh, earY * hh, -0.03f * hh};
         const auto E = [&](float x, float y, float z) { return ec0 + Vec3{x, y, z} * (es * hh); };
         const int ear = b.add("ear" + suf, head, E(0.f, 0.01f, 0.f), 0.10f * es * hh, {0.22f, 1.12f, 0.7f},
@@ -443,7 +443,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
               {0.35f, 0.85f, 0.6f});
     }
     // lips: fuller for women, smaller for children; the lower lip hangs on the chin (jaw)
-    const float lipS = lerpF(0.8f, 1.f, g) * (male ? 1.08f : 1.22f + 0.08f * P); // full lips (sheet)
+    const float lipS = lerpF(0.8f, 1.f, g) * (male ? 0.98f : 1.12f + 0.08f * P); // full lips (sheet)
     // mouth (photos: closed mouth line at -0.315, width ~0.85 x interpupillary distance):
     // upper lip = central tubercle + two lateral parts tapering to the corners (cupid's bow
     // from the philtrum ridges above the tubercle), fuller lower lip in two lobes, a carved
@@ -544,16 +544,17 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
                                nm == "jawLineR" || nm == "maxilla" || nm == "faceMass";
         // soft-tissue features between the bones (cheek fat, nose wings, brows, brow ridge)
         // blend medium: crisp they left visible seams (curvature lines) at 1 mm resolution
-        const bool soft = nm.rfind("cheek", 0) == 0 || nm.rfind("brow", 0) == 0 ||
-                          nm.rfind("lobe", 0) == 0 || nm.rfind("helix", 0) == 0 || nm.rfind("scapha", 0) == 0;
+        const bool soft = nm.rfind("cheek", 0) == 0 || nm.rfind("brow", 0) == 0;
+        // the auricle stays thin: with the soft radius (~2 cm) its small rim spheres swelled
+        // into a thick disc standing off the head
         const bool lip = nm.rfind("lip", 0) == 0;
         // the shortened skull ellipsoid ends across the cheeks: blended like the jaw, else its
         // lower edge shows as a ridge from the ear to the mouth corner
         const bool skullBase = nm == "head";
         const bool zygo = nm == "zygoL" || nm == "zygoR";
         b.s.nodes[i].blend = b.s.nodes[i].part == BodyPart::Hair ? 0.6f
-                             : (lowerFace || skullBase)           ? 0.9f
-                             : zygo                               ? 0.7f
+                             : (lowerFace || skullBase)           ? 1.15f
+                             : zygo                               ? 0.9f
                              : structure                          ? 0.55f
                              : soft                               ? 0.45f
                              : lip                                ? 0.3f

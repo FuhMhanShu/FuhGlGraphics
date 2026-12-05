@@ -265,10 +265,21 @@ edge at the groin), softer limb/bone blends.
 
 Muscle bellies use a zero-slope fusiform profile (no crease lines where a muscle ends);
 hands get per-finger flesh segments (palm ray + three phalanges, thumb with thenar), the
-wrist/hand joints no longer add blobs. `FUHGL_ANATOMY_CLOSE="<fy>,<fx>,<dist>"` renders a
-close-up in the anatomy screenshot.
+wrist/hand joints no longer add blobs. Feet likewise: the ankle/toe/heel joint blobs are
+replaced by foot flesh (ankle capsule, heel pad, three sole rays to a wide ball, instep, five
+toes with the big toe medial). `FUHGL_ANATOMY_CLOSE="<fy>,<fx>,<dist>[,<yaw>]"` renders a
+close-up (yaw in radians, 1.5708 = side view) in the anatomy screenshot.
+
+**Head matching** (`tools/silhouette/reference_head/`, `head_profile.cpp`, `head_compare.py`):
+front and side head silhouettes normalized to head height (top .. chin). In tissue bodies the
+sculpted head (part Head/Hair prims) is its own SDF channel: it gets no subcutaneous fat offset
+(that made ears, nose and skull ~8 mm thicker all round) and joins the neck tissue with
+0.6 x the skin blend radius. Skull narrower/shallower with a fuller crown, ears close to the
+head (top at the brows, lobe at the nose base), slimmer neck (sternocleidomastoid origin
+closer to the midline). Current state: skull width/height within ~0.02 head heights; side
+depth ~0.05 too deep (male), neck ~0.1 too wide in front.
 
 **Open points (next steps)**: remaining crease at the outer thigh, shoulder/trapezius
-still lumpy, feet still block/boot shaped, ears too large, chest seam on the female
-breast. Head refinement is skipped for one lineup character (a second loop in front of
-the neck at the cut plane, pre-existing, not caused by the anatomy work).
+still lumpy, chest seam on the female breast; face: nose a little long, eye region hollow,
+jaw line under the chin not crisp. Head refinement is skipped for one lineup character
+(zombie: a second loop in front of the neck at the cut plane, pre-existing).
