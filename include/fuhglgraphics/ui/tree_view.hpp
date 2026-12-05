@@ -14,7 +14,7 @@
 #include "widget.hpp"
 
 #include <cstdint>
-#include <deque>
+#include <memory>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -25,11 +25,18 @@ namespace fuhglgraphics::ui {
 struct TreeNode {
     std::int64_t id = 0;                                  ///< unique within the tree (>= 0)
     std::string text;
-    std::deque<TreeNode> children;                         ///< deque: add() never moves existing nodes
+    std::vector<std::unique_ptr<TreeNode>> children;       ///< owned: node addresses stay stable
     bool expanded = false;
     bool lazy = false;                                    ///< has children that are not loaded yet (shows an arrow)
     fuhgl::math::Vec4 color{0.f, 0.f, 0.f, 0.f};          ///< w == 0 -> theme text
     bool hasChildren() const { return lazy || !children.empty(); }
+    /// @brief Appends a child (for loadChildren callbacks and bulk building).
+    TreeNode& append(std::int64_t childId, const std::string& label) {
+        children.push_back(std::make_unique<TreeNode>());
+        children.back()->id = childId;
+        children.back()->text = label;
+        return *children.back();
+    }
 };
 
 class TreeView : public Widget {

@@ -84,8 +84,8 @@ void runUiTreeViewTests() {
     int loads = 0;
     t.loadChildren = [&](TreeNode& n) {
         ++loads;
-        n.children.push_back(TreeNode{50, "C1", {}, false, false, {}});
-        n.children.push_back(TreeNode{51, "C2", {}, false, false, {}});
+        n.append(50, "C1");
+        n.append(51, "C2");
     };
     CHECK(t.expand(5, true) && loads == 1 && t.rowCount() == 8 && t.find(5)->expanded && !t.find(5)->lazy);
     CHECK(t.find(50) != nullptr && t.parentOf(51) == 5); // nodes added by the callback are indexed

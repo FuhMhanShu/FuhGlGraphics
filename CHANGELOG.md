@@ -9,7 +9,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ### Added (Editor 2.0: TreeView)
 
-- `ui::TreeView` (`ui/tree_view.hpp`): hierarchical list with expand/collapse, single selection (`selected` = node id), keyboard (arrows, Home/End, PageUp/Down, Enter, Space) and mouse (arrow, double click), lazy children (`loadChildren`), scrollbar, O(1) `add()`/`find()` (id index, `std::deque` children), only visible rows drawn (100k rows: build 3.7 ms). The G41 screenshot shows a scene tree.
+- `ui::TreeView` (`ui/tree_view.hpp`): hierarchical list with expand/collapse, single selection (`selected` = node id), keyboard (arrows, Home/End, PageUp/Down, Enter, Space) and mouse (arrow, double click), lazy children (`loadChildren`), scrollbar, O(1) `add()`/`find()` (id index, owned `unique_ptr` children: stable node addresses), only visible rows drawn (100k rows: build 3.7 ms). The G41 screenshot shows a scene tree.
 - Test: `test_ui_tree_view`.
 
 ### Added (Editor 2.0 groundwork: UI <-> Window)

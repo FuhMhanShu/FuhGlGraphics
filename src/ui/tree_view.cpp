@@ -13,23 +13,23 @@ float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : 
 
 bool containsId(const TreeNode& n, std::int64_t id) {
     if (n.id == id) return true;
-    for (const TreeNode& c : n.children)
-        if (containsId(c, id)) return true;
+    for (const auto& c : n.children)
+        if (containsId(*c, id)) return true;
     return false;
 }
 
 void expandRec(TreeNode& n, int depth, int maxDepth) {
     if (depth >= maxDepth) return;
-    for (TreeNode& c : n.children) {
-        if (!c.children.empty()) c.expanded = true;
-        expandRec(c, depth + 1, maxDepth);
+    for (auto& c : n.children) {
+        if (!c->children.empty()) c->expanded = true;
+        expandRec(*c, depth + 1, maxDepth);
     }
 }
 
 void collapseRec(TreeNode& n) {
-    for (TreeNode& c : n.children) {
-        c.expanded = false;
-        collapseRec(c);
+    for (auto& c : n.children) {
+        c->expanded = false;
+        collapseRec(*c);
     }
 }
 
@@ -44,9 +44,9 @@ TreeView::TreeView() {
 }
 
 void TreeView::indexRec(TreeNode& n, std::int64_t parentId) const {
-    for (TreeNode& c : n.children) {
-        index_[c.id] = {&c, parentId};
-        indexRec(c, c.id);
+    for (auto& c : n.children) {
+        index_[c->id] = {c.get(), parentId};
+        indexRec(*c, c->id);
     }
 }
 
@@ -76,11 +76,8 @@ TreeNode* TreeView::add(std::int64_t parentId, std::int64_t id, const std::strin
     if (id < 0 || find(id)) return nullptr;
     TreeNode* parent = parentId < 0 ? &root : find(parentId);
     if (!parent) return nullptr;
-    parent->children.emplace_back();
-    TreeNode& n = parent->children.back();
-    n.id = id;
-    n.text = text;
-    index_[id] = {&n, parentId < 0 ? -1 : parentId}; // deque::emplace_back keeps existing nodes in place
+    TreeNode& n = parent->append(id, text);
+    index_[id] = {&n, parentId < 0 ? -1 : parentId};
     dirty_ = true;
     return &n;
 }
@@ -93,11 +90,16 @@ bool TreeView::remove(std::int64_t id) {
     TreeNode* parent = it->second.parent < 0 ? &root : find(it->second.parent);
     if (!parent) return false;
     for (std::size_t i = 0; i < parent->children.size(); ++i) {
-        if (parent->children[i].id != id) continue;
-        if (selected.get() >= 0 && containsId(parent->children[i], selected.get())) selected.set(-1);
-        parent->children.erase(parent->children.begin() + static_cast<std::ptrdiff_t>(i));
+        if (parent->children[i]->id != id) continue;
+        TreeNode& gone = *parent->children[i];
+        if (selected.get() >= 0 && containsId(gone, selected.get())) selected.set(-1);
+        const std::function<void(const TreeNode&)> unindex = [&](const TreeNode& n) {
+            index_.erase(n.id);
+            for (const auto& c : n.children) unindex(*c);
+        };
+        unindex(gone);
+        parent->children.erase(parent->children.begin() + static_cast<std::ptrdiff_t>(i)); // node addresses of the others stay valid
         dirty_ = true;
-        indexDirty_ = true; // erase shifts the deque elements: rebuild the index lazily
         clampScroll();
         return true;
     }
@@ -121,9 +123,9 @@ bool TreeView::setLabel(std::int64_t id, const std::string& text) {
 }
 
 void TreeView::rebuildRec(TreeNode& n, int depth) const {
-    for (TreeNode& c : n.children) {
-        rows_.push_back({&c, depth});
-        if (c.expanded) rebuildRec(c, depth + 1);
+    for (auto& c : n.children) {
+        rows_.push_back({c.get(), depth});
+        if (c->expanded) rebuildRec(*c, depth + 1);
     }
 }
 
