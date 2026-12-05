@@ -334,7 +334,9 @@ stuck out - not the skin): narrower female chest blueprint (0.182 H), a conical 
 ribs up to 16 % narrower), latissimus/latWing/serratus follow it, ilium and gluteus medius
 sit lower (hip curve peaks at the trochanters); female hips 0.245 H. Waist now +1.2 cm, hips
 within 1 cm, lower ribs +2.4 cm (the sheet's cage is very slim; narrower would be
-unanatomical). Remaining: lower legs ~1 cm deep from the skin hull; upper chest ~1 cm deep in
+unanatomical). Muscle layer: a lumbar mass (thoracolumbar fascia / quadratus lumborum) fills
+the lower back - the midline had sunk ~6 cm above the sacrum and the buttocks began with a
+step. Remaining: lower legs ~1 cm deep from the skin hull; upper chest ~1 cm deep in
 front.
 
 ### Bind pose (A-pose) and clip posture
