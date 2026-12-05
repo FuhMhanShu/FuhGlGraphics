@@ -1,12 +1,8 @@
-# tools/ — G12 executables (see docs/ASSET_CREATOR.md):
-# - fuhglgraphics_mcp_server: Qt-free stdio MCP server exposing the library tool catalog
-#   (procedural G24-G31, deferred-render settings, G13 water, scene ops) — built whenever
-#   FUHGLGRAPHICS_BUILD_TOOLS=ON, no Qt needed.
-# - fuhglgraphics_asset_creator: the Qt6 asset creator tool — only with FUHGLGRAPHICS_WITH_QT=ON.
+# tools/ - executables (see docs/EDITOR_ROADMAP.md, docs/ASSET_CREATOR.md):
+# - fuhglgraphics_mcp_server: stdio MCP server exposing the library tool catalog
+#   (procedural G24-G31, deferred-render settings, G13 water, scene ops).
+# - fuhglgraphics_editor: the Qt-free editor (Window + G41 UI + G3 renderer).
+# Everything here is built whenever FUHGLGRAPHICS_BUILD_TOOLS=ON; there is no Qt dependency.
 
 add_subdirectory(mcp_server)
 add_subdirectory(editor)
-
-if(FUHGLGRAPHICS_WITH_QT)
-    add_subdirectory(asset_creator)
-endif()

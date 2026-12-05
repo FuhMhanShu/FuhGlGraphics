@@ -3,7 +3,6 @@ project(FuhGlGraphics VERSION 0.1.0 LANGUAGES CXX)
 
 option(FUHGLGRAPHICS_BUILD_TESTS "Build FuhGlGraphics tests" ON)
 option(FUHGLGRAPHICS_BUILD_EXAMPLES "Build FuhGlGraphics examples (screenshot tool)" ON)
-option(FUHGLGRAPHICS_WITH_QT "Use Qt6 for editors/tools (OFF = Qt-free headless core)" ON)
 option(FUHGLGRAPHICS_ENABLE_HARDENING "Compiler/linker hardening (stack protector, FORTIFY, RELRO) for GNU/Clang" ON)
 
 # --- P3 determinism: the world pipeline routes ALL transcendentals through the dmath layer
@@ -162,20 +161,6 @@ target_compile_definitions(fuhglgraphics PUBLIC FUHGLGRAPHICS_VERSION_STRING="${
 find_package(Threads REQUIRED) # G42 world streaming workers
 target_link_libraries(fuhglgraphics PUBLIC FuhGLCore::fuhglcore Threads::Threads)
 
-# --- Qt6 (editors/tools only; the library core stays Qt-free, see G2) --------------
-if(FUHGLGRAPHICS_WITH_QT)
-    find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGLWidgets)
-    set_target_properties(fuhglgraphics PROPERTIES AUTOMOC ON)
-    # Qt code lives only in editor/ (the core in src/ stays Qt-free); the header is listed
-    # so AUTOMOC picks up its Q_OBJECT.
-    target_sources(fuhglgraphics PRIVATE
-        editor/gl_viewport_widget.cpp
-        include/fuhglgraphics/editor/gl_viewport_widget.hpp
-    )
-    target_link_libraries(fuhglgraphics PUBLIC Qt6::Widgets Qt6::OpenGLWidgets)
-    target_compile_definitions(fuhglgraphics PUBLIC FUHGLGRAPHICS_WITH_QT=1)
-endif()
-
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(fuhglgraphics PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -237,16 +222,16 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/FuhGlGraphics
 )
 
-# --- tools (G12 asset creator Qt tool + Qt-free MCP server; G11 cache is in the core) --
-option(FUHGLGRAPHICS_BUILD_TOOLS "Build the tools/ executables (asset creator needs WITH_QT; the MCP server is Qt-free)" ON)
-if(FUHGLGRAPHICS_BUILD_TOOLS)
-    add_subdirectory(tools)
-endif()
-
 # --- tests --------------------------------------------------------------------------
 if(FUHGLGRAPHICS_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+# --- tools (Qt-free editor + MCP server; after enable_testing(): the editor registers a smoke test) --
+option(FUHGLGRAPHICS_BUILD_TOOLS "Build the tools/ executables (editor, MCP server)" ON)
+if(FUHGLGRAPHICS_BUILD_TOOLS)
+    add_subdirectory(tools)
 endif()
 
 # --- examples -----------------------------------------------------------------------

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Unit tests for tools/asset_creator/mcp_server.py (stdlib unittest, no MCP SDK).
+"""Unit tests for tools/mcp_reference/mcp_server.py (stdlib unittest, no MCP SDK).
 
 Spawns the server as a subprocess and talks line-delimited JSON-RPC 2.0 over
 stdio, exactly like the asset creator's McpClient will. Run:
 
-    python3 tools/asset_creator/test_mcp_server.py
+    python3 tools/mcp_reference/test_mcp_server.py
 """
 
 import json

@@ -46,7 +46,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Command system + undo/redo (core) | DONE (13a core + scene CRUD with JSON replay; 13b MCP scene tools over commands; 13c `SceneEditor`; 13e undoable `GenerateWorldCommand` + `sim_save/load`; 13f `TerrainBrushCommand`; 13g material/effect command sets — all with tests + measurements) | command replay records for world generation (full-params): TODO |
 | MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; simulation tools exist (`sim_stats/save/load`, 13d); no render-graph tool (data exists via `postGraphInfo()`) |
 | Image decoding (PNG/JPEG) in the core (G2b) | DONE (`io/inflate` + `io/png` + `io/jpeg` + `io/image`; `test_io_image`, ~1 800 checks, measured 14.6–16.2 MPix/s) | Adam7 interlace, progressive JPEG, arithmetic coding and CMYK rejected by design; 16-bit PNG samples reduce to the high byte |
-| Qt-free editor 2.0 | PARTIAL (image decoding G2b; window text/clipboard/cursor F52; `ui::WindowInput` glue) | missing UI widgets (drag & drop, file browser; TreeView, tabs, splitter, PropertyGrid, menus, TextArea done) + `tools/editor` skeleton done (menus, tree, inspector, gizmo, undo; no asset browser/chat/MCP client yet); Qt still required for the asset creator + the `QOpenGLWidget` viewport (EDITOR_ROADMAP) |
+| Qt-free editor 2.0 | DONE (Qt removed 2026-12) | `tools/editor` (menus, tree, inspector, gizmo, undo, assets, MCP console, `.fasset`/glb); open: drag & drop, in-UI file browser, thumbnails, animation playback ([EDITOR.md](EDITOR.md)) |
 | SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
 | FSR-like upscaling | DONE (FSR1-style EASU+RCAS after TAA) | — |
 | MCP simulation API | DONE (13d: `sim_stats`/`sim_get_cell`/`sim_set_params`/`sim_step`/`sim_ignite`/`sim_pause` + `weather_get`/`weather_set`; 13e: `sim_save`/`sim_load` with undoable load; parameter + weather edits undoable over the command stack) | render-graph tool (data exists via `postGraphInfo()`): TODO |
@@ -118,8 +118,8 @@ Procedural world               procedural/  noise, MC, L-systems, WFC, Voronoi, 
    │
 Application layer              mcp/     JSON-RPC 2.0 stdio server + tool catalog (Qt-free)
                                ui/      in-engine 2D UI (Batch2D, widgets)
-                               editor/  Qt6 viewport widget (WITH_QT only)
-                               tools/   MCP server, Qt asset creator
+                               editor/  editor core (EditorDocument, gizmo, transform math)
+                               tools/   MCP server, Qt-free editor
 ```
 
 Measured module dependencies (`#include` scan of `src/` + `include/`):
@@ -136,14 +136,14 @@ Measured module dependencies (`#include` scan of `src/` + `include/`):
 | ui | render, scene |
 | mcp | io, scene, water |
 
-Findings: the core is Qt-free as required (Qt only in `editor/` and `tools/`).
+Findings: the repository is Qt-free (the former Qt asset creator was replaced by `tools/editor`).
 Two layering smells to fix when the systems are touched anyway: `render → procedural`
 (noise belongs to math, i.e. FuhGLCore or a `core/` module) and `weather → scene`
 (`EffectParams` coupling — weather should publish a state the scene maps).
 
 ## 2. Phase 0 — reproducible baseline (2026-11)
 
-Build: CMake + Ninja, GCC 13, `-DFUHGLGRAPHICS_WITH_QT=OFF -DFUHGL_LINUX_BACKEND=EGL`,
+Build: CMake + Ninja, GCC 13, `-DFUHGL_LINUX_BACKEND=EGL`,
 local FuhGLCore via `-DFUHGLGRAPHICS_FUHGLCORE_DIR`. Headless GL: Mesa llvmpipe 25.2
 (GL 4.5) through surfaceless EGL.
 
@@ -152,7 +152,7 @@ local FuhGLCore via `-DFUHGLGRAPHICS_FUHGLCORE_DIR`. Headless GL: Mesa llvmpipe 
 | library + 40 examples + tools | builds; 3 compiler warnings → fixed (unused params/functions) |
 | `fuhglgraphics_tests` (label `unit`) | 7.57 M checks, 0 failures |
 | `gl_smoke_*` (label `gl_context`) | 32/32 pass (+1 new: `gl_smoke_profiler`) |
-| CI | Linux (Qt) / Windows / macOS core build + unit, gl-smoke on llvmpipe, docs-screenshots PSNR gate |
+| CI | Linux / Windows / macOS build + unit, gl-smoke on llvmpipe, docs-screenshots PSNR gate |
 
 ### Inventory of the parts the master plan builds on
 

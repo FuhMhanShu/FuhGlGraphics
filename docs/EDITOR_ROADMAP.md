@@ -1,9 +1,9 @@
-# Editor 2.0 + MCP overhaul — Qt-free roadmap (planned, not started)
+# Editor 2.0 + MCP overhaul — Qt-free roadmap (Qt removed 2026-12)
 
 Decision (2026-11): the editor and the MCP tooling are rebuilt on the engine's own stack —
 `fuhgl::Window` (FuhGLCore) + the G41 2D UI (`include/fuhglgraphics/ui/`) + the deferred
 renderer. **All Qt bindings are removed.** This document records the inventory and the
-planned order; it is picked up after the current rendering / roads / world-era work.
+planned order. **Status 2026-12:** steps 1-5 are done and all Qt code is removed; the "Where Qt is used today" table below is the historical inventory.
 
 ## Where Qt is used today
 
@@ -54,11 +54,14 @@ and — since G2b — image decoding (`io/inflate`, `io/png`, `io/jpeg`, `io/ima
    TabView, SplitView, PropertyGrid (`ui/containers.hpp`, `ui/property_grid.hpp`; `LineEdit` commits on blur).
    MenuBar + ContextMenu (`ui/menu.hpp`), TextArea (`ui/text_area.hpp`).
    **Open:** drag & drop, in-UI file browser, sub-menus, TextArea undo/wrap.
-5. **New editor `tools/editor`** on Window + UI + renderer. **Done (skeleton):** menus, viewport
-   (orbit/pick/gizmo), scene tree, inspector, undo/redo, log console, `.fasset` save/open, headless
-   smoke test (`fuhglgraphics_editor_smoke`). **Open:** asset browser (AssetDatabase), chat/MCP
-   panel, keyboard shortcuts (Ctrl+Z/Y/S/O/N), profiler/graph views (A1).
-6. **MCP overhaul** (phase 15): scene / world / simulation API on the commands (incl. phase 12c:
-   simulation state save + control), MCP client inside the editor.
-7. **Remove Qt**: asset creator, Qt viewport, `FUHGLGRAPHICS_WITH_QT`, `.pro` files, CI Qt job;
-   docs (ASSET_CREATOR.md → editor docs).
+5. **DONE - new editor `tools/editor`** on Window + UI + renderer: menus, viewport (orbit/pick/
+   gizmo), scene tree, inspector, undo/redo + shortcuts, asset browser tab (`.fasset`/glTF),
+   MCP console (replaces the chat panel), log, `.fasset` save/open, glTF import / glb export,
+   headless smoke test (`fuhglgraphics_editor_smoke`). **Open:** profiler / render-graph panels
+   (A1), drag & drop, in-UI file browser, glTF thumbnails, animation playback, UI translations.
+6. **MCP overhaul** (phase 15, open): scene / world / simulation API on the commands (incl.
+   phase 12c: simulation state save + control). Done: in-editor console against the in-process
+   catalog (the external-process client was dropped; LLM clients use `fuhglgraphics_mcp_server`).
+7. **DONE - Qt removed** (2026-12): `tools/asset_creator`, `editor/gl_viewport_widget`,
+   `FUHGLGRAPHICS_WITH_QT`, `.pro` files, the CI Qt jobs; docs: ASSET_CREATOR.md -> EDITOR.md.
+   The Python reference MCP server moved to `tools/mcp_reference/`.
