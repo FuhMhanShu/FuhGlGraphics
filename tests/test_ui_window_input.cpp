@@ -1,6 +1,6 @@
 // Unit tests for the UI <-> Window glue (ui/window_input.hpp): key translation, modifier
 // tracking, Unicode text, mouse/wheel routing, cursor kinds, unhandled-event hook. No window
-// or GL needed — the on*() entry points are driven directly.
+// or GL needed \u2014 the on*() entry points are driven directly.
 
 #include "test_framework.hpp"
 #include "tests.hpp"
@@ -42,7 +42,7 @@ void runUiWindowInputTests() {
     in.onUnhandled = [&](const Event& e) { unhandled.push_back(e); };
 
     // typed text incl. non-ASCII code points reaches the focused LineEdit as UTF-8
-    for (char32_t c : std::u32string(U"Hé€\U0001F600")) in.onChar(c);
+    for (char32_t c : std::u32string(U"H\u00E9\u20AC\U0001F600")) in.onChar(c);
     CHECK(edit.text.get() == "H\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
     CHECK(edit.caret == edit.text.get().size());
 
