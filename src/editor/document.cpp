@@ -213,6 +213,7 @@ mcp::ToolHost EditorDocument::makeToolHost() {
     mcp::ToolHost host;
     host.scene = &scene_;
     host.effects = &scene_.root().effects;
+    host.commands = &editor_.commands(); // scene tools run as undoable commands
     host.water = activeWater_;
     host.meshArena = &meshArena_;
     host.meshDataArena = &meshDataArena_;

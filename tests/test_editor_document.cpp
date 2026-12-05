@@ -6,8 +6,10 @@
 #include "tests.hpp"
 
 #include <fuhglgraphics/editor/document.hpp>
+#include <fuhglgraphics/editor/transform_math.hpp>
 #include <fuhglgraphics/scene/node.hpp>
 
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -79,4 +81,26 @@ void runEditorDocumentTests() {
     CHECK(!doc.save((dir / "no_such_dir" / "x.fasset").string(), &err) && !err.empty());
 
     std::filesystem::remove_all(dir);
+}
+
+void runEditorTransformMathTests() {
+    using fuhgl::math::Quat;
+    auto same = [](const Quat& a, const Quat& b) {
+        const float d = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+        return std::fabs(std::fabs(d) - 1.f) < 1e-4f;
+    };
+    const float angles[][3] = {{0.f, 0.f, 0.f},     {0.5f, 0.3f, -0.7f}, {-1.2f, 0.9f, 2.f},
+                               {3.f, -0.4f, 0.1f},  {0.f, 1.2f, 0.f},    {2.5f, -1.4f, -2.9f}};
+    for (const auto& a : angles) {
+        const Quat q = fuhgl::math::fromEuler(a[0], a[1], a[2]);
+        const editor::Euler e = editor::toEuler(q);
+        CHECK(same(q, fuhgl::math::fromEuler(e.yaw, e.pitch, e.roll)));
+    }
+    // single-axis angles are recovered exactly
+    const editor::Euler y = editor::toEuler(fuhgl::math::fromEuler(0.8f, 0.f, 0.f));
+    CHECK(std::fabs(y.yaw - 0.8f) < 1e-4f && std::fabs(y.pitch) < 1e-4f && std::fabs(y.roll) < 1e-4f);
+    // gimbal lock (pitch = 90 deg) still reproduces the rotation
+    const Quat g = fuhgl::math::fromEuler(0.6f, 1.5707963f, 0.9f);
+    const editor::Euler ge = editor::toEuler(g);
+    CHECK(same(g, fuhgl::math::fromEuler(ge.yaw, ge.pitch, ge.roll)));
 }

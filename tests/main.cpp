@@ -50,6 +50,7 @@ int main() {
     runUiWindowInputTests();
     runUiTreeViewTests();
     runEditorDocumentTests();
+    runEditorTransformMathTests();
     runProfilerTests();
     runGpuAssetsTests();
     runSimFieldsTests();
