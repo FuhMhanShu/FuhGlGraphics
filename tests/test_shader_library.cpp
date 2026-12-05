@@ -7,6 +7,7 @@
 #include <fuhglgraphics/assets/asset_database.hpp>
 #include <fuhglgraphics/shader/shader_library.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
