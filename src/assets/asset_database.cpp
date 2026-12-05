@@ -1,5 +1,6 @@
 #include "fuhglgraphics/assets/asset_database.hpp"
 
+#include "fuhglgraphics/assets/gltf_pack.hpp"
 #include "fuhglgraphics/assets/mesh_pack.hpp"
 #include "fuhglgraphics/io/gltf.hpp"
 #include "fuhglgraphics/io/image.hpp"
@@ -176,8 +177,9 @@ bool importShader(ImportContext& ctx) {
 // B4b version 2: the derived data is the packed geometry (mesh_pack.hpp "FGGM"), so GPU
 // assets are created from content-hash keyed, incrementally re-imported bytes instead of
 // re-parsing the glTF source. External buffer/image URIs stay tracked as dependencies.
-// Note: the primitive geometry is parsed from the on-disk source (io::loadGltf); images
-// are not part of the mesh pack (PNG/JPEG decode without Qt is a later editor step).
+// B4e version 3: the derived blob additionally carries the "FGGX" trailer (gltf_pack.hpp):
+// materials, the decoded images they use (embedded GLB images included) and the animation
+// clips, so GpuAssets::requestMaterials/requestAnimations work from derived bytes only.
 bool importGltf(ImportContext& ctx) {
     const std::string ext = lower(fs::path(ctx.path).extension().string());
     if (ext == ".gltf") {
@@ -206,6 +208,7 @@ bool importGltf(ImportContext& ctx) {
     for (const io::GltfMesh& mesh : asset.meshes)
         primitives.insert(primitives.end(), mesh.primitives.begin(), mesh.primitives.end());
     ctx.derived = packMeshDataList(primitives);
+    appendGltfExtras(ctx.derived, buildGltfExtras(asset)); // B4e: materials + decoded images + clips
     return true;
 }
 
@@ -389,8 +392,8 @@ bool AssetDatabase::open(const std::string& root, const std::string& cacheDir, s
     impl_->cache = fs::absolute(cacheDir);
     impl_->records.clear();
     for (const char* e : {".glsl", ".vert", ".frag", ".geom", ".comp"}) impl_->importers[e] = {"shader", 1, importShader};
-    impl_->importers[".gltf"] = {"gltf", 2, importGltf}; // v2: derived = packed geometry (B4b)
-    impl_->importers[".glb"] = {"gltf", 2, importGltf};
+    impl_->importers[".gltf"] = {"gltf", 3, importGltf}; // v2: packed geometry (B4b); v3: + extras trailer (B4e)
+    impl_->importers[".glb"] = {"gltf", 3, importGltf};
     for (const char* e : {".png", ".jpg", ".jpeg"}) impl_->importers[e] = {"texture", 1, importTexture}; // B4c
     // index of a previous session
     std::vector<unsigned char> bytes;
@@ -631,6 +634,19 @@ bool AssetDatabase::load(const AssetId& id, std::vector<unsigned char>& out) con
             if (kv.second.id == id) key = kv.second.derivedKey;
     }
     return key != 0 && readFile(impl_->derived(key), out);
+}
+
+bool AssetDatabase::readSource(const std::string& path, std::string& out) const {
+    fs::path root;
+    {
+        std::lock_guard<std::mutex> l(impl_->mutex);
+        if (!impl_->open) return false;
+        root = impl_->root;
+    }
+    std::vector<unsigned char> bytes;
+    if (!readFile(root / normalizeRel(path), bytes)) return false;
+    out.assign(bytes.begin(), bytes.end());
+    return true;
 }
 
 std::future<std::vector<unsigned char>> AssetDatabase::loadAsync(const AssetId& id) const {

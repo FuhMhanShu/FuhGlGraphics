@@ -27,25 +27,26 @@ system counts as DONE only when it ships with tests and a measurement.
 | Shader library (B1) | DONE | GLSL still embedded C++ literals; move to `shaders/*.glsl` build-embedded files + material permutations: TODO (next B step) |
 | Material blocks/instances (B2a) | DONE | special materials (water/glass/fire/terrain) not yet mapped onto blocks |
 | Scene runtime hot paths (B3a) | DONE (−56 % instructions) | — |
-| Runtime scene view (B3b/B3c) | DONE (flat pre-order records, linear update, flat fill; opt-in incremental update via revision stamp) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
+| Runtime scene view (B3b/B3c/B3d) | DONE (flat pre-order records, linear update, flat fill; opt-in incremental update via revision stamp; MCP scene queries directly on the records, B3d) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
 | Asset database (B4a) | DONE (source → derived, ids, dependency graph, incremental import) | — |
-| GPU asset pipeline (B4b/B4c) | DONE for meshes + textures incl. PNG/JPEG import (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | GpuMaterial/GpuAnimation kinds, shader library reading through the database: TODO (asset browser: MCP tools done, B4d) |
+| GPU asset pipeline (B4b/B4c) | DONE for meshes + textures incl. PNG/JPEG import (`GpuAssets`: dedup by derived key, async load, GL-thread creation, reload, registry) | glTF materials + GLB-embedded images + animation clips as derived data (`GpuMaterialAsset`/`GpuAnimationAsset`, B4e): DONE; shader library reading through the database (B4f): DONE (asset browser: MCP tools done, B4d) |
 | GPU culling + indirect draws (C1) | DONE (GL 4.3 + CPU 3.3 path) | — |
 | Scene instancing through batches (C2a), LOD batches (C2b) | DONE | — |
 | World streaming (G42 + C3a + C4) | DONE for terrain/vegetation/props/buildings/cities (cities opt-in via `streamCities`) | upload budget, LRU region cache, telemetry (`stats()`), registry done; no async *GPU* upload (GL-thread copy only): PARTIAL |
-| Instanced vegetation streaming (C3b/C3c) | DONE | city house pools (C5 `cityHouseVariants` + C5b `instancedHouses`, both opt-in): DONE incl. GPU instancing; async GPU upload still TODO |
+| Instanced vegetation streaming (C3b/C3c) | DONE | city house pools (C5 `cityHouseVariants` + C5b `instancedHouses`, both opt-in): DONE incl. GPU instancing; GPU upload: worker-side bounding spheres + sliced `glBufferSubData` (F51, `uploadSliceBytes`) DONE — truly parallel upload (shared context / mapped staging) still TODO |
 | World pipeline stages + parallel vegetation (11a/11b) | DONE | — |
 | Coupled world simulation (12a/12b) | DONE (grid, fire, weather coupling, hash) | — |
-| Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP sim query/control on top: P3 |
+| Simulation serialization (12c) | DONE (sim + weather, checksum-verified, bit-identical continuation; file container) | MCP `sim_*` tools exist (13d) |
 | Live sim → GPU terrain (12d) | DONE (RGBA16F field atlas + G-buffer `simTint` sampling, opt-in `--live-sim`) | per-pixel wetness darkening via the G22 post effect stays global (camera sample): TODO |
+| Simulation integration (12e) | DONE (`SimulationRuntime` fixed-step driver + FireComponent pool; `WorldStreamer::setSimulation`: live terrain tint + vegetation follows `survives()`) | tree/bush *burn-down visuals* (a charred model instead of vanishing): TODO |
 | World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) + deterministic math layer (P3) + **wired**: the world pipeline's ~95 `std::` transcendental sites in 15 files (worldgen, roads, cities, houses, landmarks, vegetation, clutter, life, SDF, L-systems, bridges, materials, simulation) now run on `dmath::` with `-ffp-contract=off`; golden world hash pinned in `test_worldgen_determinism` | creature asset generators (43 sites, not part of the world hash): TODO; procedural reference shots must be re-rendered by CI once (hash break documented in CHANGELOG) |
 | Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
 | Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
 | Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
 | Command system + undo/redo (core) | DONE (13a core + scene CRUD with JSON replay; 13b MCP scene tools over commands; 13c `SceneEditor`; 13e undoable `GenerateWorldCommand` + `sim_save/load`; 13f `TerrainBrushCommand`; 13g material/effect command sets — all with tests + measurements) | command replay records for world generation (full-params): TODO |
-| MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; no simulation query/control; no render-graph tool (data exists via `postGraphInfo()`) |
+| MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; simulation tools exist (`sim_stats/save/load`, 13d); no render-graph tool (data exists via `postGraphInfo()`) |
 | Image decoding (PNG/JPEG) in the core (G2b) | DONE (`io/inflate` + `io/png` + `io/jpeg` + `io/image`; `test_io_image`, ~1 800 checks, measured 14.6–16.2 MPix/s) | Adam7 interlace, progressive JPEG, arithmetic coding and CMYK rejected by design; 16-bit PNG samples reduce to the high byte |
-| Qt-free editor 2.0 | PARTIAL (image decoding done, G2b) | Qt still required for the asset creator + the `QOpenGLWidget` viewport (EDITOR_ROADMAP) |
+| Qt-free editor 2.0 | PARTIAL (image decoding G2b; window text/clipboard/cursor F52; `ui::WindowInput` glue) | missing UI widgets (TreeView, PropertyGrid, menus, tabs, splitter, TextArea) + `tools/editor`; Qt still required for the asset creator + the `QOpenGLWidget` viewport (EDITOR_ROADMAP) |
 | SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
 | FSR-like upscaling | DONE (FSR1-style EASU+RCAS after TAA) | — |
 | MCP simulation API | DONE (13d: `sim_stats`/`sim_get_cell`/`sim_set_params`/`sim_step`/`sim_ignite`/`sim_pause` + `weather_get`/`weather_set`; 13e: `sim_save`/`sim_load` with undoable load; parameter + weather edits undoable over the command stack) | render-graph tool (data exists via `postGraphInfo()`): TODO |
@@ -492,6 +493,30 @@ Measured (Release, llvmpipe container, 100 000 mesh nodes): idle 0.0000 ms, one 
 0.66 ms, full recompute 31.8 ms. Tests: incremental result == full result bit-for-bit
 (world matrices + AABBs) after leaf/inner/mesh-entry/structure edits, update counters.
 
+### B3d — Scene queries on the runtime view (done)
+
+`scene/scene_query.hpp` (pure CPU): `findNodes(RuntimeView, SceneQuery)` is one linear pass over
+the flat pre-order records — filters for exact/substring name, component kind (`mesh`, `light`,
+`camera`, …), depth range, subtree (`under`), world-AABB box or sphere, optional nearest-first
+sort, `limit` with an exact `total`; `nodePath` / `resolveNode` / `subtreeEnd` give "root/a/b"
+addressing (a bare name resolves to the first pre-order match, like the older scene_* tools).
+No database in between (InMemDB was evaluated and dropped): the structure the renderer traverses
+is the structure that is queried, so answers cannot drift from what is drawn.
+
+MCP tools (`tool_catalog_scene_query.cpp`, all call `updateWorldTransforms()` first so bounds are
+current): **`scene_find`** (the filters above, hits with path/components/position/bounds),
+**`scene_select`** (`set|add|remove|clear|get` by `paths` and/or the same filters; the selection
+is `ToolHost::selection`, paths resolved lazily — removed nodes stay listed with `exists:false`),
+**`scene_inspect`** (one node: TRS, world position, bounds, parent/children, components with key
+fields; default target = first selected node), **`scene_query`** (statistics: node count, max
+depth, component counts, world bounds, optionally for a subtree). Read-only apart from the
+selection, so they need no command-stack routing.
+
+Measured (Release, llvmpipe container, 101 000 nodes): name substring 3.3 ms, component filter
+2.1 ms, box 0.9 ms, sphere + distance sort 1.1 ms, subtree 0.24 ms. Tests: `test_mcp.cpp`
+(`testSceneQueryTools`: filters, spatial queries, limit/total, selection modes, inspect, edit
+→ next query follows, path/subtree helpers).
+
 ### B4a — Asset database (done)
 
 New Qt-free module `assets/` (`include/fuhglgraphics/assets/asset_database.hpp`), the
@@ -558,7 +583,35 @@ and `asset_import` (scan + incremental import). Qt-free, so the Qt-free editor (
 and LLMs share one view of the project; the edit → dependent re-import loop is tested
 (`test_mcp.cpp::testAssetTools`).
 
-Next in B4: GpuMaterial/GpuAnimation asset kinds, the shader library reading sources through the database.
+**B4e — glTF materials, embedded images, animations as derived data (done):** the glTF
+importer is now version 3. The derived blob stays the mesh pack ("FGGM"), followed by an
+optional trailer `[payload][u32 size]["FGGX"]` (`assets/gltf_pack.hpp`): the decoded images the
+materials use (GLB-embedded ones included, remapped compactly), the material subset (factors +
+image indices, glTF texture → image already resolved), the material of every primitive and the
+animation clips (`anim::AnimationClip`, node-name keyed). Old readers (`unpackMeshDataList`) ignore
+the trailer, so the mesh path is untouched; everything is content-hash keyed, i.e. an edited
+embedded image or clip re-imports, dedups and reloads like geometry. `GpuAssets` gets
+`requestMaterials(id)` → `GpuMaterialAsset` (mipmapped GL textures tracked in the registry,
+preset `Material`s pointing into them, `materialOfPrimitive(i)`) and `requestAnimations(id)` →
+`GpuAnimationAsset` (clips for `AnimationPlayer`, no GL objects); same async protocol, dedup by
+derived key (sharers keep one texture set; the last owner frees it), `release/clear/reloadIfChanged`
+cover all four kinds. Tests: `test_gpu_assets.cpp` (trailer roundtrip/corruption, mesh path
+unchanged) and `gl_smoke_gpu_assets.cpp` (embedded PNG → GL texture, dedup, registry, release).
+
+### B4f — shader library through the asset database (done)
+
+`ShaderLibrary::attachAssets(db, "shaders/")` adds the project database as a source layer:
+lookup order **override directory > database > embedded**. Names map to `<prefix><name>`;
+the library reads the *source* file (`AssetDatabase::readSource`), not the include-flattened
+derived data, so its own preprocessor keeps the `file:line` origin mapping of compiler logs.
+Change tracking uses the database content hash (a stamp next to the override mtime):
+`pollChanges()` rescans the project (`autoScan`) and bumps `generation()`, so
+`DeferredRenderer::reloadShadersIfChanged()` hot-reloads project shaders exactly like override
+files; a database file shadows an embedded source of the same name, `sourceNames()` lists both.
+Nothing changes without `attachAssets` (embedded stays the default). Tests: unit
+(`test_shader_library`: precedence, includes via db, hash change detection, detach) and
+`gl_smoke_shader_library` (renderer hot reload from the database incl. restore/detach).
+Open: `.glsl` derived data (flattened) is still unused by the library.
 
 ## 5. Milestone C — GPU culling, indirect rendering, LOD, streaming
 
@@ -625,6 +678,13 @@ per chunk on a worker, 11.6 MiB CPU data, upload 5–9 ms per chunk *at once* on
 
 * `uploadBudgetMs` — chunks are uploaded one LOD level per step until the GL-thread budget is
   spent and attached to the scene only when complete (no partial pop-in);
+* `uploadSliceBytes` (F51, needs FuhGLCore `FUHGL_MESH_UPLOAD_F51`) — with a budget, copy at
+  most N bytes of one buffer per step (`Mesh::beginMeshData/continueMeshData`) instead of a
+  whole LOD level; the bounding spheres of all levels are always computed on the workers
+  (`ChunkMeshData::spheres`), so the GL thread no longer scans vertices. Measured (llvmpipe,
+  194 meshes / 113 MiB, largest level 7 MiB): `setMeshData` 21.2 ms total / 1.65 ms worst →
+  15.5 ms / 1.06 ms with the precomputed sphere; sliced 256 KiB: worst single step 0.06 ms.
+  The resident set is identical with and without slices (gl_smoke_streaming);
 * `cacheBytes` — the CPU data of resident chunks is kept and moved (no copy) into an LRU
   region cache on unload; re-entering a cached chunk skips the worker rebuild;
 * resident chunk geometry is reported to the GPU registry (A4, category geometry;
@@ -875,6 +935,30 @@ tint or sample the sim fields in its shader).
 
 Open (12d+): MCP simulation query/control on top of this (P3).
 
+### 12e — simulation integration (done)
+
+The simulation now runs inside the frame loop and drives the world instead of a bake step:
+
+* `world::SimulationRuntime` (`world/sim_runtime.hpp`): **frame dt → fixed-step accumulator →
+  `WorldSimulation::step()`**. Drivers come from the `WeatherSystem` (`SimInputs::fromWeather`)
+  or manual `SimInputs`. A long frame is clamped (`maxFrameDt` 0.25 s) and a backlog beyond
+  `maxStepsPerUpdate` is dropped (counted), so the loop cannot spiral; the same total time yields the same
+  whole steps independent of the frame split (tested), pause accumulates nothing. After stepping
+  it uploads the field atlas (`gpu::SimFieldTexture::update`, once per changed step count) and
+  syncs a **node pool of `FireComponent`s** (fires = merged burning blocks, strongest N also as lights;
+  nodes are reused, the count changes only when needed);
+* `WorldStreamer::setSimulation(sim)`: terrain chunk entries opt into `simTint`
+  (live drought/ash tint, no per-chunk rebake); vegetation instances carry their placement id
+  and are **re-filtered through `WorldSimulation::survives()` every `simVegetationInterval`
+  fixed steps** (0 = off, default). Only the affected batches are marked dirty; the rebuild uses
+  the existing sliced upload (F51), so the re-filter costs no extra frame spike
+  (`StreamStats::vegetationRefilters`);
+* GL smoke: 6 ignitions on the 160 m test world burn instances 65 → 26; the batch counts equal the
+  placements that survive the current state; interval 0 draws every plant.
+
+Determinism: nothing here adds randomness — same seed + params + inputs + step count = same world and same
+visible plants.
+
 ### 12d — live sim → GPU (done)
 
 The simulation surface fields now reach the terrain **live** — `surfaceTint()` stays as the
@@ -962,8 +1046,8 @@ generation; terrain modify is DONE: 13f's `TerrainBrushCommand` +
 MCP tools (all three JSON-serializable for the replay). Remaining: world edit
 commands beyond generation (climate/weather-region sets already exist as
 `weather_set`/`sim_set_params`), editor/Qt port (EDITOR_ROADMAP step 1 — command
-system DONE there, next: PNG/JPEG decoder), **async GPU upload** — blocked on the
-FuhCore shared-context/staging-buffer API (same dependency as A5 steps 1–2).
+system DONE there, next: PNG/JPEG decoder), **async GPU upload** — sliced upload + worker-side spheres DONE (F51); a real
+shared-context/mapped-staging upload stays blocked on the FuhCore API (same dependency as A5 steps 1–2).
 
 ## 9. Phase 16 — rendering 2.0
 

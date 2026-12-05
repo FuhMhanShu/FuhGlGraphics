@@ -8,6 +8,9 @@
 #include <fuhglgraphics/render/fire.hpp>
 #include <fuhglgraphics/scene/effects.hpp>
 #include <fuhglgraphics/weather/weather.hpp>
+#include <fuhglgraphics/scene/component.hpp>
+#include <fuhglgraphics/scene/scene.hpp>
+#include <fuhglgraphics/world/sim_runtime.hpp>
 #include <fuhglgraphics/world/simulation.hpp>
 
 #include <chrono>
@@ -254,6 +257,95 @@ void testFireSources() {
     CHECK(s.fireSources(1).size() == 1);
 }
 
+void testSimulationRuntime() {
+    // --- frame-split independence: the same total time -> the same whole fixed steps -> the same hash ---
+    auto makeSim = [](WorldSimulation& s) {
+        s.initUniform(32, 32, 2.f, 0.1f, 0.9f);
+        s.ignite(-10.f, -10.f);
+        s.ignite(12.f, 8.f);
+    };
+    const SimInputs windy = [] {
+        SimInputs in = calm();
+        in.sun = 1.f;
+        in.windSpeed = 5.f;
+        return in;
+    }();
+    WorldSimulation a, b, c;
+    makeSim(a);
+    makeSim(b);
+    makeSim(c);
+    fuhglgraphics::world::SimulationRuntime ra, rb, rc;
+    ra.bind(&a);
+    rb.bind(&b);
+    rc.bind(&c);
+    ra.setManualInputs(windy);
+    rb.setManualInputs(windy);
+    rc.setManualInputs(windy);
+    // 20 s as 320 x 1/16 s (exact in float), as 80 x 1/4 s (at the clamp) and as 40 x 1/2 s
+    for (int i = 0; i < 320; ++i) ra.update(0.0625f);
+    for (int i = 0; i < 80; ++i) rb.update(0.25f);
+    for (int i = 0; i < 40; ++i) rc.update(0.5f); // 0.5 > maxFrameDt (0.25): clamped, so only half the time passes
+    CHECK(a.stepCount() == 40 && b.stepCount() == 40);
+    CHECK(a.hash() == b.hash());
+    CHECK(ra.stats().stepsTotal == 40 && rb.stats().stepsTotal == 40);
+    CHECK(c.stepCount() == 20); // clamp: 40 frames x 0.25 s
+    // the manual-input run equals plain stepping
+    WorldSimulation d;
+    makeSim(d);
+    for (int i = 0; i < 40; ++i) d.step(windy, d.params().fixedDt);
+    CHECK(d.hash() == a.hash());
+
+    // --- cap per update: a huge backlog is dropped, not replayed ---
+    WorldSimulation e;
+    makeSim(e);
+    fuhglgraphics::world::SimulationRuntime re;
+    fuhglgraphics::world::SimRuntimeParams p;
+    p.maxFrameDt = 100.f;
+    p.maxStepsPerUpdate = 4;
+    re.setParams(p);
+    re.bind(&e);
+    re.setManualInputs(windy);
+    re.update(50.f);
+    CHECK(re.stats().stepsLast == 4 && e.stepCount() == 4 && re.stats().droppedBacklogs == 1);
+    CHECK(re.accumulator() < e.params().fixedDt);
+
+    // --- pause: no steps, no accumulator growth side effects ---
+    WorldSimulation f;
+    makeSim(f);
+    fuhglgraphics::world::SimulationRuntime rf;
+    rf.bind(&f);
+    rf.setManualInputs(windy);
+    f.setPaused(true);
+    rf.update(0.25f);
+    rf.update(0.25f);
+    CHECK(f.stepCount() == 0 && rf.stats().stepsLast == 0 && rf.accumulator() == 0.f); // pause accumulates nothing
+    f.setPaused(false);
+    rf.update(0.25f);
+    rf.update(0.25f);
+    CHECK(f.stepCount() == 1);
+
+    // --- fires: FireComponent nodes follow the simulation, the count changes only when needed ---
+    fuhglgraphics::scene::Scene scene;
+    fuhglgraphics::scene::Node& parent = scene.root().createChild("fires");
+    WorldSimulation g;
+    g.initUniform(40, 40, 2.f, 0.1f, 0.9f);
+    g.ignite(-20.f, -20.f);
+    g.ignite(20.f, 20.f);
+    fuhglgraphics::world::SimulationRuntime rg;
+    rg.bind(&g, &parent);
+    rg.setManualInputs(calm());
+    for (int i = 0; i < 40; ++i) rg.update(0.5f);
+    CHECK(rg.stats().fires >= 2 && parent.childCount() == static_cast<std::size_t>(rg.stats().fires));
+    const auto* firstFire = parent.children().front()->find<fuhglgraphics::scene::FireComponent>();
+    CHECK(firstFire != nullptr && firstFire->fire.radius <= 2.5f && firstFire->fire.time > 0.f);
+    const std::size_t nodes = parent.childCount();
+    rg.update(0.f); // nothing advanced: the nodes stay
+    CHECK(parent.childCount() == nodes);
+    // rebinding removes the nodes of the old parent
+    rg.bind(&g, nullptr);
+    CHECK(parent.childCount() == 0);
+}
+
 void testDeterminism() {
     auto runOnce = [](std::uint32_t seed) {
         SimParams p;
@@ -489,6 +581,7 @@ void runWorldSimulationTests() {
     testLightning();
     testWeatherCoupling();
     testFireSources();
+    testSimulationRuntime();
     testDeterminism();
     testSerialization();
     testGeneratedWorld();

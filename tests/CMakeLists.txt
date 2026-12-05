@@ -43,6 +43,7 @@ add_executable(fuhglgraphics_tests
     test_procedural_vegetation.cpp
     test_weather.cpp
     test_ui.cpp
+    test_ui_window_input.cpp
     test_profiler.cpp
     test_gpu_assets.cpp
     test_gpu_resources.cpp

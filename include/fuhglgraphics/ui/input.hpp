@@ -40,6 +40,9 @@ enum Key {
     KeySpace = ' ', ///< printable: same as the ASCII code
 };
 
+/// @brief Cursor appearance a widget asks for while the pointer is over it (Widget::cursorKind()).
+enum class CursorKind { Arrow, IBeam, Hand, ResizeHorizontal, ResizeVertical, ResizeAll };
+
 /// @brief Modifier bitmask of Event::modifiers.
 enum Modifiers { ModNone = 0, ModCtrl = 1, ModShift = 2, ModAlt = 4 };
 

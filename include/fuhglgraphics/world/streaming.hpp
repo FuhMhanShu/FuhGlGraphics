@@ -38,6 +38,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <optional>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -45,6 +46,8 @@
 #include <vector>
 
 namespace fuhglgraphics::world {
+
+class WorldSimulation;
 
 /// @brief Kind of a streamed mesh (one batched mesh per kind and chunk, buildings per house).
 enum class ChunkMeshKind {
@@ -113,6 +116,16 @@ struct StreamParams {
     /// (uploadsPerFrame). > 0: chunks are uploaded mesh by mesh across frames (at least one
     /// mesh per update) and attached to the scene only when complete (no partial pop-in).
     float uploadBudgetMs = 0.f;
+    /// F51: with uploadBudgetMs > 0, copy at most this many bytes of one buffer per upload step
+    /// (glBufferSubData slices, FuhGLCore Mesh::beginMeshData/continueMeshData) instead of one
+    /// whole LOD level — a 7 MiB terrain level no longer blows the frame budget in one call.
+    /// 0 = whole levels (default). The bounding spheres are always precomputed on the workers.
+    std::size_t uploadSliceBytes = 0;
+    /// 12e: with a bound simulation (WorldStreamer::setSimulation) and instancedVegetation, the
+    /// streamed vegetation batches are re-filtered through WorldSimulation::survives() whenever
+    /// the simulation advanced by this many fixed steps (burnt areas thin out live; regrowth
+    /// brings instances back). 0 = off (all placed instances are drawn, as before).
+    int simVegetationInterval = 0;
     /// C3: CPU region cache in bytes (0 = off). The CPU data of resident chunks is kept and
     /// moved into an LRU cache on unload; re-entering a cached chunk skips the rebuild.
     std::size_t cacheBytes = 0;
@@ -147,7 +160,12 @@ struct ChunkInstances {
     int prototype = -1; ///< index into GeneratedWorld::vegetationPrototypes, or a houseProtoKey() (C5b)
     ChunkMeshKind kind = ChunkMeshKind::Trees;
     std::vector<fuhgl::math::Mat4> world;
+    /// 12e: stable placement id per instance (vegetation only; parallel to `world`, empty for
+    /// house parts): trees = index in GeneratedWorld::trees, bushes = kBushIdBase + index in
+    /// GeneratedWorld::bushes — the id WorldSimulation::survives() is seeded with.
+    std::vector<std::uint32_t> ids;
 };
+constexpr std::uint32_t kBushIdBase = 1u << 24;
 
 /// @brief One streamed mesh of a chunk (CPU side): the LOD chain + switch distances.
 struct ChunkMeshData {
@@ -157,6 +175,9 @@ struct ChunkMeshData {
     int cityBuilding = -1;                      ///< C4: index into PlacedCity::buildings/bushes/landmarks
     std::vector<fuhgl::render::MeshData> lods;  ///< level 0 = full detail (world space)
     std::vector<float> distances;               ///< lods.size()-1 ascending switch distances
+    /// F51: bounding sphere (xyz center, w radius) per LOD level, computed on the worker so the
+    /// GL thread skips the vertex scan (filled by buildChunk / the prototype worker).
+    std::vector<fuhgl::math::Vec4> spheres;
 };
 
 /// @brief C4: the city parts of one chunk, pre-cut once at streamer setup (read-only for
@@ -208,6 +229,7 @@ struct StreamStats {
     double maxUploadMs = 0.0;         ///< worst update() upload time so far
     std::size_t cacheBytes = 0;       ///< CPU bytes currently in the region cache
     std::size_t residentGpuBytes = 0; ///< vertex + index bytes of the resident chunks
+    std::uint32_t vegetationRefilters = 0; ///< 12e: simulation-driven re-filters of the vegetation batches
 };
 
 // ---- pure CPU building blocks (no GL, thread safe on a const world) -----------------
@@ -347,6 +369,13 @@ public:
     /// @brief C3c: called once per prototype batch when it is created (material, materialId, ...).
     using BatchSetup = std::function<void(render::InstanceBatch& batch, ChunkMeshKind kind, int prototype)>;
     void setBatchSetup(BatchSetup fn) { batchSetup_ = std::move(fn); }
+    /// @brief 12e: couples the coupled world simulation to the streamed world (not owned; must
+    /// outlive the streamer or be reset with nullptr). Effects: the terrain chunk entries opt
+    /// into the live field atlas (`MeshEntry::simTint`; the app binds it with
+    /// DeferredRenderer::setSimFields) and, with StreamParams::simVegetationInterval > 0, the
+    /// instanced vegetation follows WorldSimulation::survives(). Resident terrain picks the tint
+    /// up on the next load; call before the first update() for a consistent start.
+    void setSimulation(const WorldSimulation* sim) { sim_ = sim; simEpoch_ = ~std::uint64_t(0); }
     /// @brief C3: GPU registry the resident chunk meshes are reported to (default: shared).
     void setGpuRegistry(gpu::GpuResourceRegistry* registry);
     const StreamParams& params() const { return scheduler_->params(); }
@@ -375,6 +404,7 @@ private:
         ChunkData data;
         std::size_t next = 0;                                  ///< next ChunkMeshData to upload
         bool levelFailed = false;
+        std::optional<fuhgl::render::Mesh> cur;                ///< F51: level being uploaded in slices
         std::vector<std::vector<fuhgl::render::Mesh>> meshes;  ///< uploaded levels per ChunkMeshData
     };
     void attach(ChunkData&& data, std::vector<std::vector<fuhgl::render::Mesh>>&& meshes);
@@ -419,6 +449,8 @@ private:
     std::map<int, int> protoPlacements_;    ///< placements per batch key (vegetation prototype / house part) in the whole world
     fuhgl::render::Material vegMaterial_;   ///< default preset for vegetation batches
     BatchSetup batchSetup_;
+    const WorldSimulation* sim_ = nullptr;  ///< 12e (setSimulation)
+    std::uint64_t simEpoch_ = ~std::uint64_t(0); ///< stepCount()/interval of the last vegetation filter
 };
 
 } // namespace fuhglgraphics::world

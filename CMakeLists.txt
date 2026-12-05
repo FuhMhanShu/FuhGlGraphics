@@ -61,6 +61,7 @@ add_library(fuhglgraphics STATIC
     src/shader/shader_library.cpp
     src/assets/asset_database.cpp
     src/assets/mesh_pack.cpp
+    src/assets/gltf_pack.cpp
     src/render/ssao.cpp
     src/render/fire.cpp
     src/render/glass.cpp
@@ -72,9 +73,11 @@ add_library(fuhglgraphics STATIC
     src/command/terrain_commands.cpp
     src/scene/node.cpp
     src/scene/runtime_view.cpp
+    src/scene/scene_query.cpp
     src/scene/scene.cpp
     src/world/streaming.cpp
     src/world/simulation.cpp
+    src/world/sim_runtime.cpp
     src/scene/picking.cpp
     src/scene/serialize.cpp
     src/io/json.cpp
@@ -88,6 +91,7 @@ add_library(fuhglgraphics STATIC
     src/mcp/jsonrpc.cpp
     src/mcp/tool_catalog.cpp
     src/mcp/tool_catalog_procedural.cpp
+    src/mcp/tool_catalog_scene_query.cpp
     src/mcp/mcp_server.cpp
     src/particles/particle_system.cpp
     src/anim/animation.cpp
@@ -132,6 +136,7 @@ add_library(fuhglgraphics STATIC
     src/ui/widgets.cpp
     src/ui/ui_root.cpp
     src/ui/overlay.cpp
+    src/ui/window_input.cpp
 )
 add_library(FuhGlGraphics::fuhglgraphics ALIAS fuhglgraphics)
 

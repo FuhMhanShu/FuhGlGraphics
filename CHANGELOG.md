@@ -7,6 +7,45 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Editor 2.0 groundwork: UI <-> Window)
+
+- `ui::WindowInput` (`ui/window_input.hpp`): attaches a `fuhgl::Window` to a `UiRoot` (mouse, wheel, keys with modifier tracking, Unicode text, resize/HiDPI pointer scale, system clipboard, hovered-widget cursor shape, `onUnhandled` hook); `toUiKey()`, `toWindowCursor()`.
+- `ui::CursorKind` + `Widget::cursorKind()` (Button/Checkbox/Slider/ComboBox/ListBox: hand, LineEdit: I-beam).
+- Requires FuhGLCore F52 (`FUHGL_WINDOW_TEXT_F52`, `#error` guard). Test: `test_ui_window_input`.
+
+### Added (B4f: shader library through the asset database)
+
+- `ShaderLibrary::attachAssets(db, prefix)`, `assets()`, `watchSource()`; lookup override dir > database > embedded; database content-hash change tracking in `pollChanges()` (hot reload of project shaders).
+- `AssetDatabase::readSource()` (raw source text of a project file).
+- Tests: `test_shader_library` (db layer), `gl_smoke_shader_library` (renderer hot reload from the database).
+
+### Added (12e: simulation integration)
+
+- `world::SimulationRuntime`: fixed-step driver (frame clamp, backlog cap, pause), weather or manual drivers, field-atlas upload, `FireComponent` node pool.
+- `WorldStreamer::setSimulation()`: terrain chunks sample the live sim atlas (`simTint`); vegetation instances are re-filtered via `WorldSimulation::survives()` every `StreamParams::simVegetationInterval` steps (default 0 = off; `StreamStats::vegetationRefilters`).
+- Tests: `testSimulationRuntime` (frame-split independence, cap, pause, fire nodes), GL smoke block in `gl_smoke_streaming`.
+
+### Added (B3d: scene queries on the runtime view)
+
+- `scene/scene_query.hpp`: `findNodes()` over the RuntimeView records (name/component/depth/subtree/AABB box/sphere filters, nearest-first sort) + path helpers.
+- MCP tools `scene_find`, `scene_select` (`ToolHost::selection`), `scene_inspect`, `scene_query`; 101k nodes answer in 0.2–3 ms.
+
+### Added (B4e: glTF materials/images/animations as derived assets)
+
+- glTF importer v3: the derived blob gets an `FGGX` trailer (`assets/gltf_pack.hpp`) with the used decoded images (GLB-embedded included), materials, per-primitive material indices and animation clips; the mesh pack is unchanged (old readers ignore the trailer).
+- `GpuAssets::requestMaterials()` / `requestAnimations()` + `GpuMaterialAsset` / `GpuAnimationAsset` (async, dedup by derived key, registry-tracked textures, reload/release/clear).
+
+### Fixed
+
+- Windows: `character_screenshot` uses `_putenv_s` instead of `setenv` (build error under MSVC).
+- docs-screenshots: g32 lineup references (faces, humans, skinned, walk, wounds) re-rendered after the skeleton-first anatomy change (they were below the 28 dB PSNR gate).
+- `gl_smoke_gpu_assets`: the reload check compared against a freed asset pointer (allocator-dependent, failed on CI); the old derived key is now stored before the reload.
+
+### Added (streaming upload, F51)
+
+- `ChunkMeshData::spheres`: bounding spheres of all LOD levels are computed on the worker threads; the GL thread no longer scans vertices (needs FuhGLCore `FUHGL_MESH_UPLOAD_F51`).
+- `StreamParams::uploadSliceBytes` (opt-in, with `uploadBudgetMs`): sliced `glBufferSubData` upload, worst single step ~0.06 ms instead of ~1.6 ms for the largest level. Same resident set as before (test in `gl_smoke_streaming`).
+
 ### Added (skeleton-first human anatomy, work in progress — see docs/CHARACTER_PIPELINE.md)
 
 - Humans are built from bones → muscles → fat → skin (`human_anatomy.cpp`); tissue nodes (`TissueLayer`) are non-joint nodes after `Skeleton::jointCount()`.

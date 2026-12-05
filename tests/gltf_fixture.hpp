@@ -152,4 +152,44 @@ inline std::string writeGltfFixture(const std::filesystem::path& dir) {
     return (dir / "quad.gltf").string();
 }
 
+/// @brief B4e: writes textured.glb into `dir` — the quad fixture plus an image EMBEDDED in the BIN chunk
+/// (bufferView 9, `png` bytes) used as the material's baseColorTexture. Returns the path.
+inline std::string writeTexturedGlb(const std::filesystem::path& dir, const std::string& png) {
+    std::filesystem::create_directories(dir);
+    std::vector<unsigned char> buffer = buildQuadBuffer();
+    const std::size_t imageOffset = buffer.size();
+    buffer.insert(buffer.end(), png.begin(), png.end());
+    while (buffer.size() % 4) buffer.push_back(0);
+    std::string json = buildQuadJson(false);
+    const auto replaceOnce = [&](const std::string& from, const std::string& to) {
+        const std::size_t at = json.find(from);
+        if (at != std::string::npos) json.replace(at, from.size(), to);
+    };
+    replaceOnce("\"byteLength\": 388", "\"byteLength\": " + std::to_string(buffer.size()));
+    replaceOnce("{\"buffer\": 0, \"byteOffset\": 324, \"byteLength\": 64}\n  ]",
+                "{\"buffer\": 0, \"byteOffset\": 324, \"byteLength\": 64},\n    {\"buffer\": 0, \"byteOffset\": " +
+                    std::to_string(imageOffset) + ", \"byteLength\": " + std::to_string(png.size()) + "}\n  ]");
+    replaceOnce("\"baseColorFactor\": [0.5, 0.25, 0.1, 1.0],",
+                "\"baseColorFactor\": [0.5, 0.25, 0.1, 1.0], \"baseColorTexture\": {\"index\": 0},");
+    replaceOnce("\"skins\":", "\"images\": [{\"bufferView\": 9, \"mimeType\": \"image/png\"}],\n  "
+                              "\"textures\": [{\"source\": 0}],\n  \"skins\":");
+    std::string glb;
+    putU32(glb, 0x46546C67u);
+    putU32(glb, 2u);
+    putU32(glb, 0u);
+    const std::size_t jsonPad = (4 - json.size() % 4) % 4;
+    putU32(glb, static_cast<uint32_t>(json.size() + jsonPad));
+    putU32(glb, 0x4E4F534Au);
+    glb += json;
+    glb.append(jsonPad, ' ');
+    putU32(glb, static_cast<uint32_t>(buffer.size()));
+    putU32(glb, 0x004E4942u);
+    glb.append(reinterpret_cast<const char*>(buffer.data()), buffer.size());
+    const uint32_t total = static_cast<uint32_t>(glb.size());
+    std::memcpy(glb.data() + 8, &total, 4);
+    std::ofstream f(dir / "textured.glb", std::ios::binary);
+    f << glb;
+    return (dir / "textured.glb").string();
+}
+
 } // namespace fuhglgraphicstest

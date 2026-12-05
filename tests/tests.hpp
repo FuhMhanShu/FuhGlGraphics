@@ -62,3 +62,4 @@ void runWorldSimulationTests();
 void runProceduralLandmarkTests();
 void runMathDeterministicTests();
 void runWorldgenDeterminismTests();
+void runUiWindowInputTests();

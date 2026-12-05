@@ -4,8 +4,10 @@
 #include "test_framework.hpp"
 #include "tests.hpp"
 
+#include <fuhglgraphics/assets/asset_database.hpp>
 #include <fuhglgraphics/shader/shader_library.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -92,6 +94,57 @@ void runShaderLibraryTests() {
     CHECK(lib.source("common/math.glsl").find("x * x * 1.0") == std::string::npos); // embedded again
     CHECK(!lib.hasSource("disk_only.glsl"));
     fs::remove_all(dir, ec);
+
+    // --- B4: sources through the asset database (override dir > database > embedded) ---
+    {
+        const fs::path proot = fs::temp_directory_path() / "fuhgl_shader_assets_test";
+        std::error_code pec;
+        fs::remove_all(proot, pec);
+        fs::create_directories(proot / "shaders" / "common", pec);
+        { std::ofstream(proot / "shaders" / "common" / "math.glsl") << "#pragma once\nfloat sq(float x) { return x * x + 7.0; }\n"; }
+        { std::ofstream(proot / "shaders" / "fx" / "only_in_db.frag") << ""; } // dir missing: stream fails, fine
+        fs::create_directories(proot / "shaders" / "fx", pec);
+        { std::ofstream(proot / "shaders" / "fx" / "only_in_db.frag") << "#version 330 core\n#include \"common/math.glsl\"\nvoid main() {}\n"; }
+        fuhglgraphics::assets::AssetDatabase db;
+        std::string derr;
+        CHECK(db.open(proot.string(), (proot / ".cache").string(), &derr));
+        db.scan();
+        db.importChanged();
+
+        ShaderLibrary lib2;
+        lib2.addSource("common/math.glsl", "#pragma once\nfloat sq(float x) { return x * x; }\n");
+        CHECK(lib2.source("common/math.glsl").find("+ 7.0") == std::string::npos); // embedded before attach
+        lib2.attachAssets(&db, "shaders/");
+        CHECK(lib2.assets() == &db);
+        bool found = false;
+        CHECK(lib2.source("common/math.glsl", &found).find("+ 7.0") != std::string::npos && found); // database shadows embedded
+        CHECK(lib2.hasSource("fx/only_in_db.frag"));
+        const auto names = lib2.sourceNames();
+        CHECK(std::find(names.begin(), names.end(), "fx/only_in_db.frag") != names.end());
+        // includes resolve through the database too, with line origins preserved
+        const PreprocessResult pdb = lib2.preprocess(lib2.source("fx/only_in_db.frag"), "fx/only_in_db.frag");
+        CHECK(pdb.ok && pdb.text.find("+ 7.0") != std::string::npos);
+        CHECK(pdb.files.size() == 2 && pdb.files[1] == "common/math.glsl");
+        // an override directory still wins over the database
+        const fs::path od = proot / "override";
+        fs::create_directories(od / "common", pec);
+        { std::ofstream(od / "common" / "math.glsl") << "float sq(float x) { return -1.0; }\n"; }
+        lib2.setSourceDirectory(od.string());
+        CHECK(lib2.source("common/math.glsl").find("-1.0") != std::string::npos);
+        lib2.setSourceDirectory("");
+        // change tracking: an edited project file is detected through the database hash
+        lib2.watchSource("common/math.glsl");
+        CHECK(!lib2.pollChanges());
+        const std::uint64_t g0 = lib2.generation();
+        { std::ofstream(proot / "shaders" / "common" / "math.glsl") << "#pragma once\nfloat sq(float x) { return x * x + 18.0; }\n"; }
+        CHECK(lib2.pollChanges());
+        CHECK(lib2.generation() == g0 + 1);
+        CHECK(lib2.source("common/math.glsl").find("+ 18.0") != std::string::npos);
+        // detach: embedded again
+        lib2.attachAssets(nullptr);
+        CHECK(lib2.source("common/math.glsl").find("+ 18.0") == std::string::npos);
+        fs::remove_all(proot, pec);
+    }
 
     CHECK(std::string(stageName(Stage::Compute)) == "compute");
     CHECK(&ShaderLibrary::shared() == &ShaderLibrary::shared());
