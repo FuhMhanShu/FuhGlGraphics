@@ -174,6 +174,35 @@ void EditorApp::buildUi() {
         preview_->sizeHint.prefH = static_cast<float>(AssetThumbnailer::kSize);
     }
     {
+        auto& page = rightTabs_->addPage<ui::Container>("Animation");
+        page.padding = 2.f;
+        page.setLayout(std::make_unique<ui::VBoxLayout>());
+        auto& bar = page.add<ui::Container>();
+        bar.sizeHint.prefH = 22.f;
+        bar.setLayout(std::make_unique<ui::HBoxLayout>());
+        auto& play = bar.add<ui::Button>();
+        play.text.set("Play");
+        play.clicked.connect([this] {
+            const int i = clips_->selected.get();
+            if (i >= 0 && static_cast<std::size_t>(i) < clipNames_.size()) actionPlayClip(clipNames_[static_cast<std::size_t>(i)]);
+        });
+        auto& pause = bar.add<ui::Button>();
+        pause.text.set("Pause");
+        pause.clicked.connect([this] { actionTogglePause(); });
+        auto& stop = bar.add<ui::Button>();
+        stop.text.set("Stop");
+        stop.clicked.connect([this] { actionStopAnimation(); });
+        animLabel_ = &page.add<ui::Label>();
+        animLabel_->sizeHint.prefH = 18.f;
+        animLabel_->text.set("no clips (import a glTF with animations)");
+        clips_ = &page.add<ui::ListBox>();
+        clips_->sizeHint.stretch = 1.f;
+        clips_->activated.connect([this] {
+            const int i = clips_->selected.get();
+            if (i >= 0 && static_cast<std::size_t>(i) < clipNames_.size()) actionPlayClip(clipNames_[static_cast<std::size_t>(i)]);
+        });
+    }
+    {
         auto& page = rightTabs_->addPage<ui::Container>("Console");
         page.padding = 2.f;
         page.setLayout(std::make_unique<ui::VBoxLayout>());
@@ -430,6 +459,36 @@ bool EditorApp::openAsset(int index) {
     const bool gltf = f.size() > 5 && f.compare(f.size() - 5, 5, ".gltf") == 0;
     if (glb || gltf) return actionImportGltf(f);
     return false;
+}
+
+void EditorApp::refreshClips() {
+    if (!clips_) return;
+    std::vector<std::string> names = doc_.animationClips();
+    if (names == clipNames_) return;
+    clipNames_ = std::move(names);
+    clips_->items = clipNames_;
+    clips_->selected.set(clipNames_.empty() ? -1 : 0);
+    if (clipNames_.empty()) animLabel_->text.set("no clips (import a glTF with animations)");
+}
+
+bool EditorApp::actionPlayClip(const std::string& name) {
+    if (!doc_.playAnimation(name)) {
+        logMessage("unknown clip " + name);
+        return false;
+    }
+    logMessage("playing " + name);
+    return true;
+}
+
+void EditorApp::actionTogglePause() {
+    if (!doc_.animationPlaying()) return;
+    doc_.pauseAnimation(!doc_.animationPaused());
+}
+
+void EditorApp::actionStopAnimation() {
+    if (!doc_.animationPlaying()) return;
+    doc_.stopAnimation();
+    logMessage("animation stopped");
 }
 
 void EditorApp::actionNew() {
@@ -769,6 +828,7 @@ void EditorApp::syncFromDocument() {
     doc_.bindPickData();
     if (doc_.projectPath() != assetsFor_) { assetsFor_ = doc_.projectPath(); browseDir_.clear(); refreshAssets(); }
     syncLog();
+    refreshClips();
     syncTree();
     // keep the tree selection in step with the document selection
     syncing_ = true;
@@ -791,6 +851,12 @@ void EditorApp::frame(float dt) {
         ui_.remove(*p);
     }
     syncFromDocument();
+    doc_.tickAnimation(dt);
+    if (animLabel_ && doc_.animationPlaying()) {
+        char buf[96];
+        std::snprintf(buf, sizeof buf, "%s  %s  t = %.2f s", doc_.animationPaused() ? "paused" : "playing", doc_.animationClip().c_str(), doc_.animationTime());
+        animLabel_->text.set(buf);
+    }
     ui_.update(dt);
     ui_.layout();
     if (input_) input_->update();

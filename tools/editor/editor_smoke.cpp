@@ -5,6 +5,7 @@
 
 #include "editor_app.hpp"
 #include "png_writer.hpp"
+#include "gltf_fixture.hpp"
 #include <fuhglgraphics/ui/widgets.hpp>
 
 #include <fuhglgraphics/command/scene_commands.hpp>
@@ -263,6 +264,44 @@ int main() {
         EXPECT(!app.openAsset(iPng)); // images are preview-only
         app.browseTo(dir.string());
         app.refreshAssets();
+        found = -1;
+        for (std::size_t i = 0; i < app.assetList().items.size(); ++i)
+            if (app.assetList().items[i] == "smoke.fasset") found = static_cast<int>(i);
+        EXPECT(found >= 0);
+    }
+    // --- animation tab: import the fixture glb (clip "spin" rotates node "quad"), play, pause, stop ---
+    {
+        app.actionNew();
+        fuhglgraphicstest::writeGltfFixture(dir / "anim");
+        EXPECT(app.actionImportGltf((dir / "anim" / "quad.glb").string()));
+        frames(app);
+        EXPECT(app.clipList().items.size() == 1 && app.clipList().items[0] == "spin");
+        scene::Node* quad = command::findNodeByPath(doc.scene(), "parent/quad");
+        EXPECT(quad != nullptr);
+        if (quad) {
+            const fuhgl::math::Quat rest = quad->rotation;
+            EXPECT(!app.actionPlayClip("nope"));
+            EXPECT(app.actionPlayClip("spin") && doc.animationPlaying());
+            for (int i = 0; i < 10; ++i) app.frame(0.05f);
+            EXPECT(doc.animationTime() > 0.1f);
+            const bool moved = std::fabs(quad->rotation.x - rest.x) + std::fabs(quad->rotation.y - rest.y) +
+                                   std::fabs(quad->rotation.z - rest.z) + std::fabs(quad->rotation.w - rest.w) > 1e-4f;
+            EXPECT(moved);
+            app.actionTogglePause();
+            const float tPaused = doc.animationTime();
+            for (int i = 0; i < 5; ++i) app.frame(0.05f);
+            EXPECT(doc.animationPaused() && doc.animationTime() == tPaused);
+            app.actionTogglePause();
+            app.frame(0.05f);
+            EXPECT(doc.animationTime() != tPaused);
+            app.actionStopAnimation();
+            EXPECT(!doc.animationPlaying());
+            EXPECT(std::fabs(quad->rotation.x - rest.x) + std::fabs(quad->rotation.y - rest.y) +
+                       std::fabs(quad->rotation.z - rest.z) + std::fabs(quad->rotation.w - rest.w) < 1e-6f);
+        }
+        EXPECT(app.actionOpen(file)); // back to the saved project for the remaining checks
+        frames(app);
+        app.browseTo(dir.string());
         found = -1;
         for (std::size_t i = 0; i < app.assetList().items.size(); ++i)
             if (app.assetList().items[i] == "smoke.fasset") found = static_cast<int>(i);

@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (editor: animation playback)
+
+- Animation tab: clips of imported glTF assets, Play/Pause/Stop; `EditorDocument::playAnimation/pauseAnimation/stopAnimation/tickAnimation` (poses by node name, CPU + GPU skin palettes, rest pose restored on stop). Smoke test plays the glTF fixture's `spin` clip.
+
 ### Added (editor: file browser + thumbnails)
 
 - Assets tab is a real file browser (folders, Up/Refresh, current path) with a 128 px preview: images are decoded, glb/gltf/.fasset are rendered by `editor::AssetThumbnailer` (private small renderer, cached). `EditorApp::browseTo/previewAsset/assetPath/assetIsDir`; smoke test covers navigation + thumbnails.

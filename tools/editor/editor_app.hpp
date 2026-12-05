@@ -83,6 +83,11 @@ public:
     std::string assetPath(int index) const;
     const fuhgl::Texture* previewTexture() const;
     ui::ListBox& assetList() { return *assets_; }
+    // --- animation tab (clips of imported glTF assets) ---
+    ui::ListBox& clipList() { return *clips_; }
+    bool actionPlayClip(const std::string& name);  ///< plays on the selected asset(s); false = unknown clip
+    void actionTogglePause();
+    void actionStopAnimation();
     void actionNew();
     void actionOpenDialog();
     void actionSaveInteractive();
@@ -145,6 +150,10 @@ private:
     std::string browseDir_;
     ui::Label* browseLabel_ = nullptr;
     ui::Image* preview_ = nullptr;
+    ui::ListBox* clips_ = nullptr;
+    ui::Label* animLabel_ = nullptr;
+    std::vector<std::string> clipNames_;
+    void refreshClips();
     std::unique_ptr<AssetThumbnailer> thumbs_;
     std::string assetsFor_; ///< project path the asset list was scanned for
     ViewportView* viewport_ = nullptr;
