@@ -17,7 +17,9 @@
 #include <fuhgl/gl/framebuffer.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <cstdio>
 #include <functional>
 
@@ -78,7 +80,9 @@ bool EditorApp::init(int width, int height, fuhgl::Window* window) {
         input_ = std::make_unique<ui::WindowInput>(ui_);
         input_->attach(*window_);
         input_->onResize = [this](int w, int h) { resize(w, h); };
+        input_->onUnhandled = [this](const ui::Event& e) { handleShortcut(e); };
     }
+    refreshAssets();
     viewport_->doc = &doc_;
     viewport_->gizmo = &gizmo_;
     ui_.layout();
@@ -145,6 +149,38 @@ void EditorApp::buildUi() {
     rightTabs_->background = ui_.theme.panelBg;
     inspector_ = &rightTabs_->addPage<ui::PropertyGrid>("Inspector");
     {
+        auto& page = rightTabs_->addPage<ui::Container>("Assets");
+        page.padding = 2.f;
+        page.setLayout(std::make_unique<ui::VBoxLayout>());
+        auto& refresh = page.add<ui::Button>();
+        refresh.text.set("Refresh");
+        refresh.sizeHint.prefH = 22.f;
+        refresh.clicked.connect([this] { refreshAssets(); });
+        assets_ = &page.add<ui::ListBox>();
+        assets_->sizeHint.stretch = 1.f;
+        assets_->activated.connect([this] { openAsset(assets_->selected.get()); });
+    }
+    {
+        auto& page = rightTabs_->addPage<ui::Container>("Console");
+        page.padding = 2.f;
+        page.setLayout(std::make_unique<ui::VBoxLayout>());
+        consoleOut_ = &page.add<ui::TextArea>();
+        consoleOut_->readOnly = true;
+        consoleOut_->stickToBottom = true;
+        consoleOut_->maxLines = 1000;
+        consoleOut_->sizeHint.stretch = 1.f;
+        consoleIn_ = &page.add<ui::LineEdit>();
+        consoleIn_->placeholder = "help | tools | <tool> {json}";
+        consoleIn_->sizeHint.prefH = 22.f;
+        consoleIn_->committed.connect([this] {
+            if (!consoleIn_->focused) return; // blur commit: do not run
+            const std::string line = consoleIn_->text.get();
+            consoleIn_->text.set("");
+            runCommand(line);
+        });
+        consoleOut_->append("MCP console - type 'help'");
+    }
+    {
         auto& logPage = rightTabs_->addPage<ui::Container>("Log");
         logPage.padding = 2.f;
         logPage.setLayout(std::make_unique<ui::VBoxLayout>());
@@ -176,14 +212,8 @@ void EditorApp::buildUi() {
 void EditorApp::buildMenus() {
     ui::MenuList& file = menuBar_->addMenu("File");
     file.add("New scene", [this] { actionNew(); }, "Ctrl+N");
-    file.add("Open...", [this] {
-        showPathDialog("Open project (.fasset)", doc_.projectPath(), [this](const std::string& p) { actionOpen(p); });
-    }, "Ctrl+O");
-    file.add("Save", [this] {
-        if (doc_.projectPath().empty())
-            showPathDialog("Save project as (.fasset)", "scene.fasset", [this](const std::string& p) { actionSaveAs(p); });
-        else actionSave();
-    }, "Ctrl+S");
+    file.add("Open...", [this] { actionOpenDialog(); }, "Ctrl+O");
+    file.add("Save", [this] { actionSaveInteractive(); }, "Ctrl+S");
     file.add("Save as...", [this] {
         showPathDialog("Save project as (.fasset)", doc_.projectPath().empty() ? "scene.fasset" : doc_.projectPath(),
                        [this](const std::string& p) { actionSaveAs(p); });
@@ -196,8 +226,8 @@ void EditorApp::buildMenus() {
     file.add("Quit", [this] { actionQuit(); }, "Ctrl+Q");
 
     ui::MenuList& edit = menuBar_->addMenu("Edit");
-    edit.add("Undo", [this] { ui_.focus(nullptr); std::string e; if (!doc_.editor().undo(&e) && !e.empty()) logMessage(e); }, "Ctrl+Z");
-    edit.add("Redo", [this] { std::string e; if (!doc_.editor().redo(&e) && !e.empty()) logMessage(e); }, "Ctrl+Y");
+    edit.add("Undo", [this] { actionUndo(); }, "Ctrl+Z");
+    edit.add("Redo", [this] { actionRedo(); }, "Ctrl+Y");
     edit.addSeparator();
     edit.add("Delete selected", [this] { actionDelete(); }, "Del");
 
@@ -228,6 +258,116 @@ void EditorApp::buildMenus() {
 }
 
 // ------------------------------------------------------------------------------ actions
+
+void EditorApp::actionOpenDialog() {
+    showPathDialog("Open project (.fasset)", doc_.projectPath(), [this](const std::string& p) { actionOpen(p); });
+}
+
+void EditorApp::actionSaveInteractive() {
+    if (doc_.projectPath().empty())
+        showPathDialog("Save project as (.fasset)", "scene.fasset", [this](const std::string& p) { actionSaveAs(p); });
+    else actionSave();
+}
+
+void EditorApp::actionUndo() {
+    ui_.focus(nullptr); // a focused field would otherwise keep its stale text
+    std::string e;
+    if (!doc_.editor().undo(&e) && !e.empty()) logMessage(e);
+}
+
+void EditorApp::actionRedo() {
+    ui_.focus(nullptr);
+    std::string e;
+    if (!doc_.editor().redo(&e) && !e.empty()) logMessage(e);
+}
+
+bool EditorApp::handleShortcut(const ui::Event& e) {
+    if (e.type != ui::EventType::Key || !e.keyDown || !(e.modifiers & ui::ModCtrl)) return false;
+    const int c = e.key >= 'A' && e.key <= 'Z' ? e.key - 'A' + 'a' : e.key;
+    const bool shift = (e.modifiers & ui::ModShift) != 0;
+    switch (c) {
+    case 'z': if (shift) actionRedo(); else actionUndo(); return true;
+    case 'y': actionRedo(); return true;
+    case 's': actionSaveInteractive(); return true;
+    case 'o': actionOpenDialog(); return true;
+    case 'n': actionNew(); return true;
+    case 'q': actionQuit(); return true;
+    default: return false;
+    }
+}
+
+void EditorApp::runCommand(const std::string& line) {
+    auto out = [this](const std::string& t) { if (consoleOut_) consoleOut_->append(t); };
+    std::size_t b = line.find_first_not_of(" \t");
+    if (b == std::string::npos) return;
+    std::string body = line.substr(b);
+    while (!body.empty() && (body.back() == ' ' || body.back() == '\t')) body.pop_back();
+    if (!body.empty() && body[0] == '/') body.erase(0, 1);
+    out("> " + body);
+    const std::size_t sp = body.find_first_of(" \t");
+    const std::string name = body.substr(0, sp);
+    if (name == "help") {
+        out("  tools            list the MCP tools");
+        out("  <tool> {json}    call a tool, e.g. scene_add_shape {\"shape\":\"box\"}");
+        out("  Edits go through the command stack (Ctrl+Z undoes them).");
+        return;
+    }
+    if (name == "tools") {
+        const io::Json list = mcp::toolsListJson();
+        std::string names;
+        if (const io::Json* arr = list.find("tools"))
+            for (const io::Json& t : arr->arr) names += (names.empty() ? "" : ", ") + t.at("name").asString();
+        out("  " + names);
+        return;
+    }
+    io::Json args;
+    args.type = io::Json::Type::Object;
+    if (sp != std::string::npos) {
+        std::string perr;
+        if (!io::parseJson(body.substr(sp + 1), args, &perr)) {
+            out("  bad JSON: " + perr);
+            return;
+        }
+    }
+    if (!mcp::toolExists(name)) {
+        out("  unknown tool (try 'tools')");
+        return;
+    }
+    mcp::ToolHost host = doc_.makeToolHost();
+    std::string err;
+    const io::Json res = mcp::callTool(name, args, host, &err);
+    if (!err.empty()) out("  error: " + err);
+    else out("  " + io::writeJson(res, 0));
+    doc_.markChanged();
+}
+
+void EditorApp::refreshAssets() {
+    if (!assets_) return;
+    namespace fs = std::filesystem;
+    assetFiles_.clear();
+    assets_->items.clear();
+    std::error_code ec;
+    const std::string dirStr = doc_.projectPath().empty() ? std::string(".") : doc_.projectDir();
+    const fs::path dir(dirStr.empty() ? "." : dirStr);
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it.depth() > 3) { it.disable_recursion_pending(); continue; }
+        if (!it->is_regular_file(ec)) continue;
+        std::string ext = it->path().extension().string();
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (ext != ".fasset" && ext != ".glb" && ext != ".gltf") continue;
+        assetFiles_.push_back(it->path().generic_string());
+    }
+    std::sort(assetFiles_.begin(), assetFiles_.end());
+    for (const std::string& f : assetFiles_) assets_->items.push_back(f);
+    assets_->selected.set(-1);
+}
+
+bool EditorApp::openAsset(int index) {
+    if (index < 0 || static_cast<std::size_t>(index) >= assetFiles_.size()) return false;
+    const std::string& f = assetFiles_[static_cast<std::size_t>(index)];
+    const bool scene = f.size() > 7 && f.compare(f.size() - 7, 7, ".fasset") == 0;
+    return scene ? actionOpen(f) : actionImportGltf(f);
+}
 
 void EditorApp::actionNew() {
     doc_.newDocument(true);
@@ -553,6 +693,7 @@ void EditorApp::syncFromDocument() {
     if (!revChanged && !selChanged) return;
     seenRevision_ = rev;
     doc_.bindPickData();
+    if (doc_.projectPath() != assetsFor_) { assetsFor_ = doc_.projectPath(); refreshAssets(); }
     syncLog();
     syncTree();
     // keep the tree selection in step with the document selection
