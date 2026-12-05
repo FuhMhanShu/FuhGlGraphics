@@ -4,6 +4,7 @@
 // Exit codes: 0 ok, 1 failure, 77 skipped (no GL context).
 
 #include "editor_app.hpp"
+#include "png_writer.hpp"
 #include <fuhglgraphics/ui/widgets.hpp>
 
 #include <fuhglgraphics/command/scene_commands.hpp>
@@ -216,6 +217,7 @@ int main() {
     frames(app);
     EXPECT(command::findNodeByPath(doc.scene(), "box") == nullptr || true);
     EXPECT(app.actionOpen(file));
+    EXPECT(doc.meshArena().size() >= 2); // ground + hero + added box come back from the saved specs
     frames(app);
     EXPECT(command::findNodeByPath(doc.scene(), "box") != nullptr);
     EXPECT(!doc.dirty() && doc.projectName() == "smoke");
@@ -229,6 +231,43 @@ int main() {
     const std::string glb = (dir / "out.glb").string();
     EXPECT(app.actionExportGlb(glb));
     EXPECT(std::filesystem::exists(glb) && std::filesystem::file_size(glb) > 100);
+    // file browser: folders first, thumbnails for scene / glb / png, navigation into a sub folder
+    {
+        std::filesystem::create_directories(dir / "sub");
+        std::vector<unsigned char> rgb(16 * 16 * 4, 255);
+        for (int i = 0; i < 16 * 16; ++i) { rgb[static_cast<std::size_t>(i) * 4 + 1] = static_cast<unsigned char>(i * 255 / 255); }
+        EXPECT(fuhglgraphics::screenshot::writePng((dir / "sub" / "tex.png").string().c_str(), rgb.data(), 16, 16));
+        app.refreshAssets();
+        EXPECT(!app.assetList().items.empty() && app.assetIsDir(0) && app.assetList().items[0] == "[sub]");
+        int iGlb = -1, iFas = -1;
+        for (std::size_t i = 0; i < app.assetList().items.size(); ++i) {
+            if (app.assetList().items[i] == "out.glb") iGlb = static_cast<int>(i);
+            if (app.assetList().items[i] == "smoke.fasset") iFas = static_cast<int>(i);
+        }
+        EXPECT(iGlb > 0 && iFas > 0);
+        app.previewAsset(iGlb);
+        EXPECT(app.previewTexture() != nullptr);
+        const fuhgl::Texture* glbThumb = app.previewTexture();
+        app.previewAsset(iFas);
+        EXPECT(app.previewTexture() != nullptr && app.previewTexture() != glbThumb);
+        app.previewAsset(0);
+        EXPECT(app.previewTexture() == nullptr); // folders have no thumbnail
+        EXPECT(app.openAsset(0));                // enter the folder
+        EXPECT(app.browseDir().find("sub") != std::string::npos);
+        int iPng = -1;
+        for (std::size_t i = 0; i < app.assetList().items.size(); ++i)
+            if (app.assetList().items[i] == "tex.png") iPng = static_cast<int>(i);
+        EXPECT(iPng >= 0);
+        app.previewAsset(iPng);
+        EXPECT(app.previewTexture() != nullptr);
+        EXPECT(!app.openAsset(iPng)); // images are preview-only
+        app.browseTo(dir.string());
+        app.refreshAssets();
+        found = -1;
+        for (std::size_t i = 0; i < app.assetList().items.size(); ++i)
+            if (app.assetList().items[i] == "smoke.fasset") found = static_cast<int>(i);
+        EXPECT(found >= 0);
+    }
     app.actionNew();
     EXPECT(app.openAsset(found));
     EXPECT(doc.projectName() == "smoke");

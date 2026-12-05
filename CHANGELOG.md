@@ -7,6 +7,14 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (editor: file browser + thumbnails)
+
+- Assets tab is a real file browser (folders, Up/Refresh, current path) with a 128 px preview: images are decoded, glb/gltf/.fasset are rendered by `editor::AssetThumbnailer` (private small renderer, cached). `EditorApp::browseTo/previewAsset/assetPath/assetIsDir`; smoke test covers navigation + thumbnails.
+
+### Fixed
+
+- `.fasset` projects lost all geometry on save (`"mesh": null` for every entry). Procedural meshes now keep their resolver spec (`scene::sceneToJson(scene, MeshSpecFn)`, `EditorDocument::meshSpecs_`); glTF meshes still need re-import.
+
 ### Added (rendering 2.0: temporal framework)
 
 - `render::TemporalHistory` (`render/temporal.hpp`): the renderer's shared temporal state (frame counter, previous viewProj, history-valid flag, counted reset reasons) replacing the scattered `frameIndex_` / `prevViewProj_` resets; `DeferredRenderer::temporal()`.

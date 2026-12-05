@@ -270,7 +270,7 @@ io::Json clipToJson(const anim::AnimationClip& c) {
     return j;
 }
 
-io::Json nodeToJson(const Node& n) {
+io::Json nodeToJson(const Node& n, const MeshSpecFn& specOf) {
     io::Json j;
     j.type = io::Json::Type::Object;
     j.obj["name"] = strJson(n.name());
@@ -312,7 +312,7 @@ io::Json nodeToJson(const Node& n) {
                 // the glTF loader keeps its own path — here we store the entry's data + a
                 // shape hint when the mesh is a known primitive (box/quad) is not recoverable,
                 // so mesh-less entries serialize with "mesh": null unless the app provides a spec
-                ej.obj["mesh"] = io::Json{}; // null — filled by the resolver on load
+                ej.obj["mesh"] = specOf && e.mesh ? specOf(e.mesh) : io::Json{}; // null = not rebuildable
                 ej.obj["localOffset"] = mat4Json(e.localOffset);
                 ej.obj["castShadow"] = boolJson(e.castShadow);
                 ej.obj["materialId"] = numJson(e.materialId);
@@ -382,7 +382,7 @@ io::Json nodeToJson(const Node& n) {
     j.obj["components"] = comps;
     io::Json children;
     children.type = io::Json::Type::Array;
-    for (const auto& ch : n.children()) children.arr.push_back(nodeToJson(*ch));
+    for (const auto& ch : n.children()) children.arr.push_back(nodeToJson(*ch, specOf));
     j.obj["children"] = children;
     return j;
 }
@@ -613,12 +613,12 @@ std::unique_ptr<fuhgl::render::Mesh> defaultShapeResolver(const io::Json& meshSp
     return nullptr;
 }
 
-io::Json sceneToJson(const Scene& scene) {
+io::Json sceneToJson(const Scene& scene, const MeshSpecFn& specOf) {
     io::Json j;
     j.type = io::Json::Type::Object;
     j.obj["format"] = strJson("fuhglgraphics-scene");
     j.obj["version"] = numJson(1);
-    j.obj["root"] = nodeToJson(scene.root());
+    j.obj["root"] = nodeToJson(scene.root(), specOf);
     return j;
 }
 
