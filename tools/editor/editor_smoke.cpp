@@ -175,6 +175,25 @@ int main() {
     EXPECT(undone >= 1 && undone <= 4);
     EXPECT(command::findNodeByPath(doc.scene(), "sphere") == nullptr);
 
+    // --- MCP console: help / tools / tool call / errors
+    {
+        const int n0 = app.consoleOutput().lineCount();
+        app.runCommand("help");
+        app.runCommand("tools");
+        EXPECT(app.consoleOutput().lineCount() > n0 + 3);
+        const std::size_t rows = app.sceneTree().rowCount();
+        app.runCommand("scene_add_shape {\"shape\":\"box\",\"name\":\"viaConsole\"}");
+        frames(app);
+        EXPECT(command::findNodeByPath(doc.scene(), "viaConsole") != nullptr);
+        EXPECT(app.sceneTree().rowCount() == rows + 1);
+        app.runCommand("no_such_tool");
+        app.runCommand("scene_add_shape {bad json");
+        int guard = 0;
+        while (command::findNodeByPath(doc.scene(), "viaConsole") && doc.editor().undo() && ++guard < 8) {}
+        frames(app);
+        EXPECT(command::findNodeByPath(doc.scene(), "viaConsole") == nullptr);
+    }
+
     // --- delete the selection (undoable) ---------------------------------------------------
     app.selectNode("hero");
     frames(app);

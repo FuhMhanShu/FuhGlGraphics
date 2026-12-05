@@ -29,6 +29,7 @@ class Label;
 class Panel;
 class TabView;
 class ListBox;
+class LineEdit;
 } // namespace fuhglgraphics::ui
 
 namespace fuhglgraphics::editor {
@@ -64,6 +65,9 @@ public:
     void logMessage(const std::string& s);
 
     // --- actions (menu + MCP/tests) -------------------------------------------------------
+    /// Console tab: `help`, `tools`, `<tool> {json}` through the in-process MCP catalog.
+    void runCommand(const std::string& line);
+    ui::TextArea& consoleOutput() { return *consoleOut_; }
     void refreshAssets();                 ///< scans the project dir (or cwd) for .fasset/.glb/.gltf
     bool openAsset(int index);            ///< .fasset -> open, glTF -> import
     ui::ListBox& assetList() { return *assets_; }
@@ -118,6 +122,8 @@ private:
     ui::Label* status_ = nullptr;
     ui::TabView* rightTabs_ = nullptr;
     ui::ListBox* assets_ = nullptr;
+    ui::TextArea* consoleOut_ = nullptr;
+    ui::LineEdit* consoleIn_ = nullptr;
     std::vector<std::string> assetFiles_;
     std::string assetsFor_; ///< project path the asset list was scanned for
     ViewportView* viewport_ = nullptr;

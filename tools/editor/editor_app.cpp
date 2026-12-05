@@ -1,6 +1,3 @@
-#include <filesystem>
-#include <algorithm>
-#include <cctype>
 #include "editor_app.hpp"
 
 #include <fuhglgraphics/command/command.hpp>
@@ -20,7 +17,9 @@
 #include <fuhgl/gl/framebuffer.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <filesystem>
 #include <cstdio>
 #include <functional>
 
@@ -162,6 +161,26 @@ void EditorApp::buildUi() {
         assets_->activated.connect([this] { openAsset(assets_->selected.get()); });
     }
     {
+        auto& page = rightTabs_->addPage<ui::Container>("Console");
+        page.padding = 2.f;
+        page.setLayout(std::make_unique<ui::VBoxLayout>());
+        consoleOut_ = &page.add<ui::TextArea>();
+        consoleOut_->readOnly = true;
+        consoleOut_->stickToBottom = true;
+        consoleOut_->maxLines = 1000;
+        consoleOut_->sizeHint.stretch = 1.f;
+        consoleIn_ = &page.add<ui::LineEdit>();
+        consoleIn_->placeholder = "help | tools | <tool> {json}";
+        consoleIn_->sizeHint.prefH = 22.f;
+        consoleIn_->committed.connect([this] {
+            if (!consoleIn_->focused) return; // blur commit: do not run
+            const std::string line = consoleIn_->text.get();
+            consoleIn_->text.set("");
+            runCommand(line);
+        });
+        consoleOut_->append("MCP console - type 'help'");
+    }
+    {
         auto& logPage = rightTabs_->addPage<ui::Container>("Log");
         logPage.padding = 2.f;
         logPage.setLayout(std::make_unique<ui::VBoxLayout>());
@@ -275,6 +294,51 @@ bool EditorApp::handleShortcut(const ui::Event& e) {
     case 'q': actionQuit(); return true;
     default: return false;
     }
+}
+
+void EditorApp::runCommand(const std::string& line) {
+    auto out = [this](const std::string& t) { if (consoleOut_) consoleOut_->append(t); };
+    std::size_t b = line.find_first_not_of(" \t");
+    if (b == std::string::npos) return;
+    std::string body = line.substr(b);
+    while (!body.empty() && (body.back() == ' ' || body.back() == '\t')) body.pop_back();
+    if (!body.empty() && body[0] == '/') body.erase(0, 1);
+    out("> " + body);
+    const std::size_t sp = body.find_first_of(" \t");
+    const std::string name = body.substr(0, sp);
+    if (name == "help") {
+        out("  tools            list the MCP tools");
+        out("  <tool> {json}    call a tool, e.g. scene_add_shape {\"shape\":\"box\"}");
+        out("  Edits go through the command stack (Ctrl+Z undoes them).");
+        return;
+    }
+    if (name == "tools") {
+        const io::Json list = mcp::toolsListJson();
+        std::string names;
+        if (const io::Json* arr = list.find("tools"))
+            for (const io::Json& t : arr->arr) names += (names.empty() ? "" : ", ") + t.at("name").asString();
+        out("  " + names);
+        return;
+    }
+    io::Json args;
+    args.type = io::Json::Type::Object;
+    if (sp != std::string::npos) {
+        std::string perr;
+        if (!io::parseJson(body.substr(sp + 1), args, &perr)) {
+            out("  bad JSON: " + perr);
+            return;
+        }
+    }
+    if (!mcp::toolExists(name)) {
+        out("  unknown tool (try 'tools')");
+        return;
+    }
+    mcp::ToolHost host = doc_.makeToolHost();
+    std::string err;
+    const io::Json res = mcp::callTool(name, args, host, &err);
+    if (!err.empty()) out("  error: " + err);
+    else out("  " + io::writeJson(res, 0));
+    doc_.markChanged();
 }
 
 void EditorApp::refreshAssets() {

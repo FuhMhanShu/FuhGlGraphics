@@ -9,6 +9,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ### Added (Editor 2.0: shortcuts + asset browser)
 
+- Editor "Console" tab (replaces the Qt chat/MCP panel): `help`, `tools`, `<tool> {json}` run through the in-process MCP catalog on the document's command stack (undoable). The external-process MCP client is dropped - external LLM clients use `fuhglgraphics_mcp_server`.
 - Editor: global shortcuts Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / Ctrl+S / Ctrl+O / Ctrl+N / Ctrl+Q (`EditorApp::handleShortcut`, via `WindowInput::onUnhandled`); undo/redo release the focused field so the inspector shows the restored value.
 - Editor "Assets" tab: lists `.fasset` / `.glb` / `.gltf` under the project dir (or cwd, depth <= 3); double-click opens a scene or imports a glTF; rescanned when the project changes. Smoke test extended.
 
