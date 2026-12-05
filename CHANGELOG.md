@@ -10,7 +10,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 ### Added (rendering 2.0: temporal framework)
 
 - `render::TemporalHistory` (`render/temporal.hpp`): the renderer's shared temporal state (frame counter, previous viewProj, history-valid flag, counted reset reasons) replacing the scattered `frameIndex_` / `prevViewProj_` resets; `DeferredRenderer::temporal()`.
-- **Automatic camera-cut detection** (`DeferredRenderer::temporalConfig`: `detectCuts`, `cutDistance` 100 units, `cutAngleDeg` 75): a teleport or violent turn drops the TAA history instead of ghosting for ~1 s. Tests: `test_temporal`, `gl_smoke_temporal` (first frame after the cut == fresh renderer; ghosting without detection). Default screenshots unchanged (bit-identical).
+- **Automatic camera-cut detection** (`DeferredRenderer::temporalConfig`: `detectCuts`, `cutDistance` 100 units, `cutAngleDeg` 75): a teleport or violent turn drops the TAA history instead of ghosting for ~1 s. Tests: `test_temporal`, `gl_smoke_temporal` (first frame after the cut == fresh renderer; ghosting without detection). Default screenshots unchanged (bit-identical) except `g28_voronoi_crystals.png`: its second shot teleports the camera, so the reference used to contain a TAA ghost of the first shot; it is now rendered from a clean history (reference regenerated).
 
 ### Added (rendering 2.0: clustered lighting)
 
