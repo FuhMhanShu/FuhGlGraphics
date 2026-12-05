@@ -514,7 +514,9 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         }
     }
 
-    // arms: shoulder (ArmUpper) -> elbow (ArmLower) -> wrist + hand (Hand), slight A-pose
+    // arms: shoulder (ArmUpper) -> elbow (ArmLower) -> wrist + hand (Hand) in the rigging
+    // A-pose of the measurement sheet: upper arm and forearm 40 deg from vertical (arms
+    // close to the body fused arm and flank skin; the clips lower the arms, see the bake)
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const std::string suf = sd == 0 ? "L" : "R";
@@ -523,11 +525,12 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         // an action figure's ball joints
         const int s1 = b.add("shoulder" + suf, torso, sh, 1.1f * bp.upperArmR, {0.92f, 0.92f, 0.92f},
                              BodyPart::ArmUpper);
-        const Vec3 el = sh + Vec3{sx * 0.10f * bp.upperArm, -0.99f * bp.upperArm, -0.02f * bp.upperArm};
+        const float aS = std::sin(kHumanArmPoseRad), aC = std::cos(kHumanArmPoseRad);
+        const Vec3 el = sh + Vec3{sx * aS * bp.upperArm, -aC * bp.upperArm, -0.02f * bp.upperArm};
         const int s2 = b.add("elbow" + suf, s1, el, 0.75f * bp.upperArmR, {0.86f, 0.86f, 0.86f}, BodyPart::ArmLower);
-        const Vec3 wr = el + Vec3{sx * 0.06f * bp.forearm, -0.98f * bp.forearm, 0.12f * bp.forearm};
+        const Vec3 wr = el + Vec3{sx * aS * 0.99f * bp.forearm, -aC * 0.99f * bp.forearm, 0.12f * bp.forearm};
         const int s3 = b.add("wrist" + suf, s2, wr, bp.wristR, {0.88f, 0.88f, 0.88f}, BodyPart::Hand);
-        b.add("hand" + suf, s3, wr + Vec3{0.f, -0.55f * bp.hand, 0.03f * bp.hand}, 0.24f * bp.hand,
+        b.add("hand" + suf, s3, wr + Vec3{sx * aS * 0.55f * bp.hand, -aC * 0.55f * bp.hand, 0.03f * bp.hand}, 0.24f * bp.hand,
               {0.42f, 1.25f, 0.95f}, BodyPart::Hand);
     }
 
@@ -592,6 +595,24 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     Skeleton s = std::move(b.s);
     s.finalize();
     if (bp.anatomical) addHumanAnatomy(s, bp);
+    return s;
+}
+
+Skeleton humanArmRestPosture(const Skeleton& rest) {
+    Skeleton s = rest;
+    for (const char* nm : {"shoulderL", "shoulderR"}) {
+        int sh = -1, el = -1;
+        for (std::size_t i = 0; i < s.nodes.size(); ++i) {
+            if (s.nodes[i].name == nm) sh = static_cast<int>(i);
+            if (s.nodes[i].name == (nm[8] == 'L' ? "elbowL" : "elbowR")) el = static_cast<int>(i);
+        }
+        if (sh < 0 || el < 0) continue;
+        const Vec3 d = s.worldPos(el) - s.worldPos(sh);
+        const float sx = s.worldPos(sh).x > 0.f ? 1.f : -1.f;
+        const float a = sx * (kHumanArmRestRad - std::atan2(sx * d.x, -d.y));
+        rotateSubtree(s, sh, fuhgl::math::fromAxisAngle(a, Vec3{0.f, 0.f, 1.f}));
+    }
+    s.finalize();
     return s;
 }
 

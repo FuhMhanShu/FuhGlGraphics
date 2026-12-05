@@ -1,6 +1,6 @@
 """Overlay the human silhouette (silhouette_profile output, metres) on the Koerper_Bauanleitung
 surface sheets (orthographic, same scale for both figures).
-Usage: silhouette_profile m 0.6 0 > m.txt; silhouette_profile f 0.6 0 > f.txt
+Usage: silhouette_profile m 0.698 0 > m.txt; silhouette_profile f 0.698 0 > f.txt
        python3 bauanleitung_overlay.py <sheet dir> <dir with m.txt/f.txt>
 Writes bau_overlay.png (grey reference only, blue model only, red both) and prints the
 silhouette widths at sheet heights."""

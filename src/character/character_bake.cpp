@@ -1824,10 +1824,12 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
     setupHumanFace(in);
 
     in.gait = deriveHumanGait(bp0);
+    // the bind pose is the rigging A-pose (arms 40 deg); the clips start from relaxed arms
+    in.posture = humanArmRestPosture(in.base.skel);
+    in.hasPosture = true;
     if (zombie) {
         in.gait = zombifyGait(in.gait, *zombie);
-        in.posture = zombiePosture(in.base.skel, *zombie);
-        in.hasPosture = true;
+        in.posture = zombiePosture(in.posture, *zombie);
     }
 
     addBaseTextures(in.materials, in.name, opt.textureSize, true, true, in.materials.skin.detailTiling);

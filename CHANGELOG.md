@@ -21,6 +21,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ### Changed (body measurement sheet "Koerper_Bauanleitung")
 
+- Bind pose is the rigging A-pose of the sheet: upper arm and forearm 40 deg from vertical (`kHumanArmPoseRad`); human clips start from relaxed arms (`humanArmRestPosture`, `kHumanArmRestRad`), zombies raise them from there. Arm and flank skin no longer fuse in the bind mesh. `character_screenshot ... sheet` renders the A-pose.
 - Joints: ankle joint 0.047 H, knee halfway ankle-hip (sheet 0.281 H); neck and head centre moved back over the spine (head sat ~2 cm forward in profile).
 - Skeleton: C7 placed just behind the neck centre (the cervical spinous processes stood out as a hump at the nape).
 - Muscles: soleus ends higher and closer to the bone, thinner Achilles tendon and ankle flesh (lower leg ~0.5 cm less deep).

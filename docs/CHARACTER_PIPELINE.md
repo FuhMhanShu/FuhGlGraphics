@@ -323,7 +323,7 @@ at ~1 mm.
 `tools/silhouette/bauanleitung_compare.cpp` poses the arms to the sheet's 40 deg A-pose and
 prints joints, trunk half widths/depths and limb radii scaled to the sheet stature;
 `bauanleitung_compare.py <Koerper_Masse.json> m.txt f.txt` tabulates them against the JSON.
-`bauanleitung_overlay.py <sheet dir> <dir>` overlays `silhouette_profile m|f 0.6 0` on the
+`bauanleitung_overlay.py <sheet dir> <dir>` overlays `silhouette_profile m|f 0.698 0` (absolute arm angle) on the
 `*_3_Oberflaeche_{vorne,links}` views. Measuring note: the skin SDF leaves the bones out, so
 limb extents are taken as the last inside point before a gap. After matching: head, neck,
 shoulder, elbow, wrist, hip within ~2 cm; knees ~3 cm low; trunk rows at shoulder height include
@@ -332,3 +332,11 @@ in the skeleton, soleus/Achilles in the muscles. Remaining: the female waist sta
 wide - its muscle layer is ~0.10 m half width (sheet skin 0.108), the skin hull bridges
 ribs and iliac crest (a smaller skin blend radius gained only 0.4 cm); lower legs ~1 cm deep
 from the skin hull; upper chest ~1 cm deep in front.
+
+### Bind pose (A-pose) and clip posture
+
+Rig joints are built in the rigging A-pose of the measurement sheet: arms 40 deg from
+vertical (`kHumanArmPoseRad`). Bind meshes, skinning weights and correctives are made there,
+so arm and flank skin stay separate. The clips are authored on a posture skeleton with the
+arms lowered to `kHumanArmRestRad` (`humanArmRestPosture`; zombies raise their arms from it),
+so idle/walk/run show relaxed arms.

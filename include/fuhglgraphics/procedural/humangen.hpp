@@ -91,8 +91,18 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed);
 /// "neck", "head", "chin", "nose", "browRidge", "eyeL/R", "earL/R", "hair" (+ "hairBack",
 /// "hairTip" for long hair), "shoulderL/R" -> "elbowL/R" -> "wristL/R" -> "handL/R"
 /// (ArmUpper/ArmLower/Hand), "hipL/R" -> "kneeL/R" -> "ankleL/R" -> "toeL/R", "heelL/R"
-/// (LegUpper/LegLower/Foot, compatible with `creatureGaitPose`). Finalized.
+/// (LegUpper/LegLower/Foot, compatible with `creatureGaitPose`). Finalized. The bind pose
+/// is the rigging A-pose: arms `kHumanArmPoseRad` from vertical.
 Skeleton buildHumanSkeleton(const HumanBlueprint& bp);
+
+/// @brief Bind-pose angle of the human arms from vertical (40 deg, measurement sheet).
+constexpr float kHumanArmPoseRad = 0.698f;
+/// @brief Arm angle from vertical of the human clip posture (relaxed arms for idle/walk).
+constexpr float kHumanArmRestRad = 0.14f;
+
+/// @brief The clip posture of a human: `rest` with the arm subtrees lowered from the bind
+/// A-pose to `kHumanArmRestRad` (finalized).
+Skeleton humanArmRestPosture(const Skeleton& rest);
 
 /// @brief Builds the body from the skeleton outward on a finalized human skeleton (called by
 /// `buildHumanSkeleton` when `bp.anatomical`): real bones (vertebral column, rib cage with
