@@ -10,6 +10,7 @@ using V = fuhgl::math::Vec3;
 int main(int argc, char** argv) {
   const bool male = argc > 1 && argv[1][0] == 'm';
   const float armA = argc > 2 ? std::atof(argv[2]) : 0.68f;
+  const float legA = argc > 3 ? std::atof(argv[3]) : 0.07f; // extra stance per leg (rad)
   pg::HumanTraits t; t.sex = male ? pg::Sex::Male : pg::Sex::Female; t.ageYears = male ? 30.f : 28.f;
   auto bp = pg::deriveHumanBlueprint(t, male ? 5u : 11u); bp.hair = pg::HairStyle::Bald;
   auto rest = pg::buildHumanSkeleton(bp);
@@ -25,7 +26,7 @@ int main(int argc, char** argv) {
       for (int j = i; j >= 0; j = rest.nodes[j].parent)
         if (rest.nodes[j].name == "hipL" || rest.nodes[j].name == "hipR") { hp = j; break; }
       if (hp < 0 || hp == i) continue;
-      V c = rest.worldPos(hp), d = pose[i] - c; float a = (c.x > 0 ? 1 : -1) * 0.07f;
+      V c = rest.worldPos(hp), d = pose[i] - c; float a = (c.x > 0 ? 1 : -1) * legA;
       pose[i] = c + V{d.x * std::cos(a) - d.y * std::sin(a), d.x * std::sin(a) + d.y * std::cos(a), d.z};
       continue;
     }

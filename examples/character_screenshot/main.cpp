@@ -286,6 +286,10 @@ GLuint colorTarget(int W, int H, GLenum fmt) {
     return t;
 }
 
+// reference-sheet mode: orthographic (half height gOrthoHalfH), white background, soft even
+// lighting without rim light (0 = normal perspective studio render)
+float gOrthoHalfH = 0.f;
+
 bool render(const char* path, int W, int H, const std::vector<Instance>& insts, const std::vector<AssetGpu>& gpus,
             const m::Vec3& eye, const m::Vec3& target, float fovDeg, bool ssss) {
     // targets: diffuse (a = scatter width), specular, normal, depth
@@ -314,9 +318,15 @@ bool render(const char* path, int W, int H, const std::vector<Instance>& insts, 
     G().glEnable(GL_CULL_FACE);
 
     const float fovY = fovDeg * 3.14159265f / 180.f, zNear = 0.05f, zFar = 50.f;
-    const m::Mat4 vp = m::perspective(fovY, static_cast<float>(W) / H, zNear, zFar) *
+    const float asp = static_cast<float>(W) / H, oh = gOrthoHalfH;
+    const m::Mat4 vp = (oh > 0.f ? m::ortho(-oh * asp, oh * asp, -oh, oh, zNear, zFar) : m::perspective(fovY, asp, zNear, zFar)) *
                        m::lookAt(eye, target, {0.f, 1.f, 0.f});
-    std::vector<ch::CharacterLight> lights = {
+    const m::Vec3 vd = m::normalize(target - eye);
+    std::vector<ch::CharacterLight> lights = oh > 0.f ? std::vector<ch::CharacterLight>{
+        {true, m::normalize(vd + m::Vec3{0.f, -0.35f, 0.f}), {3.2f, 3.2f, 3.2f}, 0.f},                  // soft key along the view
+        {true, m::normalize(vd + m::Vec3{0.8f * vd.z, -0.2f, -0.8f * vd.x}), {1.3f, 1.3f, 1.3f}, 0.f},   // even side fills
+        {true, m::normalize(vd + m::Vec3{-0.8f * vd.z, -0.2f, 0.8f * vd.x}), {1.3f, 1.3f, 1.3f}, 0.f},
+    } : std::vector<ch::CharacterLight>{
         {true, m::normalize(m::Vec3{0.45f, -0.55f, -0.70f}), {5.2f, 4.8f, 4.3f}, 0.f},   // warm key, front left
         {true, m::normalize(m::Vec3{-0.5f, -0.25f, 0.85f}), {1.3f, 1.6f, 2.2f}, 0.f},    // cool rim from behind
         {false, eye + m::Vec3{2.5f, 0.5f, -0.5f}, {3.f, 3.f, 3.3f}, 12.f},               // fill
@@ -400,16 +410,18 @@ out vec4 o;
 layout(binding = 0) uniform sampler2D uDiffuse;
 layout(binding = 1) uniform sampler2D uSpecular;
 layout(binding = 2) uniform sampler2D uDepth;
+layout(location = 0) uniform float uWhite;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main() {
     float d = texture(uDepth, vUv).r;
     vec2 c = vUv - 0.5;
-    vec3 bg = mix(vec3(0.035, 0.038, 0.045), vec3(0.13, 0.14, 0.16), vUv.y) * (1.0 - 0.6 * dot(c, c));
+    vec3 bg = uWhite > 0.5 ? vec3(1.0) : mix(vec3(0.035, 0.038, 0.045), vec3(0.13, 0.14, 0.16), vUv.y) * (1.0 - 0.6 * dot(c, c));
     if (d >= 1.0) { o = vec4(bg, 1.0); return; }
     vec3 hdr = texture(uDiffuse, vUv).rgb + texture(uSpecular, vUv).rgb;
     o = vec4(pow(aces(hdr * 0.9), vec3(1.0 / 2.2)), 1.0);
 })GLSL"}}, "composite");
     G().glUseProgram(comp);
+    G().glUniform1f(0, oh > 0.f ? 1.f : 0.f);
     bindTex(0, tex[0]);
     bindTex(1, tex[1]);
     bindTex(2, tex[2]);
@@ -509,7 +521,14 @@ void main() {
     o = vec4(pow(lin / (1.0 + lin), vec3(1.0 / 2.2)) * 1.25, 1.0);
 })GLSL"}}, "anatomy");
     const float h = bp.stature;
-    const m::Vec3 eye{0.f, 0.52f * h, 4.3f * h}, tgt{0.f, 0.5f * h, 0.f};
+    m::Vec3 eye{0.f, 0.52f * h, 4.3f * h}, tgt{0.f, 0.5f * h, 0.f};
+    // FUHGL_ANATOMY_CLOSE=<height fraction>[,<x: -1 skeleton, 0 muscles, 1 skin>[,<distance/H>[,<yaw rad>]]]: close-up
+    if (const char* cl = std::getenv("FUHGL_ANATOMY_CLOSE")) {
+        float fy = 0.75f, fx = 1.f, dist = 1.5f, yaw = 0.f;
+        std::sscanf(cl, "%f,%f,%f,%f", &fy, &fx, &dist, &yaw);
+        eye = {fx * spacing + std::sin(yaw) * dist * h, fy * h, std::cos(yaw) * dist * h};
+        tgt = {fx * spacing, fy * h, 0.f};
+    }
     const m::Mat4 vp = m::perspective(0.36f, static_cast<float>(W) / H, 0.1f, 50.f) * m::lookAt(eye, tgt, {0.f, 1.f, 0.f});
     G().glUseProgram(prog);
     G().glUniformMatrix4fv(0, 1, GL_FALSE, vp.m);
@@ -586,6 +605,46 @@ int main(int argc, char** argv) {
         if (!renderAnatomy((prefix + "_anatomy_male.png").c_str(), man, 5u, 520)) return 1;
         std::printf("anatomy (female):\n");
         if (!renderAnatomy((prefix + "_anatomy_female.png").c_str(), woman, 11u, 520)) return 1;
+        return 0;
+    }
+    if (argc > 2 && std::string(argv[2]) == "sheet") { // reference sheets: orthographic front/side/back, A-pose, white
+        gOrthoHalfH = 1.f;
+        for (const bool male : {true, false}) {
+            pg::HumanTraits t = male ? man : woman;
+            t.hair = pg::HairStyle::Bald;
+            ch::CharacterBakeOptions o;
+            o.nude = true;
+            const ch::CharacterAsset a = ch::bakeHumanCharacter(t, male ? 5u : 11u, o);
+            const std::vector<AssetGpu> g = {uploadAsset(a)};
+            const Instance i{&a, "bind", 0.f, {}, m::Mat4{}}; // no such clip: bind pose (A-pose), neutral face
+            const char* names[3] = {"front", "side", "back"};
+            const m::Vec3 dirs[3] = {{0.f, 0.f, 1.f}, {1.f, 0.f, 0.f}, {0.f, 0.f, -1.f}}; // side: facing left
+            const m::Vec3 tgt{0.f, 0.9f, 0.f};
+            for (int v = 0; v < 3; ++v) {
+                const std::string fn = prefix + "_sheet_" + (male ? "m_" : "f_") + names[v] + ".png";
+                if (!render(fn.c_str(), 640, 1100, {i}, g, tgt + dirs[v] * 2.5f, tgt, 15.f, false)) return 1;
+            }
+        }
+        return 0;
+    }
+    if (argc > 2 && std::string(argv[2]) == "faces") { // head close-ups: front, side, 3/4 (bald, like the reference heads)
+        for (const bool male : {true, false}) {
+            pg::HumanTraits t = male ? man : woman;
+            t.hair = pg::HairStyle::Bald;
+            const ch::CharacterAsset a = ch::bakeHumanCharacter(t, male ? 5u : 11u);
+            const m::Vec3 head = a.skeleton.bindPos[static_cast<std::size_t>(a.skeleton.find("head"))];
+            const std::vector<AssetGpu> g = {uploadAsset(a)};
+            const Instance i{&a, "idle", 0.f, {}, m::Mat4{}};
+            const char* names[3] = {"front", "side", "q"};
+            const float yaws[3] = {0.f, 1.3f, 0.6f};
+            const char* fd = std::getenv("FUHGL_FACE_DIST");
+            const float dist = fd ? static_cast<float>(std::atof(fd)) : 1.9f;
+            for (int v = 0; v < 3; ++v) {
+                const m::Vec3 eye = head + m::Vec3{-std::sin(yaws[v]) * dist, 0.0f, std::cos(yaws[v]) * dist};
+                const std::string fn = prefix + "_face_" + (male ? "m_" : "f_") + names[v] + ".png";
+                if (!render(fn.c_str(), 800, 800, {i}, g, eye, head + m::Vec3{0.f, -0.04f, 0.f}, 15.f, true)) return 1;
+            }
+        }
         return 0;
     }
     const ch::CharacterAsset aWoman = ch::bakeHumanCharacter(woman, 11u);

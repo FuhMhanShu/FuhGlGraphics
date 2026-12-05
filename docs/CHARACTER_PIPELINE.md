@@ -234,6 +234,8 @@ Before / after (same seeds):
 Humans (`HumanBlueprint::anatomical = true`, default) are modelled like in a sculpting
 workflow: **skeleton → muscles → fat → skin** (`src/procedural/human_anatomy.cpp`,
 `addHumanAnatomy()`).
+Order of work for every change: rig joints/bones (animation) → bone tissue → muscles →
+fat/skin → hair; fix a shape on the layer that causes it.
 
 - **Tissue nodes**: `SkeletonNode::layer` (`TissueLayer::Skeletal` subcutaneous bone,
   `DeepBone`, `Muscle`, `Fat`). They are not rig joints: `Skeleton::finalize()` sorts them
@@ -260,9 +262,73 @@ occupancy; `compare.py` measures widths/depths per height fraction like on the s
 overlays (red both, blue model only, grey reference only). Build the profiler against
 `libfuhglgraphics.a` + `libfuhglcore.a` (C++17). Current state: crotch height, leg/arm
 positions and the front widths of waist and hips are within ~0.01–0.02 H; the torso is still
-~0.03 H too deep (side view), female hips/buttocks a bit full, limbs ~10 % thick, feet wide.
+~0.02 H too deep (side view), calves ~0.01 H thick; the lower belly recedes to the pubis (no box
+edge at the groin), softer limb/bone blends.
 
-**Open points (next steps)**: torso still box-like (waist taper, male V-shape, female
-curves), thigh-to-hip transition too narrow at the top, hands/feet still mitten/block
-shapes, ears beside the head too large, a bulge under the male chin, faint lines on the
-chest in the skin view.
+Muscle bellies use a zero-slope fusiform profile (no crease lines where a muscle ends);
+hands get per-finger flesh segments (palm ray + three phalanges, thumb with thenar), the
+wrist/hand joints no longer add blobs. Feet likewise: the ankle/toe/heel joint blobs are
+replaced by foot flesh (ankle capsule, heel pad, three sole rays to a wide ball, instep, five
+toes with the big toe medial). `FUHGL_ANATOMY_CLOSE="<fy>,<fx>,<dist>[,<yaw>]"` renders a
+close-up (yaw in radians, 1.5708 = side view) in the anatomy screenshot.
+
+**Head matching** (`tools/silhouette/reference_head/`, `head_profile.cpp`, `head_compare.py`):
+front and side head silhouettes normalized to head height (top .. chin). In tissue bodies the
+sculpted head (part Head/Hair prims) is its own SDF channel: it gets no subcutaneous fat offset
+(that made ears, nose and skull ~8 mm thicker all round) and joins the neck tissue with
+0.6 x the skin blend radius. Skull narrower/shallower with a fuller crown, ears close to the
+head (top at the brows, lobe at the nose base), slimmer neck (sternocleidomastoid origin
+closer to the midline). Current state: skull width/height within ~0.02 head heights; side
+depth ~0.05 too deep (male), neck ~0.05 too wide in front.
+
+Face layout from the reference fronts (fraction of head height from the top): brows 0.42,
+eyes 0.51, nose base 0.67, mouth line 0.79; interpupillary 0.28, nose 0.155 and mouth 0.22
+wide. Brows, eyes, cheekbones, cheeks, nasion and brow ridge sit relative to the eye line
+(`ey`), ears with their top at the brows. Lips stand out of the profile, chin projects,
+smaller jaw angles. Measured on the baked male: brows 0.41, eyes 0.505, nose base 0.65,
+mouth 0.77. `character_screenshot <prefix> faces` renders bald head close-ups (front, side,
+3/4) of the baked man/woman (`FUHGL_FACE_DIST` = camera distance in m).
+
+**Open points (next steps)**: remaining crease at the outer thigh, shoulder/trapezius
+still lumpy, chest seam on the female breast; face: lip shapes still soft (no crisp
+vermilion border / cupid's bow), ear lobes flare a little, jaw line under the chin not crisp.
+(Fixed: eye bags = the lower lid shell stood 6-9 mm proud of the eyeball, now thinner and set
+back; the socket carve is no wider than the lids; the lip paint stays on the lip bodies;
+cheekbones sit lateral of the eyes.) Head refinement is skipped for one lineup character
+(zombie: a second loop in front of the neck at the cut plane, pre-existing).
+
+### Sexual dimorphism (adult averages)
+
+`deriveHumanBlueprint` and the face builder blend sex traits with puberty (`ma`/`fe` weights,
+0 before puberty): male - wider shoulders than hips, larger rib cage, thicker neck, larger hands
+and feet (+3.5 %), brow ridge, sloping forehead, square broad chin, gonion lower and wider,
+larger nose, thinner lips, lower straight brows; female - hips >= shoulders, narrow waist,
+breasts, smaller hands/feet (-4.5/-5 %), vertical forehead, tapered jaw, small rounded chin,
+smaller nose, fuller lips, arched higher brows, eyes +4 %. The anatomy skull follows
+(supraorbital ridge, mastoid, jaw angle, orbit shape, mental protuberance; pelvis width comes
+from the hip width). Individuals vary; these are averages.
+
+Reference sheets: `fuhglgraphics_character_screenshot <prefix> sheet` writes
+`<prefix>_sheet_{m,f}_{front,side,back}.png` - orthographic (same scale), A-pose (bind pose),
+nude, bald, white background, soft even lighting without shadows.
+
+Lips: the vermilion border is painted from an analytic outline (upper border with two
+cupid's-bow peaks and a centre notch, lower border an arc, both scaled by lip fullness); the
+lip prims only bound it. Lip geometry stays smoothly blended (crisp blends showed the single
+lip blobs, separate philtrum blobs left crease lines). Per-vertex paint still steps the border
+at ~1 mm.
+
+### Body measurement sheet (Koerper_Bauanleitung)
+
+`tools/silhouette/bauanleitung_compare.cpp` poses the arms to the sheet's 40 deg A-pose and
+prints joints, trunk half widths/depths and limb radii scaled to the sheet stature;
+`bauanleitung_compare.py <Koerper_Masse.json> m.txt f.txt` tabulates them against the JSON.
+`bauanleitung_overlay.py <sheet dir> <dir>` overlays `silhouette_profile m|f 0.6 0` on the
+`*_3_Oberflaeche_{vorne,links}` views. Measuring note: the skin SDF leaves the bones out, so
+limb extents are taken as the last inside point before a gap. After matching: head, neck,
+shoulder, elbow, wrist, hip within ~2 cm; knees ~3 cm low; trunk rows at shoulder height include
+the arms. Follow-up (layer by layer): knee/ankle heights and neck/head depth in the joints, C7
+in the skeleton, soleus/Achilles in the muscles. Remaining: the female waist stays ~2-3 cm
+wide - its muscle layer is ~0.10 m half width (sheet skin 0.108), the skin hull bridges
+ribs and iliac crest (a smaller skin blend radius gained only 0.4 cm); lower legs ~1 cm deep
+from the skin hull; upper chest ~1 cm deep in front.
