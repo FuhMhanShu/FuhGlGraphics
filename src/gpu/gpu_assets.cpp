@@ -1,5 +1,7 @@
 #include "fuhglgraphics/gpu/gpu_assets.hpp"
 
+#include <fuhgl/render/procedural.hpp>
+
 #include <map>
 #include <unordered_map>
 
@@ -24,11 +26,16 @@ struct GpuAssets::Impl {
     struct Pending {
         std::future<std::vector<unsigned char>> load;
         assets::AssetId id;
-        bool wantsMesh = true; ///< mesh-pack ("FGGM") vs. texture ("FGGT")
+        enum class Kind { Mesh, Texture, Material, Animation };
+        Kind kind = Kind::Mesh; ///< mesh-pack ("FGGM"), texture ("FGGT"), glTF extras ("FGGX")
     };
 
     std::map<assets::AssetId, GpuMeshAsset> meshes;
     std::map<assets::AssetId, GpuTextureAsset> textures;
+    std::map<assets::AssetId, std::shared_ptr<GpuMaterialAsset>> materials;
+    std::map<assets::AssetId, std::shared_ptr<GpuAnimationAsset>> animations;
+    std::unordered_map<std::uint64_t, assets::AssetId> materialByKey;  ///< derived key -> owner id
+    std::unordered_map<std::uint64_t, assets::AssetId> animationByKey;
     std::vector<Pending> pending;
     std::unordered_map<std::uint64_t, assets::AssetId> meshByKey;    ///< derived key -> owner id
     std::unordered_map<std::uint64_t, assets::AssetId> textureByKey; ///< derived key -> owner id
@@ -51,6 +58,16 @@ const GpuTextureAsset* GpuAssets::findTexture(const assets::AssetId& id) const {
     return it == impl_->textures.end() ? nullptr : &it->second;
 }
 
+const GpuMaterialAsset* GpuAssets::findMaterials(const assets::AssetId& id) const {
+    const auto it = impl_->materials.find(id);
+    return it == impl_->materials.end() ? nullptr : it->second.get();
+}
+
+const GpuAnimationAsset* GpuAssets::findAnimations(const assets::AssetId& id) const {
+    const auto it = impl_->animations.find(id);
+    return it == impl_->animations.end() ? nullptr : it->second.get();
+}
+
 GpuAssets::Stats GpuAssets::stats() const {
     Stats s = impl_->stats;
     s.pending = static_cast<std::uint32_t>(impl_->pending.size());
@@ -69,11 +86,55 @@ const GpuMeshAsset* GpuAssets::requestMeshes(const assets::AssetId& id) {
             return shared;
         }
     for (const Impl::Pending& p : impl_->pending)
-        if (p.id == id && p.wantsMesh) return nullptr; // already in flight
+        if (p.id == id && p.kind == Impl::Pending::Kind::Mesh) return nullptr; // already in flight
     Impl::Pending p;
     p.load = db_->loadAsync(id);
     p.id = id;
-    p.wantsMesh = true;
+    p.kind = Impl::Pending::Kind::Mesh;
+    impl_->pending.push_back(std::move(p));
+    return nullptr;
+}
+
+const GpuMaterialAsset* GpuAssets::requestMaterials(const assets::AssetId& id) {
+    if (!db_ || !id.valid()) return nullptr;
+    if (const GpuMaterialAsset* existing = findMaterials(id)) return existing;
+    assets::AssetRecord record;
+    if (!db_->find(id, record) || record.derivedKey == 0) return nullptr;
+    const auto twin = impl_->materialByKey.find(record.derivedKey);
+    if (twin != impl_->materialByKey.end())
+        if (const GpuMaterialAsset* shared = findMaterials(twin->second)) {
+            ++impl_->stats.deduped;
+            impl_->materials[id] = impl_->materials[twin->second];
+            return shared;
+        }
+    for (const Impl::Pending& p : impl_->pending)
+        if (p.id == id && p.kind == Impl::Pending::Kind::Material) return nullptr;
+    Impl::Pending p;
+    p.load = db_->loadAsync(id);
+    p.id = id;
+    p.kind = Impl::Pending::Kind::Material;
+    impl_->pending.push_back(std::move(p));
+    return nullptr;
+}
+
+const GpuAnimationAsset* GpuAssets::requestAnimations(const assets::AssetId& id) {
+    if (!db_ || !id.valid()) return nullptr;
+    if (const GpuAnimationAsset* existing = findAnimations(id)) return existing;
+    assets::AssetRecord record;
+    if (!db_->find(id, record) || record.derivedKey == 0) return nullptr;
+    const auto twin = impl_->animationByKey.find(record.derivedKey);
+    if (twin != impl_->animationByKey.end())
+        if (const GpuAnimationAsset* shared = findAnimations(twin->second)) {
+            ++impl_->stats.deduped;
+            impl_->animations[id] = impl_->animations[twin->second];
+            return shared;
+        }
+    for (const Impl::Pending& p : impl_->pending)
+        if (p.id == id && p.kind == Impl::Pending::Kind::Animation) return nullptr;
+    Impl::Pending p;
+    p.load = db_->loadAsync(id);
+    p.id = id;
+    p.kind = Impl::Pending::Kind::Animation;
     impl_->pending.push_back(std::move(p));
     return nullptr;
 }
@@ -90,11 +151,11 @@ const GpuTextureAsset* GpuAssets::requestTexture(const assets::AssetId& id) {
             return shared;
         }
     for (const Impl::Pending& p : impl_->pending)
-        if (p.id == id && !p.wantsMesh) return nullptr;
+        if (p.id == id && p.kind == Impl::Pending::Kind::Texture) return nullptr;
     Impl::Pending p;
     p.load = db_->loadAsync(id);
     p.id = id;
-    p.wantsMesh = false;
+    p.kind = Impl::Pending::Kind::Texture;
     impl_->pending.push_back(std::move(p));
     return nullptr;
 }
@@ -111,7 +172,7 @@ int GpuAssets::update() {
         const std::vector<unsigned char> derived = p.load.get();
         assets::AssetRecord record;
         const std::uint64_t key = db_ && db_->find(p.id, record) ? record.derivedKey : 0;
-        if (p.wantsMesh) {
+        if (p.kind == Impl::Pending::Kind::Mesh) {
             std::vector<fuhgl::render::MeshData> primitives;
             if (!assets::unpackMeshDataList(derived, primitives)) {
                 ++impl_->stats.failed; // corrupt derived data: dropped, visible in stats
@@ -145,6 +206,93 @@ int GpuAssets::update() {
             ++impl_->stats.created;
             ++created;
             impl_->meshes[p.id] = std::move(asset);
+        } else if (p.kind == Impl::Pending::Kind::Material) {
+            assets::GltfExtras extras;
+            if (!assets::readGltfExtras(derived, extras)) {
+                // a mesh-only derived blob (no materials/images/clips) is a valid, empty result
+                extras = assets::GltfExtras{};
+                if (derived.size() < 12) {
+                    ++impl_->stats.failed;
+                    continue;
+                }
+            }
+            if (key != 0) {
+                const auto twin = impl_->materialByKey.find(key);
+                if (twin != impl_->materialByKey.end()) {
+                    const auto shared = impl_->materials.find(twin->second);
+                    if (shared != impl_->materials.end()) {
+                        ++impl_->stats.deduped;
+                        impl_->materials[p.id] = shared->second;
+                        continue;
+                    }
+                }
+            }
+            auto asset = std::make_shared<GpuMaterialAsset>();
+            asset->derivedKey = key;
+            asset->primitiveMaterials = extras.primitiveMaterials;
+            std::vector<const fuhgl::Texture*> texPtr;
+            for (const assets::PackedImage& im : extras.images) {
+                fuhgl::render::procedural::Image pimg;
+                pimg.width = im.width;
+                pimg.height = im.height;
+                pimg.rgba = im.rgba;
+                auto tex = std::make_unique<fuhgl::Texture>(fuhgl::render::procedural::makeTexture(pimg, true));
+                if (registry_)
+                    asset->tracked.push_back(trackTexture(*registry_, *tex, "FGG.gpu.material.texture",
+                                                          ResourceCategory::Texture, fuhgl::gl::GL_RGBA8,
+                                                          im.width, im.height));
+                asset->textureBytes += im.rgba.size();
+                texPtr.push_back(tex.get());
+                asset->textures.push_back(std::move(tex));
+            }
+            const auto tex = [&](int idx) -> const fuhgl::Texture* {
+                return idx >= 0 && idx < static_cast<int>(texPtr.size()) ? texPtr[static_cast<std::size_t>(idx)] : nullptr;
+            };
+            asset->materials.reserve(extras.materials.size());
+            for (const assets::PackedMaterial& pm : extras.materials) {
+                asset->materials.emplace_back();
+                fuhgl::render::Material& m = asset->materials.back();
+                m.builtinShader = true;
+                m.albedo = {pm.baseColor.x, pm.baseColor.y, pm.baseColor.z};
+                m.emissive = pm.emissive;
+                m.metallic = pm.metallic;
+                m.roughness = pm.roughness;
+                m.ao = 1.f; // occlusion texture not wired into the G-buffer pass yet
+                m.albedoTexture = tex(pm.baseColorImage);
+                m.normalMap = tex(pm.normalImage);
+            }
+            impl_->stats.textureBytes += asset->textureBytes;
+            if (key != 0) impl_->materialByKey[key] = p.id;
+            ++impl_->stats.created;
+            ++created;
+            impl_->materials[p.id] = std::move(asset);
+        } else if (p.kind == Impl::Pending::Kind::Animation) {
+            assets::GltfExtras extras;
+            if (!assets::readGltfExtras(derived, extras)) {
+                extras = assets::GltfExtras{};
+                if (derived.size() < 12) {
+                    ++impl_->stats.failed;
+                    continue;
+                }
+            }
+            if (key != 0) {
+                const auto twin = impl_->animationByKey.find(key);
+                if (twin != impl_->animationByKey.end()) {
+                    const auto shared = impl_->animations.find(twin->second);
+                    if (shared != impl_->animations.end()) {
+                        ++impl_->stats.deduped;
+                        impl_->animations[p.id] = shared->second;
+                        continue;
+                    }
+                }
+            }
+            auto asset = std::make_shared<GpuAnimationAsset>();
+            asset->derivedKey = key;
+            asset->clips = std::move(extras.clips);
+            if (key != 0) impl_->animationByKey[key] = p.id;
+            ++impl_->stats.created;
+            ++created;
+            impl_->animations[p.id] = std::move(asset);
         } else {
             int w = 0, h = 0;
             if (!assets::textureHeaderFromDerived(derived, w, h)) {
@@ -198,6 +346,27 @@ bool GpuAssets::release(const assets::AssetId& id) {
         ++impl_->stats.evicted;
         found = true;
     }
+    if (const auto it = impl_->materials.find(id); it != impl_->materials.end()) {
+        const std::shared_ptr<GpuMaterialAsset> asset = it->second;
+        if (asset->derivedKey != 0) {
+            const auto owner = impl_->materialByKey.find(asset->derivedKey);
+            if (owner != impl_->materialByKey.end() && owner->second == id) impl_->materialByKey.erase(owner);
+        }
+        impl_->materials.erase(it);
+        // use_count: this local + remaining sharers; the bytes go away with the last owner
+        if (asset.use_count() == 1) impl_->stats.textureBytes -= asset->textureBytes;
+        ++impl_->stats.evicted;
+        found = true;
+    }
+    if (const auto it = impl_->animations.find(id); it != impl_->animations.end()) {
+        if (it->second->derivedKey != 0) {
+            const auto owner = impl_->animationByKey.find(it->second->derivedKey);
+            if (owner != impl_->animationByKey.end() && owner->second == id) impl_->animationByKey.erase(owner);
+        }
+        impl_->animations.erase(it);
+        ++impl_->stats.evicted;
+        found = true;
+    }
     if (const auto it = impl_->textures.find(id); it != impl_->textures.end()) {
         impl_->stats.textureBytes -=
             static_cast<std::size_t>(it->second.width) * it->second.height * 4u;
@@ -217,6 +386,10 @@ void GpuAssets::clear() {
     impl_->meshTracking.clear(); // unregisters the registry records
     impl_->meshes.clear();
     impl_->textures.clear();
+    impl_->materials.clear();
+    impl_->animations.clear();
+    impl_->materialByKey.clear();
+    impl_->animationByKey.clear();
     impl_->pending.clear();
     impl_->meshByKey.clear();
     impl_->textureByKey.clear();
@@ -228,14 +401,20 @@ bool GpuAssets::reloadIfChanged(const assets::AssetId& id) {
     if (!db_) return false;
     assets::AssetRecord record;
     if (!db_->find(id, record) || record.derivedKey == 0) return false;
-    const bool hadMesh = findMeshes(id) != nullptr;
-    const bool hadTexture = findTexture(id) != nullptr;
-    const std::uint64_t current = findMeshes(id) ? findMeshes(id)->derivedKey
-                                 : findTexture(id) ? findTexture(id)->derivedKey : 0;
-    if (current == record.derivedKey) return hadMesh || hadTexture; // up to date
+    const GpuMeshAsset* mesh = findMeshes(id);
+    const GpuTextureAsset* texture = findTexture(id);
+    const GpuMaterialAsset* material = findMaterials(id);
+    const GpuAnimationAsset* animation = findAnimations(id);
+    const std::uint64_t current = mesh ? mesh->derivedKey : texture ? texture->derivedKey
+                                  : material ? material->derivedKey : animation ? animation->derivedKey : 0;
+    const bool hadMesh = mesh != nullptr, hadTexture = texture != nullptr;
+    const bool hadMaterial = material != nullptr, hadAnimation = animation != nullptr;
+    if (current == record.derivedKey) return hadMesh || hadTexture || hadMaterial || hadAnimation; // up to date
     release(id);
     if (hadMesh) requestMeshes(id);   // resident again after the next update()
-    else if (hadTexture) requestTexture(id);
+    if (hadTexture) requestTexture(id);
+    if (hadMaterial) requestMaterials(id);
+    if (hadAnimation) requestAnimations(id);
     return false;
 }
 

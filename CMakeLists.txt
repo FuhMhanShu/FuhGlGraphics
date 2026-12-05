@@ -61,6 +61,7 @@ add_library(fuhglgraphics STATIC
     src/shader/shader_library.cpp
     src/assets/asset_database.cpp
     src/assets/mesh_pack.cpp
+    src/assets/gltf_pack.cpp
     src/render/ssao.cpp
     src/render/fire.cpp
     src/render/glass.cpp

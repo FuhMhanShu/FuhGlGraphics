@@ -21,11 +21,14 @@
 /// after importChanged() call reloadIfChanged(id) — assets whose derived key changed are
 /// recreated, identical ones keep their GL objects (dedup by key, not by id).
 
+#include "../anim/animation.hpp"
 #include "../assets/asset_database.hpp"
+#include "../assets/gltf_pack.hpp"
 #include "../assets/mesh_pack.hpp"
 #include "gpu_resources.hpp"
 
 #include <fuhgl/gl/texture.hpp>
+#include <fuhgl/render/material.hpp>
 #include <fuhgl/render/mesh.hpp>
 
 #include <chrono>
@@ -54,6 +57,32 @@ struct GpuTextureAsset {
     std::uint64_t derivedKey = 0;
 };
 
+/// @brief B4e: the materials of one glTF asset as GPU objects. The textures are the decoded
+/// images the materials use (derived "FGGX" trailer — GLB-embedded ones included); every
+/// Material is a preset material (builtinShader) pointing into `textures`. Assets with the
+/// same derived key share one object (shared_ptr), like meshes.
+struct GpuMaterialAsset {
+    std::vector<std::unique_ptr<fuhgl::Texture>> textures; ///< one per packed image (mipmapped, repeat)
+    std::vector<TrackedResource> tracked;                  ///< A4 registry records (same lifetime)
+    std::vector<fuhgl::render::Material> materials;        ///< one preset Material per glTF material
+    std::vector<int> primitiveMaterials;                   ///< per mesh-pack primitive, -1 = default
+    std::uint64_t derivedKey = 0;
+    std::size_t textureBytes = 0;
+    /// @brief The material of mesh-pack primitive `i`; nullptr = use the default material.
+    const fuhgl::render::Material* materialOfPrimitive(std::size_t i) const {
+        if (i >= primitiveMaterials.size()) return nullptr;
+        const int m = primitiveMaterials[i];
+        return m >= 0 && m < static_cast<int>(materials.size()) ? &materials[static_cast<std::size_t>(m)] : nullptr;
+    }
+};
+
+/// @brief B4e: the animation clips of one glTF asset (CPU data: node-name keyed TRS channels
+/// — what anim::AnimationPlayer plays). Dedup by derived key, like the GPU objects.
+struct GpuAnimationAsset {
+    std::vector<anim::AnimationClip> clips;
+    std::uint64_t derivedKey = 0;
+};
+
 /// @brief Cache of GL assets over the AssetDatabase's derived data: request by id, dedup
 /// by derived key, async load + GL-thread creation via update(), release/clear, reload
 /// after re-import. All GL calls happen on the calling (GL) thread; the file reads run
@@ -77,6 +106,13 @@ public:
     /// @brief Same protocol for textures (derived "FGGT" RGBA8).
     const GpuTextureAsset* requestTexture(const assets::AssetId& id);
 
+    /// @brief B4e: materials + textures of a glTF asset (derived "FGGX" trailer). Same
+    /// protocol as requestMeshes: nullptr until update() completed the async load. An asset
+    /// without materials/images yields an asset with empty vectors.
+    const GpuMaterialAsset* requestMaterials(const assets::AssetId& id);
+    /// @brief B4e: animation clips of a glTF asset (no GL objects; same async protocol).
+    const GpuAnimationAsset* requestAnimations(const assets::AssetId& id);
+
     /// @brief GL thread: completes finished loads (unpack + create the GL objects).
     /// @return the number of GPU assets created in this call.
     int update();
@@ -94,6 +130,8 @@ public:
 
     const GpuMeshAsset* findMeshes(const assets::AssetId& id) const;
     const GpuTextureAsset* findTexture(const assets::AssetId& id) const;
+    const GpuMaterialAsset* findMaterials(const assets::AssetId& id) const;
+    const GpuAnimationAsset* findAnimations(const assets::AssetId& id) const;
 
     struct Stats {
         std::uint32_t created = 0;  ///< GPU assets created (cumulative)
@@ -102,7 +140,7 @@ public:
         std::uint32_t evicted = 0;  ///< GPU assets released (release/clear/reload)
         std::uint32_t failed = 0;   ///< loads whose derived data was unreadable/corrupt
         std::size_t meshBytes = 0;  ///< vertex + index bytes currently resident
-        std::size_t textureBytes = 0;
+        std::size_t textureBytes = 0;  ///< standalone textures + material textures
     };
     Stats stats() const;
 

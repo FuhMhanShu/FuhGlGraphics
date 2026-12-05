@@ -176,6 +176,56 @@ int main() {
     const gpu::GpuMeshAsset* reloaded = gpuAssets.findMeshes(quad.id);
     expect(reloaded && reloaded->derivedKey != oldDerivedKey, "reloaded from the new key");
 
+    // --- B4e: materials + GLB-embedded image + animation clips from the derived extras ---
+    {
+        const std::string png(kPng2x2, sizeof(kPng2x2) - 1);
+        fuhglgraphicstest::writeTexturedGlb(proj / "m1", png);
+        fuhglgraphicstest::writeTexturedGlb(proj / "m2", png); // identical bytes -> same derived key
+        db.scan();
+        expect(db.importChanged().failed.empty(), "textured.glb imports");
+        assets::AssetRecord a, b;
+        expect(db.findByPath("m1/textured.glb", a) && db.findByPath("m2/textured.glb", b), "textured records");
+        expect(a.derivedKey != 0 && a.derivedKey == b.derivedKey, "identical glb -> same derived key");
+        const std::size_t texBefore = registry.stats(gpu::ResourceCategory::Texture).bytes;
+        const std::size_t texCount = registry.stats(gpu::ResourceCategory::Texture).count;
+        expect(gpuAssets.requestMaterials(a.id) == nullptr, "materials not resident yet");
+        int made = 0;
+        for (int i = 0; i < 1000 && made == 0; ++i) {
+            made = gpuAssets.update();
+            if (!made) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const gpu::GpuMaterialAsset* mats = gpuAssets.findMaterials(a.id);
+        expect(mats && mats->materials.size() == 1 && mats->textures.size() == 1, "material asset resident");
+        expect(mats && mats->textures[0] && mats->textures[0]->id() != 0, "embedded image became a GL texture");
+        expect(mats && mats->materialOfPrimitive(0) == &mats->materials[0], "primitive 0 -> material 0");
+        expect(mats && mats->materialOfPrimitive(1) == nullptr, "unknown primitive -> default material");
+        expect(mats && mats->materials[0].builtinShader && mats->materials[0].albedoTexture == mats->textures[0].get(),
+               "albedo texture wired");
+        expect(mats && mats->materials[0].metallic > 0.89f && mats->materials[0].metallic < 0.91f, "factors kept");
+        expect(registry.stats(gpu::ResourceCategory::Texture).bytes > texBefore &&
+                   registry.stats(gpu::ResourceCategory::Texture).count == texCount + 1,
+               "registry tracks the material texture");
+        // the twin shares the objects (one load, no second texture)
+        expect(gpuAssets.requestMaterials(b.id) == mats, "twin with the same derived key shares the material asset");
+        expect(registry.stats(gpu::ResourceCategory::Texture).count == texCount + 1, "no second texture created");
+        // animation clips (CPU data) come from the same trailer
+        expect(gpuAssets.requestAnimations(a.id) == nullptr, "animations not resident yet");
+        made = 0;
+        for (int i = 0; i < 1000 && made == 0; ++i) {
+            made = gpuAssets.update();
+            if (!made) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const gpu::GpuAnimationAsset* anims = gpuAssets.findAnimations(a.id);
+        expect(anims && anims->clips.size() == 1 && anims->clips[0].name == "spin" &&
+                   anims->clips[0].channels.size() == 1,
+               "animation clip resident");
+        // releasing one sharer keeps the texture; the last owner frees it
+        expect(gpuAssets.release(a.id), "release first material owner");
+        expect(gpuAssets.findMaterials(b.id) != nullptr, "twin still resident");
+        expect(gpuAssets.release(b.id), "release the twin");
+        expect(registry.stats(gpu::ResourceCategory::Texture).count == texCount, "texture freed with the last owner");
+    }
+
     // --- release / clear: registry and stats follow ---
     expect(gpuAssets.release(quad.id), "release the reloaded mesh");
     expect(gpuAssets.findMeshes(quad.id) == nullptr, "released");
