@@ -294,3 +294,18 @@ vermilion border / cupid's bow), ear lobes flare a little, jaw line under the ch
 back; the socket carve is no wider than the lids; the lip paint stays on the lip bodies;
 cheekbones sit lateral of the eyes.) Head refinement is skipped for one lineup character
 (zombie: a second loop in front of the neck at the cut plane, pre-existing).
+
+### Sexual dimorphism (adult averages)
+
+`deriveHumanBlueprint` and the face builder blend sex traits with puberty (`ma`/`fe` weights,
+0 before puberty): male - wider shoulders than hips, larger rib cage, thicker neck, larger hands
+and feet (+3.5 %), brow ridge, sloping forehead, square broad chin, gonion lower and wider,
+larger nose, thinner lips, lower straight brows; female - hips >= shoulders, narrow waist,
+breasts, smaller hands/feet (-4.5/-5 %), vertical forehead, tapered jaw, small rounded chin,
+smaller nose, fuller lips, arched higher brows, eyes +4 %. The anatomy skull follows
+(supraorbital ridge, mastoid, jaw angle, orbit shape, mental protuberance; pelvis width comes
+from the hip width). Individuals vary; these are averages.
+
+Reference sheets: `fuhglgraphics_character_screenshot <prefix> sheet` writes
+`<prefix>_sheet_{m,f}_{front,side,back}.png` - orthographic (same scale), A-pose (bind pose),
+nude, bald, white background, soft even lighting without shadows.

@@ -472,7 +472,9 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
         T.seg("zygomatic" + S, head, hc + Vec3{sx * 0.2f, -0.03f, 0.22f} * hh, head, hc + Vec3{sx * 0.28f, -0.03f, -0.02f} * hh,
               0.026f * hh, 1.f, BodyPart::Head, Sk, head);
         T.chain("mandible" + S + "_", head,
-                {hc + Vec3{sx * 0.25f, -0.08f, -0.04f} * hh, hc + Vec3{sx * 0.22f, -0.3f, -0.02f} * hh,
+                // gonion: ~90 deg jaw angle (male), more obtuse, higher angle (female)
+                {hc + Vec3{sx * 0.25f, -0.08f, -0.04f} * hh,
+                 hc + Vec3{sx * (male ? 0.225f : 0.205f), male ? -0.31f : -0.28f, male ? -0.03f : 0.f} * hh,
                  hc + Vec3{sx * 0.13f, -0.43f, 0.2f} * hh, hc + Vec3{0.f, -0.45f, 0.3f} * hh},
                 0.034f * hh, BodyPart::Head, Sk, head);
     }
@@ -480,16 +482,27 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const int ey = T.find(sd == 0 ? "eyeL" : "eyeR");
         if (ey < 0) continue;
-        const int o = T.blob(sd == 0 ? "orbitL" : "orbitR", head, T.P(ey) + Vec3{0.f, 0.f, 0.01f * hh}, 0.1f * hh,
-                             {1.05f, 0.95f, 1.1f}, BodyPart::Head, Sk, head);
+        // orbits: lower, more rectangular (male) vs rounder (female)
+        const int o = T.blob(sd == 0 ? "orbitL" : "orbitR", head, T.P(ey) + Vec3{0.f, (male ? -0.006f : 0.004f) * P * hh, 0.01f * hh},
+                             0.1f * hh, male ? Vec3{1.05f + 0.1f * P, 0.95f - 0.08f * P, 1.1f} : Vec3{1.05f - 0.04f * P, 0.95f + 0.04f * P, 1.1f},
+                             BodyPart::Head, Sk, head);
         skel.nodes[static_cast<std::size_t>(o)].carve = true;
-        (void)sx;
+        // mastoid process behind the ear (large in males)
+        T.blob("mastoid" + std::string(sd == 0 ? "L" : "R"), head, hc + Vec3{sx * 0.24f, -0.19f, -0.1f} * hh,
+               (0.03f + (male ? 0.018f : 0.004f) * P) * hh, {0.8f, 1.3f, 0.9f}, BodyPart::Head, Sk, head);
+        // supraorbital ridge over the orbit (strong in males)
+        if (male && P > 0.05f)
+            T.blob("supraorbital" + std::string(sd == 0 ? "L" : "R"), head, T.P(ey) + Vec3{sx * 0.01f, 0.075f, 0.06f} * hh,
+                   0.035f * P * hh, {2.f, 0.6f, 0.8f}, BodyPart::Head, Sk, head);
     }
     {
         const int na = T.blob("nasalAperture", head, hc + Vec3{0.f, -0.12f, 0.36f} * hh, 0.05f * hh, {0.7f, 1.2f, 1.f},
                               BodyPart::Head, Sk, head);
         skel.nodes[static_cast<std::size_t>(na)].carve = true;
     }
+    // chin (mental protuberance): broad and square (male) vs small and pointed (female)
+    T.blob("mentalProtuberance", head, hc + Vec3{0.f, -0.44f, 0.3f} * hh, 0.04f * hh,
+           male ? Vec3{1.f + 0.8f * P, 0.9f, 0.8f} : Vec3{1.f, 1.f, 0.9f}, BodyPart::Head, Sk, head);
     T.seg("teeth", head, hc + Vec3{-0.1f, -0.27f, 0.26f} * hh, head, hc + Vec3{0.1f, -0.27f, 0.26f} * hh, 0.035f * hh, 1.f,
           BodyPart::Head, Sk, head);
     skel.finalize();

@@ -42,6 +42,7 @@ struct CharacterBakeOptions {
     bool bodyTargets = true;         ///< stature/weight/muscle/age/sex (creatures: mass/fat/legs/...)
     bool faceTargets = true;         ///< jaw / brow ridge (humans)
     bool expressions = true;         ///< jaw open, smile L/R, frown, brow raise, blink L/R (humans)
+    bool nude = false;               ///< humans: no clothing/shoes, skin everywhere (reference sheets)
     int clipFrames = 24;             ///< keys per gait cycle
     int regressorClusterSize = 48;   ///< vertices per joint in the joint regressor
     bool correctives = true;         ///< bake pose-space correctives + drivers (LODs with LodPsd)

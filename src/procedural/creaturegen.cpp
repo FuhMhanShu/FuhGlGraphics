@@ -445,7 +445,7 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     dSkin -= an.fatThickness; // subcutaneous fat layer
     // the sculpted head already is the skin surface (no fat offset: it thickened ears, nose
     // and skull ~8 mm all around)
-    if (dHead < 1e8f) dSkin = sminK(dSkin, dHead, 0.6f * an.skinBlendK);
+    if (dHead < 1e8f) dSkin = sminK(dSkin, dHead, 0.4f * an.skinBlendK); // crisp jaw line over the neck
     float dFlesh = sminK(dMuscle, dSkin, an.muscleBlendK);
     // zombie mode: rotten wounds carve the flesh layers; the bone layer stays and shows
     if (an.woundDepth > 0.f) dFlesh += an.woundDepth * woundMask(an, p, nz);

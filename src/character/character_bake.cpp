@@ -1746,6 +1746,7 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
 
     HumanLook look = deriveHumanLook(traits, seed);
     if (zombie) look = zombifyLook(look, *zombie);
+    if (opt.nude) look.nude = true;
     const HumanBlueprint bpPaint = bp0;
     const Skeleton* baseSkel = &in.base.skel;
     const Anatomy* baseAn = &in.base.anatomy;
