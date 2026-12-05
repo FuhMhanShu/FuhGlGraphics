@@ -64,3 +64,4 @@ void runMathDeterministicTests();
 void runWorldgenDeterminismTests();
 void runUiWindowInputTests();
 void runUiTreeViewTests();
+void runEditorDocumentTests();

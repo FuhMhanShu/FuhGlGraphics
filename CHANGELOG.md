@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Editor 2.0: Qt-free editor core)
+
+- `editor::EditorDocument` (`editor/document.hpp`): model of an editing session without Qt - scene + mesh arenas + `command::SceneEditor` (selection, undoable edits, edit log), `.fasset` new/open/save, glTF import, MCP `ToolHost`, asset cache, monotonic `revision()` / `dirty()` (front ends poll instead of Qt signals).
+- `editor::GizmoOverlay` moved from `tools/asset_creator` into the library (`editor/gizmo.hpp`, Qt-free); the asset creator keeps a compatibility alias. Test: `test_editor_document`.
+
 ### Added (Editor 2.0: TreeView)
 
 - `ui::TreeView` (`ui/tree_view.hpp`): hierarchical list with expand/collapse, single selection (`selected` = node id), keyboard (arrows, Home/End, PageUp/Down, Enter, Space) and mouse (arrow, double click), lazy children (`loadChildren`), scrollbar, O(1) `add()`/`find()` (id index, owned `unique_ptr` children: stable node addresses), only visible rows drawn (100k rows: build 3.7 ms). The G41 screenshot shows a scene tree.

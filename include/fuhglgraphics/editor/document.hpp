@@ -1,0 +1,97 @@
+#pragma once
+
+/// @file document.hpp
+/// @brief Editor core (Qt-free): EditorDocument = the model of one editing session. Owns the
+/// scene graph, the GL mesh arenas, a command::SceneEditor (selection + undoable edits + edit
+/// log), the project file (.fasset: scene::sceneToJson + io::writeJsonFile), the G11 asset
+/// cache and the glTF GPU resources; builds the MCP ToolHost bound to the scene. No Qt, no
+/// signals: front ends poll `revision()` (monotonic, bumps on every successful command and on
+/// `markChanged()`) to refresh panels / the viewport.
+
+#include <fuhglgraphics/command/scene_editor.hpp>
+#include <fuhglgraphics/io/asset_cache.hpp>
+#include <fuhglgraphics/io/gltf.hpp>
+#include <fuhglgraphics/mcp/tool_catalog.hpp>
+#include <fuhglgraphics/scene/scene.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace fuhglgraphics::water {
+class WaterSurface;
+}
+
+namespace fuhglgraphics::editor {
+
+class EditorDocument {
+public:
+    EditorDocument();
+    EditorDocument(const EditorDocument&) = delete;
+    EditorDocument& operator=(const EditorDocument&) = delete;
+
+    scene::Scene& scene() { return scene_; }
+    const scene::Scene& scene() const { return scene_; }
+    command::SceneEditor& editor() { return editor_; }
+    const command::SceneEditor& editor() const { return editor_; }
+
+    /// @brief Monotonic change counter: successful commands (incl. undo/redo) + markChanged().
+    std::uint64_t revision() const;
+    /// @brief For edits that bypass the command stack (live gizmo drag, animation playback...).
+    void markChanged() { ++external_; }
+    bool dirty() const { return revision() != savedRevision_; }
+
+    const std::string& projectPath() const { return projectPath_; }
+    const std::string& projectName() const { return projectName_; }
+    /// @brief Directory of the project file ("." for an unsaved document).
+    std::string projectDir() const;
+
+    /// @brief Empty scene (+ demo content when `demo`; needs a current GL context for the demo
+    /// meshes), cleared undo history, untitled.
+    bool newDocument(bool demo = true);
+    /// @brief Loads a .fasset (needs a current GL context for meshes). The document is left
+    /// unchanged when parsing fails early; a failure after clearing leaves an empty scene.
+    bool open(const std::string& path, std::string* err = nullptr);
+    /// @brief Writes the .fasset JSON; remembers the path/name and clears the dirty state.
+    bool save(const std::string& path, std::string* err = nullptr);
+    bool save(std::string* err = nullptr) { return projectPath_.empty() ? false : save(projectPath_, err); }
+    /// @brief Loads a .gltf/.glb below `parent` (nullptr = root). Needs a current GL context.
+    bool loadGltf(const std::string& path, scene::Node* parent, std::string* err = nullptr);
+
+    /// @brief MCP tool host bound to this document (call with a current GL context for mesh
+    /// attach / water create / glTF; render + scene + water-param tools are GL-free).
+    mcp::ToolHost makeToolHost();
+
+    water::WaterSurface* activeWater() const { return activeWater_; }
+    void setActiveWater(water::WaterSurface* w) { activeWater_ = w; }
+    io::AssetCache& assetCache() { return assetCache_; }
+
+    /// @brief Small demo scene (ground quad, hero box, sun; needs a current GL context).
+    void buildDemoScene();
+
+    std::vector<std::unique_ptr<fuhgl::render::Mesh>>& meshArena() { return meshArena_; }
+    std::vector<std::unique_ptr<fuhgl::render::MeshData>>& meshDataArena() { return meshDataArena_; }
+    std::vector<std::unique_ptr<io::GltfGpuResources>>& gltfResources() { return gltfResources_; }
+
+private:
+    void resetContent();
+    void markSaved() { savedRevision_ = revision(); }
+    std::uint64_t cmdRevision() const; ///< sequence of the last successful command (0 = none)
+
+    scene::Scene scene_;
+    command::SceneEditor editor_; ///< bound to scene_ (declared after it)
+    std::vector<std::unique_ptr<fuhgl::render::Mesh>> meshArena_;
+    std::vector<std::unique_ptr<fuhgl::render::MeshData>> meshDataArena_;
+    std::vector<std::unique_ptr<io::GltfGpuResources>> gltfResources_;
+    std::uint64_t external_ = 0;
+    std::uint64_t savedRevision_ = 0;
+    std::uint64_t base_ = 0;       ///< revision offset kept across newDocument()/open() (monotonic)
+    std::uint64_t cmdAtReset_ = 0; ///< command-log sequence at the last reset
+    std::string projectPath_;
+    std::string projectName_ = "untitled";
+    io::AssetCache assetCache_;
+    water::WaterSurface* activeWater_ = nullptr; ///< non-owning (owned by a WaterComponent)
+};
+
+} // namespace fuhglgraphics::editor
