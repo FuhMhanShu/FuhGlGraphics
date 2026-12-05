@@ -26,6 +26,58 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - Eye region: thinner, set-back lower lid (no eye bags), socket carve no wider than the lids, cheekbones lateral of the eyes; lip paint tight to the lips, shorter mouth slit, smaller lips.
 - Eyeball spheres skip the zero-area pole triangles (their winding was rounding noise).
 - Tissue bodies: the sculpted head is its own SDF channel without the fat offset (thinner ears/nose, smaller skull), matched against `tools/silhouette/reference_head` (`head_profile.cpp`, `head_compare.py`); slimmer neck.
+### Added (rendering 2.0: temporal framework)
+
+- `render::TemporalHistory` (`render/temporal.hpp`): the renderer's shared temporal state (frame counter, previous viewProj, history-valid flag, counted reset reasons) replacing the scattered `frameIndex_` / `prevViewProj_` resets; `DeferredRenderer::temporal()`.
+- **Automatic camera-cut detection** (`DeferredRenderer::temporalConfig`: `detectCuts`, `cutDistance` 100 units, `cutAngleDeg` 75): a teleport or violent turn drops the TAA history instead of ghosting for ~1 s. Tests: `test_temporal`, `gl_smoke_temporal` (first frame after the cut == fresh renderer; ghosting without detection). Default screenshots unchanged (bit-identical) except `g28_voronoi_crystals.png`: its second shot teleports the camera, so the reference used to contain a TAA ghost of the first shot; it is now rendered from a clean history (reference regenerated).
+
+### Added (rendering 2.0: clustered lighting)
+
+- `render::LightClusters` (`render/light_clusters.hpp`): CPU clustered light culling (64 px tiles x 16 exponential depth slices, sphere-AABB binning, global list for directional / unbounded lights), packed into RGBA32F textures; deterministic.
+- `DeferredRenderer::lighting.clusteredLights` (opt-in, default off): the lighting pass loops the lights of the pixel's cluster via `texelFetch` instead of the 64 UBO lights (up to `maxClusteredLights` = 1024 lights; GL 3.3, texture units 26..28); `clusterStats()`. The default path is unchanged (G9 screenshot bit-identical; shading moved into a shared `lightContribution`).
+- Tests: `test_light_clusters` (brute-force equivalence on 4 000 samples x 301 lights, determinism, packing) and `gl_smoke_clusters` (clustered == UBO loop, max diff 0; independent of tile/slice config; 300 lights; timings). Measurements in docs/ARCHITECTURE.md 16b.
+
+### Removed (Qt)
+
+- **All Qt code is gone:** `tools/asset_creator/` (Qt6 asset creator, ~2 200 lines), `editor/gl_viewport_widget` (`QOpenGLWidget`), `tests/test_editor_widget.cpp`, `FuhGlGraphics.pro` / `asset_creator.pro` (qmake), the CMake option `FUHGLGRAPHICS_WITH_QT` (and its `find_package(Qt6)` / config-template dependency), the CI Qt jobs (Linux Qt matrix leg, asset creator smoke, Qt build for the glTF demo - it now uses the normal build, PNG/JPEG decode is built in since G2b). Replacement: `fuhglgraphics_editor` (Qt-free). Not ported (listed as open in docs/EDITOR.md): glTF thumbnails, animation playback, UI translations, external-process MCP client.
+- `tools/asset_creator/mcp_server.py` + test moved to `tools/mcp_reference/`; `docs/ASSET_CREATOR.md` replaced by `docs/EDITOR.md`.
+- Editor: File -> "Export glTF (.glb)..." (`io::exportSceneGlb`).
+
+### Added (Editor 2.0: shortcuts + asset browser)
+
+- Editor "Console" tab (replaces the Qt chat/MCP panel): `help`, `tools`, `<tool> {json}` run through the in-process MCP catalog on the document's command stack (undoable). The external-process MCP client is dropped - external LLM clients use `fuhglgraphics_mcp_server`.
+- Editor: global shortcuts Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / Ctrl+S / Ctrl+O / Ctrl+N / Ctrl+Q (`EditorApp::handleShortcut`, via `WindowInput::onUnhandled`); undo/redo release the focused field so the inspector shows the restored value.
+- Editor "Assets" tab: lists `.fasset` / `.glb` / `.gltf` under the project dir (or cwd, depth <= 3); double-click opens a scene or imports a glTF; rescanned when the project changes. Smoke test extended.
+
+### Added (Editor 2.0: Qt-free editor app)
+
+- `tools/editor` (`fuhglgraphics_editor`): the first Qt-free editor - Window + G41 UI + G3 renderer on top of `editor::EditorDocument`. Menu bar (File/Edit/Add/View), scene `TreeView`, `PropertyGrid` inspector (name, position/rotation(deg)/scale, light), tabs (Assets/Log), console `TextArea`, status bar. Viewport: orbit/pan/zoom, click picking, translate/rotate/scale gizmo, keys W/E/R/F/Delete. Every edit is a command (undo/redo, edit log); shapes/lights via the MCP tools; `.fasset` save/open. CLI: `fuhglgraphics_editor [project.fasset] [--screenshot out.png --frames N --select NODE]` (headless with `FUHGL_BACKEND=surfaceless`).
+- `EditorDocument::resolveShape` / `bindPickData`: shapes (box/quad/sphere) keep their CPU triangles so scene tools, demo scene and opened documents are pickable.
+- Test: `fuhglgraphics_editor_smoke` (label `gl_context`; skipped without GL) drives the whole editor with UI events: picking, inspector edit + undo/redo, add/delete, save/open round trip.
+
+### Added (Editor 2.0: MenuBar, ContextMenu, TextArea)
+
+- `ui::MenuBar` / `ui::ContextMenu` (`ui/menu.hpp`): drop-down and right-click popups on the UiRoot popup mechanism; items with action callback, shortcut hint, check marks, separators, disabled state; keyboard (Up/Down/Left/Right/Enter/Esc), hover switching between menus; `ContextMenu::openAt` clamps into the window. One menu level (no sub-menus yet).
+- `ui::TextArea` (`ui/text_area.hpp`): multi-line editor / log view - caret + selection (keyboard + mouse drag), Up/Down with preferred column, Home/End/PageUp/PageDown, word jumps, clipboard (wired by `UiRoot::focus`), wheel + scrollbar indicator, UTF-8 code-point stepping; `readOnly`, `append()`, `stickToBottom`, `maxLines` for logs/chat. No undo / wrapping yet.
+- G41 screenshot: menu bar with open File menu, console TextArea. Test: `test_ui_menu_textarea`.
+
+### Added (Editor 2.0: TabView, SplitView, PropertyGrid)
+
+- `ui::TabView` (`ui/containers.hpp`): tab bar + pages (`addPage<T>(title)`), `current` property, click + Left/Right keys, only the current page is laid out/visible.
+- `ui::SplitView`: two panes with a draggable divider (horizontal/vertical, `ratio`, min sizes, resize cursor, keeps the proportion on resize); nest for docking-style layouts.
+- `ui::PropertyGrid` (`ui/property_grid.hpp`): inspector = scrolling list of collapsible categories with float / int / bool / string / enum / vec3 / colour rows (keyed; `set*()` updates without callbacks and never overwrites a field being edited; clamping, number validation, `setReadOnly`).
+- `ui::LineEdit::committed` now also fires when the field loses focus with a changed text (inspector style); Enter resets the baseline so it fires once.
+- G41 screenshot shows the tabbed inspector and a split view. Test: `test_ui_containers`.
+
+### Added (Editor 2.0: Qt-free editor core)
+
+- `editor::EditorDocument` (`editor/document.hpp`): model of an editing session without Qt - scene + mesh arenas + `command::SceneEditor` (selection, undoable edits, edit log), `.fasset` new/open/save, glTF import, MCP `ToolHost`, asset cache, monotonic `revision()` / `dirty()` (front ends poll instead of Qt signals).
+- `editor::GizmoOverlay` moved from `tools/asset_creator` into the library (`editor/gizmo.hpp`, Qt-free); the asset creator keeps a compatibility alias. Test: `test_editor_document`.
+
+### Added (Editor 2.0: TreeView)
+
+- `ui::TreeView` (`ui/tree_view.hpp`): hierarchical list with expand/collapse, single selection (`selected` = node id), keyboard (arrows, Home/End, PageUp/Down, Enter, Space) and mouse (arrow, double click), lazy children (`loadChildren`), scrollbar, O(1) `add()`/`find()` (id index, owned `unique_ptr` children: stable node addresses), only visible rows drawn (100k rows: build 3.7 ms). The G41 screenshot shows a scene tree.
+- Test: `test_ui_tree_view`.
 
 ### Added (Editor 2.0 groundwork: UI <-> Window)
 

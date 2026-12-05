@@ -48,7 +48,7 @@ public:
 
     Button();
     CursorKind cursorKind() const override { return enabled ? CursorKind::Hand : CursorKind::Arrow; }
-        bool onEvent(const Event& e) override;
+    bool onEvent(const Event& e) override;
     fuhgl::math::Vec2 desiredSize() const override;
     void render(Batch2D& b, const Theme& th, float ox, float oy) const override;
 };
@@ -63,7 +63,7 @@ public:
 
     Checkbox();
     CursorKind cursorKind() const override { return enabled ? CursorKind::Hand : CursorKind::Arrow; }
-        bool onEvent(const Event& e) override;
+    bool onEvent(const Event& e) override;
     fuhgl::math::Vec2 desiredSize() const override;
     void render(Batch2D& b, const Theme& th, float ox, float oy) const override;
 
@@ -117,7 +117,7 @@ public:
     void setValue(float v);   ///< clamps to [min, max] and snaps to `step`
     void setFromX(float x);   ///< maps an absolute cursor x onto [min, max]
     CursorKind cursorKind() const override { return enabled ? CursorKind::Hand : CursorKind::Arrow; }
-        bool onEvent(const Event& e) override;
+    bool onEvent(const Event& e) override;
     void render(Batch2D& b, const Theme& th, float ox, float oy) const override;
 
 private:
@@ -143,7 +143,7 @@ public:
 class LineEdit : public Widget {
 public:
     Property<std::string> text;
-    Signal committed;
+    Signal committed;                                       ///< Enter, or focus lost with a changed text
     std::function<bool(const std::string&)> validator;      ///< false = reject the edit
     bool valid = true;                                      ///< last edit passed the validator
     std::function<std::string()> clipboardGet;             ///< wired to UiRoot's clipboard by focus()
@@ -163,7 +163,7 @@ public:
     void deleteSelection();
     void insert(const std::string& t);
     CursorKind cursorKind() const override { return enabled ? CursorKind::IBeam : CursorKind::Arrow; }
-        bool onEvent(const Event& e) override;
+    bool onEvent(const Event& e) override;
     void onFocusChanged(bool focusIn) override;
     fuhgl::math::Vec2 desiredSize() const override;
     void render(Batch2D& b, const Theme& th, float ox, float oy) const override;
@@ -174,6 +174,7 @@ public:
 private:
     mutable float scrollX_ = 0.f;
     bool dragging_ = false;
+    std::string textAtFocus_;                  ///< text when focus entered / last commit (commit-on-blur)
     std::string displayText() const;           ///< glyphs as drawn (password -> '*')
     std::size_t glyphIndex(std::size_t byteIndex) const;
     std::size_t byteIndexAtX(float absX) const;
@@ -199,7 +200,7 @@ public:
     /// @brief Scrolls so item `i` is fully visible.
     void ensureVisible(int i);
     CursorKind cursorKind() const override { return enabled ? CursorKind::Hand : CursorKind::Arrow; }
-        bool onEvent(const Event& e) override;
+    bool onEvent(const Event& e) override;
     void render(Batch2D& b, const Theme& th, float ox, float oy) const override;
 
     int hoveredItem() const { return hoverItem_; }
@@ -229,7 +230,7 @@ public:
     bool isOpen() const { return open_; }
     void setOpen(bool o);
     CursorKind cursorKind() const override { return enabled ? CursorKind::Hand : CursorKind::Arrow; }
-        bool onEvent(const Event& e) override;
+    bool onEvent(const Event& e) override;
     void onFocusChanged(bool focusIn) override;
     fuhgl::math::Vec2 desiredSize() const override;
     void render(Batch2D& b, const Theme& th, float ox, float oy) const override;

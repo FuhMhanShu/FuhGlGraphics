@@ -3,7 +3,6 @@ project(FuhGlGraphics VERSION 0.1.0 LANGUAGES CXX)
 
 option(FUHGLGRAPHICS_BUILD_TESTS "Build FuhGlGraphics tests" ON)
 option(FUHGLGRAPHICS_BUILD_EXAMPLES "Build FuhGlGraphics examples (screenshot tool)" ON)
-option(FUHGLGRAPHICS_WITH_QT "Use Qt6 for editors/tools (OFF = Qt-free headless core)" ON)
 option(FUHGLGRAPHICS_ENABLE_HARDENING "Compiler/linker hardening (stack protector, FORTIFY, RELRO) for GNU/Clang" ON)
 
 # --- P3 determinism: the world pipeline routes ALL transcendentals through the dmath layer
@@ -51,6 +50,8 @@ endif()
 add_library(fuhglgraphics STATIC
     src/version.cpp
     src/render/deferred_renderer.cpp
+    src/render/light_clusters.cpp
+    src/render/temporal.cpp
     src/render/debug_hud.cpp
     src/render/gpu_profiler.cpp
     src/render/material_block.cpp
@@ -97,6 +98,8 @@ add_library(fuhglgraphics STATIC
     src/anim/animation.cpp
     src/anim/gpu_skinner.cpp
     src/probes/light_probes.cpp
+    src/editor/gizmo.cpp
+    src/editor/document.cpp
     src/water/water_surface.cpp
     src/water/sea_state.cpp
     src/procedural/marching_cubes.cpp
@@ -136,6 +139,11 @@ add_library(fuhglgraphics STATIC
     src/ui/widgets.cpp
     src/ui/ui_root.cpp
     src/ui/overlay.cpp
+    src/ui/containers.cpp
+    src/ui/property_grid.cpp
+    src/ui/menu.cpp
+    src/ui/text_area.cpp
+    src/ui/tree_view.cpp
     src/ui/window_input.cpp
 )
 add_library(FuhGlGraphics::fuhglgraphics ALIAS fuhglgraphics)
@@ -154,20 +162,6 @@ set_target_properties(fuhglgraphics PROPERTIES
 target_compile_definitions(fuhglgraphics PUBLIC FUHGLGRAPHICS_VERSION_STRING="${PROJECT_VERSION}")
 find_package(Threads REQUIRED) # G42 world streaming workers
 target_link_libraries(fuhglgraphics PUBLIC FuhGLCore::fuhglcore Threads::Threads)
-
-# --- Qt6 (editors/tools only; the library core stays Qt-free, see G2) --------------
-if(FUHGLGRAPHICS_WITH_QT)
-    find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGLWidgets)
-    set_target_properties(fuhglgraphics PROPERTIES AUTOMOC ON)
-    # Qt code lives only in editor/ (the core in src/ stays Qt-free); the header is listed
-    # so AUTOMOC picks up its Q_OBJECT.
-    target_sources(fuhglgraphics PRIVATE
-        editor/gl_viewport_widget.cpp
-        include/fuhglgraphics/editor/gl_viewport_widget.hpp
-    )
-    target_link_libraries(fuhglgraphics PUBLIC Qt6::Widgets Qt6::OpenGLWidgets)
-    target_compile_definitions(fuhglgraphics PUBLIC FUHGLGRAPHICS_WITH_QT=1)
-endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(fuhglgraphics PRIVATE -Wall -Wextra -Wpedantic)
@@ -230,16 +224,16 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/FuhGlGraphics
 )
 
-# --- tools (G12 asset creator Qt tool + Qt-free MCP server; G11 cache is in the core) --
-option(FUHGLGRAPHICS_BUILD_TOOLS "Build the tools/ executables (asset creator needs WITH_QT; the MCP server is Qt-free)" ON)
-if(FUHGLGRAPHICS_BUILD_TOOLS)
-    add_subdirectory(tools)
-endif()
-
 # --- tests --------------------------------------------------------------------------
 if(FUHGLGRAPHICS_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+# --- tools (Qt-free editor + MCP server; after enable_testing(): the editor registers a smoke test) --
+option(FUHGLGRAPHICS_BUILD_TOOLS "Build the tools/ executables (editor, MCP server)" ON)
+if(FUHGLGRAPHICS_BUILD_TOOLS)
+    add_subdirectory(tools)
 endif()
 
 # --- examples -----------------------------------------------------------------------

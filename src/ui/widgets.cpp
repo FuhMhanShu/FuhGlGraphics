@@ -444,8 +444,16 @@ void LineEdit::moveCaret(std::size_t to, bool extend) {
 
 void LineEdit::onFocusChanged(bool focusIn) {
     dragging_ = false;
-    if (focusIn && selectAllOnFocus) selectAll();
-    if (!focusIn) anchor = caret;
+    if (focusIn) {
+        textAtFocus_ = text.get();
+        if (selectAllOnFocus) selectAll();
+    } else {
+        anchor = caret;
+        if (valid && text.get() != textAtFocus_) { // commit-on-blur (inspector style editing)
+            textAtFocus_ = text.get();
+            committed.emit();
+        }
+    }
 }
 
 bool LineEdit::onEvent(const Event& e) {
@@ -506,6 +514,7 @@ bool LineEdit::onEvent(const Event& e) {
         moveCaret(s.size(), shift);
         return true;
     case KeyEnter:
+        textAtFocus_ = text.get(); // an Enter commit also resets the blur baseline
         committed.emit();
         return true;
     default:

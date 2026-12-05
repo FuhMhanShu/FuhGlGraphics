@@ -48,6 +48,13 @@ int main() {
     runWeatherTests();
     runUiTests();
     runUiWindowInputTests();
+    runUiTreeViewTests();
+    runUiContainersTests();
+    runUiMenuTextAreaTests();
+    runEditorDocumentTests();
+    runLightClustersTests();
+    runTemporalTests();
+    runEditorTransformMathTests();
     runProfilerTests();
     runGpuAssetsTests();
     runSimFieldsTests();

@@ -1,0 +1,65 @@
+# FuhGlGraphics - Editor (Qt-free)
+
+`fuhglgraphics_editor` (`tools/editor/`, built with `FUHGLGRAPHICS_BUILD_TOOLS=ON`) replaces the
+former Qt asset creator (G12). It uses only the engine's own stack: FuhGLCore `Window` + the G41
+UI (`include/fuhglgraphics/ui/`) + the G3 deferred renderer. No Qt anywhere in the repository.
+
+```
+fuhglgraphics_editor [scene.fasset] [--screenshot out.png --frames N --select NODE --width W --height H]
+```
+
+Headless (CI): `FUHGL_BACKEND=surfaceless`; `--screenshot` renders N frames, writes the PNG, exits.
+
+## Layers
+
+```
+tools/editor/editor_app.*     EditorApp: menus, scene tree, inspector, assets, console, log, dialogs
+tools/editor/viewport_view.*  ViewportView: orbit/pan/zoom, picking, gizmo drag, W/E/R/F/Del
+include/fuhglgraphics/editor/ EditorDocument (scene + command stack + project file), GizmoOverlay,
+                              transform_math (quaternion <-> Euler)
+include/fuhglgraphics/command SceneEditor + commands (undo/redo, edit log) - shared with MCP
+include/fuhglgraphics/mcp     JSON-RPC, tool catalog, stdio server
+```
+
+Every state change is a command (`command::Command` on the document's `CommandStack`), whether it
+comes from the inspector, the gizmo, a menu, the MCP console or an external MCP client:
+`AI -> MCP -> Command -> Engine`.
+
+## UI
+
+- **Menu bar:** File (New, Open, Save, Save as, Import glTF, Quit), Edit (Undo, Redo, Delete),
+  Add (Box, Sphere, Quad, point/directional/spot light), View (focus, reset camera, gizmo mode).
+- **Shortcuts:** Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z, Ctrl+S / O / N / Q; viewport: W/E/R gizmo mode,
+  F focus, Del delete; right mouse orbit, middle mouse pan, wheel zoom, left click pick.
+- **Scene tree** (left), **viewport** (centre), tabs on the right: **Inspector** (name, position,
+  rotation in degrees, scale, light parameters), **Assets** (`.fasset` / `.glb` / `.gltf` under the
+  project dir; double-click opens / imports), **Console** (`help`, `tools`, `<tool> {json}` against
+  the in-process MCP catalog), **Log** (command log).
+
+## Project format
+
+`.fasset` is JSON (`scene/serialize.hpp`, tutorial [G19](en/tutorials/g19_serialization.md)):
+scene graph with TRS, mesh references (shape specs or glTF), lights, effect settings.
+Meshes created by the editor keep their CPU triangles (`EditorDocument::resolveShape` /
+`bindPickData`) so they are pickable after creation and after loading.
+
+## MCP
+
+- In-process: the console tab (`mcp::callTool` on `EditorDocument::makeToolHost()`).
+- External LLM clients: `fuhglgraphics_mcp_server` (`tools/mcp_server/`, stdio JSON-RPC 2.0) serves
+  the same catalog (`scene_*`, `render_*`, `water_*`, `procedural_*`, `command_undo/redo/log`, ...).
+- `tools/mcp_reference/mcp_server.py` is a stdlib-only Python reference server (chat tool via the
+  Mistral API or an offline stub, `list_assets`, `inspect_gltf`, `render_preview`); tests:
+  `python3 tools/mcp_reference/test_mcp_server.py`.
+
+## Tests
+
+`tests/test_editor_document.cpp` (core, label `unit`) and `fuhglgraphics_editor_smoke`
+(`tools/editor/editor_smoke.cpp`, label `gl_context`): drives the whole editor with UI events -
+picking, inspector edit + undo/redo, add/delete, shortcuts, console, assets, save/open.
+
+## Open
+
+Drag & drop, in-UI file browser, glTF thumbnails (the Qt thumbnailer was dropped), animation
+playback, glb export, profiler / render-graph panels, UI translations (the Qt UI had EN/DE).
+See [EDITOR_ROADMAP.md](EDITOR_ROADMAP.md).

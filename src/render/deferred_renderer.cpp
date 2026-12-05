@@ -7,6 +7,7 @@
 
 #include <fuhglgraphics/anim/gpu_skinner.hpp>
 #include <fuhglgraphics/render/bloom.hpp>
+#include <fuhglgraphics/render/light_clusters.hpp>
 #include <fuhglgraphics/render/ssao.hpp>
 #include <fuhglgraphics/render/ssr.hpp>
 #include <fuhglgraphics/particles/particle_system.hpp>
@@ -161,6 +162,11 @@ struct DeferredRenderer::Impl {
     fuhgl::Texture dummyShadowCubeTex{fuhgl::Texture::Target::Cube};       // depth cube (unit 13)
     fuhgl::Texture dummyCubeMomentsTex{fuhgl::Texture::Target::Cube};      // RGBA32F cube (unit 14)
     fuhgl::Texture dummy3D{fuhgl::Texture::Target::Tex3D};                 // G7 probe dummy (units 17..23)
+    // P4 clustered lighting (units 26..28): packed light data / cluster table / index list
+    render::LightClusters clusters;
+    fuhgl::Texture clLights{fuhgl::Texture::Target::Tex2D}, clTable{fuhgl::Texture::Target::Tex2D},
+        clIndex{fuhgl::Texture::Target::Tex2D};
+    bool clCreated = false;
     // A4: registrations of every GPU resource owned here (removed with the Impl) + the
     // size-tracked aggregates whose memory lives in FuhGLCore objects / the graph pool
     std::vector<fuhglgraphics::gpu::TrackedResource> tracked;
@@ -180,8 +186,7 @@ bool DeferredRenderer::create(int width, int height, int msaaSamples) {
     const fuhgl::gl::Version v = fuhgl::gl::version();
     glMajor_ = v.major;
     glMinor_ = v.minor;
-    frameIndex_ = 0;
-    prevViewProj_ = fuhgl::math::Mat4{};
+    temporal_.reset(TemporalReset::Resize);
     profiler_.create(/*useGl=*/true); // Milestone A: GPU timestamps when available
     shaderGeneration_ = shaderLib_->generation();
     return createInternal();
@@ -191,8 +196,7 @@ void DeferredRenderer::resize(int width, int height) {
     if (width == width_ && height == height_) return;
     width_ = width;
     height_ = height;
-    frameIndex_ = 0;
-    prevViewProj_ = fuhgl::math::Mat4{};
+    temporal_.reset(TemporalReset::Resize);
     createInternal();
 }
 
@@ -203,8 +207,7 @@ void DeferredRenderer::setRenderScale(float scale) {
         return;
     }
     renderScale_ = s;
-    frameIndex_ = 0;
-    prevViewProj_ = fuhgl::math::Mat4{};
+    temporal_.reset(TemporalReset::Resize);
     createInternal();
 }
 
@@ -570,8 +573,7 @@ bool DeferredRenderer::reloadShaders() {
     std::unique_ptr<Impl> previous = std::move(impl_);
     const RenderGraphInfo previousDecl = graphDecl_;
     if (createInternal()) {
-        frameIndex_ = 0; // new targets: no TAA history
-        prevViewProj_ = fuhgl::math::Mat4{};
+        temporal_.reset(TemporalReset::Resize); // new targets: no TAA history
         shaderGeneration_ = shaderLib_->generation();
         return true;
     }
@@ -883,7 +885,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
 
     const fuhgl::math::Mat4 viewProj =
         fuhgl::math::jitterViewProj(scene.camera->viewProj(scene.aspect), scene.jitter);
-    const fuhgl::math::Mat4 prevViewProj = prevViewProj_;
+    const fuhgl::math::Mat4 prevViewProj = temporal_.prevViewProj();
 
     fuhgl::Program& prog = im.gbufferMat.program();
     prog.use();
@@ -1307,19 +1309,19 @@ void DeferredRenderer::renderGBufferPass() {
 
     // TAA: Halton subpixel jitter in NDC units, applied by the G-buffer pass
     if (effectEnabled(Effect::Taa)) {
-        s.jitter = taaJitterNdc(frameIndex_, internalWidth_, internalHeight_);
+        // a camera cut (teleport / violent turn) makes the history meaningless: start fresh
+        const fuhgl::math::Mat4 vwc = s.camera->view();
+        temporal_.observeCamera(s.camera->eye(), {-vwc(0, 2), -vwc(1, 2), -vwc(2, 2)}, temporalConfig);
+        s.jitter = taaJitterNdc(temporal_.frameIndex(), internalWidth_, internalHeight_);
     } else {
         s.jitter = {0.f, 0.f};
-        if (frameIndex_ != 0) {
-            frameIndex_ = 0;
-            prevViewProj_ = fuhgl::math::Mat4{};
-        }
+        if (temporal_.frameIndex() != 0) temporal_.reset(TemporalReset::Disabled);
     }
 
     curScene_ = &s;
     renderGBuffer(s, frame_.materialIds, frame_.skins, frame_.subsurface, frame_.simTint); // G14 skins + G33 SSS + 12d sim tint
     // remember this frame's (jittered) viewProj for next frame's motion vectors
-    prevViewProj_ = fuhgl::math::jitterViewProj(s.camera->viewProj(s.aspect), s.jitter);
+    temporal_.setPrevViewProj(fuhgl::math::jitterViewProj(s.camera->viewProj(s.aspect), s.jitter));
 }
 
 void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
@@ -1450,7 +1452,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         ProfileScopeGuard hudScope(&profiler_, "hud");
         drawHud();
     }
-    if (taaOn) ++frameIndex_;
+    if (taaOn) temporal_.advance();
     const auto t1 = std::chrono::steady_clock::now();
     lastFrameMs_ = std::chrono::duration<float, std::milli>(t1 - t0).count();
     hud_.frame(std::chrono::duration<double>(t1.time_since_epoch()).count());
@@ -1699,7 +1701,7 @@ void DeferredRenderer::setFireUniforms(fuhgl::Program& p, bool haze) const {
         }
     }
     p.setUniform(p.uniformLocation("uFireCount"), n);
-    p.setUniform("uFrame", static_cast<float>(frameIndex_ % 64));
+    p.setUniform("uFrame", static_cast<float>(temporal_.frameIndex() % 64));
 }
 
 // G44 volumetric fire: hdrP -> hdrFi (raymarched blackbody emission, see fx_glsl.hpp)
@@ -1806,7 +1808,7 @@ void DeferredRenderer::drawSsao(fuhgl::render::RenderGraph::PassContext& ctx) {
         p.setUniform("uBias", ssaoBias);
         p.setUniform("uIntensity", ssaoIntensity);
         p.setUniform(p.uniformLocation("uSamples"), samples);
-        p.setUniform("uRotSeed", static_cast<float>(frameIndex_ % 64) * 0.7f); // per-frame rotation
+        p.setUniform("uRotSeed", static_cast<float>(temporal_.frameIndex() % 64) * 0.7f); // per-frame rotation
         p.setUniform("uZNear", s.camera->zNear());
         p.setUniform("uZFar", s.camera->zFar());
     });
@@ -1833,7 +1835,7 @@ void DeferredRenderer::drawHbao(fuhgl::render::RenderGraph::PassContext& ctx) {
         p.setUniform(p.uniformLocation("uDirs"), std::min(std::max(hbaoDirections, 1), 16));
         p.setUniform(p.uniformLocation("uSteps"), std::min(std::max(hbaoSteps, 1), 8));
         p.setUniform("uPower", hbaoPower);
-        p.setUniform("uRotSeed", static_cast<float>(frameIndex_ % 64) * 0.7f); // per-frame rotation
+        p.setUniform("uRotSeed", static_cast<float>(temporal_.frameIndex() % 64) * 0.7f); // per-frame rotation
     });
 }
 
@@ -1889,6 +1891,49 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + probes::LightProbeGrid::kFirstTextureUnit + i);
         f.glBindTexture(fuhgl::gl::GL_TEXTURE_3D,
                         probesOn ? curProbes_->texture(i).id() : im.dummy3D.id());
+    }
+
+    // P4 clustered lighting: bin the lights, upload three RGBA32F data textures (units 26..28)
+    constexpr int kClUnitLights = 26, kClUnitTable = 27, kClUnitIndex = 28;
+    bool clusterOn = false;
+    clusterStats_ = ClusterStats{};
+    if (lighting.clusteredLights && !s.lights.empty()) {
+        fuhgl::gl::GLint maxUnits = 0;
+        f.glGetIntegerv(fuhgl::gl::GL_MAX_TEXTURE_IMAGE_UNITS, &maxUnits);
+        clusterOn = maxUnits >= kClUnitIndex + 1;
+        if (!clusterOn) std::fprintf(stderr, "DeferredRenderer: clustered lighting needs %d texture units (have %d), using the UBO path\n", kClUnitIndex + 1, static_cast<int>(maxUnits));
+    }
+    if (clusterOn) {
+        const auto t0 = std::chrono::steady_clock::now();
+        LightClusterConfig ccfg;
+        ccfg.tilePx = lighting.clusterTilePx;
+        ccfg.slices = lighting.clusterSlices;
+        ccfg.maxLights = std::min(lighting.maxClusteredLights, 4096);
+        im.clusters.build(s.lights, s.camera->view(), s.camera->projection(s.aspect), s.camera->zNear(), s.camera->zFar(),
+                          internalWidth_, internalHeight_, ccfg);
+        auto upload = [&](fuhgl::Texture& t, int unit, const std::vector<float>& data, int w, int h) {
+            t.bind(fuhgl::gl::GL_TEXTURE0 + unit); // Texture::bind(unit) activates the unit itself
+            t.setImage2D(0, fuhgl::gl::GL_RGBA32F, w, h, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_FLOAT, data.data());
+            if (!im.clCreated) {
+                t.setParameteri(fuhgl::gl::GL_TEXTURE_MIN_FILTER, fuhgl::gl::GL_NEAREST);
+                t.setParameteri(fuhgl::gl::GL_TEXTURE_MAG_FILTER, fuhgl::gl::GL_NEAREST);
+                t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_S, fuhgl::gl::GL_CLAMP_TO_EDGE);
+                t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_T, fuhgl::gl::GL_CLAMP_TO_EDGE);
+            }
+        };
+        const LightClusters& cl = im.clusters;
+        upload(im.clLights, kClUnitLights, cl.lightTexels(), LightClusters::kTexelsPerLight, std::max(1, cl.lightCount()));
+        upload(im.clTable, kClUnitTable, cl.tableTexels(), cl.nx() * cl.ny(), cl.nz());
+        upload(im.clIndex, kClUnitIndex, cl.indexTexels(), LightClusters::kIndexTexelsPerRow, cl.indexRows());
+        im.clCreated = true;
+        const LightClusters::Stats& st = cl.stats();
+        clusterStats_ = {true, st.lights, st.globalLights, st.clusters, st.entries, st.maxPerCluster, st.avgPerCluster,
+                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()};
+    } else {
+        for (int u : {kClUnitLights, kClUnitTable, kClUnitIndex}) {
+            fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + u);
+            f.glBindTexture(fuhgl::gl::GL_TEXTURE_2D, im.dummy2D.id());
+        }
     }
 
     drawFs(im.lightingMat, [&](fuhgl::Program& p) {
@@ -1961,6 +2006,21 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         p.setUniform("uHemiGround", lighting.hemisphereGround);
         p.setUniform("uMinRoughness", lighting.minRoughness);
         p.setUniform("uLightCount", static_cast<int>(std::min(s.lights.size(), static_cast<std::size_t>(fuhgl::render::kMaxLights))));
+        p.setUniform(p.uniformLocation("uClLights"), kClUnitLights);
+        p.setUniform(p.uniformLocation("uClTable"), kClUnitTable);
+        p.setUniform(p.uniformLocation("uClIndex"), kClUnitIndex);
+        p.setUniform(p.uniformLocation("uClustered"), clusterOn ? 1 : 0);
+        if (clusterOn) {
+            const LightClusters& cl = im.clusters;
+            const fuhgl::math::Mat4 vw = s.camera->view();
+            p.setUniform(p.uniformLocation("uClNx"), cl.nx());
+            p.setUniform(p.uniformLocation("uClTilePx"), cl.tilePx());
+            p.setUniform(p.uniformLocation("uClSlices"), cl.nz());
+            p.setUniform(p.uniformLocation("uClGlobalCount"), cl.globalCount());
+            p.setUniform("uClZNear", cl.zNear());
+            p.setUniform("uClLogRatio", std::log(cl.zFar() / cl.zNear()));
+            p.setUniform("uClViewZ", fuhgl::math::Vec4{vw(0, 2), vw(1, 2), vw(2, 2), vw(3, 2)});
+        }
         p.setUniform("uSkyTop", skyTop);
         p.setUniform("uSkyBottom", skyBottom);
         p.setUniform("uFogColor", s.fogColor);
@@ -2025,7 +2085,7 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         p.setUniform("uShadowWorldWidth", shadowRadius_ * 2.f);
         p.setUniform("uMinVariance", shadowMinVariance);
         p.setUniform("uPcfRadius", shadowPcfRadius);
-        p.setUniform("uShadowRotation", static_cast<float>(frameIndex_ % 64) * 0.7f);
+        p.setUniform("uShadowRotation", static_cast<float>(temporal_.frameIndex() % 64) * 0.7f);
         const float mapSize = csm ? static_cast<float>(s.cascades->size())
                                   : static_cast<float>(s.shadowMap ? s.shadowMap->size() : 1024);
         p.setUniform("uNormalOffset", shadowNormalOffset * (shadowRadius_ * 2.f / mapSize));
@@ -2076,7 +2136,7 @@ void DeferredRenderer::drawGi(fuhgl::render::RenderGraph::PassContext& ctx) {
         p.setUniform(p.uniformLocation("uSteps"), std::min(std::max(giSteps, 1), 32));
         p.setUniform("uMaxDist", giMaxDist);
         p.setUniform("uThickness", giThickness);
-        p.setUniform("uRotSeed", static_cast<float>(frameIndex_ % 64) * 0.7f);
+        p.setUniform("uRotSeed", static_cast<float>(temporal_.frameIndex() % 64) * 0.7f);
     });
 }
 
@@ -2249,7 +2309,7 @@ void DeferredRenderer::drawTaa(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(1, "gMotion");
     ctx.bindInput(2, "taa");
     const bool taaOn = effectEnabled(Effect::Taa);
-    const float alpha = (frameIndex_ == 0 || !taaOn) ? 1.f : taaBlend;
+    const float alpha = (temporal_.frameIndex() == 0 || !taaOn) ? 1.f : taaBlend;
     drawFs(impl_->taaMat, [&](fuhgl::Program& p) {
         p.setUniform(p.uniformLocation("uCur"), 0);
         p.setUniform(p.uniformLocation("uMotion"), 1);
@@ -2465,8 +2525,7 @@ bool DeferredRenderer::addPostPass(const PostPass& pass) {
         }
     customPasses_.push_back(pass);
     if (width_ > 0) { // already created: structural change -> rebuild GL resources (like resize())
-        frameIndex_ = 0;
-        prevViewProj_ = fuhgl::math::Mat4{};
+        temporal_.reset(TemporalReset::Resize);
         return createInternal();
     }
     return true;
@@ -2478,8 +2537,7 @@ bool DeferredRenderer::removePostPass(const std::string& name) {
     if (it == customPasses_.end()) return false;
     customPasses_.erase(it);
     if (width_ > 0) {
-        frameIndex_ = 0;
-        prevViewProj_ = fuhgl::math::Mat4{};
+        temporal_.reset(TemporalReset::Resize);
         createInternal();
     }
     return true;
@@ -2560,8 +2618,7 @@ void DeferredRenderer::setWaterReflectionScale(float scale) {
         return;
     }
     waterReflectionScale = s;
-    frameIndex_ = 0;
-    prevViewProj_ = fuhgl::math::Mat4{};
+    temporal_.reset(TemporalReset::Resize);
     createInternal();
 }
 

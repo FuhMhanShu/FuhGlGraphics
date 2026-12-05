@@ -15,8 +15,7 @@ it with the G3 deferred renderer through the G9 scene graph — textures include
   → FuhGLCore `render::MeshData`, 11 floats/vertex), materials via
   `KHR_materials_pbrMetallicRoughness` (baseColor/emissive/metallic/roughness factors,
   baseColor + normal textures, alphaMode, doubleSided), images (external files or
-  GLB-embedded; PNG/JPEG decoded to RGBA8 via Qt `QImage` when built `WITH_QT=ON`,
-  otherwise skipped with a log and the material falls back to its color factors),
+  GLB-embedded; PNG/JPEG decoded to RGBA8 by the built-in decoders `io/png` + `io/jpeg`),
   samplers, nodes (TRS; `matrix` is decomposed to TRS), scenes.
   Skipped with a log: skins, animations, morph targets, Draco/meshopt, points/lines.
 - `io::instantiateGltf(asset, scene, gpu, parent)` — needs a current GL context. Maps the
@@ -76,7 +75,7 @@ renderer.render(frame.view, &frame.materialIds, &frame.castShadow);
 gradient sky cubemap + IBL environment, CSM shadows, god rays) and writes a PNG headless:
 
 ```bash
-cmake --build build --target fuhglgraphics_gltf_demo   # WITH_QT=ON build -> textures
+cmake --build build --target fuhglgraphics_gltf_demo
 FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_gltf_demo \
     --model /tmp/kenney/3d/pirate/ship-pirate-medium.glb \
     --out ship.png --width 1280 --height 720 --frames 24
@@ -103,16 +102,16 @@ The same model with shadows off (`--no-shadows`) — the plaza is evenly lit:
 
 ![G4 glTF chest, close-up](../../images/g4_gltf_chest.png)
 
-Reproduce (needs a `WITH_QT=ON` build for the texture decode):
-`cmake --build build-qt --target fuhglgraphics_gltf_demo` then
-`FUHGL_BACKEND=surfaceless QT_QPA_PLATFORM=offscreen ./build-qt/examples/fuhglgraphics_gltf_demo --model /tmp/kenney/3d/pirate/ship-pirate-medium.glb --out ship.png --width 1280 --height 720 --frames 24 [--no-shadows] [--no-ibl]`
+Reproduce:
+`cmake --build build --target fuhglgraphics_gltf_demo` then
+`FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_gltf_demo --model /tmp/kenney/3d/pirate/ship-pirate-medium.glb --out ship.png --width 1280 --height 720 --frames 24 [--no-shadows] [--no-ibl]`
 (exit code 2 when no headless GL is available).
 
 ## Tests
 
 - `tests/test_io.cpp` (label `unit`): JSON parser, base64, `loadGltf` on generated
   .gltf/.glb fixtures (data-URI + BIN chunk), error cases, matrix-node decomposition;
-  with `WITH_QT=ON` also a PNG decode roundtrip via `QImage`.
+  
 - `tests/gl_smoke_gltf.cpp` (label `gl_context`, skips with 77 without GL): loads the
   fixture .glb, instantiates, renders through the G3 renderer and checks lit pixels,
   per-item material IDs, the node world transform on draw items and material presets.

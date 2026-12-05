@@ -44,6 +44,12 @@ add_executable(fuhglgraphics_tests
     test_weather.cpp
     test_ui.cpp
     test_ui_window_input.cpp
+    test_ui_tree_view.cpp
+    test_ui_containers.cpp
+    test_ui_menu_textarea.cpp
+    test_editor_document.cpp
+    test_light_clusters.cpp
+    test_temporal.cpp
     test_profiler.cpp
     test_gpu_assets.cpp
     test_gpu_resources.cpp
@@ -300,15 +306,6 @@ add_executable(fuhglgraphics_gl_smoke_weather gl_smoke_weather.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_weather PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_weather COMMAND fuhglgraphics_gl_smoke_weather)
 set_tests_properties(fuhglgraphics_gl_smoke_weather PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
-# Qt editor-widget unit test (only with FUHGLGRAPHICS_WITH_QT=ON): runs offscreen
-# (QT_QPA_PLATFORM=offscreen), no GL context required — label "unit".
-if(FUHGLGRAPHICS_WITH_QT)
-    add_executable(fuhglgraphics_editor_tests test_editor_widget.cpp)
-    target_link_libraries(fuhglgraphics_editor_tests PRIVATE fuhglgraphics)
-    add_test(NAME fuhglgraphics_editor_tests COMMAND fuhglgraphics_editor_tests)
-    set_tests_properties(fuhglgraphics_editor_tests PROPERTIES LABELS "unit")
-endif()
-
 # Headless GL smoke test for the G41 2D UI layer (label "gl_context"): WorldSurface
 # offscreen UI pixels, the overlay post pass on the G3 renderer, pickUv mapping.
 # Skips (exit code 77) without GL >= 3.3.
@@ -380,6 +377,14 @@ add_test(NAME fuhglgraphics_gl_smoke_instancing COMMAND fuhglgraphics_gl_smoke_i
 set_tests_properties(fuhglgraphics_gl_smoke_instancing PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 
 # rendering 2.0 lighting terms (sRGB decode, spec AA, multi-scatter, hemisphere ambient)
+add_executable(fuhglgraphics_gl_smoke_clusters gl_smoke_clusters.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_clusters PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_clusters COMMAND fuhglgraphics_gl_smoke_clusters)
+set_tests_properties(fuhglgraphics_gl_smoke_clusters PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+add_executable(fuhglgraphics_gl_smoke_temporal gl_smoke_temporal.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_temporal PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_temporal COMMAND fuhglgraphics_gl_smoke_temporal)
+set_tests_properties(fuhglgraphics_gl_smoke_temporal PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 add_executable(fuhglgraphics_gl_smoke_lighting gl_smoke_lighting.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_lighting PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_lighting COMMAND fuhglgraphics_gl_smoke_lighting)
