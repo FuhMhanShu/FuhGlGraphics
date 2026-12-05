@@ -15,6 +15,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - MCP tool `render_graph_info` (`ToolHost::renderGraph` / `renderStats`): passes with inputs/outputs/CPU+GPU ms, execution order, resources + VRAM, temporal and cluster stats; editor **Profiler** tab (`formatProfile`). Tests: `testRenderGraphInfoTool`, smoke.
 
+### Fixed
+
+- `docs/images/g32_lineup_*.png` references regenerated: the body-measurement / dimorphism changes of the character pipeline PR changed the lineup renders and main's docs-screenshots check was red since (PSNR 18-26 dB); local render reproduces CI exactly.
+
 ### Changed (body measurement sheet "Koerper_Bauanleitung")
 
 - Joints: ankle joint 0.047 H, knee halfway ankle-hip (sheet 0.281 H); neck and head centre moved back over the spine (head sat ~2 cm forward in profile).
