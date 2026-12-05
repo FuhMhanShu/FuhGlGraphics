@@ -425,8 +425,7 @@ bool renderAnatomy(const char* path, const pg::HumanTraits& traits, unsigned see
     pg::HumanBlueprint bp = pg::deriveHumanBlueprint(traits, seed);
     bp.hair = pg::HairStyle::Bald;
     const pg::Skeleton rest = pg::buildHumanSkeleton(bp);
-    // A-pose (reference sheets): the arms swing ~14 deg out of the rest pose, so the skin of
-    // the hanging arms does not web into the flanks
+    // A-pose like the reference sheets: arms ~40 deg out, legs slightly apart
     std::vector<fuhgl::math::Vec3> pose(static_cast<std::size_t>(rest.jointCount()));
     for (int i = 0; i < rest.jointCount(); ++i) pose[static_cast<std::size_t>(i)] = rest.worldPos(i);
     for (int i = 0; i < rest.jointCount(); ++i) {
@@ -436,9 +435,18 @@ bool renderAnatomy(const char* path, const pg::HumanTraits& traits, unsigned see
                 sh = j;
                 break;
             }
-        if (sh < 0) continue;
+        float ang = 0.68f; // arms ~40 deg out (reference A-pose)
+        if (sh < 0) { // legs ~4 deg apart around the hip joints
+            for (int j = rest.nodes[static_cast<std::size_t>(i)].parent; j >= 0; j = rest.nodes[static_cast<std::size_t>(j)].parent)
+                if (rest.nodes[static_cast<std::size_t>(j)].name == "hipL" || rest.nodes[static_cast<std::size_t>(j)].name == "hipR") {
+                    sh = j;
+                    break;
+                }
+            if (sh < 0) continue;
+            ang = 0.07f;
+        }
         const fuhgl::math::Vec3 c = rest.worldPos(sh), d = pose[static_cast<std::size_t>(i)] - c;
-        const float a = (c.x > 0.f ? 1.f : -1.f) * 0.24f, ca = std::cos(a), sa = std::sin(a);
+        const float a = (c.x > 0.f ? 1.f : -1.f) * ang, ca = std::cos(a), sa = std::sin(a);
         pose[static_cast<std::size_t>(i)] = c + fuhgl::math::Vec3{d.x * ca - d.y * sa, d.x * sa + d.y * ca, d.z};
     }
     const pg::Skeleton skel = pg::applyPose(rest, pose);
@@ -446,7 +454,7 @@ bool renderAnatomy(const char* path, const pg::HumanTraits& traits, unsigned see
     const pg::HumanLook look = pg::deriveHumanLook(traits, seed);
     struct Item { fuhgl::render::MeshData mesh; float x; };
     std::vector<Item> items;
-    const float spacing = 0.78f * bp.stature;
+    const float spacing = 0.98f * bp.stature;
     const pg::AnatomyView views[3] = {pg::AnatomyView::Skeleton, pg::AnatomyView::Muscles, pg::AnatomyView::Skin};
     for (int k = 0; k < 3; ++k) {
         pg::Anatomy an = an0;
@@ -462,7 +470,7 @@ bool renderAnatomy(const char* path, const pg::HumanTraits& traits, unsigned see
         std::printf("  %s view: %zu vertices\n", k == 0 ? "skeleton" : k == 1 ? "muscle" : "skin", surf.mesh.vertexCount());
         items.push_back({std::move(surf.mesh), (static_cast<float>(k) - 1.f) * spacing});
     }
-    const int W = 1500, H = 1100;
+    const int W = 2100, H = 1000;
     GLuint fbo = 0;
     G().glGenFramebuffers(1, &fbo);
     G().glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -501,7 +509,7 @@ void main() {
     o = vec4(pow(lin / (1.0 + lin), vec3(1.0 / 2.2)) * 1.25, 1.0);
 })GLSL"}}, "anatomy");
     const float h = bp.stature;
-    const m::Vec3 eye{0.f, 0.52f * h, 3.9f * h}, tgt{0.f, 0.5f * h, 0.f};
+    const m::Vec3 eye{0.f, 0.52f * h, 4.3f * h}, tgt{0.f, 0.5f * h, 0.f};
     const m::Mat4 vp = m::perspective(0.36f, static_cast<float>(W) / H, 0.1f, 50.f) * m::lookAt(eye, tgt, {0.f, 1.f, 0.f});
     G().glUseProgram(prog);
     G().glUniformMatrix4fv(0, 1, GL_FALSE, vp.m);

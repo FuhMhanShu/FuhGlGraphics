@@ -253,6 +253,15 @@ workflow: **skeleton → muscles → fat → skin** (`src/procedural/human_anato
   bone/muscle/tendon; `HumanLook::nude` paints the whole skin. The screenshot example renders
   triptychs: `fuhglgraphics_character_screenshot <prefix> anatomy`.
 
+**Silhouette matching** (`tools/silhouette/`): `reference/` holds the reference sheets
+(man/woman, front/left/back/right/oblique, A-pose). `silhouette_profile.cpp` samples the skin
+SDF of the generated human in the same pose (arms ~40°, legs ~4° apart) and prints front/side
+occupancy; `compare.py` measures widths/depths per height fraction like on the sheets and writes
+overlays (red both, blue model only, grey reference only). Build the profiler against
+`libfuhglgraphics.a` + `libfuhglcore.a` (C++17). Current state: crotch height, leg/arm
+positions and the front widths of waist and hips are within ~0.01–0.02 H; the torso is still
+~0.03 H too deep (side view), female hips/buttocks a bit full, limbs ~10 % thick, feet wide.
+
 **Open points (next steps)**: torso still box-like (waist taper, male V-shape, female
 curves), thigh-to-hip transition too narrow at the top, hands/feet still mitten/block
 shapes, ears beside the head too large, a bulge under the male chin, faint lines on the
