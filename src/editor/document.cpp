@@ -33,6 +33,39 @@ std::string baseName(const std::string& path) {
     return f;
 }
 
+io::Json numJ(double d) {
+    io::Json v;
+    v.type = io::Json::Type::Number;
+    v.number = d;
+    return v;
+}
+io::Json vec3J(const fuhgl::math::Vec3& v) {
+    io::Json a;
+    a.type = io::Json::Type::Array;
+    a.arr = {numJ(v.x), numJ(v.y), numJ(v.z)};
+    return a;
+}
+io::Json specBase(const char* shape, const fuhgl::math::Vec3& color) {
+    io::Json j;
+    j.type = io::Json::Type::Object;
+    io::Json s;
+    s.type = io::Json::Type::String;
+    s.str = shape;
+    j.obj["shape"] = s;
+    j.obj["color"] = vec3J(color);
+    return j;
+}
+io::Json boxSpec(const fuhgl::math::Vec3& he, const fuhgl::math::Vec3& color) {
+    io::Json j = specBase("box", color);
+    j.obj["halfExtents"] = vec3J(he);
+    return j;
+}
+io::Json quadSpec(float halfSize, const fuhgl::math::Vec3& color) {
+    io::Json j = specBase("quad", color);
+    j.obj["halfSize"] = numJ(halfSize);
+    return j;
+}
+
 } // namespace
 
 EditorDocument::EditorDocument() : editor_(scene_) {
@@ -61,6 +94,7 @@ void EditorDocument::resetContent() {
     scene_.root().clearChildren();
     meshArena_.clear();
     pickData_.clear();
+    meshSpecs_.clear();
     meshDataArena_.clear();
     gltfResources_.clear();
     activeWater_ = nullptr;
@@ -90,25 +124,26 @@ void EditorDocument::buildDemoScene() {
     root.effects.params.shadowCenter = {0.f, 2.f, 0.f};
     root.effects.params.shadowRadius = 30.f;
 
-    auto addMesh = [this](fuhgl::render::MeshData data) {
+    auto addMesh = [this](fuhgl::render::MeshData data, io::Json spec) {
         auto mesh = std::make_unique<fuhgl::render::Mesh>();
         mesh->setMeshData(data);
         auto md = std::make_unique<fuhgl::render::MeshData>(std::move(data));
         pickData_[mesh.get()] = md.get();
+        meshSpecs_[mesh.get()] = std::move(spec);
         meshDataArena_.push_back(std::move(md));
         fuhgl::render::Mesh* ptr = mesh.get();
         meshArena_.push_back(std::move(mesh));
         return ptr;
     };
     scene::Node& ground = root.createChild("ground");
-    scene::MeshEntry& ge = ground.attach<scene::MeshComponent>().addMesh(addMesh(fuhgl::render::shapes::quadData(20.f, {0.32f, 0.34f, 0.36f})));
+    scene::MeshEntry& ge = ground.attach<scene::MeshComponent>().addMesh(addMesh(fuhgl::render::shapes::quadData(20.f, {0.32f, 0.34f, 0.36f}), quadSpec(20.f, {0.32f, 0.34f, 0.36f})));
     ge.localOffset = fuhgl::math::rotateX(-fuhgl::math::kPi * 0.5f);
     ge.castShadow = false;
     ge.materialId = 1;
 
     scene::Node& hero = root.createChild("hero");
     hero.translation = {0.f, 0.6f, 0.f};
-    scene::MeshEntry& he = hero.attach<scene::MeshComponent>().addMesh(addMesh(fuhgl::render::shapes::boxData({0.6f, 0.6f, 0.6f}, {0.85f, 0.55f, 0.25f})));
+    scene::MeshEntry& he = hero.attach<scene::MeshComponent>().addMesh(addMesh(fuhgl::render::shapes::boxData({0.6f, 0.6f, 0.6f}, {0.85f, 0.55f, 0.25f}), boxSpec({0.6f, 0.6f, 0.6f}, {0.85f, 0.55f, 0.25f})));
     he.materialId = 2;
     bindPickData();
 
@@ -137,6 +172,7 @@ std::unique_ptr<fuhgl::render::Mesh> EditorDocument::resolveShape(const io::Json
     mesh->setMeshData(data);
     auto md = std::make_unique<fuhgl::render::MeshData>(std::move(data));
     pickData_[mesh.get()] = md.get();
+    meshSpecs_[mesh.get()] = spec;
     meshDataArena_.push_back(std::move(md));
     return mesh;
 }
@@ -208,7 +244,10 @@ bool EditorDocument::save(const std::string& path, std::string* err) {
     j.obj["format"] = str("fuhglgraphics-asset");
     j.obj["version"] = num(1);
     j.obj["name"] = str(baseName(path));
-    j.obj["scene"] = scene::sceneToJson(scene_);
+    j.obj["scene"] = scene::sceneToJson(scene_, [this](const fuhgl::render::Mesh* m) {
+        const auto it = meshSpecs_.find(m);
+        return it == meshSpecs_.end() ? io::Json{} : it->second;
+    });
     std::string werr;
     if (!io::writeJsonFile(path, j, &werr)) {
         if (err) *err = werr;

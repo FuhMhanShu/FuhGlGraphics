@@ -92,6 +92,7 @@ private:
     std::vector<std::unique_ptr<fuhgl::render::Mesh>> meshArena_;
     std::vector<std::unique_ptr<fuhgl::render::MeshData>> meshDataArena_;
     std::vector<std::unique_ptr<io::GltfGpuResources>> gltfResources_;
+    std::map<const fuhgl::render::Mesh*, io::Json> meshSpecs_; ///< resolver spec per procedural mesh (saved into .fasset)
     std::map<const fuhgl::render::Mesh*, const fuhgl::render::MeshData*> pickData_; ///< CPU triangles of document-made meshes
     std::uint64_t external_ = 0;
     std::uint64_t savedRevision_ = 0;

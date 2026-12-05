@@ -53,8 +53,14 @@ io::Json effectParamToJson(const EffectParams& p, const std::string& name);
 /// @brief All settable EffectParams field names (for `render_get_settings` / tool schemas).
 std::vector<std::string> effectParamNames();
 
-/// @brief Serializes the scene graph to JSON (see file header for the layout).
-io::Json sceneToJson(const Scene& scene);
+/// @brief Optional mesh-spec writer for sceneToJson(): returns the resolver spec (e.g.
+/// `{"shape":"box","halfExtents":[...]}`) of a GL mesh, or a null Json when the mesh cannot be
+/// rebuilt (glTF meshes keep "mesh": null).
+using MeshSpecFn = std::function<io::Json(const fuhgl::render::Mesh*)>;
+
+/// @brief Serializes the scene graph to JSON (see file header for the layout). With `specOf`
+/// mesh entries carry their resolver spec, so sceneFromJson() can rebuild the geometry.
+io::Json sceneToJson(const Scene& scene, const MeshSpecFn& specOf = {});
 
 /// @brief Rebuilds a scene graph from JSON into `scene` (root is cleared first). Mesh specs
 /// are resolved via `resolveMesh` into `meshArena` (owns the created GL meshes).
