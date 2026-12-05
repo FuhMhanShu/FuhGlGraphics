@@ -246,6 +246,43 @@ int main(int argc, char** argv) {
         tree.select(sun);
     }
 
+    // editor shell widgets: TabView with an inspector (PropertyGrid), SplitView with two panes
+    auto& editPanel = hud.root.add<ui::Panel>();
+    editPanel.rect = {320.f, 96.f, 340.f, 300.f};
+    editPanel.title = "Editor";
+    editPanel.setLayout(std::make_unique<ui::VBoxLayout>());
+    auto& tabs = editPanel.add<ui::TabView>();
+    tabs.sizeHint.stretch = 1.f;
+    auto& inspector = tabs.addPage<ui::PropertyGrid>("Inspector");
+    tabs.addPage<ui::Container>("Assets");
+    tabs.addPage<ui::Container>("Log");
+    {
+        const float pos[3] = {12.5f, 0.f, -4.f}, rot[3] = {0.f, 35.f, 0.f}, col[4] = {1.f, 0.82f, 0.45f, 1.f};
+        inspector.beginCategory("Transform");
+        inspector.addVec3("pos", "Position", pos, nullptr);
+        inspector.addVec3("rot", "Rotation", rot, nullptr);
+        inspector.addFloat("scale", "Scale", 1.f, nullptr, 0.01f, 100.f);
+        inspector.beginCategory("Light");
+        inspector.addColor("color", "Color", col, nullptr);
+        inspector.addFloat("intensity", "Intensity", 3.5f, nullptr, 0.f, 100.f);
+        inspector.addBool("shadow", "Cast shadow", true, nullptr);
+        inspector.addEnum("mode", "Type", {"Directional", "Point", "Spot"}, 0, nullptr);
+        inspector.beginCategory("Tags", false);
+        inspector.addString("tag", "Tag", "sun", nullptr);
+    }
+    auto& splitPanel = hud.root.add<ui::Panel>();
+    splitPanel.rect = {320.f, 410.f, 340.f, 140.f};
+    splitPanel.title = "SplitView (drag the divider)";
+    splitPanel.setLayout(std::make_unique<ui::VBoxLayout>());
+    auto& split = splitPanel.add<ui::SplitView>();
+    split.sizeHint.stretch = 1.f;
+    split.ratio = 0.4f;
+    for (const char* t : {"Viewport", "Console"}) {
+        auto& pane = split.add<ui::Container>();
+        pane.background = {0.12f, 0.14f, 0.18f, 1.f};
+        pane.add<ui::Label>().text = t;
+    }
+
     // a movable settings window showing the rest of the widget set
     auto& win = hud.root.add<ui::Panel>();
     win.rect = {static_cast<float>(args.width) - 390.f, 10.f, 380.f, 470.f};

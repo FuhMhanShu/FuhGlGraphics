@@ -49,6 +49,7 @@ int main() {
     runUiTests();
     runUiWindowInputTests();
     runUiTreeViewTests();
+    runUiContainersTests();
     runProfilerTests();
     runGpuAssetsTests();
     runSimFieldsTests();
