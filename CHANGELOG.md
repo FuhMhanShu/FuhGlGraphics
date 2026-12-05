@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (rendering 2.0: clustered lighting)
+
+- `render::LightClusters` (`render/light_clusters.hpp`): CPU clustered light culling (64 px tiles x 16 exponential depth slices, sphere-AABB binning, global list for directional / unbounded lights), packed into RGBA32F textures; deterministic.
+- `DeferredRenderer::lighting.clusteredLights` (opt-in, default off): the lighting pass loops the lights of the pixel's cluster via `texelFetch` instead of the 64 UBO lights (up to `maxClusteredLights` = 1024 lights; GL 3.3, texture units 26..28); `clusterStats()`. The default path is unchanged (G9 screenshot bit-identical; shading moved into a shared `lightContribution`).
+- Tests: `test_light_clusters` (brute-force equivalence on 4 000 samples x 301 lights, determinism, packing) and `gl_smoke_clusters` (clustered == UBO loop, max diff 0; independent of tile/slice config; 300 lights; timings). Measurements in docs/ARCHITECTURE.md 16b.
+
 ### Removed (Qt)
 
 - **All Qt code is gone:** `tools/asset_creator/` (Qt6 asset creator, ~2 200 lines), `editor/gl_viewport_widget` (`QOpenGLWidget`), `tests/test_editor_widget.cpp`, `FuhGlGraphics.pro` / `asset_creator.pro` (qmake), the CMake option `FUHGLGRAPHICS_WITH_QT` (and its `find_package(Qt6)` / config-template dependency), the CI Qt jobs (Linux Qt matrix leg, asset creator smoke, Qt build for the glTF demo - it now uses the normal build, PNG/JPEG decode is built in since G2b). Replacement: `fuhglgraphics_editor` (Qt-free). Not ported (listed as open in docs/EDITOR.md): glTF thumbnails, animation playback, UI translations, external-process MCP client.

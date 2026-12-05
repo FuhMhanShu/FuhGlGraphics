@@ -41,7 +41,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Simulation integration (12e) | DONE (`SimulationRuntime` fixed-step driver + FireComponent pool; `WorldStreamer::setSimulation`: live terrain tint + vegetation follows `survives()`) | tree/bush *burn-down visuals* (a charred model instead of vanishing): TODO |
 | World hash / determinism (17) | DONE (stage hashes, sort fixes, particle seeds) + deterministic math layer (P3) + **wired**: the world pipeline's ~95 `std::` transcendental sites in 15 files (worldgen, roads, cities, houses, landmarks, vegetation, clutter, life, SDF, L-systems, bridges, materials, simulation) now run on `dmath::` with `-ffp-contract=off`; golden world hash pinned in `test_worldgen_determinism` | creature asset generators (43 sites, not part of the world hash): TODO; procedural reference shots must be re-rendered by CI once (hash break documented in CHANGELOG) |
 | Lighting quality (16a) | DONE | per-scene retuning of darkened foliage: TODO |
-| Clustered/tiled lighting | TODO | today ≤ 64 lights, every pixel loops all of them (§8 “Next”) |
+| Clustered/tiled lighting | DONE (opt-in `lighting.clusteredLights`; §9 “16b”) | CPU binning + texelFetch lists, > 64 lights; default stays the UBO loop; open: shadow lights > 64, glass/water/particle passes still use the 64-light UBO |
 | Temporal framework (TAA/SSR/volumetrics share history infra) | TODO | each effect keeps its own history handling today |
 | Command system + undo/redo (core) | DONE (13a core + scene CRUD with JSON replay; 13b MCP scene tools over commands; 13c `SceneEditor`; 13e undoable `GenerateWorldCommand` + `sim_save/load`; 13f `TerrainBrushCommand`; 13g material/effect command sets — all with tests + measurements) | command replay records for world generation (full-params): TODO |
 | MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; simulation tools exist (`sim_stats/save/load`, 13d); no render-graph tool (data exists via `postGraphInfo()`) |
@@ -75,7 +75,7 @@ asset pipeline → ④ world streaming 2.0 (cities, async GPU upload) → ⑤ si
 | Bottleneck | Evidence | Planned fix |
 |---|---|---|
 | Scene fill pointer-chasing at 100k+ nodes (super-linear) | B3a callgrind profile | Runtime Scene View SoA arrays (P0) |
-| Lighting loops all lights per pixel (≤ 64) | §8 “Next (16b+)” | Clustered/tiled lighting (P4) |
+| Lighting loops all lights per pixel (≤ 64) | §8 “Next (16b+)” | Clustered lighting (P4): done as opt-in, §9 “16b” |
 | City house meshes unique per house: ~190 MB CPU per 240 m `CityWorld`, ~1 GB transient in the citygen tests | this audit (see `tests/test_procedural_citygen.cpp`) | prototype/variation pooling like C3b for houses (P1) |
 | Burn scars baked once at heightmap resolution; sim not live in the terrain shader | 12b “Limits” | sim fields → GPU texture (P1) |
 | Cross-machine world divergence via libm | §9 finding | deterministic math layer (P1) |
@@ -1085,8 +1085,37 @@ washed-out look (some dark foliage) render darker now; per-scene retuning is fol
 `gl_smoke_procedural`'s brightness threshold was lowered (orange blob centre is darker after the
 decode; its visibility check is unchanged).
 
-Next (16b+): tiled/clustered light culling (today ≤ 64 lights, every pixel loops all of them),
-per-scene light/exposure retuning, temporal framework.
+Next: per-scene light/exposure retuning, temporal framework (clustered light culling: 16b below).
+
+### 16b — clustered lighting (opt-in)
+
+`render::LightClusters` (`render/light_clusters.hpp`, CPU, GL-free, deterministic) cuts the view
+frustum into screen tiles (64 px) x 16 exponential depth slices and bins every bounded light
+(point/spot with `range > 0`, bounding sphere vs cluster AABB, 0.2 % padding against float
+rounding at the borders). Unbounded lights (directional, range 0) are "global" and applied to
+every pixel. The lists are packed into three RGBA32F textures (light data in the LightBlock
+layout, cluster table, index list; units 26..28) and the lighting pass reads them with
+`texelFetch` (GL 3.3, no compute). `DeferredRenderer::lighting.clusteredLights` (default **off**)
+switches the pass from "loop the 64 UBO lights" to "loop globals + the pixel's cluster list";
+`maxClusteredLights` (1024) replaces the 64-light limit; shadow / point-shadow / contact-shadow
+light indices stay the original light indices. `clusterStats()` reports lights / clusters /
+entries / average and maximum list length and the CPU build time. The per-light shading was moved
+into one function shared by both loops, so the default path is unchanged: the G9 scene screenshot
+is bit-identical to its reference (PSNR 99 dB) and all 42 gl_context tests pass.
+
+Measured (`tests/gl_smoke_clusters.cpp`, 320x180, llvmpipe, 25 pillars + ground, TAA off): clustered
+vs UBO loop on 48 lights: max pixel difference 0 (bit-identical); tile 64/16 vs 16/32 slices: 0;
+300 lights: average list length 9.9 per cluster (max 139, 240 clusters, 2 368 entries), CPU build
+0.6-0.8 ms; frame time (3 noisy llvmpipe runs) UBO/64 lights 27-30 ms, clustered/64 lights 11-21 ms,
+clustered/300 lights 13-55 ms (a loop over 300 lights per pixel is not possible on the UBO path).
+Unit test `tests/test_light_clusters.cpp`: 4 000 sampled points x 301 lights against a brute-force
+reference - never a missing light (conservative), lists far shorter than the light count,
+determinism, packing layout, depth slices, caps.
+
+Limits: glass / water / particle / fx passes still use the 64-light UBO (the first 64 lights);
+needs 29 fragment texture units (falls back to the UBO path with a log line); the binning is
+CPU-side per frame (thousands of lights x ~3 000 clusters is fine, 100k lights would need a
+hierarchical or GPU build).
 
 ## 10. Phase 17 groundwork — determinism
 

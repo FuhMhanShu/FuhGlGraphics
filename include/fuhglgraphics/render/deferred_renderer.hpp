@@ -150,6 +150,14 @@ public:
     int height() const { return height_; }
     int msaaSamples() const { return msaa_; }
     /// @brief Internal (pre-upscale) resolution = output size * renderScale.
+    /// @brief Statistics of the last clustered-lighting build (zeros while it is off or unused).
+    struct ClusterStats {
+        bool active = false;
+        int lights = 0, globalLights = 0, clusters = 0, entries = 0, maxPerCluster = 0;
+        float avgPerCluster = 0.f;
+        double buildMs = 0.0; ///< CPU time of the binning + packing
+    };
+    const ClusterStats& clusterStats() const { return clusterStats_; }
     int internalWidth() const { return internalWidth_; }
     int internalHeight() const { return internalHeight_; }
 
@@ -372,6 +380,14 @@ public:
         /// G-buffer pass. Authored colors are sRGB; lighting them as linear values and gamma-
         /// encoding again washed scenes out (low contrast/saturation).
         bool srgbAlbedo = true;
+        /// Clustered lighting (P4): the lighting pass loops the lights of the pixel's cluster
+        /// (screen tile x depth slice, CPU-binned, render/light_clusters.hpp) instead of all
+        /// lights, and lifts the 64-light UBO limit to `maxClusteredLights`. Off by default
+        /// (the UBO path stays bit-identical); needs 29 fragment texture units.
+        bool clusteredLights = false;
+        int clusterTilePx = 64;
+        int clusterSlices = 16;
+        int maxClusteredLights = 1024;
     } lighting;
 
     /// @brief G7: strength of the light-probe diffuse indirect term in the lighting pass
@@ -657,6 +673,7 @@ private:
 
     int width_ = 0, height_ = 0, msaa_ = 0;
     int internalWidth_ = 0, internalHeight_ = 0;
+    ClusterStats clusterStats_;
     float renderScale_ = 1.f;
     unsigned frameIndex_ = 0;
     fuhgl::math::Mat4 prevViewProj_{};

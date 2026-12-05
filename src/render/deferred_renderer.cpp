@@ -7,6 +7,7 @@
 
 #include <fuhglgraphics/anim/gpu_skinner.hpp>
 #include <fuhglgraphics/render/bloom.hpp>
+#include <fuhglgraphics/render/light_clusters.hpp>
 #include <fuhglgraphics/render/ssao.hpp>
 #include <fuhglgraphics/render/ssr.hpp>
 #include <fuhglgraphics/particles/particle_system.hpp>
@@ -161,6 +162,11 @@ struct DeferredRenderer::Impl {
     fuhgl::Texture dummyShadowCubeTex{fuhgl::Texture::Target::Cube};       // depth cube (unit 13)
     fuhgl::Texture dummyCubeMomentsTex{fuhgl::Texture::Target::Cube};      // RGBA32F cube (unit 14)
     fuhgl::Texture dummy3D{fuhgl::Texture::Target::Tex3D};                 // G7 probe dummy (units 17..23)
+    // P4 clustered lighting (units 26..28): packed light data / cluster table / index list
+    render::LightClusters clusters;
+    fuhgl::Texture clLights{fuhgl::Texture::Target::Tex2D}, clTable{fuhgl::Texture::Target::Tex2D},
+        clIndex{fuhgl::Texture::Target::Tex2D};
+    bool clCreated = false;
     // A4: registrations of every GPU resource owned here (removed with the Impl) + the
     // size-tracked aggregates whose memory lives in FuhGLCore objects / the graph pool
     std::vector<fuhglgraphics::gpu::TrackedResource> tracked;
@@ -1891,6 +1897,49 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
                         probesOn ? curProbes_->texture(i).id() : im.dummy3D.id());
     }
 
+    // P4 clustered lighting: bin the lights, upload three RGBA32F data textures (units 26..28)
+    constexpr int kClUnitLights = 26, kClUnitTable = 27, kClUnitIndex = 28;
+    bool clusterOn = false;
+    clusterStats_ = ClusterStats{};
+    if (lighting.clusteredLights && !s.lights.empty()) {
+        fuhgl::gl::GLint maxUnits = 0;
+        f.glGetIntegerv(fuhgl::gl::GL_MAX_TEXTURE_IMAGE_UNITS, &maxUnits);
+        clusterOn = maxUnits >= kClUnitIndex + 1;
+        if (!clusterOn) std::fprintf(stderr, "DeferredRenderer: clustered lighting needs %d texture units (have %d), using the UBO path\n", kClUnitIndex + 1, static_cast<int>(maxUnits));
+    }
+    if (clusterOn) {
+        const auto t0 = std::chrono::steady_clock::now();
+        LightClusterConfig ccfg;
+        ccfg.tilePx = lighting.clusterTilePx;
+        ccfg.slices = lighting.clusterSlices;
+        ccfg.maxLights = std::min(lighting.maxClusteredLights, 4096);
+        im.clusters.build(s.lights, s.camera->view(), s.camera->projection(s.aspect), s.camera->zNear(), s.camera->zFar(),
+                          internalWidth_, internalHeight_, ccfg);
+        auto upload = [&](fuhgl::Texture& t, int unit, const std::vector<float>& data, int w, int h) {
+            t.bind(fuhgl::gl::GL_TEXTURE0 + unit); // Texture::bind(unit) activates the unit itself
+            t.setImage2D(0, fuhgl::gl::GL_RGBA32F, w, h, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_FLOAT, data.data());
+            if (!im.clCreated) {
+                t.setParameteri(fuhgl::gl::GL_TEXTURE_MIN_FILTER, fuhgl::gl::GL_NEAREST);
+                t.setParameteri(fuhgl::gl::GL_TEXTURE_MAG_FILTER, fuhgl::gl::GL_NEAREST);
+                t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_S, fuhgl::gl::GL_CLAMP_TO_EDGE);
+                t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_T, fuhgl::gl::GL_CLAMP_TO_EDGE);
+            }
+        };
+        const LightClusters& cl = im.clusters;
+        upload(im.clLights, kClUnitLights, cl.lightTexels(), LightClusters::kTexelsPerLight, std::max(1, cl.lightCount()));
+        upload(im.clTable, kClUnitTable, cl.tableTexels(), cl.nx() * cl.ny(), cl.nz());
+        upload(im.clIndex, kClUnitIndex, cl.indexTexels(), LightClusters::kIndexTexelsPerRow, cl.indexRows());
+        im.clCreated = true;
+        const LightClusters::Stats& st = cl.stats();
+        clusterStats_ = {true, st.lights, st.globalLights, st.clusters, st.entries, st.maxPerCluster, st.avgPerCluster,
+                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()};
+    } else {
+        for (int u : {kClUnitLights, kClUnitTable, kClUnitIndex}) {
+            fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + u);
+            f.glBindTexture(fuhgl::gl::GL_TEXTURE_2D, im.dummy2D.id());
+        }
+    }
+
     drawFs(im.lightingMat, [&](fuhgl::Program& p) {
         p.setUniform(p.uniformLocation("uGAlbedo"), 0);
         p.setUniform(p.uniformLocation("uGNormal"), 1);
@@ -1961,6 +2010,21 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         p.setUniform("uHemiGround", lighting.hemisphereGround);
         p.setUniform("uMinRoughness", lighting.minRoughness);
         p.setUniform("uLightCount", static_cast<int>(std::min(s.lights.size(), static_cast<std::size_t>(fuhgl::render::kMaxLights))));
+        p.setUniform(p.uniformLocation("uClLights"), kClUnitLights);
+        p.setUniform(p.uniformLocation("uClTable"), kClUnitTable);
+        p.setUniform(p.uniformLocation("uClIndex"), kClUnitIndex);
+        p.setUniform(p.uniformLocation("uClustered"), clusterOn ? 1 : 0);
+        if (clusterOn) {
+            const LightClusters& cl = im.clusters;
+            const fuhgl::math::Mat4 vw = s.camera->view();
+            p.setUniform(p.uniformLocation("uClNx"), cl.nx());
+            p.setUniform(p.uniformLocation("uClTilePx"), cl.tilePx());
+            p.setUniform(p.uniformLocation("uClSlices"), cl.nz());
+            p.setUniform(p.uniformLocation("uClGlobalCount"), cl.globalCount());
+            p.setUniform("uClZNear", cl.zNear());
+            p.setUniform("uClLogRatio", std::log(cl.zFar() / cl.zNear()));
+            p.setUniform("uClViewZ", fuhgl::math::Vec4{vw(0, 2), vw(1, 2), vw(2, 2), vw(3, 2)});
+        }
         p.setUniform("uSkyTop", skyTop);
         p.setUniform("uSkyBottom", skyBottom);
         p.setUniform("uFogColor", s.fogColor);

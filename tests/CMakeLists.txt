@@ -48,6 +48,7 @@ add_executable(fuhglgraphics_tests
     test_ui_containers.cpp
     test_ui_menu_textarea.cpp
     test_editor_document.cpp
+    test_light_clusters.cpp
     test_profiler.cpp
     test_gpu_assets.cpp
     test_gpu_resources.cpp
@@ -375,6 +376,10 @@ add_test(NAME fuhglgraphics_gl_smoke_instancing COMMAND fuhglgraphics_gl_smoke_i
 set_tests_properties(fuhglgraphics_gl_smoke_instancing PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 
 # rendering 2.0 lighting terms (sRGB decode, spec AA, multi-scatter, hemisphere ambient)
+add_executable(fuhglgraphics_gl_smoke_clusters gl_smoke_clusters.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_clusters PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_clusters COMMAND fuhglgraphics_gl_smoke_clusters)
+set_tests_properties(fuhglgraphics_gl_smoke_clusters PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 add_executable(fuhglgraphics_gl_smoke_lighting gl_smoke_lighting.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_lighting PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_lighting COMMAND fuhglgraphics_gl_smoke_lighting)

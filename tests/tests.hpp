@@ -67,4 +67,5 @@ void runUiTreeViewTests();
 void runUiContainersTests();
 void runUiMenuTextAreaTests();
 void runEditorDocumentTests();
+void runLightClustersTests();
 void runEditorTransformMathTests();
