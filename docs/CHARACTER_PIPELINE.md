@@ -234,6 +234,8 @@ Before / after (same seeds):
 Humans (`HumanBlueprint::anatomical = true`, default) are modelled like in a sculpting
 workflow: **skeleton → muscles → fat → skin** (`src/procedural/human_anatomy.cpp`,
 `addHumanAnatomy()`).
+Order of work for every change: rig joints/bones (animation) → bone tissue → muscles →
+fat/skin → hair; fix a shape on the layer that causes it.
 
 - **Tissue nodes**: `SkeletonNode::layer` (`TissueLayer::Skeletal` subcutaneous bone,
   `DeepBone`, `Muscle`, `Fat`). They are not rig joints: `Skeleton::finalize()` sorts them
