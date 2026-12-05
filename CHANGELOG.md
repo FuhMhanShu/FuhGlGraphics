@@ -9,6 +9,8 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ### Fixed
 
+- Windows: `character_screenshot` uses `_putenv_s` instead of `setenv` (build error under MSVC).
+- docs-screenshots: g32 lineup references (faces, humans, skinned, walk, wounds) re-rendered after the skeleton-first anatomy change (they were below the 28 dB PSNR gate).
 - `gl_smoke_gpu_assets`: the reload check compared against a freed asset pointer (allocator-dependent, failed on CI); the old derived key is now stored before the reload.
 
 ### Added (streaming upload, F51)

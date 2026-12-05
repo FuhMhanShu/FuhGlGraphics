@@ -544,7 +544,11 @@ m::Mat4 placeAt(float x, float z, float yaw) {
 
 int main(int argc, char** argv) {
     const std::string prefix = argc > 1 ? argv[1] : "character";
+#ifndef _WIN32
     if (!std::getenv("FUHGL_BACKEND")) setenv("FUHGL_BACKEND", "surfaceless", 0);
+#else
+    if (!std::getenv("FUHGL_BACKEND")) _putenv_s("FUHGL_BACKEND", "surfaceless");
+#endif
     fuhgl::Window window;
     if (!window.create("character_screenshot", 64, 64) || !version().atLeast(4, 3)) {
         std::fprintf(stderr, "character_screenshot: needs a GL >= 4.3 context\n");
