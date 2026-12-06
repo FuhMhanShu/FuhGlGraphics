@@ -24,7 +24,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Transient aliasing + read validation (A3) | DONE (whole graph) | G-buffer (MSAA + depth), shadow maps and the reflection target stay dedicated external resources |
 | Full frame render graph (A5) | DONE (`reflection`, `shadows`, `gbuffer` are self-targeted passes of the one graph, executed + culled + timed with the post chain; FuhGLCore F50 + stable pass order; 7 reference scenes byte-identical) | HUD/UI overlay is still drawn after the graph (TODO); G-buffer/shadow maps are not aliasing candidates |
 | GPU resource registry (A4) | DONE for renderer-owned resources | scene-owned systems (meshes, particle/probe/skin buffers) migrate as touched |
-| Shader library (B1) | DONE | all GLSL (renderer, particles, character) lives in `shaders/**`, embedded at build by `cmake/EmbedShaders.cmake`; material permutations: TODO |
+| Shader library (B1) | DONE | all GLSL (renderer, particles, character) lives in `shaders/**`, embedded at build by `cmake/EmbedShaders.cmake`; material permutations: DONE (`materialPermutations`, opt-in) |
 | Material blocks/instances (B2a) | DONE | special materials (water/glass/fire/terrain) not yet mapped onto blocks |
 | Scene runtime hot paths (B3a) | DONE (−56 % instructions) | — |
 | Runtime scene view (B3b/B3c/B3d) | DONE (flat pre-order records, linear update, flat fill; opt-in incremental update via revision stamp; MCP scene queries directly on the records, B3d) | GPU-culling-consumable draw-record arrays + persistent SoA draw data: next step (C) |
@@ -404,7 +404,12 @@ literal version (reference shots 99 dB, all GL tests pass).
 
 The particle (billboard, emit, integrate) and character (morph, pose driver, skinning, skin/eye pixel, SSSS) shaders
 live in `shaders/particles/` and `shaders/character/` the same way (`shader::embeddedSource(name)`; `.comp` is embedded
-too). Next in B: permutation sets per material feature, then the material system (B2).
+too). Material permutations (opt-in `DeferredRenderer::materialPermutations`): the G-buffer fragment shader
+keeps its four per-material features (albedo texture, normal map, height map/POM, sim tint) as runtime
+branches by default; with `MAT_STATIC` + `MAT_TEX/NORMAL/HEIGHT/SIMTINT` defines the library compiles one
+variant per feature set (max 16, lazily on first use, program-binary cached), so a material without a
+height map never runs the parallax march. Output is bit-identical (`gl_smoke_material_permutations`).
+Skinned items keep the single skinning program. Next in B: the material system (B2).
 
 ### B2a — Material blocks (done)
 

@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (shader library: material permutations)
+
+- `DeferredRenderer::materialPermutations` (opt-in): the G-buffer pass compiles one program per feature set of the drawn materials (albedo texture / normal map / height map / sim tint) via ShaderLibrary defines (`MAT_STATIC`, `MAT_TEX`, `MAT_NORMAL`, `MAT_HEIGHT`, `MAT_SIMTINT`), lazily and through the program-binary cache. Materials without a height map no longer run the parallax march. `materialVariantCount()` reports the compiled sets. The default path and the image are unchanged (bit-identical, `gl_smoke_material_permutations`).
+
 ### Changed (shader library: particles and character GLSL as files)
 
 - The remaining GLSL literals (particle billboard/emit/integrate, character morph, pose driver, skinning, skin/eye pixel, SSSS) moved to `shaders/particles/` and `shaders/character/`, looked up with `shader::embeddedSource(name)`; the build embeds `.comp` files as well. Shader text is byte-identical except two ASCII-only comment fixes.
