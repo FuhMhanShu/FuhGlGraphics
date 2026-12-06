@@ -118,6 +118,17 @@ Skeleton humanArmRestPosture(const Skeleton& rest);
 /// narrower, more subcutaneous fat; muscle volume from `bp.muscle`.
 void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp);
 
+/// @brief Skin built after the human measurement sheet ("Koerper_Bauanleitung"): trunk loft
+/// of superellipse cross sections, limb tubes from the radius profiles along the joints and
+/// the transition shapes of the sheet's surface views (`Skeleton::loft`, TissueLayer::Skin
+/// nodes). Scaled to the body through its joints and blueprint proportions. The anatomy
+/// layers stay inside (views); the skin surface comes from the loft.
+void addHumanSheetSkin(Skeleton& skel, const HumanBlueprint& bp);
+
+/// @brief Loose legwear volume (skin layer, `Clothing::Pants`): a straight tube per leg from
+/// below the waist band (heights / stature) down to the hem, riding on hip / knee joints.
+void addHumanPants(Skeleton& skel, float stature, float waistBand, float hem, float loose = 1.12f);
+
 /// @brief Colors a surface meshed with `Anatomy::view` = Muscles / Skeleton like an anatomy
 /// reference: ivory bones, red muscle bellies with fiber streaks, whitish tendons and
 /// aponeuroses toward the muscle ends.
@@ -129,7 +140,9 @@ Anatomy deriveHumanAnatomy(const HumanBlueprint& bp);
 
 /// @brief Clothing styles (chosen by age unless set explicitly); `None` is the bare anatomy
 /// study of the fantasy modes (no cloth, no shoes).
-enum class Clothing { Auto, Onesie, ShirtShorts, ShirtTrousers, Cardigan, None };
+/// `Pants`: bare torso, legwear from the waist down to `HumanLook::hem` (ragged when
+/// `hemJag` > 0), optional belt - the monster references (zombie, demon).
+enum class Clothing { Auto, Onesie, ShirtShorts, ShirtTrousers, Cardigan, None, Pants };
 
 /// @brief Colors of a human: skin/hair/eyes plus clothing, zombie and fantasy-mode overlays.
 struct HumanLook {
@@ -164,6 +177,17 @@ struct HumanLook {
     fuhgl::math::Vec3 mechColor{0.30f, 0.32f, 0.36f};   ///< actuators in the joint gaps
     fuhgl::math::Vec3 scarColor{0.68f, 0.50f, 0.46f};   ///< pale scar tissue
     fuhgl::math::Vec3 veinColor{0.36f, 0.42f, 0.55f};   ///< blue veins under the skin
+    // Clothing::Pants: legwear from the waist band down to the hem (heights / stature)
+    float waistBand = 0.555f;     ///< top of the pants
+    float hem = 0.35f;            ///< lower edge of the pants
+    float hemJag = 0.f;           ///< ragged hem: depth of the torn points (/ stature)
+    bool belt = false;            ///< belt at the waist band
+    fuhgl::math::Vec3 beltColor{0.42f, 0.36f, 0.16f};
+    // demon mode overlays
+    float demon = 0.f;            ///< marbled skin (darker patches and veins)
+    bool slitPupil = false;       ///< vertical slit pupils (demon, beasts)
+    fuhgl::math::Vec3 keratinColor{0.17f, 0.15f, 0.14f}; ///< horns, back spines, claws, hooves
+    fuhgl::math::Vec3 wingColor{0.36f, 0.07f, 0.08f};    ///< wing membrane
 };
 
 /// @brief Traits -> look: skin tone (light..dark ramp), hair color (blond..black, greying
@@ -185,7 +209,7 @@ Gait deriveHumanGait(const HumanBlueprint& bp);
 /// dirty, torn, bloody, desaturated clothes.
 HumanLook zombifyLook(const HumanLook& look, const ZombieParams& zp);
 
-// --- 9. fantasy modes (robot, warrior, vampire) ------------------------------------------
+// --- 9. fantasy modes (robot, warrior, vampire, demon) -----------------------------------
 
 /// @brief Fantasy modes on the human pipeline. Each one replaces the rules of the three
 /// stages (skeleton -> musculature -> skin) and of the locomotion, the way `ZombieParams`
@@ -194,7 +218,8 @@ enum class HumanMode {
     Normal,   ///< plain human (every `mode*()` call is a no-op)
     Robot,    ///< stage 1 = endoskeleton, 2 = actuators, 3 = armor plating
     Warrior,  ///< dense musculature, scars and bone plates growing out of the skin
-    Vampire   ///< elongated graceful skeleton, lean sinewy muscles, alabaster skin
+    Vampire,  ///< elongated graceful skeleton, lean sinewy muscles, alabaster skin
+    Demon     ///< monster reference: horns, pointed ears, back spines, tail, hooves, red skin
 };
 
 /// @brief Mode switches and how strongly the mode shows (`strength` 0 leaves the human
@@ -205,27 +230,31 @@ struct HumanModeParams {
     unsigned seed = 1u;            ///< which side carries a detail, scar/plate placement
     bool boneArmor = true;         ///< warrior: shoulder/forearm/shin bone plates
     bool exposedMechanics = true;  ///< robot: open joint gaps with visible actuators
+    bool wings = false;            ///< demon: membrane wings on the back
 };
 
 /// @brief Stage 1 - build of the mode, applied to the finalized skeleton and re-finalized:
 /// robot (upright rigid posture, flat actuator housings at the joints, no hair), warrior
 /// (broader shoulders, thicker muscle bodies, bone plates on shoulder/forearm/shin), vampire
-/// (longer limbs and neck, narrow trunk, high cheekbones, pointed ears, fangs). New nodes are
-/// appended, so indices of the human skeleton stay valid.
+/// (longer limbs and neck, narrow trunk, high cheekbones, pointed ears, fangs), demon (after
+/// the monster reference: joints of tail and wings, horns, muscular build, pointed ears, back
+/// spines, claws, hooves, fangs, wing membranes). New nodes are appended, so indices of the
+/// human skeleton stay valid.
 void modeSkeleton(Skeleton& skel, const HumanModeParams& mp);
 
 /// @brief Stage 2 - layered anatomy of the mode: robot (hard machined blend radii, no fat, no
 /// sag, almost no folds), warrior (crisper muscle grooves, more folds, little fat), vampire
-/// (thin and sinewy, no fat, more tendon detail).
+/// (thin and sinewy, no fat, more tendon detail), demon (crisp muscle grooves, little fat).
 Anatomy modeAnatomy(const Anatomy& an, const HumanModeParams& mp);
 
 /// @brief Stage 3 - surface of the mode: robot (matte black/silver plating, no hair or beard),
 /// warrior (bare, weathered skin with pale scars), vampire (bare, alabaster pallor, dark lips,
-/// visible veins).
+/// visible veins), demon (marbled red skin, yellow slit-pupil eyes, ragged dark shorts with a
+/// belt, dark horns/claws/hooves, dark red wing membranes).
 HumanLook modeLook(const HumanLook& look, const HumanModeParams& mp);
 
 /// @brief Locomotion of the mode: robot (stiff, precise, barely breathing), warrior (heavy,
-/// long strides), vampire (long, gliding, low lift).
+/// long strides), vampire (long, gliding, low lift), demon (heavy, long, swaggering strides).
 Gait modeGait(const Gait& gait, const HumanModeParams& mp);
 
 } // namespace fuhglgraphics::procedural

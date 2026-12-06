@@ -649,6 +649,39 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    if (argc > 2 && std::string(argv[2]) == "monsters") { // monster reference sheets: zombie, demon, winged demon
+        gOrthoHalfH = 1.f;
+        pg::HumanTraits t = man;
+        t.ageYears = 35.f;
+        t.muscle = 0.7f;
+        t.bodyFat = 0.25f;
+        t.hair = pg::HairStyle::Bald;
+        struct Mon { const char* name; bool zombie; bool wings; };
+        const Mon mons[3] = {{"zombie", true, false}, {"demon", false, false}, {"demonw", false, true}};
+        const char* only = std::getenv("FUHGL_MONSTER");
+        for (const Mon& mo : mons) {
+            if (only && std::string(only) != mo.name) continue;
+            ch::CharacterBakeOptions o;
+            o.lodResolutions = {320};
+            o.lodDistances = {1e9f};
+            if (!mo.zombie) {
+                o.mode.mode = pg::HumanMode::Demon;
+                o.mode.strength = 1.f;
+                o.mode.wings = mo.wings;
+            }
+            const ch::CharacterAsset a = ch::bakeHumanCharacter(t, 5u, o, mo.zombie ? &zp : nullptr);
+            const std::vector<AssetGpu> g = {uploadAsset(a)};
+            const Instance i{&a, "bind", 0.f, {}, m::Mat4{}, 40.f};
+            const char* names[4] = {"vorne", "links", "hinten", "schraeg"};
+            const m::Vec3 dirs[4] = {{0.f, 0.f, 1.f}, {1.f, 0.f, 0.f}, {0.f, 0.f, -1.f}, {0.7071f, 0.f, 0.7071f}};
+            const m::Vec3 tgt{0.f, 0.95f, 0.f};
+            for (int v = 0; v < 4; ++v) {
+                const std::string fn = prefix + "_" + mo.name + "_" + names[v] + ".png";
+                if (!render(fn.c_str(), 900, 1200, {i}, g, tgt + dirs[v] * 2.5f, tgt, 15.f, false)) return 1;
+            }
+        }
+        return 0;
+    }
     if (argc > 2 && std::string(argv[2]) == "faces") { // head close-ups: front, side, 3/4 (bald, like the reference heads)
         for (const bool male : {true, false}) {
             pg::HumanTraits t = male ? man : woman;

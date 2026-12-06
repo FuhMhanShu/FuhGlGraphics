@@ -276,6 +276,133 @@ Anatomy deriveAnatomy(const Blueprint& bp) {
 
 namespace {
 
+/// @brief Monotone cubic (Fritsch-Carlson) interpolation of channel `c` of the trunk slices
+/// at y (no overshoot between strongly different rows, e.g. crotch -> hips).
+float loftChannel(const std::vector<LoftSkin::Slice>& T, int i, float y, float LoftSkin::Slice::*c) {
+    const int n = static_cast<int>(T.size());
+    const auto slope = [&](int k) { return (T[k + 1].*c - T[k].*c) / std::fmax(1e-6f, T[k + 1].y - T[k].y); };
+    const auto tangent = [&](int k) {
+        if (k <= 0) return slope(0);
+        if (k >= n - 1) return slope(n - 2);
+        const float d0 = slope(k - 1), d1 = slope(k);
+        if (d0 * d1 <= 0.f) return 0.f;
+        const float h0 = T[k].y - T[k - 1].y, h1 = T[k + 1].y - T[k].y;
+        const float w1 = 2.f * h1 + h0, w2 = h1 + 2.f * h0;
+        return (w1 + w2) / (w1 / d0 + w2 / d1);
+    };
+    const float h = std::fmax(1e-6f, T[i + 1].y - T[i].y), t = (y - T[i].y) / h;
+    const float t2 = t * t, t3 = t2 * t;
+    return (2.f * t3 - 3.f * t2 + 1.f) * (T[i].*c) + (t3 - 2.f * t2 + t) * h * tangent(i) +
+           (-2.f * t3 + 3.f * t2) * (T[i + 1].*c) + (t3 - t2) * h * tangent(i + 1);
+}
+
+/// @brief Rotates v by the shortest arc that turns direction `from` into `to` (or back).
+Vec3 rotateArc(const Vec3& v, const Vec3& from, const Vec3& to, bool inverse) {
+    const Vec3 a = fuhgl::math::normalize(from), b = fuhgl::math::normalize(to);
+    Vec3 ax = fuhgl::math::cross(a, b);
+    const float sn = fuhgl::math::length(ax), cs = fuhgl::math::dot(a, b);
+    if (sn < 1e-6f) return v;
+    ax = ax / sn;
+    const float s2 = inverse ? -sn : sn;
+    return v * cs + fuhgl::math::cross(ax, v) * s2 + ax * (fuhgl::math::dot(ax, v) * (1.f - cs));
+}
+
+/// @brief Lofted skin (LoftSkin): trunk superellipse slices (posed with the spine segments)
+/// united with the limb tubes along the posed joints.
+float loftSdf(const LoftSkin& L, const Skeleton& skel, const Vec3& p) {
+    float d = 1e9f;
+    const auto& T = L.trunk;
+    if (T.size() >= 2) {
+        // posed point -> rest frame: rigid transform per spine segment, blended by height
+        Vec3 q = p;
+        if (L.spine[0] >= 0) {
+            Vec3 Pp[4];
+            float moved = 0.f;
+            for (int i = 0; i < 4; ++i) {
+                Pp[i] = skel.worldPos(L.spine[i]);
+                moved += fuhgl::math::length(Pp[i] - L.spineRest[i]);
+            }
+            if (moved > 1e-5f) {
+                Vec3 acc{0.f, 0.f, 0.f};
+                float wsum = 0.f;
+                for (int sg = 0; sg < 3; ++sg) {
+                    const Vec3 m = L.spineRest[sg] + rotateArc(p - Pp[sg], L.spineRest[sg + 1] - L.spineRest[sg],
+                                                              Pp[sg + 1] - Pp[sg], true);
+                    const float y0 = sg == 0 ? -1e9f : L.spineRest[sg].y, y1 = sg == 2 ? 1e9f : L.spineRest[sg + 1].y;
+                    const float band = 0.04f;
+                    const float wgt = fuhgl::math::smoothstep(y0 - band, y0 + band, m.y) *
+                                      (1.f - fuhgl::math::smoothstep(y1 - band, y1 + band, m.y)) + 1e-6f;
+                    acc = acc + m * wgt;
+                    wsum += wgt;
+                }
+                q = acc / wsum;
+            }
+        }
+        const int n = static_cast<int>(T.size());
+        const float y = fuhgl::math::clamp(q.y, T[0].y, T[static_cast<std::size_t>(n - 1)].y);
+        int i = 0;
+        while (i < n - 2 && y > T[static_cast<std::size_t>(i + 1)].y) ++i;
+        const float a = std::fmax(1e-4f, loftChannel(T, i, y, &LoftSkin::Slice::halfWidth));
+        const float b = std::fmax(1e-4f, loftChannel(T, i, y, &LoftSkin::Slice::halfDepth));
+        const float zc = loftChannel(T, i, y, &LoftSkin::Slice::zMid);
+        const float x = std::fabs(q.x), z = std::fabs(q.z - zc), e = L.exponent;
+        const float f = std::pow(x / a, e) + std::pow(z / b, e);
+        const float Fq = std::pow(std::fmax(f, 1e-12f), 1.f / e);
+        const float d2 = Fq >= 1.f ? std::sqrt(x * x + z * z) * (1.f - 1.f / Fq) : (Fq - 1.f) * std::fmin(a, b);
+        const float dy = std::fmax(T[0].y - q.y, q.y - T[static_cast<std::size_t>(n - 1)].y);
+        d = dy > 0.f ? (d2 > 0.f ? std::sqrt(d2 * d2 + dy * dy) : dy) : d2;
+    }
+    for (const LoftSkin::Tube& t : L.tubes) {
+        const Vec3 A = skel.worldPos(t.a), B = skel.worldPos(t.b), ab = B - A;
+        const float l2 = fuhgl::math::dot(ab, ab);
+        const float tt = l2 > 1e-12f ? fuhgl::math::clamp(fuhgl::math::dot(p - A, ab) / l2, 0.f, 1.f) : 0.f;
+        const float u = tt * 8.f;
+        const int k = std::min(7, static_cast<int>(u));
+        const float fr = u - static_cast<float>(k);
+        const auto cr = [&](const float* v) { // Catmull-Rom over the 9 samples
+            const float p0 = v[std::max(0, k - 1)], p1 = v[k], p2 = v[k + 1], p3 = v[std::min(8, k + 2)];
+            const float f2 = fr * fr, f3 = f2 * fr;
+            return 0.5f * (2.f * p1 + (p2 - p0) * fr + (2.f * p0 - 5.f * p1 + 4.f * p2 - p3) * f2 + (3.f * p1 - p0 - 3.f * p2 + p3) * f3);
+        };
+        const Vec3 axis = A + ab * tt + Vec3{0.f, 0.f, cr(t.dz)};
+        d = sminK(d, fuhgl::math::length(p - axis) - cr(t.r), L.blendK);
+    }
+    return d;
+}
+
+/// @brief Unsigned distance from p to the triangle abc.
+float triangleDistance(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
+    using fuhgl::math::cross;
+    using fuhgl::math::dot;
+    const Vec3 ba = b - a, cb = c - b, ac = a - c, pa = p - a, pb = p - b, pc = p - c;
+    const Vec3 nor = cross(ba, ac);
+    const auto sgn = [](float v) { return v >= 0.f ? 1.f : -1.f; };
+    const auto seg = [&](const Vec3& e, const Vec3& q) {
+        const float t = fuhgl::math::clamp(dot(e, q) / std::fmax(1e-12f, dot(e, e)), 0.f, 1.f);
+        const Vec3 d = e * t - q;
+        return dot(d, d);
+    };
+    float d2;
+    if (sgn(dot(cross(ba, nor), pa)) + sgn(dot(cross(cb, nor), pb)) + sgn(dot(cross(ac, nor), pc)) < 2.f)
+        d2 = std::fmin(std::fmin(seg(ba, pa), seg(cb, pb)), seg(ac, pc));
+    else
+        d2 = dot(nor, pa) * dot(nor, pa) / std::fmax(1e-12f, dot(nor, nor));
+    return std::sqrt(d2);
+}
+
+/// @brief Membranes of the skeleton (wing skin): triangle fans over the posed joints.
+float membraneSdf(const Skeleton& skel, const Vec3& p) {
+    float d = 1e9f;
+    for (const Skeleton::Membrane& m : skel.membranes) {
+        if (m.ring.size() < 3) continue;
+        const Vec3 o = skel.worldPos(m.ring[0]);
+        for (std::size_t i = 1; i + 1 < m.ring.size(); ++i)
+            d = std::fmin(d, triangleDistance(p, o, skel.worldPos(m.ring[i]), skel.worldPos(m.ring[i + 1])) -
+                                 m.halfThickness);
+    }
+    return d;
+}
+
 /// @brief Hot-path layered SDF (bone / muscle / skin+fat+belly sag, detail, zombie wounds).
 float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, const Noise& nz) {
     const float margin = an.skinBlendK + an.fatThickness + an.sagAmp +
@@ -290,6 +417,9 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     float dLate = 1e9f, lateK = 0.f;  // carves after the overlays (eye fissures)
     // tissue bodies (TissueLayer nodes): bones, muscles, fat pads in their own channels
     float tBone = 1e9f, tMuscle = 1e9f, tFat = 1e9f, tSkin = 1e9f, tBoneHull = 1e9f, tBoneCarve = 1e9f;
+    // lofted skin (LoftSkin): its transition shapes and the hands / feet of the tissue body
+    float tShape = 1e9f, tEnd = 1e9f;
+    const LoftSkin* loft = skel.loft.get();
     // limb skin per side: blended into the trunk with a small radius, so hanging arms and
     // the thighs do not web into the torso / each other
     float tLimb[4] = {1e9f, 1e9f, 1e9f, 1e9f}; // armL, armR, legL, legR
@@ -333,10 +463,17 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
                 case TissueLayer::Skeletal:
                     tBone = sminK(tBone, pd, an.boneBlendK * prim.blend);
                     if (prim.part != BodyPart::Head) tBoneHull = sminK(tBoneHull, pd, an.boneBlendK * prim.blend);
+                    if (loft && (prim.part == BodyPart::Hand || prim.part == BodyPart::Foot))
+                        tEnd = sminK(tEnd, pd, tissueK * prim.blend);
                     break;
+                case TissueLayer::Skin: tShape = sminK(tShape, pd, (loft ? loft->shapeK : tissueK) * prim.blend); break;
                 case TissueLayer::Muscle:
                     tMuscle = sminK(tMuscle, pd, an.muscleBlendK * prim.blend * 0.5f);
                     if (prim.part == BodyPart::Head) break;
+                    if (loft) {
+                        if (prim.part == BodyPart::Hand || prim.part == BodyPart::Foot) tEnd = sminK(tEnd, pd, tissueK * prim.blend);
+                        break;
+                    }
                     {
                         const bool arm = prim.part == BodyPart::ArmUpper || prim.part == BodyPart::ArmLower || prim.part == BodyPart::Hand;
                         const bool leg = prim.part == BodyPart::LegUpper || prim.part == BodyPart::LegLower;
@@ -429,6 +566,14 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
         if (an.view == AnatomyView::Muscles) d = sminK(tMuscle, tBone, 0.3f * an.muscleBlendK);
         return d;
     }
+    if (loft) {
+        // lofted skin: trunk + limb tubes, transition shapes, hands and feet (measured
+        // surface: no fat offset)
+        float dl = loftSdf(*loft, skel, p);
+        if (tShape < 1e8f) dl = sminK(dl, tShape, loft->shapeK);
+        if (tEnd < 1e8f) dl = sminK(dl, tEnd, loft->endK);
+        dSkin = sminK(dSkin, dl, an.skinBlendK);
+    } else {
     tSkin = sminK(tSkin, tLimb[2], 1.f * tissueK);
     tSkin = sminK(tSkin, tLimb[3], 1.f * tissueK);
     tSkin = sminK(tSkin, tLimb[0], 0.5f * tissueK);
@@ -443,6 +588,7 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
         dBone = sminK(dBone, tBoneHull, an.boneBlendK);
     }
     dSkin -= an.fatThickness; // subcutaneous fat layer
+    }
     // the sculpted head already is the skin surface (no fat offset: it thickened ears, nose
     // and skull ~8 mm all around)
     if (dHead < 1e8f) dSkin = sminK(dSkin, dHead, 0.4f * an.skinBlendK); // crisp jaw line over the neck
@@ -459,6 +605,8 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     if (dLate < 1e8f) d = -sminK(-d, dLate, lateK);
     if (dEye < 1e8f) d = sminK(d, dEye, std::fmin(eyeK, 0.1f * an.skinBlendK));
     if (dBoneX < 1e8f) d = std::fmin(d, dBoneX);
+    // skin sheets between joints (wing membranes): thin, joined to their bones with a small radius
+    if (!skel.membranes.empty()) d = sminK(d, membraneSdf(skel, p), 0.2f * an.skinBlendK);
     // fine detail modulated directly into the field: simplex fBm folds + worley scale cones
     if (an.detailAmp != 0.f)
         d += an.detailAmp * nz.fbm3(p.x * an.detailFreq, p.y * an.detailFreq, p.z * an.detailFreq,

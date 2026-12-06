@@ -35,8 +35,17 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - `docs/images/g32_lineup_*.png` references regenerated: the body-measurement / dimorphism changes of the character pipeline PR changed the lineup renders and main's docs-screenshots check was red since (PSNR 18-26 dB); local render reproduces CI exactly.
 
+### Added (monster references: zombie, demon, winged demon)
+
+- `HumanMode::Demon` (+ `HumanModeParams::wings`) after the monster reference, layer by layer: tail and wing joints (rig joints), horns, muscular build on the lofted skin, pointed ears, back spines, claws, hooves, fangs, wing membranes (`Skeleton::membranes`, triangle-fan SDF over the posed joints), loose ragged shorts with belt.
+- `Clothing::Pants` (bare torso, legwear to a jagged hem, belt) and `addHumanPants()` (loose skin-layer trouser tubes); the zombie look now follows its reference (dark trousers torn at mid-shin, bare torso, greener skin). Dirt stains scale with the dirt amount.
+- `CharacterBakeOptions::mode` bakes fantasy modes into character assets; `character_screenshot ... monsters` renders the reference sheets; MCP `procedural_creature` takes `mode: "demon"` and `wings`.
+- Warrior / vampire build changes now reach the lofted skin (`scaleLoft`); the mode floor fix only counts meshed nodes.
+
 ### Changed (body measurement sheet "Koerper_Bauanleitung")
 
+- Human skin built 1:1 after the sheet (`src/procedural/human_sheet.cpp`, data `human_sheet_data.hpp` from `Koerper_Masse.json`): trunk = loft of the `rumpf_profil` superellipses (exponent 2.3, monotone cubic between rows, posed along the spine joints), arms/legs = round tubes from the `glieder` radius profiles, transitions (neck, trapezius, buttocks, breasts) as `TissueLayer::Skin` shapes, hands/feet from the tissue body. Replaces the muscle hull + fat offset for humans (`LoftSkin` on `Skeleton`). Joints/skeleton/muscles stay as rig and anatomy layers below. Voxel IoU 0.67/0.67 -> 0.76/0.76.
+- Voxel comparison: `tools/silhouette/voxel_body.cpp` (voxelized body), `voxel_hull.py` (visual hull of the sheet views + JSON trunk, IoU / per-band volumes / slices), `voxel_fit.py` (bounded proportion fit). Fixes from it, layer by layer: blueprint chest depth and waist; shoulder joints higher, narrower, behind the centre (sheet joints within 0.2 cm), neck joint z -0.012 m; acromion, sternum top, clavicle heads and C7 placed back/lower; trapezius slope lower, upper/lower trapezius thinner, upper chest back. Shoulders were 3-4 cm too high, neck base up to 8 cm too deep; voxel IoU 0.64/0.65 -> 0.67/0.67.
 - Bind pose is the rigging A-pose of the sheet: upper arm and forearm 40 deg from vertical (`kHumanArmPoseRad`); human clips start from relaxed arms (`humanArmRestPosture`, `kHumanArmRestRad`), zombies raise them from there. Arm and flank skin no longer fuse in the bind mesh. `character_screenshot ... sheet` renders the A-pose.
 - Joints: ankle joint 0.047 H, knee halfway ankle-hip (sheet 0.281 H); neck and head centre moved back over the spine (head sat ~2 cm forward in profile).
 - Skeleton: C7 placed just behind the neck centre (the cervical spinous processes stood out as a hump at the nape).

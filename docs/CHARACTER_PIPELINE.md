@@ -339,6 +339,59 @@ the lower back - the midline had sunk ~6 cm above the sacrum and the buttocks be
 step. Remaining: lower legs ~1 cm deep from the skin hull; upper chest ~1 cm deep in
 front.
 
+### Skin after the measurement sheet (loft)
+
+Humans no longer get their skin from the muscle hull plus a fat offset. `addHumanSheetSkin`
+(`human_sheet.cpp`) builds it the way `Anleitung_fuer_die_KI.md` describes: the trunk is a loft
+of the sheet's `rumpf_profil` cross sections (superellipse, exponent 2.3; monotone cubic between
+rows; three tapering neck rows above), arms and legs are round tubes with the `glieder` radius
+profiles along shoulder-elbow-wrist / hip-knee-ankle, and the transitions from the surface views
+(trapezius slope, buttocks, breasts) are `TissueLayer::Skin` shapes blended softly in. Hands and
+feet still come from the tissue body. Woman/man sheets are mixed by sex x puberty (children =
+average); heights map through the joints, widths/depths/radii scale by the blueprint's proportions
+relative to the neutral adult of that sex. Posing maps a point back to rest per spine segment.
+
+### Voxel comparison with the measurement sheet
+
+`tools/silhouette/voxel_body.cpp` voxelizes the body (skin SDF, A-pose, sheet scale, 1 cm);
+`voxel_hull.py <sheet dir> Mann|Frau <bin> <prefix>` builds the voxel target - intersection of
+the extruded silhouettes of the front, left and 45 deg views (visual hull), the trunk tightened
+to the JSON superellipse cross sections - and prints IoU, volumes and the over/under volume per
+5 cm band, plus front/side projections and horizontal slices. `voxel_fit.py` runs a bounded
+(+-15 %) coordinate search on the blueprint proportions. The unbounded fit traded parameters
+against each other (male chest width x1.9 with the waist x0.5) and the bounded one gained
+only ~0.02 IoU - the visual hull overestimates concave regions and arms, so it serves as a
+measurement, not as an automatic fit. Fixes from it, layer by layer: chest depth and waist
+(blueprint, both sexes); shoulder joints 0.025 H below the shoulder line, behind the trunk
+centre, narrower (sheet joints now within 0.2 cm); neck joint z -0.012 m; acromion 2 cm above
+the joint, sternum top and clavicle heads further back, C7 over the neck centre (skeleton);
+trapezius slope lower, upper / lower trapezius thinner, upper chest further back (muscles).
+IoU woman 0.64 -> 0.67, man 0.65 -> 0.67; shoulder top and neck profile within 1-2 cm.
+
+### Monster references (Zombie, Daemon, Daemon mit Fluegeln)
+
+`character_screenshot <prefix> monsters` renders the three monster references as A-pose sheets
+(front, left, back, 45 deg; `FUHGL_MONSTER=zombie|demon|demonw` for one). The demon is the
+fantasy mode `HumanMode::Demon` (`HumanModeParams::wings` for the winged one), built in the
+layer order:
+
+1. joints: tail chain off the pelvis (8 rig joints), wing joints off the chest (root, wrist,
+   outer corner, three ribs, claw) - all rig joints, so tail and wings move with the body;
+2. skeleton: horns from the forehead (keratin-coated bone, positions on the eye line);
+3. muscles: heavy V build - muscle layer and the lofted skin (`scaleLoft`: arm tubes, chest
+   cross sections; warrior / vampire now reach the loft the same way);
+4. skin: pointed ears, back spines, finger claws, hooves instead of feet (foot tissue off),
+   fangs, the wing membrane (`Skeleton::membranes`: triangle fan over the posed wing joints,
+   ~1 cm thick) and loose shorts (`addHumanPants`, skin-layer tubes per leg);
+5. hair: none.
+
+Look: deep red marbled skin, yellow slit-pupil eyes, dark ragged shorts with a belt
+(`Clothing::Pants`: legwear between `waistBand` and a jagged `hem`), dark keratin, dark red
+membranes. The zombie follows its reference with the same pants: bare torso, dark trousers
+torn off at mid-shin, greener skin. `CharacterBakeOptions::mode` bakes any fantasy mode into
+a character asset (all morph targets, look, gait); the MCP tool takes `mode: "demon"` and
+`wings`.
+
 ### Bind pose (A-pose) and clip posture
 
 Rig joints are built in the rigging A-pose of the measurement sheet: arms 40 deg from

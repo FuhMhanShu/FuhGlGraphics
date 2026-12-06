@@ -248,15 +248,18 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
     // human fantasy modes (skeleton -> musculature -> skin replaced per mode); exclusive with
     // the zombie mode, which rewrites the same stages
     const std::string modeName = argStr(a, "mode", "none");
-    if (modeName != "none" && modeName != "robot" && modeName != "warrior" && modeName != "vampire") {
-        if (err) *err = "unknown mode: " + modeName + " (none|robot|warrior|vampire)";
+    if (modeName != "none" && modeName != "robot" && modeName != "warrior" && modeName != "vampire" &&
+        modeName != "demon") {
+        if (err) *err = "unknown mode: " + modeName + " (none|robot|warrior|vampire|demon)";
         return jsonNull();
     }
     procedural::HumanModeParams mp;
     mp.mode = modeName == "robot" ? procedural::HumanMode::Robot
               : modeName == "warrior" ? procedural::HumanMode::Warrior
                                       : modeName == "vampire" ? procedural::HumanMode::Vampire
+                                      : modeName == "demon"   ? procedural::HumanMode::Demon
                                                               : procedural::HumanMode::Normal;
+    mp.wings = argBool(a, "wings", false);
     mp.strength = clampFloat(static_cast<float>(argNum(a, "modeStrength", 0.7)), 0.f, 1.f);
     mp.seed = seed;
     if (zombie && mp.mode != procedural::HumanMode::Normal) {

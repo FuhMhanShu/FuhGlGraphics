@@ -1713,6 +1713,10 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
     HumanBlueprint bp0 = deriveHumanBlueprint(traits, seed);
     bool strands = false;
     for (int c : opt.hairStrands) strands = strands || c > 0;
+    const HumanModeParams& mode = opt.mode;
+    const bool modeOn = mode.mode != HumanMode::Normal && mode.strength > 0.f && !zombie;
+    if (modeOn && (mode.mode == HumanMode::Robot || mode.mode == HumanMode::Demon)) bp0.hair = HairStyle::Bald;
+    if (bp0.hair == HairStyle::Bald) strands = false;
     bp0.strandHair = strands;
     HumanTraits fixedTraits = traits;
     fixedTraits.hair = bp0.hair; // targets keep the hair style of the base
@@ -1732,6 +1736,12 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
         if (zp) {
             zombifySkeleton(sd.skel, *zp);
             sd.anatomy = zombifyAnatomy(sd.anatomy, sd.skel, *zp);
+            // monster reference "Zombie": loose torn trousers down to mid-shin (zombifyLook)
+            if (!opt.nude && zp->decay > 0.f) addHumanPants(sd.skel, bp.stature, 0.565f, 0.215f, 1.05f);
+        }
+        if (modeOn) {
+            modeSkeleton(sd.skel, mode);
+            sd.anatomy = modeAnatomy(sd.anatomy, mode);
         }
         return sd;
     };
@@ -1746,6 +1756,7 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
 
     HumanLook look = deriveHumanLook(traits, seed);
     if (zombie) look = zombifyLook(look, *zombie);
+    if (modeOn) look = modeLook(look, mode);
     if (opt.nude) look.nude = true;
     const HumanBlueprint bpPaint = bp0;
     const Skeleton* baseSkel = &in.base.skel;
@@ -1824,6 +1835,7 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
     setupHumanFace(in);
 
     in.gait = deriveHumanGait(bp0);
+    if (modeOn) in.gait = modeGait(in.gait, mode);
     // the bind pose is the rigging A-pose (arms 40 deg); the clips start from relaxed arms
     in.posture = humanArmRestPosture(in.base.skel);
     in.hasPosture = true;

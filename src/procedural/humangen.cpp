@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -105,8 +106,8 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
     struct W { float sh, chW, chD, waW, waD, hiW, hiD; };
     const W kid{0.200f, 0.200f, 0.130f, 0.170f, 0.130f, 0.190f, 0.130f};
     // (waists from the measurement sheet: man 0.151 x 0.104 H, woman 0.134 x 0.096 H)
-    const W fem{0.205f, 0.182f, 0.130f, 0.128f, 0.092f, 0.245f, 0.140f};
-    const W mal{0.225f, 0.215f, 0.140f, 0.160f, 0.110f, 0.200f, 0.130f};
+    const W fem{0.190f, 0.182f, 0.117f, 0.115f, 0.099f, 0.245f, 0.140f};
+    const W mal{0.212f, 0.215f, 0.135f, 0.144f, 0.118f, 0.200f, 0.130f};
     const W& ad = male ? mal : fem;
     const float baby = 1.f + 0.35f * bp.babyFat;
     const float f0 = fat - 0.35f;
@@ -177,14 +178,16 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     // trunk: chest (root, upright ellipsoid) -> waist -> pelvis; the stoop shifts the upper
     // body forward relative to the pelvis
     const float r0 = 0.5f * bp.chestDepth;
-    const float yC = yHip + 0.68f * trunk;
+    // spine joints at the measurement sheet ratios (chest 0.716, waist 0.348, pelvis 0.036 of the
+    // trunk above the hip joints - the same for man and woman)
+    const float yC = yHip + 0.716f * trunk;
     const int torso = b.add("torso", -1, {0.f, yC, 0.012f * H * k}, r0,
                             {0.5f * bp.chestWidth / r0, 0.34f * trunk / r0, 1.f}, BodyPart::Torso);
     const float rw = 0.5f * bp.waistDepth;
-    const int waist = b.add("waist", torso, {0.f, yHip + 0.40f * trunk, 0.f}, rw,
+    const int waist = b.add("waist", torso, {0.f, yHip + 0.348f * trunk, 0.f}, rw,
                             {0.5f * bp.waistWidth / rw, 0.26f * trunk / rw, 1.f}, BodyPart::Torso);
     const float rp = 0.5f * bp.hipDepth;
-    const int pelvis = b.add("pelvis", waist, {0.f, yHip + 0.12f * trunk, -0.006f * H}, rp,
+    const int pelvis = b.add("pelvis", waist, {0.f, yHip + 0.036f * trunk, -0.003f * H}, rp,
                              {0.5f * bp.hipWidth / rp, 0.20f * trunk / rp, 1.f}, BodyPart::Torso);
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
@@ -209,7 +212,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
 
     // neck + head (face toward +Z), forward stoop for the elderly
     // (neck and head over the spine: sheet neck joint z -0.012 m, head centre z 0)
-    const int neck = b.add("neck", torso, {0.f, yShoulder + 0.35f * bp.neckLength, (-0.006f + 0.04f * k) * H},
+    const int neck = b.add("neck", torso, {0.f, yShoulder + 0.275f * bp.neckLength, (-0.007f + 0.04f * k) * H},
                            bp.neckR, {1.f, 1.25f, 1.f}, BodyPart::Neck);
     const Vec3 hc{0.f, yShoulder + bp.neckLength + 0.5f * hh - 0.02f * H * k, (0.001f + 0.07f * k) * H};
     const float rh = 0.5f * hh;
@@ -520,7 +523,8 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const std::string suf = sd == 0 ? "L" : "R";
-        const Vec3 sh{sx * 0.5f * bp.shoulderWidth, yShoulder - 0.035f * H, (0.004f + 0.025f * k) * H};
+        // (measurement sheet: joint 0.025 H below the shoulder line, slightly behind the trunk centre)
+        const Vec3 sh{sx * 0.5f * bp.shoulderWidth, yShoulder - 0.025f * H, (-0.0075f + 0.025f * k) * H};
         // joint ellipsoids ~ the link capsule radius (0.85 r) so joints do not bulge like
         // an action figure's ball joints
         const int s1 = b.add("shoulder" + suf, torso, sh, 1.1f * bp.upperArmR, {0.92f, 0.92f, 0.92f},
@@ -538,13 +542,15 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const std::string suf = sd == 0 ? "L" : "R";
-        const float hx = sx * 0.26f * bp.hipWidth; // hip joints 0.053-0.058 H off centre (sheet)
+        // sheet: hip joints 0.0529 H (man) / 0.0585 H (woman) off centre, knees x1.14 / x1.10,
+        // ankles x1.285 / x1.245 of that
+        const float hx = sx * lerpF(0.26f, male ? 0.2645f : 0.2388f, bp.puberty) * bp.hipWidth;
         const Vec3 hip{hx, yHip, -0.004f * H};
         const int l1 = b.add("hip" + suf, pelvis, hip, bp.thighR, {1.f, 1.f, 1.f}, BodyPart::LegUpper);
         // knees and ankles slightly outside the hips (sheet stance: 0.108 / 0.122 m vs 0.095)
-        const Vec3 kn{hx * 1.1f, yHip - bp.thigh, 0.010f * H + 0.012f * H * bp.elderly};
+        const Vec3 kn{hx * lerpF(1.1f, male ? 1.14f : 1.10f, bp.puberty), yHip - bp.thigh, 0.010f * H + 0.012f * H * bp.elderly};
         const int l2 = b.add("knee" + suf, l1, kn, bp.kneeR, {0.9f, 0.9f, 0.9f}, BodyPart::LegLower);
-        const Vec3 an{hx * 1.2f, bp.ankleHeight, -0.004f * H};
+        const Vec3 an{hx * lerpF(1.2f, male ? 1.285f : 1.245f, bp.puberty), bp.ankleHeight, -0.004f * H};
         const int l3 = b.add("ankle" + suf, l2, an, bp.ankleR, {1.f, 1.f, 1.f}, BodyPart::Foot);
         const float toeR = 0.19f * bp.footLength;
         b.add("toe" + suf, l3, {an.x + sx * 0.01f * H, 0.55f * toeR, an.z + 0.55f * bp.footLength}, toeR,
@@ -594,7 +600,10 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         }
     Skeleton s = std::move(b.s);
     s.finalize();
-    if (bp.anatomical) addHumanAnatomy(s, bp);
+    if (bp.anatomical) {
+        addHumanAnatomy(s, bp);
+        addHumanSheetSkin(s, bp);
+    }
     return s;
 }
 
@@ -728,7 +737,7 @@ HumanLook zombifyLook(const HumanLook& look, const ZombieParams& zp) {
         h.v = clamp01(h.v * lerpF(1.f, valMul, d));
         return hsvToRgb(h);
     };
-    z.skin = sicken(look.skin, 95.f, 0.4f, 0.72f, 0.16f);
+    z.skin = sicken(look.skin, 95.f, 0.7f, 0.44f, 0.34f); // reference: clearly green
     z.lips = fuhgl::math::lerp(look.lips, Vec3{0.24f, 0.17f, 0.21f}, d);
     z.iris = fuhgl::math::lerp(look.iris, Vec3{0.80f, 0.82f, 0.74f}, 0.4f + 0.6f * d); // milky
     z.sclera = fuhgl::math::lerp(look.sclera, Vec3{0.74f, 0.70f, 0.50f}, d);
@@ -743,16 +752,28 @@ HumanLook zombifyLook(const HumanLook& look, const ZombieParams& zp) {
     };
     z.top = fade(look.top);
     z.bottom = fade(look.bottom);
+    // monster reference "Zombie": bare torso, dark torn trousers ending raggedly at mid-shin
+    if (!look.nude && d > 0.f) {
+        z.clothing = Clothing::Pants;
+        z.waistBand = 0.565f;
+        z.hem = 0.215f;
+        z.hemJag = 0.035f;
+        z.bottom = fuhgl::math::lerp(fade(look.bottom), Vec3{0.032f, 0.026f, 0.021f}, 0.9f);
+    }
     z.shoes = fade(look.shoes);
     z.rot = std::fmax(look.rot, d);
     z.blood = std::fmax(look.blood, 0.85f * d);
     z.dirt = std::fmax(look.dirt, 0.25f + 0.45f * d);
     z.torn = std::fmax(look.torn, 0.55f * d);
+    if (z.clothing == Clothing::Pants) { // dark, worn trousers: torn at the hem, few holes
+        z.dirt = std::fmax(look.dirt, 0.03f * d);
+        z.torn = std::fmax(look.torn, 0.1f * d);
+    }
     z.roughness = lerpF(look.roughness, 0.7f, d);
     return z;
 }
 
-// --- 9. fantasy modes (robot, warrior, vampire) -------------------------------------------
+// --- 9. fantasy modes (robot, warrior, vampire, demon) ------------------------------------
 
 namespace {
 
@@ -762,6 +783,7 @@ float skeletonLowest(const Skeleton& skel) {
     float bottom = 1e9f;
     for (int i = 0; i < static_cast<int>(skel.nodes.size()); ++i) {
         const SkeletonNode& nd = skel.nodes[static_cast<std::size_t>(i)];
+        if (nd.noGeometry || nd.carve) continue; // only what is meshed stands on the floor
         bottom = std::fmin(bottom, skel.worldPos(i).y - nd.radius * nd.ellipsoid.y);
     }
     return bottom;
@@ -834,6 +856,229 @@ Vec3 robotShell(const HumanLook& look, const Vec3& p, float H, const std::vector
     return col;
 }
 
+/// @brief Lofted skin (measurement sheet) scaled for a mode's build: arm / leg tube radii and
+/// the chest cross sections (waist .. neck, peaking at the chest). The muscle layer does not
+/// shape a lofted skin, so a heavier or leaner build has to reach the loft itself.
+void scaleLoft(Skeleton& skel, float arm, float leg, float chestW, float chestD) {
+    if (!skel.loft) return;
+    auto L = std::make_shared<LoftSkin>(*skel.loft);
+    const auto isArm = [&](int j) {
+        const std::string& n = skel.nodes[static_cast<std::size_t>(j)].name;
+        return n.rfind("shoulder", 0) == 0 || n.rfind("elbow", 0) == 0;
+    };
+    for (LoftSkin::Tube& t : L->tubes)
+        for (float& r : t.r) r *= isArm(t.a) ? arm : leg;
+    const float y0 = skel.worldPos(L->spine[1]).y, y1 = skel.worldPos(L->spine[2]).y, y2 = skel.worldPos(L->spine[3]).y;
+    for (LoftSkin::Slice& sl : L->trunk) {
+        float w = 0.f;
+        if (sl.y > y0 && sl.y <= y1) w = (sl.y - y0) / std::fmax(1e-4f, y1 - y0);
+        else if (sl.y > y1 && sl.y < y2) w = 1.f - 0.5f * (sl.y - y1) / std::fmax(1e-4f, y2 - y1);
+        sl.halfWidth *= 1.f + (chestW - 1.f) * w;
+        sl.halfDepth *= 1.f + (chestD - 1.f) * w;
+    }
+    skel.loft = L;
+}
+
+/// @brief z of the back surface of the lofted trunk at height y (rest frame).
+float loftBackZ(const Skeleton& skel, float y, float fallback) {
+    if (!skel.loft || skel.loft->trunk.size() < 2) return fallback;
+    const auto& T = skel.loft->trunk;
+    std::size_t i = 0;
+    while (i + 2 < T.size() && y > T[i + 1].y) ++i;
+    const float t = clamp01((y - T[i].y) / std::fmax(1e-5f, T[i + 1].y - T[i].y));
+    return lerpF(T[i].zMid - T[i].halfDepth, T[i + 1].zMid - T[i + 1].halfDepth, t);
+}
+
+/// @brief Demon (monster reference "Daemon" / "Daemon_mit_Fluegeln"), built in the layer
+/// order joints -> skeleton -> muscles -> skin -> hair. Positions are the reference's, in
+/// units of its image height (head top at 0.971 = stature, horn tips at 1.0), z + = front.
+void demonSkeleton(Skeleton& skel, const HumanModeParams& mp, float s, float H) {
+    const float k = H / 0.971f;
+    const auto W = [k](float x, float y, float z) { return Vec3{x * k, y * k, z * k}; };
+    // a node at the world point `at`; `link` = capsule to the parent, else a free (structural) shape
+    const auto add = [&](const std::string& name, int parent, const Vec3& at, float r, const Vec3& ell, BodyPart part,
+                         bool link, float blend = 1.f) {
+        if (parent < 0) return -1;
+        const int i = skel.addNode(name, parent, at - skel.worldPos(parent), r, ell, part, blend);
+        SkeletonNode& nd = skel.nodes[static_cast<std::size_t>(i)];
+        nd.linkToParent = link;
+        nd.structural = !link;
+        skel.finalize(); // world positions for the next child (Body nodes keep their indices)
+        return nodeNamed(skel, name);
+    };
+    const int pelvis = nodeNamed(skel, "pelvis"), torso = nodeNamed(skel, "torso"), head = nodeNamed(skel, "head");
+    const Vec3 hc = head >= 0 ? skel.worldPos(head) : Vec3{0.f, H * 0.93f, 0.f};
+    // head features hang on the eye line (reference: eyes at 0.908): our head proportions
+    // differ from the reference's a little, the horns must still grow out of the forehead
+    const int eyeN = nodeNamed(skel, "eyeL");
+    const float dyEye = eyeN >= 0 ? skel.worldPos(eyeN).y - 0.908f * k : 0.f;
+    // fingertips / ears before nodes are added (tissue indices move with every finalize)
+    Vec3 tips[2][5];
+    Vec3 hands[2];
+    for (int sd = 0; sd < 2; ++sd) {
+        const std::string S = sd == 0 ? "L" : "R";
+        for (int m = 0; m < 4; ++m) {
+            const int t = nodeNamed(skel, "finger" + std::to_string(m) + S + "_4");
+            tips[sd][m] = t >= 0 ? skel.worldPos(t) : Vec3{};
+        }
+        const int th = nodeNamed(skel, "thumb" + S + "_3");
+        tips[sd][4] = th >= 0 ? skel.worldPos(th) : Vec3{};
+        const int wr = nodeNamed(skel, "wrist" + S);
+        hands[sd] = wr >= 0 ? skel.worldPos(wr) : Vec3{};
+    }
+
+    // 1. joints: tail chain off the pelvis, wing joints off the chest (rig joints, so both
+    // follow the body and can be animated)
+    {
+        const float tp[8][4] = {{0.f, 0.505f, -0.050f, 0.016f},  {0.004f, 0.46f, -0.100f, 0.013f},
+                                {0.010f, 0.40f, -0.125f, 0.011f}, {0.018f, 0.34f, -0.140f, 0.010f},
+                                {0.030f, 0.28f, -0.150f, 0.009f}, {0.050f, 0.225f, -0.160f, 0.008f},
+                                {0.078f, 0.19f, -0.180f, 0.007f}, {0.098f, 0.176f, -0.198f, 0.006f}};
+        int prev = pelvis;
+        for (int i = 0; i < 8; ++i) {
+            const float sc = i == 0 ? 1.f : s;
+            prev = add("tail" + std::to_string(i), prev, W(tp[i][0], tp[i][1], tp[i][2]), tp[i][3] * k * (0.5f + 0.5f * sc),
+                       {1.f, 1.f, 1.f}, BodyPart::Tail, i > 0, i == 0 ? 1.f : 0.5f);
+        }
+    }
+    if (mp.wings) {
+        for (int sd = 0; sd < 2; ++sd) {
+            const float sx = sd == 0 ? -1.f : 1.f;
+            const std::string S = sd == 0 ? "L" : "R";
+            const float ws = 0.4f + 0.6f * s; // span grows with the strength
+            const auto P = [&](float x, float y, float z) {
+                const Vec3 root = W(sx * 0.045f, 0.745f, -0.055f);
+                return root + (W(sx * x, y, z) - root) * ws;
+            };
+            const int root = add("wingRoot" + S, torso, P(0.045f, 0.745f, -0.055f), 0.014f * k, {1.f, 1.f, 1.f}, BodyPart::Fin,
+                                 false, 0.3f);
+            const int wr = add("wingWrist" + S, root, P(0.262f, 0.972f, -0.118f), 0.010f * k, {1.f, 1.f, 1.f}, BodyPart::Fin,
+                               true, 0.3f);
+            add("wingOuter" + S, wr, P(0.365f, 0.808f, -0.125f), 0.0035f * k, {1.f, 1.f, 1.f}, BodyPart::Fin, true, 0.3f);
+            add("wingLow" + S, wr, P(0.330f, 0.628f, -0.123f), 0.003f * k, {1.f, 1.f, 1.f}, BodyPart::Fin, true, 0.3f);
+            add("wingBottom" + S, wr, P(0.215f, 0.553f, -0.110f), 0.003f * k, {1.f, 1.f, 1.f}, BodyPart::Fin, true, 0.3f);
+            add("wingInner" + S, wr, P(0.078f, 0.600f, -0.060f), 0.003f * k, {1.f, 1.f, 1.f}, BodyPart::Fin, true, 0.3f);
+            add("wingClaw" + S, wr, P(0.263f, 0.997f, -0.118f), 0.0012f * k, {1.f, 1.f, 1.f}, BodyPart::Fin, true, 0.3f);
+        }
+    }
+
+    // 2. skeleton: horns out of the skull (keratin over a bone core: hard-edged bone parts)
+    for (int sd = 0; sd < 2; ++sd) {
+        const float sx = sd == 0 ? -1.f : 1.f;
+        const std::string S = sd == 0 ? "L" : "R";
+        const float hp[5][4] = {{0.032f, 0.930f, 0.030f, 0.013f}, {0.056f, 0.953f, 0.022f, 0.011f},
+                                {0.071f, 0.974f, 0.012f, 0.0085f}, {0.072f, 0.989f, 0.002f, 0.005f},
+                                {0.064f, 1.000f, -0.006f, 0.0012f}};
+        const Vec3 base = Vec3{sx * hp[0][0] * k, hp[0][1] * k + dyEye, hc.z + hp[0][2] * k};
+        int prev = head;
+        for (int i = 0; i < 5; ++i) {
+            const Vec3 pt{sx * hp[i][0] * k, hp[i][1] * k + dyEye, hc.z + hp[i][2] * k};
+            prev = add("horn" + S + std::to_string(i), prev, base + (pt - base) * s, hp[i][3] * k * (0.6f + 0.4f * s),
+                       {1.f, 1.f, 1.f}, BodyPart::Bone, i > 0);
+        }
+    }
+
+    // 3. muscles: heavy, V-shaped build (broad chest, thick arms); the lofted skin follows
+    for (SkeletonNode& nd : skel.nodes)
+        if (nd.layer == TissueLayer::Muscle && nd.part != BodyPart::Head) nd.radius *= 1.f + 0.12f * s;
+    scaleLoft(skel, 1.f + 0.24f * s, 1.f + 0.07f * s, 1.f + 0.11f * s, 1.f + 0.07f * s);
+
+    // 4. skin: pointed ears, back spines, claws, hooves, fangs, wing membranes
+    for (int i = 0; i < static_cast<int>(skel.nodes.size()); ++i) {
+        SkeletonNode& nd = skel.nodes[static_cast<std::size_t>(i)];
+        if (nd.name == "earL" || nd.name == "earR") nd.ellipsoid = fuhgl::math::lerp(nd.ellipsoid, Vec3{0.30f, 1.35f, 0.72f}, s);
+        if (nd.part == BodyPart::Hair) { // bald
+            nd.radius *= lerpF(1.f, 0.04f, clamp01(1.6f * s));
+            nd.ellipsoid = nd.ellipsoid * lerpF(1.f, 0.3f, clamp01(1.6f * s));
+        }
+    }
+    for (int sd = 0; sd < 2; ++sd) {
+        const float sx = sd == 0 ? -1.f : 1.f;
+        const std::string S = sd == 0 ? "L" : "R";
+        const int ear = nodeNamed(skel, "ear" + S);
+        if (ear >= 0) { // elf-like point, out and up to the brow line
+            const Vec3 e = skel.worldPos(ear);
+            const Vec3 tip{sx * 0.072f * k, 0.934f * k + dyEye, e.z - 0.014f * k};
+            const int e0 = add("earPoint" + S + "0", ear, e + Vec3{sx * 0.002f * k, 0.008f * k, -0.002f * k}, 0.0065f * k,
+                               {0.45f, 1.f, 1.f}, BodyPart::Head, false, 0.3f);
+            add("earPoint" + S + "1", e0, e + (tip - e) * s, 0.0012f * k, {1.f, 1.f, 1.f}, BodyPart::Head, true, 0.3f);
+        }
+        // claws on the fingertips (dark keratin points along the finger)
+        const int hand = nodeNamed(skel, "hand" + S);
+        for (int m = 0; m < 5; ++m) {
+            const Vec3 t = tips[sd][m];
+            if (hand < 0 || fuhgl::math::length(t) < 1e-6f) continue;
+            const Vec3 dir = fuhgl::math::normalize(t - hands[sd]);
+            const int c0 = add("claw" + S + std::to_string(m) + "a", hand, t, 0.0032f * k, {1.f, 1.f, 1.f}, BodyPart::Bone, false);
+            add("claw" + S + std::to_string(m) + "b", c0, t + dir * (0.012f * k * s), 0.0006f * k, {1.f, 1.f, 1.f},
+                BodyPart::Bone, true);
+        }
+    }
+    // hooves instead of human feet: the foot tissue goes, a keratin hoof ends the shin
+    for (SkeletonNode& nd : skel.nodes)
+        if (nd.part == BodyPart::Foot && nd.layer != TissueLayer::Body && s > 0.5f) nd.noGeometry = true;
+    for (int sd = 0; sd < 2; ++sd) {
+        const std::string S = sd == 0 ? "L" : "R";
+        const int an = nodeNamed(skel, "ankle" + S), kn = nodeNamed(skel, "knee" + S);
+        if (an < 0 || s <= 0.5f) continue;
+        float rAnkle = 0.012f * k;
+        if (skel.loft)
+            for (const LoftSkin::Tube& t : skel.loft->tubes)
+                if (t.a == kn) rAnkle = t.r[8];
+        const Vec3 A = skel.worldPos(an);
+        const int h0 = add("hoof" + S + "0", an, Vec3{A.x, A.y + 0.004f * k, A.z + 0.002f * k}, 1.1f * rAnkle / 0.85f,
+                           {1.f, 1.f, 1.f}, BodyPart::Bone, false);
+        // sole exactly on the floor (centre = radius * ell.y)
+        add("hoof" + S + "1", h0, Vec3{A.x, 0.021f * k * 0.8f, A.z + 0.012f * k}, 0.021f * k, {1.1f, 0.8f, 1.55f},
+            BodyPart::Bone, true);
+    }
+    // back spines along the thoracic spine, pointing back and a little up
+    {
+        const float sy[6] = {0.735f, 0.708f, 0.681f, 0.654f, 0.627f, 0.600f};
+        const float sl[6] = {0.022f, 0.030f, 0.032f, 0.030f, 0.026f, 0.020f};
+        for (int i = 0; i < 6; ++i) {
+            const float y = sy[i] * k;
+            const float zb = loftBackZ(skel, y, -0.07f * k) + 0.004f * k;
+            const float L = sl[i] * k * s, r = (0.0055f + 0.08f * sl[i]) * k * (0.6f + 0.4f * s);
+            const int b = add("dspine" + std::to_string(i), torso, Vec3{0.f, y, zb}, r, {1.f, 1.f, 1.f}, BodyPart::Bone, false);
+            add("dspine" + std::to_string(i) + "t", b, Vec3{0.f, y + 0.35f * L, zb - L}, 0.0008f * k, {1.f, 1.f, 1.f},
+                BodyPart::Bone, true);
+        }
+    }
+    // tail tip: flat arrowhead (flat in x, like the reference side view)
+    {
+        const int t7 = nodeNamed(skel, "tail7");
+        const int a = add("tailSpade0", t7, W(0.106f, 0.180f, -0.210f), 0.026f * k * (0.5f + 0.5f * s), {0.3f, 0.75f, 1.f},
+                          BodyPart::Bone, false);
+        add("tailSpade1", a, W(0.116f, 0.170f, -0.246f), 0.0012f * k, {1.f, 1.f, 1.f}, BodyPart::Bone, true);
+    }
+    // fangs over the lower lip
+    const int lipU = nodeNamed(skel, "lipUpper");
+    const float hh = H / 7.5f;
+    for (int sd = 0; sd < 2 && lipU >= 0; ++sd) {
+        const float side = sd == 0 ? -1.f : 1.f;
+        addBonePart(skel, sd == 0 ? "fangL" : "fangR", lipU,
+                    skel.worldPos(lipU) + Vec3{side * 0.06f * hh, -0.030f * hh, 0.012f * hh}, 0.006f * hh * (0.5f + s),
+                    {0.7f, 2.3f, 0.7f});
+    }
+    skel.finalize();
+    // ragged shorts of the reference: loose legwear volume down to the hem (look: 0.345)
+    addHumanPants(skel, H, 0.555f, 0.345f, 1.f + 0.15f * s);
+    // wing membranes between the wing joints (fan from the wrist)
+    if (mp.wings) {
+        for (const char* S : {"L", "R"}) {
+            const std::string sf(S);
+            Skeleton::Membrane m;
+            m.halfThickness = 0.003f * k;
+            for (const char* nm : {"wingWrist", "wingOuter", "wingLow", "wingBottom", "wingInner", "wingRoot"}) {
+                const int j = nodeNamed(skel, nm + sf);
+                if (j >= 0) m.ring.push_back(j);
+            }
+            if (m.ring.size() >= 3) skel.membranes.push_back(m);
+        }
+    }
+}
+
 } // namespace
 
 void modeSkeleton(Skeleton& skel, const HumanModeParams& mp) {
@@ -872,6 +1117,7 @@ void modeSkeleton(Skeleton& skel, const HumanModeParams& mp) {
                 nd.radius *= 1.f + 0.12f * s;
             if (nd.part == BodyPart::Hand) nd.radius *= 1.f + 0.08f * s;
         }
+        scaleLoft(skel, 1.f + 0.15f * s, 1.f + 0.10f * s, 1.f + 0.06f * s, 1.f + 0.04f * s);
         if (mp.boneArmor) {
             for (int sd = 0; sd < 2; ++sd) {
                 const std::string suf = sd == 0 ? "L" : "R";
@@ -903,6 +1149,8 @@ void modeSkeleton(Skeleton& skel, const HumanModeParams& mp) {
                 }
             }
         }
+    } else if (mp.mode == HumanMode::Demon) {
+        demonSkeleton(skel, mp, s, H);
     } else if (mp.mode == HumanMode::Vampire) {
         for (int i = 0; i < kept; ++i) {
             SkeletonNode& nd = skel.nodes[static_cast<std::size_t>(i)];
@@ -919,6 +1167,7 @@ void modeSkeleton(Skeleton& skel, const HumanModeParams& mp) {
             if (nd.name.rfind("ear", 0) == 0)
                 nd.ellipsoid = fuhgl::math::lerp(nd.ellipsoid, Vec3{0.34f, 1.55f, 0.72f}, s);
         }
+        scaleLoft(skel, 1.f - 0.10f * s, 1.f - 0.10f * s, 1.f - 0.07f * s, 1.f);
         const int lipU = nodeNamed(skel, "lipUpper");
         for (int sd = 0; sd < 2; ++sd) { // canines protruding over the lower lip
             const float side = sd == 0 ? -1.f : 1.f;
@@ -953,6 +1202,12 @@ Anatomy modeAnatomy(const Anatomy& an, const HumanModeParams& mp) {
             m.detailAmp = an.detailAmp * (1.f + 1.5f * s);
             m.fatThickness = an.fatThickness * (1.f - 0.6f * s);
             m.sagAmp = an.sagAmp * (1.f - 0.3f * s);
+            break;
+        case HumanMode::Demon: // hard, defined muscles, little fat
+            m.muscleBlendK = an.muscleBlendK * (1.f - 0.3f * s);
+            m.detailAmp = an.detailAmp * (1.f + 0.6f * s);
+            m.fatThickness = an.fatThickness * (1.f - 0.7f * s);
+            m.sagAmp = an.sagAmp * (1.f - 0.6f * s);
             break;
         case HumanMode::Vampire: // thin, sinewy, no fat, more tendon detail
             m.muscleBlendK = an.muscleBlendK * (1.f - 0.4f * s);
@@ -993,6 +1248,27 @@ HumanLook modeLook(const HumanLook& look, const HumanModeParams& mp) {
             m.roughness = lerpF(look.roughness, 0.88f, s); // leathery
             break;
         }
+        case HumanMode::Demon: { // reference: deep red marbled skin, yellow slit eyes, ragged dark shorts
+            m.clothing = Clothing::Pants;
+            m.waistBand = 0.555f;
+            m.hem = 0.345f;
+            m.hemJag = 0.035f;
+            m.belt = true;
+            m.bottom = Vec3{0.02f, 0.018f, 0.018f};
+            m.demon = s;
+            m.slitPupil = true;
+            m.keratinColor = Vec3{0.045f, 0.04f, 0.04f};
+            m.wingColor = Vec3{0.04f, 0.006f, 0.008f};
+            m.beltColor = Vec3{0.30f, 0.24f, 0.08f};
+            m.skin = fuhgl::math::lerp(look.skin, Vec3{0.21f, 0.02f, 0.016f}, s);
+            m.lips = fuhgl::math::lerp(look.lips, Vec3{0.08f, 0.01f, 0.01f}, s);
+            m.iris = fuhgl::math::lerp(look.iris, Vec3{0.95f, 0.68f, 0.05f}, s);
+            m.sclera = fuhgl::math::lerp(look.sclera, Vec3{0.82f, 0.60f, 0.08f}, s);
+            m.hairDensity = 0.f;
+            m.facialHair = 0.f;
+            m.roughness = lerpF(look.roughness, 0.55f, s);
+            break;
+        }
         case HumanMode::Vampire: {
             m.clothing = Clothing::None;
             m.vein = s;
@@ -1029,6 +1305,12 @@ Gait modeGait(const Gait& gait, const HumanModeParams& mp) {
             g.liftHeight = lerpF(gait.liftHeight, gait.liftHeight * 1.15f, s);
             g.armSwing = lerpF(gait.armSwing, gait.armSwing * 0.9f, s);
             break;
+        case HumanMode::Demon: // heavy, long, swaggering strides
+            g.cycleHz = lerpF(gait.cycleHz, gait.cycleHz * 0.88f, s);
+            g.strideLength = lerpF(gait.strideLength, gait.strideLength * 1.2f, s);
+            g.armSwing = lerpF(gait.armSwing, gait.armSwing * 1.15f, s);
+            g.spineWaveAmp = lerpF(gait.spineWaveAmp, gait.spineWaveAmp * 1.6f, s);
+            break;
         case HumanMode::Vampire: // long, gliding, barely lifted steps
             g.cycleHz = lerpF(gait.cycleHz, gait.cycleHz * 0.85f, s);
             g.strideLength = lerpF(gait.strideLength, gait.strideLength * 1.3f, s);
@@ -1045,7 +1327,7 @@ Gait modeGait(const Gait& gait, const HumanModeParams& mp) {
 void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& bp,
                 const HumanLook& look, const Anatomy& an) {
     if (!skel.finalized() || surf.mesh.vertexCount() == 0) return;
-    enum Region { Skin, Top, Bottom, Shoes, HairR, EyeR, Ear, Lips, Lid, BoneR };
+    enum Region { Skin, Top, Bottom, Shoes, HairR, EyeR, Ear, Lips, Lid, BoneR, Keratin, Wing };
     const int n = static_cast<int>(skel.nodes.size());
     // region per node from body part + clothing style
     std::vector<int> region(static_cast<std::size_t>(n), Skin);
@@ -1076,6 +1358,13 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
         if (nd.name.rfind("lipUpper", 0) == 0 || nd.name.rfind("lipLower", 0) == 0 || nd.name.rfind("lipBow", 0) == 0) r = Lips;
         if (nd.name.rfind("lid", 0) == 0) r = Lid;
         if (nd.name == "head") headNode = i;
+        // demon: horns, back spines, claws, tail tip are keratin; wings their own skin
+        if (nd.name.rfind("horn", 0) == 0 || nd.name.rfind("dspine", 0) == 0 || nd.name.rfind("claw", 0) == 0 ||
+            nd.name.rfind("tailSpade", 0) == 0 || nd.name.rfind("wingClaw", 0) == 0 || nd.name.rfind("hoof", 0) == 0)
+            r = Keratin;
+        else if (nd.name.rfind("wing", 0) == 0)
+            r = Wing;
+        if (cl == Clothing::Pants && (r == Top || r == Bottom || r == Shoes)) r = Skin; // by height, below
         region[static_cast<std::size_t>(i)] = r;
     }
     const Vec3 hc = headNode >= 0 ? skel.worldPos(headNode) : Vec3{0.f, bp.stature, 0.f};
@@ -1115,6 +1404,8 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
     }();
     WoundShader wounds;
     wounds.init(skel, an);
+    const Vec3 kneeL = nodePos("kneeL", Vec3{-0.1f * H, 0.28f * H, 0.f}), kneeR = nodePos("kneeR", Vec3{0.1f * H, 0.28f * H, 0.f});
+    const bool pants = cl == Clothing::Pants && !look.nude;
 
     for (std::uint32_t vi = 0; vi < surf.mesh.vertexCount(); ++vi) {
         float* v = &surf.mesh.vertices[vi * 11];
@@ -1126,6 +1417,21 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
         // shoulder), an ellipsoid belongs to its own node
         const int node = (prim.capsule && prim.layer == TissueLayer::Body) ? skel.nodes[prim.node].parent : prim.node;
         int reg = region[static_cast<std::size_t>(std::max(0, node))];
+        // Clothing::Pants: legwear between the waist band and a (ragged) hem, by height
+        bool beltBand = false;
+        if (pants && reg == Skin &&
+            (prim.part == BodyPart::Torso || prim.part == BodyPart::LegUpper || prim.part == BodyPart::LegLower ||
+             prim.part == BodyPart::Foot)) {
+            const Vec3& kn = p.x < 0.f ? kneeL : kneeR;
+            const float ang = std::atan2(p.z - kn.z, p.x - kn.x) / kTwoPi + 0.5f;
+            const float tri = std::fabs(std::fmod(ang * 7.f + 0.13f * std::sin(p.y * 40.f / H), 1.f) - 0.5f) * 2.f;
+            const float hemY = (look.hem - look.hemJag * (1.f - tri) * (0.7f + 0.3f * std::sin(ang * 23.f))) * H;
+            const float top = look.waistBand * H;
+            if (p.y >= hemY && p.y <= top) {
+                reg = Bottom;
+                beltBand = look.belt && p.y > top - 0.012f * H;
+            }
+        }
         const Vec3 q = (p - hc) / hh; // head-local coordinates in head heights
         const float fine = nz.fbm3(p.x * 60.f / H, p.y * 60.f / H, p.z * 60.f / H, 2, Noise::Base::Simplex);
         const float coarse = nz.fbm3(p.x * 8.f / H + 4.f, p.y * 8.f / H, p.z * 8.f / H - 2.f, 3,
@@ -1168,8 +1474,24 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                 Vec3 iris = look.iris * streak * lerpF(0.65f, 1.15f, std::sqrt(irisT));
                 col = fuhgl::math::lerp(col, look.iris * 0.35f, fuhgl::math::smoothstep(0.66f, 0.69f, fw)); // limbus
                 col = fuhgl::math::lerp(col, iris, fuhgl::math::smoothstep(0.70f, 0.73f, fw));
-                col = fuhgl::math::lerp(col, Vec3{0.02f, 0.02f, 0.02f},
-                                        fuhgl::math::smoothstep(0.935f, 0.95f, fw) * (1.f - 0.7f * look.rot));
+                if (look.slitPupil) { // vertical slit (demon)
+                    const float slit = (1.f - fuhgl::math::smoothstep(0.03f, 0.05f, std::fabs(dv.x))) *
+                                       fuhgl::math::smoothstep(0.76f, 0.8f, fw);
+                    col = fuhgl::math::lerp(col, Vec3{0.02f, 0.015f, 0.01f}, slit);
+                } else {
+                    col = fuhgl::math::lerp(col, Vec3{0.02f, 0.02f, 0.02f},
+                                            fuhgl::math::smoothstep(0.935f, 0.95f, fw) * (1.f - 0.7f * look.rot));
+                }
+                break;
+            }
+            case Keratin: { // dark horn with growth rings
+                const float rings = 0.82f + 0.18f * std::sin(p.y * 900.f / H + 2.f * fine);
+                col = look.keratinColor * rings * (0.9f + 0.15f * fine);
+                break;
+            }
+            case Wing: { // bones in the body's red, the membrane darker
+                const float onBone = 1.f - fuhgl::math::smoothstep(0.001f * H, 0.003f * H, primDistance(prim, p));
+                col = fuhgl::math::lerp(look.wingColor * (0.88f + 0.2f * coarse + 0.05f * fine), skin, 0.8f * onBone);
                 break;
             }
             case Top: case Bottom: case Shoes: {
@@ -1179,11 +1501,12 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                     c = fuhgl::math::lerp(c, Vec3{0.95f, 0.95f, 0.93f},
                                           0.7f * fuhgl::math::smoothstep(0.3f, 0.4f, std::sin(p.y * 75.f / H * kTwoPi * 0.1f)));
                 if (reg == Shoes && p.y < 0.012f * H) c = Vec3{0.08f, 0.07f, 0.07f}; // sole
+                if (beltBand) c = look.beltColor;
                 col = c * (0.86f + 0.22f * coarse + 0.06f * fine);
                 if (look.dirt > 0.f) {
                     const float dm = fuhgl::math::smoothstep(0.55f - 0.4f * look.dirt, 0.85f - 0.4f * look.dirt,
                                                              0.5f + 0.5f * coarse + 0.3f * (1.f - p.y / H));
-                    col = fuhgl::math::lerp(col, dirtColor, 0.6f * dm);
+                    col = fuhgl::math::lerp(col, dirtColor, 0.6f * dm * clamp01(2.5f * look.dirt)); // little dirt: few stains
                 }
                 // torn cloth: skin shows through the holes
                 if (look.torn > 0.f) {
@@ -1253,7 +1576,8 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                                         fuhgl::math::smoothstep(0.045f, 0.06f, bx) * (1.f - fuhgl::math::smoothstep(0.255f, 0.275f, bx)) * front;
                     const float strands = 0.88f + 0.12f * std::sin(q.x * 180.f + q.y * 90.f + 3.f * fine);
                     const Vec3 browCol = fuhgl::math::lerp(look.hair * 0.55f, Vec3{0.16f, 0.11f, 0.08f}, 0.45f);
-                    col = fuhgl::math::lerp(col, browCol, 0.95f * browM * strands * (0.35f + 0.65f * clamp01(bp.age / 3.f)));
+                    col = fuhgl::math::lerp(col, browCol, 0.95f * browM * strands * (0.35f + 0.65f * clamp01(bp.age / 3.f)) *
+                                                          (1.f - look.demon));
                     // cheek blush, soft shade under the eyes, nostril shadow
                     const float cheek = std::exp(-((bx - 0.2f) * (bx - 0.2f) + (q.y - eyeQ + 0.135f) * (q.y - eyeQ + 0.135f)) / 0.006f) *
                                         front * (0.3f + 0.5f * bp.babyFat);
@@ -1312,7 +1636,12 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
             reg = Skin;
         }
         // large open wounds (flesh by depth, fat rim, bruise ring) and exposed bone
-        const int boneNode = reg == BoneR ? prim.node : wounds.boneAt(p);
+        int boneNode = reg == BoneR ? prim.node : (reg == Keratin ? -1 : wounds.boneAt(p));
+        if (boneNode >= 0 && region[static_cast<std::size_t>(boneNode)] == Keratin) { // horn base etc.
+            col = look.keratinColor * (0.82f + 0.18f * std::sin(p.y * 900.f / H + 2.f * fine)) * (0.9f + 0.15f * fine);
+            reg = Keratin;
+            boneNode = -1;
+        }
         if (boneNode >= 0) {
             col = boneColor(skel, boneNode, p, fine);
             reg = BoneR;
@@ -1331,6 +1660,14 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
             col = col * (1.f - 0.18f * line * fade); // healed dent under the scar
             col = fuhgl::math::lerp(col, look.scarColor * (0.9f + 0.2f * fine),
                                     0.8f * line * fade * look.scar);
+        }
+        // demon mode: marbled skin (darker patches, fine dark veins); hooves on the feet
+        if (look.demon > 0.f && skinLike) {
+            const float patch = 0.5f + 0.5f * nz.fbm3(p.x * 16.f / H + 7.f, p.y * 16.f / H, p.z * 16.f / H - 3.f, 2,
+                                                      Noise::Base::Simplex);
+            const float vein = 1.f - fuhgl::math::smoothstep(
+                0.f, 0.05f, std::fabs(nz.simplex3(p.x * 45.f / H - 1.f, p.y * 45.f / H, p.z * 45.f / H + 2.f)));
+            col = col * (1.f - look.demon * (0.28f * fuhgl::math::smoothstep(0.55f, 0.68f, patch) + 0.18f * vein));
         }
         // vampire mode: blue veins on neck, temples, wrists and backs of the hands
         if (look.vein > 0.f && skinLike) {
