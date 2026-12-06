@@ -11,6 +11,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - The remaining GLSL literals (particle billboard/emit/integrate, character morph, pose driver, skinning, skin/eye pixel, SSSS) moved to `shaders/particles/` and `shaders/character/`, looked up with `shader::embeddedSource(name)`; the build embeds `.comp` files as well. Shader text is byte-identical except two ASCII-only comment fixes.
 
+### Added (editor: OS file drop)
+
+- Files dropped onto the editor window are opened (`.fasset`) or imported (`.glb`/`.gltf`) via `EditorApp::dropFiles`, using FuhGLCore's new `Window::setDropCallback` (F53: Win32 `WM_DROPFILES`, X11 XDND, Cocoa drag destination). Guarded by `FUHGL_WINDOW_DROP_F53`, so older cores still build. `editor_smoke` covers `dropFiles`.
+
 ### Added (12e: burnt-down trees and bushes stay as charred remnants)
 
 - With the live simulation coupled to the `WorldStreamer`, a vegetation placement that no longer survives and stands on a burn scar (`char > 0.35`) is drawn as a charred remnant (same LOD chain, dark matte material, material ID from the batch setup) instead of vanishing; drought-withered plants still thin out. One extra `InstanceBatch` per prototype, created on first burn. `StreamStats::charredInstances`; `gl_smoke_streaming` checks it.

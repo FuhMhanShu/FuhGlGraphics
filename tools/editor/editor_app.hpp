@@ -78,6 +78,10 @@ public:
     const std::string& browseDir() const { return browseDir_; }
     /// Entry `index`: folder -> enter it, .fasset -> open, glTF -> import, image -> no-op (false).
     bool openAsset(int index);
+    /// @brief Files dropped onto the window (Window::setDropCallback): the first .fasset is opened,
+    /// every .glb/.gltf is imported under the selection, other types are ignored (logged).
+    /// @return the number of files that were opened or imported
+    int dropFiles(const std::vector<std::string>& paths);
     /// Shows the thumbnail of entry `index` in the preview (nullptr texture for folders/unsupported).
     void previewAsset(int index);
     bool assetIsDir(int index) const;
