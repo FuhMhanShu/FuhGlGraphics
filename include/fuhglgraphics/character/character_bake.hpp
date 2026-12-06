@@ -53,6 +53,9 @@ struct CharacterBakeOptions {
     /// along a plane through the neck; 0 = the head keeps the body resolution
     std::vector<int> headResolutions{220, 120, 0, 0, 0};
     std::uint32_t textureSize = 512; ///< detail / wrinkle / iris map resolution (tiling maps)
+    /// @brief Humans: fantasy mode (robot, warrior, vampire, demon) applied to every shape,
+    /// the look and the gait (exclusive with the zombie mode)
+    procedural::HumanModeParams mode{};
 };
 
 /// @brief Bakes a human (or, with `zombie`, a human zombie) character asset.

@@ -370,6 +370,39 @@ float loftSdf(const LoftSkin& L, const Skeleton& skel, const Vec3& p) {
     return d;
 }
 
+/// @brief Unsigned distance from p to the triangle abc.
+float triangleDistance(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
+    using fuhgl::math::cross;
+    using fuhgl::math::dot;
+    const Vec3 ba = b - a, cb = c - b, ac = a - c, pa = p - a, pb = p - b, pc = p - c;
+    const Vec3 nor = cross(ba, ac);
+    const auto sgn = [](float v) { return v >= 0.f ? 1.f : -1.f; };
+    const auto seg = [&](const Vec3& e, const Vec3& q) {
+        const float t = fuhgl::math::clamp(dot(e, q) / std::fmax(1e-12f, dot(e, e)), 0.f, 1.f);
+        const Vec3 d = e * t - q;
+        return dot(d, d);
+    };
+    float d2;
+    if (sgn(dot(cross(ba, nor), pa)) + sgn(dot(cross(cb, nor), pb)) + sgn(dot(cross(ac, nor), pc)) < 2.f)
+        d2 = std::fmin(std::fmin(seg(ba, pa), seg(cb, pb)), seg(ac, pc));
+    else
+        d2 = dot(nor, pa) * dot(nor, pa) / std::fmax(1e-12f, dot(nor, nor));
+    return std::sqrt(d2);
+}
+
+/// @brief Membranes of the skeleton (wing skin): triangle fans over the posed joints.
+float membraneSdf(const Skeleton& skel, const Vec3& p) {
+    float d = 1e9f;
+    for (const Skeleton::Membrane& m : skel.membranes) {
+        if (m.ring.size() < 3) continue;
+        const Vec3 o = skel.worldPos(m.ring[0]);
+        for (std::size_t i = 1; i + 1 < m.ring.size(); ++i)
+            d = std::fmin(d, triangleDistance(p, o, skel.worldPos(m.ring[i]), skel.worldPos(m.ring[i + 1])) -
+                                 m.halfThickness);
+    }
+    return d;
+}
+
 /// @brief Hot-path layered SDF (bone / muscle / skin+fat+belly sag, detail, zombie wounds).
 float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, const Noise& nz) {
     const float margin = an.skinBlendK + an.fatThickness + an.sagAmp +
@@ -572,6 +605,8 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     if (dLate < 1e8f) d = -sminK(-d, dLate, lateK);
     if (dEye < 1e8f) d = sminK(d, dEye, std::fmin(eyeK, 0.1f * an.skinBlendK));
     if (dBoneX < 1e8f) d = std::fmin(d, dBoneX);
+    // skin sheets between joints (wing membranes): thin, joined to their bones with a small radius
+    if (!skel.membranes.empty()) d = sminK(d, membraneSdf(skel, p), 0.2f * an.skinBlendK);
     // fine detail modulated directly into the field: simplex fBm folds + worley scale cones
     if (an.detailAmp != 0.f)
         d += an.detailAmp * nz.fbm3(p.x * an.detailFreq, p.y * an.detailFreq, p.z * an.detailFreq,

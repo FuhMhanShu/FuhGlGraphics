@@ -368,6 +368,30 @@ the joint, sternum top and clavicle heads further back, C7 over the neck centre 
 trapezius slope lower, upper / lower trapezius thinner, upper chest further back (muscles).
 IoU woman 0.64 -> 0.67, man 0.65 -> 0.67; shoulder top and neck profile within 1-2 cm.
 
+### Monster references (Zombie, Daemon, Daemon mit Fluegeln)
+
+`character_screenshot <prefix> monsters` renders the three monster references as A-pose sheets
+(front, left, back, 45 deg; `FUHGL_MONSTER=zombie|demon|demonw` for one). The demon is the
+fantasy mode `HumanMode::Demon` (`HumanModeParams::wings` for the winged one), built in the
+layer order:
+
+1. joints: tail chain off the pelvis (8 rig joints), wing joints off the chest (root, wrist,
+   outer corner, three ribs, claw) - all rig joints, so tail and wings move with the body;
+2. skeleton: horns from the forehead (keratin-coated bone, positions on the eye line);
+3. muscles: heavy V build - muscle layer and the lofted skin (`scaleLoft`: arm tubes, chest
+   cross sections; warrior / vampire now reach the loft the same way);
+4. skin: pointed ears, back spines, finger claws, hooves instead of feet (foot tissue off),
+   fangs, the wing membrane (`Skeleton::membranes`: triangle fan over the posed wing joints,
+   ~1 cm thick) and loose shorts (`addHumanPants`, skin-layer tubes per leg);
+5. hair: none.
+
+Look: deep red marbled skin, yellow slit-pupil eyes, dark ragged shorts with a belt
+(`Clothing::Pants`: legwear between `waistBand` and a jagged `hem`), dark keratin, dark red
+membranes. The zombie follows its reference with the same pants: bare torso, dark trousers
+torn off at mid-shin, greener skin. `CharacterBakeOptions::mode` bakes any fantasy mode into
+a character asset (all morph targets, look, gait); the MCP tool takes `mode: "demon"` and
+`wings`.
+
 ### Bind pose (A-pose) and clip posture
 
 Rig joints are built in the rigging A-pose of the measurement sheet: arms 40 deg from

@@ -872,7 +872,7 @@ void testHumanModes() {
         mp.seed = 5u;
         return mp;
     };
-    const HumanMode modes[3] = {HumanMode::Robot, HumanMode::Warrior, HumanMode::Vampire};
+    const HumanMode modes[4] = {HumanMode::Robot, HumanMode::Warrior, HumanMode::Vampire, HumanMode::Demon};
 
     // strength 0 -> plain human: all four transforms are no-ops
     for (HumanMode m : modes) {
@@ -998,6 +998,60 @@ void testHumanModes() {
     CHECK(avgLum(rsurf) < 0.75 * avgLum(plain)); // dark armor shell
     CHECK(std::fabs(avgLum(wsurf) - avgLum(plain)) > 0.01);
     CHECK(std::fabs(avgLum(vsurf) - avgLum(plain)) > 0.01);
+
+    // --- demon (monster reference): tail + wing joints are rig joints, horns, spines,
+    // hooves, membranes only with wings; red skin, slit pupils, ragged shorts
+    HumanModeParams dem = params(HumanMode::Demon);
+    dem.strength = 1.f;
+    Skeleton ds = base;
+    modeSkeleton(ds, dem);
+    CHECK(ds.finalized() && ds.membranes.empty());
+    for (const char* nm : {"tail0", "tail7", "hornL4", "hornR0", "dspine3", "tailSpade0", "hoofL1", "earPointR1", "pantsL0"})
+        CHECK(nodeIndex(ds, nm) >= 0);
+    CHECK(nodeIndex(ds, "wingRootL") < 0);
+    CHECK(nodeIndex(ds, "tail5") >= 0 && nodeIndex(ds, "tail5") < ds.jointCount()); // animatable
+    CHECK(ds.nodes[nodeIndex(ds, "tail3")].part == BodyPart::Tail);
+    CHECK(ds.nodes[nodeIndex(ds, "hornL2")].part == BodyPart::Bone);
+    CHECK(std::fabs(lowestBottom(ds)) < 1e-3f);
+    Vec3 mnD, mxD;
+    ds.bounds(mnD, mxD);
+    CHECK(mxD.y > mxB.y + 0.02f); // horns over the head
+    CHECK(mnD.z < mnB.z - 0.05f); // tail behind the body
+    HumanModeParams winged = dem;
+    winged.wings = true;
+    Skeleton dw = base;
+    modeSkeleton(dw, winged);
+    CHECK(dw.membranes.size() == 2);
+    for (const Skeleton::Membrane& m : dw.membranes) {
+        CHECK(m.ring.size() == 6);
+        for (int j : m.ring) CHECK(j >= 0 && j < dw.jointCount()); // the membrane bends with rig joints
+    }
+    const HumanLook dl = modeLook(baseLook, dem);
+    CHECK(dl.clothing == Clothing::Pants && dl.belt && dl.slitPupil && dl.demon > 0.5f);
+    CHECK(dl.skin.x > 4.f * dl.skin.y); // red
+    const Anatomy da = modeAnatomy(baseAn, dem);
+    CHECK(da.fatThickness < baseAn.fatThickness);
+    CHECK(modeGait(baseGait, dem).strideLength > baseGait.strideLength);
+    SurfaceMasks dsurf = extractSurface(ds, da, 64);
+    CHECK(!dsurf.mesh.indices.empty());
+    paintHuman(dsurf, ds, hb, dl, da);
+    SurfaceMasks dwsurf = extractSurface(dw, da, 64);
+    CHECK(!dwsurf.mesh.indices.empty());
+    // the wings really span out beside the head (above the shoulders the arms are not there)
+    const float yAbove = dw.worldPos(nodeIndex(dw, "neck")).y + 0.02f;
+    const auto spanAbove = [&](const SurfaceMasks& sm) {
+        float m = 0.f;
+        for (unsigned i = 0; i < sm.mesh.vertexCount(); ++i)
+            if (sm.mesh.vertices[i * 11 + 1] >= yAbove) m = std::fmax(m, std::fabs(sm.mesh.vertices[i * 11]));
+        return m;
+    };
+    CHECK(spanAbove(dwsurf) > spanAbove(dsurf) + 0.2f);
+    double red = 0.0, green = 0.0;
+    for (unsigned i = 0; i < dsurf.mesh.vertexCount(); ++i) {
+        red += dsurf.mesh.vertices[i * 11 + 6];
+        green += dsurf.mesh.vertices[i * 11 + 7];
+    }
+    CHECK(red > 2.0 * green);
 }
 
 void testRig() {

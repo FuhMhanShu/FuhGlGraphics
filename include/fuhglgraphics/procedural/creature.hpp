@@ -151,6 +151,14 @@ public:
     /// @brief optional lofted skin (shared, copied with poses: the tubes follow the posed
     /// joints, the trunk follows the posed spine)
     std::shared_ptr<const LoftSkin> loft;
+    /// @brief Thin skin sheet spanned between joints (wing membrane): a triangle fan from
+    /// `ring[0]` over the posed joint positions, `halfThickness` on each side. Skin view only;
+    /// the joints are rig joints, so the membrane bends with them.
+    struct Membrane {
+        std::vector<int> ring;
+        float halfThickness = 0.005f;
+    };
+    std::vector<Membrane> membranes;
 
 private:
     std::vector<fuhgl::math::Vec3> m_world;

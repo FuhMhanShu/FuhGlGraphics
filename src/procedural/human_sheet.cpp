@@ -188,4 +188,59 @@ void addHumanSheetSkin(Skeleton& skel, const HumanBlueprint& bp) {
     skel.finalize();
 }
 
+void addHumanPants(Skeleton& skel, float stature, float waistBand, float hem, float loose) {
+    if (!skel.finalized()) skel.finalize();
+    const float H = stature;
+    for (const char* S : {"L", "R"}) {
+        const std::string sf(S);
+        const int hp = nodeIndex(skel, "hip" + sf), kn = nodeIndex(skel, "knee" + sf), an = nodeIndex(skel, "ankle" + sf);
+        if (hp < 0 || kn < 0 || an < 0) continue;
+        // widest thigh section of the lofted skin (else the blueprint thigh radius)
+        float rThigh = 0.085f * H, rCalf = 0.055f * H;
+        if (skel.loft)
+            for (const LoftSkin::Tube& t : skel.loft->tubes) {
+                if (t.a != hp && t.a != kn) continue;
+                float m = 0.f;
+                for (float r : t.r) m = std::fmax(m, r);
+                (t.a == hp ? rThigh : rCalf) = m;
+            }
+        const Vec3 HP = skel.worldPos(hp), KN = skel.worldPos(kn), AN = skel.worldPos(an);
+        const float yTop = std::fmin(waistBand * H - 0.04f * H, HP.y + 0.03f * H), yHem = hem * H;
+        // a straight, loose tube per leg along the bones, down to the hem
+        const auto along = [&](float y) {
+            if (y >= KN.y) return HP + (KN - HP) * ((HP.y - y) / std::fmax(1e-4f, HP.y - KN.y));
+            return KN + (AN - KN) * ((KN.y - y) / std::fmax(1e-4f, KN.y - AN.y));
+        };
+        const auto shape = [&](const std::string& name, int j, const Vec3& at, float r) {
+            // small blend factor: the two legs must not web into a skirt
+            const int i = skel.addNode(name, j, at - skel.worldPos(j), r, {1.f, 1.f, 1.f}, BodyPart::LegUpper, 0.3f);
+            SkeletonNode& nd = skel.nodes[static_cast<std::size_t>(i)];
+            nd.linkToParent = false;
+            nd.structural = true;
+            nd.layer = TissueLayer::Skin;
+            nd.skinJoint = j;
+            return i;
+        };
+        const float rTop = loose * rThigh;
+        const float rHem = yHem < KN.y ? loose * 1.05f * rCalf : loose * 0.92f * rThigh;
+        const Vec3 top = along(yTop) + Vec3{0.f, 0.f, -0.01f * H};
+        const Vec3 bottom = along(yHem + 0.25f * rHem);
+        if (yHem < KN.y) { // past the knee: a thigh and a shin piece, each on its own joint
+            const Vec3 mid = along(KN.y);
+            const int a = shape("pants" + sf + "0", hp, top, rTop);
+            const float rKnee = loose * 0.75f * rThigh;
+            const int b = shape("pants" + sf + "1", hp, mid, rKnee);
+            skel.nodes[static_cast<std::size_t>(b)].linkTo = a;
+            const int c = shape("pants" + sf + "2", kn, mid, rKnee);
+            const int d = shape("pants" + sf + "3", kn, bottom, rHem);
+            skel.nodes[static_cast<std::size_t>(d)].linkTo = c;
+        } else {
+            const int a = shape("pants" + sf + "0", hp, top, rTop);
+            const int b = shape("pants" + sf + "1", hp, bottom, rHem);
+            skel.nodes[static_cast<std::size_t>(b)].linkTo = a;
+        }
+    }
+    skel.finalize();
+}
+
 } // namespace fuhglgraphics::procedural
