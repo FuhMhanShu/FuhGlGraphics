@@ -146,13 +146,37 @@ float shadowFactor(vec3 worldPos, vec3 N, vec3 L) {
     if (!shadowInBounds(p)) return 1.0;
     return filter2D(p, bias);
 }
-// point-light cube shadow (kit cubeShadow / cubeShadowMoments)
+// point-light cube shadow, PCF. The cube holds the hardware (perspective) depth of each 90-degree
+// face, so the comparison is done in linear view depth along the face axis: the stored value is
+// linearized with the face's near/far, the fragment's depth is its distance along the same axis.
+// (The kit's cubeShadow compares radial distance / far against that raw depth and never shadows.)
+float pointCubeShadow(vec3 wp, float bias) {
+    vec3 dir = wp - uLightPos;
+    vec3 ad = abs(dir);
+    if (max(ad.x, max(ad.y, ad.z)) > uShadowFar) return 1.0;
+    vec3 up = abs(dir.y) < 0.99 * length(dir) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 a = normalize(cross(dir, up));
+    vec3 b = cross(dir, a);
+    float n = uShadowNear, f = uShadowFar;
+    float sum = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        vec2 t = shadowPoissonTap(i, 8, 0.7) * uPointShadowRadius;
+        vec3 d2 = normalize(dir + a * t.x + b * t.y);
+        vec3 a2 = abs(d2);
+        float ref = (a2.x >= a2.y && a2.x >= a2.z) ? ad.x : ((a2.y >= a2.z) ? ad.y : ad.z);
+        float st = texture(uShadowCube, d2).r;
+        float lin = 2.0 * n * f / (f + n - (st * 2.0 - 1.0) * (f - n));
+        sum += (ref - bias * f * 0.25 <= lin) ? 1.0 : 0.0;
+    }
+    return sum / 8.0;
+}
+// point-light cube shadow (VSM moments from the kit, PCF above)
 float pointShadowFactor(vec3 worldPos, vec3 N, vec3 L) {
     float bias = shadowBiasSlope(N, L, 0.002, 0.0005);
     vec3 wp = shadowWorldPos(worldPos, N, uNormalOffset);
     if (uShadowFilterMode == 3)
         return cubeShadowMoments(uShadowCubeMoments, wp, uLightPos, uShadowFar, uMinVariance);
-    return cubeShadow(uShadowCube, wp, uLightPos, uShadowFar, bias, uPointShadowRadius, 8);
+    return pointCubeShadow(wp, bias);
 }
 vec3 pbrDirect(vec3 albedo, float metallic, float roughness, vec3 N, vec3 V, vec3 L, vec3 radiance) {
     vec3 H = normalize(L + V);

@@ -2078,6 +2078,7 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
             p.setUniform("uPointShadowRadius", shadowLightSize * 0.02f + 0.01f);
             p.setUniform("uLightPos", s.lights[static_cast<std::size_t>(activePointShadowLightIndex_)].position);
             p.setUniform("uShadowFar", pointShadowMap_.farPlane());
+            p.setUniform("uShadowNear", pointShadowMap_.nearPlane());
         } else {
             p.setUniform(p.uniformLocation("uPointShadows"), 0);
         }

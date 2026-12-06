@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (point-light cube shadows never shadowed)
+
+- The lighting shader compared the radial distance / far plane against the cube map's raw perspective depth (FuhGLCore's `cubeShadow`), which is always larger, so every point-light cube shadow evaluated to "lit". It now linearizes the stored depth with the face's near/far (new `uShadowNear`) and compares the distance along the face axis (`pointCubeShadow()` in `shaders/deferred/lighting/pbr.glsl`). VSM cube moments are unchanged. `gl_smoke_clusters` checks that a slab shadows the ground and that a shadow light with index 120 works on the clustered path (lights > 64).
+
 ### Changed (shader library: GLSL as files)
 
 - The renderer's 38 GLSL blocks moved from C++ literals (`deferred_glsl.hpp`, `fx_glsl.hpp`, removed) to files under `shaders/` and are embedded at build time by `cmake/EmbedShaders.cmake` (`shader::embeddedShaders()`). Behaviour is unchanged: reference screenshots are bit-identical, all tests pass. Comments in the GLSL are ASCII-only now; `test_shader_library` checks the embedded set.
