@@ -14,6 +14,7 @@
 #include <fuhgl/gl/info.hpp>
 #include <fuhgl/render.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -162,6 +163,81 @@ int main() {
         std::fprintf(stderr, "gl_smoke_sim_fields: the pristine drought tint shifts the luma too much\n");
         return 1;
     }
+    // --- per-pixel rain wetness from the sim field (renderer.wetnessFromSimField) -------------
+    // A fresh dry grid vs. the same grid after 30 s of rain; the ground opts out of the tint, so the
+    // only difference is the surface-wetness channel. Flag off: the global wetnessAmount decides
+    // and the sim state is irrelevant. Flag on: the dry grid shows no film, the rained one does.
+    {
+        ge.simTint = false;
+        world::WorldSimulation dry, wet;
+        dry.initUniform(8, 8, 2.f, 0.1f, 0.8f);
+        wet.initUniform(8, 8, 2.f, 0.1f, 0.8f);
+        world::SimInputs rain;
+        rain.rain = 1.f;
+        rain.sun = 0.f;
+        rain.windSpeed = 0.f;
+        for (int i = 0; i < 30; ++i) wet.step(rain, 1.f);
+        gpu::SimFieldTexture dryTex, wetTex;
+        if (!dryTex.create(dry) || !wetTex.create(wet)) {
+            std::fprintf(stderr, "gl_smoke_sim_fields: wetness atlas creation failed\n");
+            return 1;
+        }
+        if (wet.surfaceWetAt(0.f, 0.f) < 0.8f || dry.surfaceWetAt(0.f, 0.f) > 0.01f) {
+            std::fprintf(stderr, "gl_smoke_sim_fields: the rained grid is not wet\n");
+            return 1;
+        }
+        renderer.setEffectEnabled(render::Effect::Wetness, true);
+        renderer.wetnessAmount = 0.8f;
+        auto frameOut = [&](gpu::SimFieldTexture* tex, bool fromSim) {
+            renderer.wetnessFromSimField = fromSim;
+            renderer.setSimFields(tex);
+            for (int i = 0; i < 2; ++i) {
+                scene::FrameData frame;
+                scene.fillFrame(frame, &cam, W, H);
+                frame.effects.applyTo(renderer);
+                renderer.setEffectEnabled(render::Effect::Wetness, true);
+                renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems,
+                                frame.lightProbes, &frame.decals, frame.water, &frame.skins, &frame.subsurface,
+                                frame.weather, &frame.simTint);
+            }
+            std::vector<unsigned char> px(static_cast<std::size_t>(W) * H * 4, 0);
+            renderer.output().bind();
+            fuhgl::gl::readPixels(0, 0, W, H, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, px.data());
+            fuhgl::Framebuffer::unbind();
+            return px;
+        };
+        auto lumOf = [](const std::vector<unsigned char>& a) {
+            double sum = 0;
+            for (std::size_t i = 0; i < a.size(); i += 4) sum += a[i] + a[i + 1] + a[i + 2];
+            return sum / (static_cast<double>(a.size()) / 4.0 * 3.0);
+        };
+        auto maxDiff = [](const std::vector<unsigned char>& a, const std::vector<unsigned char>& b) {
+            int m = 0;
+            for (std::size_t i = 0; i < a.size(); ++i) m = std::max(m, std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])));
+            return m;
+        };
+        const auto offDry = frameOut(&dryTex, false);
+        const auto offWet = frameOut(&wetTex, false);
+        const auto onDry = frameOut(&dryTex, true);
+        const auto onWet = frameOut(&wetTex, true);
+        std::fprintf(stderr, "gl_smoke_sim_fields: wetness lum off/dry %.2f off/wet %.2f on/dry %.2f on/wet %.2f\n",
+                     lumOf(offDry), lumOf(offWet), lumOf(onDry), lumOf(onWet));
+        if (maxDiff(offDry, offWet) != 0) {
+            std::fprintf(stderr, "gl_smoke_sim_fields: sim state must not matter with wetnessFromSimField off\n");
+            return 1;
+        }
+        if (maxDiff(offDry, onDry) < 8) {
+            std::fprintf(stderr, "gl_smoke_sim_fields: a dry sim grid did not remove the global film\n");
+            return 1;
+        }
+        if (maxDiff(onDry, onWet) < 8 || lumOf(onWet) >= lumOf(onDry)) {
+            std::fprintf(stderr, "gl_smoke_sim_fields: the rained grid is not darker / wetter per pixel\n");
+            return 1;
+        }
+        renderer.wetnessFromSimField = false;
+        renderer.setSimFields(&simTex);
+    }
+
     std::fprintf(stderr, "gl_smoke_sim_fields: ok\n");
     return 0;
 }

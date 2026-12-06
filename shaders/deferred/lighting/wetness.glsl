@@ -3,6 +3,10 @@ uniform int uWetnessEnabled;
 uniform float uWetness;        // global rain amount 0..1
 uniform float uWetnessPuddle;  // puddle mask strength 0..1
 uniform float uWetnessNoiseScale;
+uniform int uWetSimOn;         // 1 = per-pixel wetness from the sim field atlas (unit 29)
+uniform sampler2D uWetSim;     // RGBA16F: r moisture, g surface wetness, b vegetation, a char
+uniform vec2 uWetSimGrid;      // cells (w, h)
+uniform vec3 uWetSimOriginCell; // xz of the grid's left/top edge, cell size in z
 float wetHash(vec2 p) {
     p = fract(p * vec2(0.1031, 0.1030));
     p += dot(p, p.yx + 33.33);
@@ -24,13 +28,20 @@ float wetVegetation(vec3 a) { return smoothstep(0.015, 0.08, a.g - max(a.r, a.b)
 // surface-dependent rain response (mirror of wetSurfaceResponse() in render/wetness.hpp):
 // sealed ground gets a film + puddles (mirror), porous ground darkens, vegetation stays matte
 void applyWetness(inout vec3 albedo, inout float roughness, vec3 worldPos, inout vec3 N, float matId) {
-    if (uWetnessEnabled != 1 || uWetness <= 0.0) return;
+    if (uWetnessEnabled != 1) return;
+    float amount = uWetness;
+    if (uWetSimOn == 1) {
+        vec2 suv = (worldPos.xz - uWetSimOriginCell.xy) / (uWetSimOriginCell.z * uWetSimGrid);
+        if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0)
+            amount = texture(uWetSim, suv).g;
+    }
+    if (amount <= 0.0) return;
     int id = clamp(int(matId + 0.5), 0, 31);
     float gloss = uWetSurf[id * 3], darken = uWetSurf[id * 3 + 1], pudAmt = uWetSurf[id * 3 + 2];
     float veg = uWetVegAuto == 1 ? wetVegetation(albedo) : 0.0;
     gloss *= 1.0 - 0.85 * veg;
     pudAmt *= 1.0 - veg;
-    float a = clamp(uWetness, 0.0, 1.0);
+    float a = clamp(amount, 0.0, 1.0);
     float up = clamp(N.y, 0.0, 1.0);
     float film = a * up;
     float n = wetNoise(worldPos.xz / max(uWetnessNoiseScale, 1e-6));
