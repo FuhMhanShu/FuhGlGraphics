@@ -1,9 +1,17 @@
 # Architecture
 
+**The architecture is measured from the code, not drawn from an idealized diagram.**
+
+```
+Code → Dependency analysis (tools/check_layering.py) → Layering baseline → CI
+     → a new dependency violation fails the build; the known ones are listed below with their causes
+```
+
 FuhGlGraphics is one static library (`FuhGlGraphics::fuhglgraphics`) with 19 modules under
 `include/fuhglgraphics/` and `src/`, built on FuhGLCore. This page describes the layers as they
-**actually exist in the code** (measured with `python3 tools/check_layering.py --report`), the
-places where the code does not yet follow the intended layering, and the rule for adding a system.
+**actually exist in the code** (measured with `python3 tools/check_layering.py --report`: 66 module edges,
+all in the baseline), the places where the code does not yet follow the intended layering, and the rule for
+adding a system.
 
 For *how a frame or a world flows through these modules* read the
 [Engine overview](engine-overview.md); the milestone-by-milestone engineering log and the

@@ -397,6 +397,10 @@ bool EditorApp::handleShortcut(const ui::Event& e) {
     }
 }
 
+void EditorApp::showRightTab(int index) {
+    if (rightTabs_ && rightTabs_->pageCount() > 0) rightTabs_->current.set(std::max(0, std::min(index, rightTabs_->pageCount() - 1)));
+}
+
 void EditorApp::runCommand(const std::string& line) {
     auto out = [this](const std::string& t) { if (consoleOut_) consoleOut_->append(t); };
     std::size_t b = line.find_first_not_of(" \t");

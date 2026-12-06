@@ -36,4 +36,4 @@ example → performance → limitations → related systems → source files. Th
 - `python3 tools/check_doc_links.py` — checks every relative link and anchor in all markdown files.
 - `python3 tools/check_layering.py` — module dependency guard (CI).
 - API reference: Doxygen, `cd docs && doxygen Doxyfile`.
-- Images: `docs/images/` (regenerate: [Showcase](showcase.md#regenerating-the-documentation-images)).
+- Images: `docs/images/` (regenerate: [Showcase](showcase.md#run-the-complete-showcase)).

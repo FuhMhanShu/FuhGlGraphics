@@ -2,11 +2,15 @@
 //
 // Usage: fuhglgraphics_editor [project.fasset] [--width W] [--height H]
 //        fuhglgraphics_editor --screenshot out.png [project.fasset] [--frames N] [--width W] [--height H]
-//        [--lang en|de] [--select node/path]  (the screenshot mode renders headless - surfaceless EGL - and exits 2 without a GL context)
+//        [--lang en|de] [--select node/path] [--console "<tool> {json}"]... [--tab N]
+//        --console runs console lines (the same tool calls an AI client makes over MCP) before the screenshot and
+//        echoes the console output on stdout; --tab shows a right-hand tab (0 Inspector, 1 World, 2 Assets, ... 5 Console).
+//        (the screenshot mode renders headless - surfaceless EGL - and exits 2 without a GL context)
 
 #include "editor_app.hpp"
 
 #include <fuhglgraphics/ui/i18n.hpp>
+#include <fuhglgraphics/ui/text_area.hpp>
 
 #include <fuhgl/fuhgl.hpp>
 
@@ -23,6 +27,8 @@ namespace {
 
 struct Args {
     std::string project, screenshot, select, lang;
+    std::vector<std::string> console;
+    int tab = -1;
     int width = 1600, height = 900, frames = 8;
 };
 
@@ -32,6 +38,8 @@ Args parseArgs(int argc, char** argv) {
         if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) a.screenshot = argv[++i];
         else if (std::strcmp(argv[i], "--lang") == 0 && i + 1 < argc) a.lang = argv[++i];
         else if (std::strcmp(argv[i], "--select") == 0 && i + 1 < argc) a.select = argv[++i];
+        else if (std::strcmp(argv[i], "--console") == 0 && i + 1 < argc) a.console.push_back(argv[++i]);
+        else if (std::strcmp(argv[i], "--tab") == 0 && i + 1 < argc) a.tab = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--width") == 0 && i + 1 < argc) a.width = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--height") == 0 && i + 1 < argc) a.height = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) a.frames = std::atoi(argv[++i]);
@@ -84,6 +92,9 @@ int main(int argc, char** argv) {
 
     if (headless) {
         if (!args.select.empty()) app.selectNode(args.select);
+        for (const std::string& line : args.console) app.runCommand(line);
+        if (!args.console.empty()) std::printf("%s\n", app.consoleOutput().text.get().c_str());
+        if (args.tab >= 0) app.showRightTab(args.tab);
         for (int i = 0; i < args.frames; ++i) app.frame(1.f / 60.f);
         app.renderer().output().bind();
         std::vector<unsigned char> pixels(static_cast<std::size_t>(args.width) * static_cast<std::size_t>(args.height) * 4, 0);

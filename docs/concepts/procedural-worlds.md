@@ -113,7 +113,7 @@ std::printf("world %s\n", worldHash(w).hex().c_str());
 
 `fuhglgraphics_worldgen_screenshot --prefix out --mode world --seed 7 [--era medieval]` renders the
 world from above, a vista, the road entering the city gate and a village
-([screenshots](../showcase.md#demo_world--a-seed-becomes-a-world)). Tutorial:
+([screenshots](../showcase.md#1--generate)). Tutorial:
 [Generate a world](../tutorials/04-generate-a-world.md).
 
 ## Performance considerations
