@@ -99,7 +99,7 @@ zwischen Gliedmaßen und Torso:
 ## G32 Showcase — Kreaturen auf korinthischen Säulen, fackelbeleuchtet
 
 Die G32-Pipeline (`procedural/creaturegen.hpp`, Design-Dokument:
-[docs/CREATURE_GENERATION.md](../../CREATURE_GENERATION.md)) erweitert G30: die allometrische
+[docs/world/creatures.md](../../world/creatures.md)) erweitert G30: die allometrische
 `deriveBlueprint()` bildet ökologische Eingaben (Körpermasse, Fortbewegung, Ernährung, Klima)
 auf gekoppelte Proportionen ab (Knochenradius ~ M^0.36, Augenposition Jäger vs. Beute,
 Klima-Regeln für Fett/Fell), `buildBlueprintSkeleton()` ergänzt bilaterale Symmetrie +
@@ -135,7 +135,7 @@ Nahaufnahme des Carnivoren im Profil — Turing-Flecken und Countershading im Fa
 
 ## G32-Korrekturen, Menschen, Zombie-Modus und Fantasy-Modi
 
-Der Generator wurde überarbeitet (Details: [docs/CREATURE_GENERATION.md](../../CREATURE_GENERATION.md)
+Der Generator wurde überarbeitet (Details: [docs/world/creatures.md](../../world/creatures.md)
 §10): realistische Allometrie, Füße auf dem Boden, Hinterbeine für Bipeden, sichtbare
 Augen/Ohren, größenabhängige Anatomie (`deriveAnatomy()`), korrekte Abwicklungsachse,
 lesbare Turing-Muster, Knie-IK in der Sagittalebene. Neu: Menschen jeden Geschlechts und
@@ -194,7 +194,7 @@ Zombie-Modus auf einem Herbivoren, vier Menschen und einem Carnivoren:
 
 `HumanModeParams` ersetzt die drei Modellier-Stufen (Skelett -> Muskulatur -> Haut) und den Gang
 — genauso, wie es `ZombieParams` für die Kreaturen tut; `strength` 0 lässt den Menschen
-unverändert. Designdetails: [docs/CREATURE_GENERATION.md](../../CREATURE_GENERATION.md) 9.1.
+unverändert. Designdetails: [docs/world/creatures.md](../../world/creatures.md) 9.1.
 
 ```cpp
 HumanModeParams mp;                       // Normal (Standard) | Robot | Warrior | Vampire

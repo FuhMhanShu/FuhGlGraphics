@@ -1,5 +1,5 @@
 // Unit tests for the G32 procedural creature pipeline (label "unit", see
-// docs/CREATURE_GENERATION.md): allometry monotonicity and ecological rules of
+// docs/world/creatures.md): allometry monotonicity and ecological rules of
 // deriveBlueprint, bilateral symmetry (+ micro-asymmetry bounds) of buildBlueprintSkeleton,
 // anatomySdf sign/determinism/continuity, extractSurface (valid mesh, unit normals, finite
 // curvature, keratin material mask), reactionDiffusion (range/determinism/pattern forms),

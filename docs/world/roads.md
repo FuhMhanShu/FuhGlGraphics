@@ -2,7 +2,7 @@
 
 Status: **implemented in `procedural/roadgen.{hpp,cpp}`, integrated into the G31 landscape
 pipeline (`procedural/worldgen.cpp`).** Language of this document: English (docs at this
-level are English-only, see [README.md](README.md)). The algorithms below are deliberately
+level are English-only, see [README.md](../README.md)). The algorithms below are deliberately
 **language- and engine-agnostic**: no code, no frameworks — only mathematics, data structures
 and step-by-step procedures.
 

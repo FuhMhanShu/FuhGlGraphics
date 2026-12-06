@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file vegetation.hpp
-/// @brief G37: ecophysiological vegetation generator (design: docs/VEGETATION_GENERATION.md).
+/// @brief G37: ecophysiological vegetation generator (design: docs/world/vegetation.md).
 /// Same environmental parameters as terrain and buildings (G31 worldgen climate maps
 /// `temperature`/`humidity`, plus wind exposure and stand density) drive one algorithm that
 /// produces completely different but biologically plausible plants:

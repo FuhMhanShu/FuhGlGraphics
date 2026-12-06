@@ -7,6 +7,7 @@
 #include <fuhglgraphics/weather/weather.hpp>
 
 #include <fuhgl/render/scene.hpp>
+#include <fuhglgraphics/procedural/noise.hpp> // was reached transitively through render/sky.hpp before noise moved to math/
 #include <fuhglgraphics/render/sky.hpp>
 #include <fuhglgraphics/scene/effects.hpp>
 

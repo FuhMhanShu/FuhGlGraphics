@@ -5,7 +5,7 @@
 /// (mcp/tool_catalog.hpp) over JSON-RPC 2.0, one message per line on stdin/stdout.
 /// Handled methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`,
 /// `tools/call`. This is the in-repo MCP server — the asset creator's `McpClient` can
-/// either spawn an external server command (configurable, see docs/ASSET_CREATOR.md) or
+/// either spawn an external server command (configurable, see docs/editor/overview.md) or
 /// talk to this catalog in-process; the standalone executable `fuhglgraphics_mcp_server`
 /// (tools/mcp_server) exposes the same catalog on stdio for any MCP client.
 ///

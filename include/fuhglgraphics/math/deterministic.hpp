@@ -6,7 +6,7 @@
 /// worlds on every machine (the docs' "Determinismus" rule: same seed + same parameters
 /// + same world version = same world), but the C library's sin/cos/exp/log/... differ in
 /// the last bits across libm builds — glibc even dispatches CPU-specific implementations
-/// at run time (see ARCHITECTURE.md §10). This header provides the deterministic
+/// at run time (see docs/developer/architecture.md §10). This header provides the deterministic
 /// replacements; the generation/simulation call sites route their transcendental calls
 /// through `dmath::` instead of `std::`.
 ///

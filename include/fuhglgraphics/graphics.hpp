@@ -2,7 +2,7 @@
 
 // FuhGlGraphics umbrella header.
 //
-// Module map (see docs/REQUIREMENTS.md §3):
+// Module map (see docs/project/requirements.md §3):
 //   render/   G3   deferred renderer on top of FuhGLCore (implemented; shadows on the
 //                   FuhGLCore F45 shadow kit)
 //   io/       G4   glTF 2.0 asset loading (implemented: json.hpp, gltf.hpp)
@@ -23,13 +23,12 @@
 //                   clouds, rain, thunderstorm, lightning schedule) + rain-emitter/bolt
 //                   helpers + renderer param mapping; render side: Effect::Sky/Lightning in
 //                   the G3 renderer, CPU sky twins in render/sky.hpp (implemented, A2-A9)
-//   editor/   G2+G11  Qt6 editor code (only built with FUHGLGRAPHICS_WITH_QT=1):
-//                   gl_viewport_widget.hpp = GL viewport widget (fps limiter, frame stats)
-//   tools/    G12  fuhglgraphics_mcp_server (Qt-free stdio MCP server) +
-//                   fuhglgraphics_asset_creator (Qt6, WITH_QT + BUILD_TOOLS only)
+//   editor/   G12  Qt-free editor core: document.hpp (EditorDocument = scene + command stack +
+//                   project file), gizmo.hpp, transform_math.hpp (not part of this umbrella header)
+//   tools/    G12  fuhglgraphics_mcp_server (stdio MCP server) + fuhglgraphics_editor
+//                   (Window + G41 UI + G3 renderer), both Qt-free (FUHGLGRAPHICS_BUILD_TOOLS)
 //
-// The library core stays Qt-free; build with -DFUHGLGRAPHICS_WITH_QT=OFF for
-// headless use.
+// The whole repository is Qt-free (the former Qt asset creator was replaced by tools/editor).
 
 #include <fuhglgraphics/version.hpp>
 

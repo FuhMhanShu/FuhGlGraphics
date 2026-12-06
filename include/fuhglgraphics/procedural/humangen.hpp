@@ -2,7 +2,7 @@
 
 /// @file humangen.hpp
 /// @brief G32 extension: procedural humans of any sex and age on the creature pipeline
-/// (design: docs/CREATURE_GENERATION.md, section 8). Same building blocks as the animals —
+/// (design: docs/world/creatures.md, section 8). Same building blocks as the animals —
 /// skeleton graph -> layered anatomy SDF -> marching cubes -> UV-free coloring -> IK gait —
 /// driven by anthropometric growth curves instead of allometry:
 ///

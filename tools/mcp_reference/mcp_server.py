@@ -2,7 +2,7 @@
 """Reference MCP server (dev) for the FuhGlGraphics asset creator (G12).
 
 Python 3 standard library only — no pip installs, mirroring the repo rule
-(docs/REQUIREMENTS.md N1) that no third-party dependencies are added.
+(docs/project/requirements.md N1) that no third-party dependencies are added.
 
 What it does
 ------------

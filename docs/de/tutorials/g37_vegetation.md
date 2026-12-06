@@ -8,7 +8,7 @@ Wind-Exposition und Bestandesdichte. `procedural::VegetationGenerator`
 (`procedural/vegetation.hpp`) lässt das Skelett per Space Colonization Algorithm zu
 Licht-Attraktoren wachsen, wendet Klima-zu-Geometrie-Regeln an, dimensioniert die Ast-Radien
 per Da-Vinci-Pipe-Model und bäckt Blatt-/Rinden-Tints in die Vertex-Farben. Design-Doku:
-[docs/VEGETATION_GENERATION.md](../../VEGETATION_GENERATION.md).
+[docs/world/vegetation.md](../../world/vegetation.md).
 
 ## Verwendung
 

@@ -2,7 +2,7 @@
 // must produce the very same world — bitwise heightmap/splatmap AND an equal per-stage
 // world hash (the docs' "Determinismus" rule). A different seed must change the hash.
 // (Cross-machine bit-identity is guaranteed by the dmath layer once the generators are
-// wired to it — ARCHITECTURE.md §10.)
+// wired to it — docs/developer/architecture.md §10.)
 
 #include "test_framework.hpp"
 #include "tests.hpp"
@@ -87,7 +87,7 @@ void testStageHashesAreRecorded() {
     CHECK(worldHash(w).parts.size() >= 5);
 }
 
-// THE cross-machine gate (the docs' "Determinismus" rule, ARCHITECTURE.md §10): the world
+// THE cross-machine gate (the docs' "Determinismus" rule, docs/developer/architecture.md §10): the world
 // pipeline runs entirely on the dmath layer (no libm in the result bits, -ffp-contract=off),
 // so the same seed + parameters must produce this EXACT hash on every machine/compiler.
 // On divergence the stage report above names the first stage that flipped.

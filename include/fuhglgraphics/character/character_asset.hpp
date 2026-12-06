@@ -2,7 +2,7 @@
 
 /// @file character_asset.hpp
 /// @brief Character pipeline, step 1: the data layout of a realtime character asset
-/// (humans, zombies and every G32 creature) — design: docs/CHARACTER_PIPELINE.md.
+/// (humans, zombies and every G32 creature) — design: docs/world/characters.md.
 ///
 /// Data-oriented layout:
 /// - one shared topology per LOD; all morph targets (body, face, expressions, zombie decay,

@@ -2,7 +2,7 @@
 
 Status document for the engine consolidation (master plan, phases 0–18). It records the
 current architecture, the measured baseline and the order in which the infrastructure is
-built. Feature docs stay in [USER_GUIDE.md](USER_GUIDE.md) / [DEVELOPMENT.md](DEVELOPMENT.md).
+built. Feature docs stay in [user-guide.md](../concepts/user-guide.md) / [development.md](development.md).
 
 Guiding rule: **no new isolated features** — first make what exists faster, measurable,
 composable. Every step is incremental, backwards compatible, built and tested.
@@ -46,7 +46,7 @@ system counts as DONE only when it ships with tests and a measurement.
 | Command system + undo/redo (core) | DONE (13a core + scene CRUD with JSON replay; 13b MCP scene tools over commands; 13c `SceneEditor`; 13e undoable `GenerateWorldCommand` + `sim_save/load`; 13f `TerrainBrushCommand`; 13g material/effect command sets — all with tests + measurements) | command replay records for world generation (full-params): TODO |
 | MCP: scene/render/water/procedural tools | PARTIAL (13b: scene mutation tools over commands + `command_undo/redo/log`; `AI -> MCP -> Command -> Engine` live) | no unified `world/terrain/weather/simulation` API over commands; simulation tools exist (`sim_stats/save/load`, 13d); no render-graph tool (data exists via `postGraphInfo()`) |
 | Image decoding (PNG/JPEG) in the core (G2b) | DONE (`io/inflate` + `io/png` + `io/jpeg` + `io/image`; `test_io_image`, ~1 800 checks, measured 14.6–16.2 MPix/s) | Adam7 interlace, progressive JPEG, arithmetic coding and CMYK rejected by design; 16-bit PNG samples reduce to the high byte |
-| Qt-free editor 2.0 | DONE (Qt removed 2026-12) | `tools/editor` (menus, tree, inspector, gizmo, undo, assets, MCP console, `.fasset`/glb); file browser + thumbnails + animation playback DONE; open: OS file drop ([EDITOR.md](EDITOR.md)) |
+| Qt-free editor 2.0 | DONE (Qt removed 2026-12) | `tools/editor` (menus, tree, inspector, gizmo, undo, assets, MCP console, `.fasset`/glb); file browser + thumbnails + animation playback DONE; open: OS file drop ([overview.md](../editor/overview.md)) |
 | SSGI / advanced GI, virtual shadow maps | DEFERRED | after P0/P1 infrastructure (master plan) |
 | FSR-like upscaling | DONE (FSR1-style EASU+RCAS after TAA) | — |
 | MCP simulation API | DONE (13d: `sim_stats`/`sim_get_cell`/`sim_set_params`/`sim_step`/`sim_ignite`/`sim_pause` + `weather_get`/`weather_set`; 13e: `sim_save`/`sim_load` with undoable load; parameter + weather edits undoable over the command stack) | render-graph tool `render_graph_info` DONE (profiler data incl. temporal/cluster stats; editor console + Profiler tab) |
@@ -82,7 +82,7 @@ asset pipeline → ④ world streaming 2.0 (cities, async GPU upload) → ⑤ si
 
 ### Documentation vs code discrepancies (fixed in this pass)
 
-* `WORLD_STREAMING.md` described only static batching and the G42 defaults; the C3a/C3c
+* `../world/streaming.md` described only static batching and the G42 defaults; the C3a/C3c
   opt-ins (`uploadBudgetMs`, `cacheBytes`, `instancedVegetation`, `stats()`, GPU registry,
   `preload()`) and the un-streamed cities were not reflected — updated.
 * The citygen unit tests kept up to six `CityWorld`s alive at once (~1 GB peak on top of
@@ -1273,7 +1273,7 @@ JPEG 4:2:0 q85 65.1 ms / 16.1 MPix/s — load time per texture, not per frame.
 * **C** GPU culling + indirect draws (GL 4.3 path, CPU fallback at 3.3) → unified LOD
   (world → region → cell) → streaming with async upload queue.
 * **Editor 2.0 + MCP overhaul without Qt** (decided 2026-11, planned after the lighting /
-  roads / world-era work): see [EDITOR_ROADMAP.md](EDITOR_ROADMAP.md) — inventory of all Qt
+  roads / world-era work): see [editor-roadmap.md](../project/editor-roadmap.md) — inventory of all Qt
   uses, gaps of the own window/UI stack, order (commands/undo → PNG/JPEG decoder **done** →
   window text input → widgets → `tools/editor` → MCP → remove Qt).
 * Then world pipeline, simulation coupling, editor 2.0, command system/undo, MCP scene/world

@@ -7,7 +7,7 @@ bearbeiten mit Szenenbaum + Inspektor + Asset-Browser, einem Viewport über den 
 und einer ****MCP** — wobei die
 MCP-Schnittstelle auch die **prozeduralen Funktionen (G24–G31)** und die
 **Deferred-Render-Einstellungen (inkl. G13-Wasser)** zugreifbar macht.
-Design: [docs/EDITOR.md](../../EDITOR.md). Die Qt-freie MCP-Schicht liegt in der
+Design: [docs/editor/overview.md](../../editor/overview.md). Die Qt-freie MCP-Schicht liegt in der
 Bibliothek: `include/fuhglgraphics/mcp/`.
 
 ## 1. Die MCP-Schicht (Qt-frei, unit-getestet — `mcp/`)
@@ -61,7 +61,7 @@ printf '%s\n' \
 fuhglgraphics_editor [scene.fasset] [--screenshot out.png --frames N --select NODE]
 ```
 
-Qt-frei (FuhGLCore-Fenster + G41-UI + G3-Renderer), siehe [docs/EDITOR.md](../../EDITOR.md):
+Qt-frei (FuhGLCore-Fenster + G41-UI + G3-Renderer), siehe [docs/editor/overview.md](../../editor/overview.md):
 
 - **Links:** Szenenbaum. **Mitte:** G3-Viewport - Orbit-Kamera, Klick-Picking, Gizmo
   (`W`/`E`/`R`, ein Undo-Befehl pro Drag). **Rechts (Tabs):** Inspektor, Assets (Doppelklick

@@ -4,7 +4,7 @@
 // smoothing with minimum curve radius, cross-section extrusion (crowned highway, wheel-rut
 // country road, trodden trail), terrain bench carving (Hanganschnitt/Damm), noise-frayed
 // road mask + rut mask for the shaders/scatter, and spline props (milestones, lanterns,
-// signs, guard walls). Pure CPU, deterministic per seed — see docs/ROAD_GENERATION.md.
+// signs, guard walls). Pure CPU, deterministic per seed — see docs/world/roads.md.
 
 #include <fuhglgraphics/procedural/bridgegen.hpp>
 #include <fuhglgraphics/procedural/roadgen.hpp>

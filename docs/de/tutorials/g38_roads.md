@@ -5,7 +5,7 @@
 **Ziel:** ein glaubwürdiges Verkehrsnetz erzeugen — Autobahnen/Handelsstraßen, Landstraßen,
 Trampelpfade — das der Physik des Terrains folgt, statt als gerade Linie durchgezogen zu
 werden: `procedural::RoadGenerator` in `procedural/roadgen.hpp` (Design:
-[docs/ROAD_GENERATION.md](../../ROAD_GENERATION.md)). In der G31-Landschaft nutzt
+[docs/world/roads.md](../../world/roads.md)). In der G31-Landschaft nutzt
 `generateWorld()` das System bereits komplett: Terrain & Klima bestimmen die Siedlungen, die
 Siedlungen werden vom Straßennetz verbunden, die Straßen fräsen ihre Terrasse ins Terrain,
 die Vegetation weicht den Straßen aus (Unkraut an den Rändern), und `roadDistanceAt()`

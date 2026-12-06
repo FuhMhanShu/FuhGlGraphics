@@ -6,9 +6,9 @@
 /// a wind-scrolled 2D fBm cloud layer whose coverage/density come from the weather state
 /// (weather::WeatherParams). The GLSL pass in deferred_glsl.hpp (kLightFragSky) mirrors
 /// these formulas with its own hash noise; this header is the unit-testable CPU twin built
-/// on the shared G24 procedural::Noise.
+/// on the shared G24 fuhglgraphics::math::Noise.
 
-#include "../procedural/noise.hpp"
+#include "../math/noise.hpp"
 #include "../weather/weather.hpp"
 
 #include <fuhgl/math/vec.hpp>
@@ -48,7 +48,7 @@ inline SkyGradient skyGradient(float sunEl, float cloudShade = 1.f) {
 /// @brief 2D fBm cloud field in [0, 1] sampled on the sky dome: the view ray `dir`
 /// (normalized) is projected onto the plane y = cloudHeight (perspective-ish), scrolled by
 /// the wind (`windSpeed` along `windDir`) and `time`. Seeded via G24 Noise (simplex fBm).
-inline float skyCloudField(fuhgl::math::Vec3 dir, const procedural::Noise& noise, float cloudHeight,
+inline float skyCloudField(fuhgl::math::Vec3 dir, const fuhglgraphics::math::Noise& noise, float cloudHeight,
                            float windSpeed, float windDir, float time, float scale) {
     const float y = std::max(dir.y, 0.02f); // avoid the zenith singularity of the projection
     const float px = dir.x / y * cloudHeight;
@@ -58,16 +58,16 @@ inline float skyCloudField(fuhgl::math::Vec3 dir, const procedural::Noise& noise
     const float wz = std::cos(windDir) * windSpeed * time * 0.35f;
     const float s = scale > 1e-4f ? scale : 1e-4f;
     // domain-warped fBm -> billowy clouds; remapped from [-1,1] to [0,1]
-    const float w = noise.fbm2(px * 0.11f + 5.2f, pz * 0.11f + 1.3f, 2, procedural::Noise::Base::Simplex);
+    const float w = noise.fbm2(px * 0.11f + 5.2f, pz * 0.11f + 1.3f, 2, fuhglgraphics::math::Noise::Base::Simplex);
     const float n = noise.fbm2((px + wx + w * 1.6f) / s, (pz + wz - w * 1.2f) / s, 4,
-                               procedural::Noise::Base::Simplex);
+                               fuhglgraphics::math::Noise::Base::Simplex);
     return n * 0.5f + 0.5f;
 }
 
 /// @brief Cloud cover mask in [0, 1] for one sky direction: `coverage` shifts the fBm
 /// threshold (0 = clear sky everywhere, 1 = overcast), `density` darkens/thickens the
 /// remaining clouds. Pure function — unit-testable twin of the GLSL cloudLayer().
-inline float skyCloudCover(fuhgl::math::Vec3 dir, const procedural::Noise& noise, float coverage,
+inline float skyCloudCover(fuhgl::math::Vec3 dir, const fuhglgraphics::math::Noise& noise, float coverage,
                            float density, float windSpeed, float windDir, float time, float scale,
                            float cloudHeight = 60.f) {
     if (coverage <= 0.001f) return 0.f;
@@ -135,7 +135,7 @@ inline fuhgl::math::Vec3 skyMoon(fuhgl::math::Vec3 ray, const SkyNight& n, fuhgl
 /// flash tint. `sunDir` points TO the sun; `sunColor` is the HDR sun radiance (0 = night).
 inline fuhgl::math::Vec3 proceduralSkyColor(fuhgl::math::Vec3 ray, fuhgl::math::Vec3 sunDir,
                                             fuhgl::math::Vec3 sunColor, const weather::WeatherParams& w,
-                                            const procedural::Noise& noise, float time,
+                                            const fuhglgraphics::math::Noise& noise, float time,
                                             float lightningFlash = 0.f, const SkyNight* night = nullptr) {
     const float sunEl = sunDir.y;
     const float shade = (1.f - 0.75f * w.cloudCoverage * w.cloudDensity) * (1.f - 0.4f * w.stormIntensity);

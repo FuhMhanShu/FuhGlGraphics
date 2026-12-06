@@ -6,7 +6,7 @@
 (Richtung, Farbe, Intensität), ein prozeduraler Himmel mit Wolken (`Effect::Sky`),
 wettergetriebene volumetrische Wolken (G21), Regenpartikel (G5) + nasse Böden (G22) und
 Blitze (`Effect::Lightning`) — mit weichen, zeitbasierten Übergängen zwischen Wetterzuständen.
-Design-Dokument: [docs/WEATHER_SYSTEM.md](../../WEATHER_SYSTEM.md).
+Design-Dokument: [docs/world/weather.md](../../world/weather.md).
 
 ## Der CPU-Kern (kein GL)
 

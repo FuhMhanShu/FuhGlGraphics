@@ -4,7 +4,7 @@
 /// @brief G39b: ambient life — global wind field, boids flocks, curl-noise insect swarms and
 /// biome-specific ambient particles, plus LifeZone descriptors that worldgen derives from
 /// the world data (birds over the lake, fish in rivers, insects over meadows, fireflies in
-/// wet forests, sand in deserts, snow dust on ridges). Design: docs/AMBIENT_LIFE.md.
+/// wet forests, sand in deserts, snow dust on ridges). Design: docs/world/ambient-life.md.
 ///
 /// The sims are pure CPU, fixed-step and deterministic per seed (same stepping -> same
 /// trajectories on every platform), so they are unit-testable headless; the app feeds the

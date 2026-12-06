@@ -1,4 +1,4 @@
-// Unit tests for the character pipeline steps 1 + 2 (docs/CHARACTER_PIPELINE.md): asset layout,
+// Unit tests for the character pipeline steps 1 + 2 (docs/world/characters.md): asset layout,
 // shared-topology morph targets (body, face, expressions, zombie decay), SIMD vs. scalar vs.
 // GPU-emulated morphing, joint regressor + retargeting, retargeted clips, zombie posture
 // clips, creature assets, half floats and texture budgets; step 2: DQS vs. LBS (candy wrapper),

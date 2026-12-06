@@ -1,0 +1,71 @@
+# Feature index (G-numbers)
+
+The G-numbers are the historical names of requirements and tutorials (see [requirements](requirements.md) and
+the [changelog](../../CHANGELOG.md)). The documentation is organised by topic; this table maps each
+G-number to its topic page and its original tutorial. Where the code reuses a number for two features
+(for example G30), both are listed.
+
+## Rendering
+
+| G | Feature | Topic page | Tutorial |
+| --- | --- | --- | --- |
+| G3 | Deferred renderer, G-buffer, PBR, post chain | [deferred-renderer](../rendering/deferred-renderer.md), [pbr](../rendering/pbr.md) | [en](../en/tutorials/g3_deferred_renderer.md) |
+| G5 | GPU particles | [renderer](../concepts/renderer.md) | [en](../en/tutorials/g5_particles.md) |
+| G7 | Light probes (SH GI) | [lighting](../rendering/lighting.md) | [en](../en/tutorials/g7_light_probes.md) |
+| G8 | Deferred decals | [deferred-renderer](../rendering/deferred-renderer.md) | [en](../en/tutorials/g8_decals.md) |
+| G10 | DoF, debug HUD | [post-processing](../rendering/post-processing.md) | [en](../en/tutorials/g10_upgrades.md) |
+| G13 | Water | [water](../rendering/water.md) | [en](../en/tutorials/g13_water.md) |
+| G15 | SSAO (and HBAO, G31) | [lighting](../rendering/lighting.md) | [en](../en/tutorials/g15_ssao.md) |
+| G16 | Screen-space reflections | [reflections](../rendering/reflections.md) | [en](../en/tutorials/g16_ssr.md) |
+| G17 | Bloom | [post-processing](../rendering/post-processing.md) | [en](../en/tutorials/g17_bloom.md) |
+| G21 | Volumetric fog / clouds | [volumetrics](../rendering/volumetrics.md) | [en](../en/tutorials/g21_volumetric_fog.md) |
+| G22 | Wetness / rain on PBR | [lighting](../rendering/lighting.md), [weather](../world/weather.md) | [en](../en/tutorials/g22_wetness.md) |
+| G23 | Tonemapping operators | [post-processing](../rendering/post-processing.md) | [en](../en/tutorials/g23_tonemap.md) |
+| G30 | Lens flare, anamorphic streaks | [post-processing](../rendering/post-processing.md) | — |
+| G32 | Chromatic aberration | [post-processing](../rendering/post-processing.md) | — |
+| G40 | Custom post passes, comic look | [post-processing](../rendering/post-processing.md) | [en](../en/tutorials/g40_custom_post_passes.md) |
+| G43–G45 | Sea state, fire, glass | [water](../rendering/water.md), [fire](../rendering/fire.md), [glass](../rendering/glass.md) | [en](../en/tutorials/g43_g45_sea_fire_glass.md) |
+
+Shadows and temporal effects (TAA, upscaling) have no own G-tutorial: [shadows](../rendering/shadows.md),
+[temporal-effects](../rendering/temporal-effects.md).
+
+## Scene, assets, animation
+
+| G | Feature | Topic page | Tutorial |
+| --- | --- | --- | --- |
+| G4 | glTF 2.0 loader | [asset-pipeline](../developer/asset-pipeline.md) | [en](../en/tutorials/g4_gltf_loader.md) |
+| G6 | Animation and skinning | [scene-system](../concepts/scene-system.md) | [en](../en/tutorials/g6_animation.md) |
+| G9 | Scene graph | [scene-system](../concepts/scene-system.md) | [en](../en/tutorials/g9_scene_graph.md) |
+| G14 | GPU skinning | [scene-system](../concepts/scene-system.md) | [en](../en/tutorials/g14_gpu_skinning.md) |
+| G18 | Picking | [scene-system](../concepts/scene-system.md) | [en](../en/tutorials/g18_picking.md) |
+| G19 | Scene serialisation (`.fasset`) | [scene-editor](../editor/scene-editor.md) | [en](../en/tutorials/g19_serialization.md) |
+| G41 | 2D engine / UI layer | [editor overview](../editor/overview.md) | [en](../en/tutorials/g41_ui_2d.md) |
+
+## World generation and world systems
+
+| G | Feature | Topic page | Tutorial |
+| --- | --- | --- | --- |
+| G20 | Terrain + LOD | [terrain](../world/terrain.md) | [en](../en/tutorials/g20_terrain_lod.md) |
+| G24 | Procedural noise | [world-generation](../world/world-generation.md) | [en](../en/tutorials/g24_procedural_noise.md) |
+| G25 | Marching cubes | [world-generation](../world/world-generation.md) | [en](../en/tutorials/g25_marching_cubes.md) |
+| G26 | L-systems | [world-generation](../world/world-generation.md) | [en](../en/tutorials/g26_lsystem.md) |
+| G27 | Wave function collapse | [world-generation](../world/world-generation.md) | [en](../en/tutorials/g27_wfc.md) |
+| G28 | Voronoi | [world-generation](../world/world-generation.md) | [en](../en/tutorials/g28_voronoi.md) |
+| G29 | SDF / Mandelbulb | [world-generation](../world/world-generation.md) | [en](../en/tutorials/g29_mandelbulb.md) |
+| G30 | Procedural creatures | [creatures](../world/creatures.md) | [en](../en/tutorials/g30_creature.md) |
+| G31 | World generator | [world-generation](../world/world-generation.md), [cities](../world/cities.md), [buildings](../world/buildings.md) | [en](../en/tutorials/g31_worldgen.md) |
+| G37 | Vegetation | [vegetation](../world/vegetation.md) | [en](../en/tutorials/g37_vegetation.md) |
+| G38 | Roads and bridges | [roads](../world/roads.md) | [en](../en/tutorials/g38_roads.md) |
+| G38 | Weather system | [weather](../world/weather.md) | [en](../en/tutorials/g38_weather.md) |
+| G39 | Ambient life, clutter | [ambient-life](../world/ambient-life.md) | [en](../en/tutorials/g39_ambient_life.md) |
+| G42 | World streaming | [streaming](../world/streaming.md) | — |
+| — | Eras, landmarks | [eras](../world/eras.md) | — |
+| 12e | Coupled simulation | [simulation](../concepts/simulation.md) | — |
+
+## Editor and automation
+
+| G | Feature | Topic page | Tutorial |
+| --- | --- | --- | --- |
+| G12 | Editor + MCP | [editor overview](../editor/overview.md), [automation](../editor/automation.md) | [en](../en/tutorials/g12_asset_creator.md) |
+
+German tutorials: the same file names under [docs/de/tutorials](../de/tutorials/README.md).

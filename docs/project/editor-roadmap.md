@@ -65,5 +65,5 @@ and — since G2b — image decoding (`io/inflate`, `io/png`, `io/jpeg`, `io/ima
    console against the in-process catalog (the external-process client was dropped; LLM clients use
    `fuhglgraphics_mcp_server`).
 7. **DONE - Qt removed** (2026-12): `tools/asset_creator`, `editor/gl_viewport_widget`,
-   `FUHGLGRAPHICS_WITH_QT`, `.pro` files, the CI Qt jobs; docs: ASSET_CREATOR.md -> EDITOR.md.
+   `FUHGLGRAPHICS_WITH_QT`, `.pro` files, the CI Qt jobs; docs: ASSET_CREATOR.md -> ../editor/overview.md.
    The Python reference MCP server moved to `tools/mcp_reference/`.

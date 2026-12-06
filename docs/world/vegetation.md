@@ -1,7 +1,7 @@
 # FuhGlGraphics — Ecophysiological Vegetation Generation (G37) design
 
 Status: **implemented in `procedural/vegetation.{hpp,cpp}`.** Language of this document:
-English (docs at this level are English-only, see [README.md](README.md)). The *algorithms*
+English (docs at this level are English-only, see [README.md](../README.md)). The *algorithms*
 below are deliberately **language- and engine-agnostic**: no code, no frameworks — only
 mathematics, data structures and step-by-step procedures.
 

@@ -153,8 +153,8 @@ zombie milkiness clouds iris and yellows the sclera.
 compute → PSD driver compute → DQS/PSD vertex shader → skin/eye pixel shaders → ACES
 composite; SSSS since step 4):
 
-![Portrait: LOD0, smile + brow raise](images/character_portrait.png)
-![Lineup: woman (idle), man (walk, Weight + Muscle), zombie (attack, JawOpen, Decay), creature (walk) at LOD1](images/character_lineup.png)
+![Portrait: LOD0, smile + brow raise](../images/character_portrait.png)
+![Lineup: woman (idle), man (walk, Weight + Muscle), zombie (attack, JawOpen, Decay), creature (walk) at LOD1](../images/character_lineup.png)
 
 **Permutations.** `skinFragmentShaderGlsl(lod.features)` / `eyeFragmentShaderGlsl()` compile
 only what the LOD uses (FEATURE_SSS, FEATURE_DETAIL, FEATURE_WRINKLES, FEATURE_DUAL_LOBE,
@@ -181,7 +181,7 @@ vertical, `ssssFragmentShaderGlsl(N)`, 17 or 25 samples):
   center color — no bleeding into hair, eyes, clothes or the background;
 - specular is added after the blur (composite).
 
-![Without / with separable SSSS](images/character_ssss_compare.png)
+![Without / with separable SSSS](../images/character_ssss_compare.png)
 
 **LOD control** (`updateCharacterLods`): per character the distance band with hysteresis
 (8 % past a band edge before switching, both directions — no popping), the projected screen
@@ -226,8 +226,8 @@ Face construction fixes found with the fine mesh:
 
 Before / after (same seeds):
 
-![before](images/character_faces_before.png)
-![after](images/character_faces.png)
+![before](../images/character_faces_before.png)
+![after](../images/character_faces.png)
 
 ## Skeleton-first human anatomy (work in progress)
 

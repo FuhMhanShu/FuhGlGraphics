@@ -2,6 +2,16 @@
 
 > 🇩🇪 **Deutsche Version:** [docs/de/tutorials/README.md](../../de/tutorials/README.md)
 
+> **New:** a guided path through the engine — [Journey tutorials](../../tutorials/README.md) — and a topic-based
+> reference ([docs/](../../README.md)). The G-numbers below stay valid; [feature index](../../project/feature-index.md)
+> maps each one to its topic page.
+
+**By topic:**
+[Rendering](../../rendering/deferred-renderer.md) — G3, G5, G7, G8, G10, G13, G15, G16, G17, G21, G22, G23, G40, G43–G45 ·
+[Scene, assets, animation](../../concepts/scene-system.md) — G4, G6, G9, G14, G18, G19, G41 ·
+[World generation](../../world/world-generation.md) — G20, G24–G31, G37–G39 ·
+[Editor + MCP](../../editor/overview.md) — G12
+
 One small tutorial per feature. Each is self-contained: goal → code → result.
 One row per requirement, with the tutorial and its hero screenshot (all screenshots in
 [docs/images/](../../images/); the effect-comparison shots live inside the tutorials).
@@ -44,7 +54,7 @@ One row per requirement, with the tutorial and its hero screenshot (all screensh
 | G41 | [2D engine / UI layer](g41_ui_2d.md) — `ui::UiRoot` + `ui::Batch2D` (batched quads/lines/text, embedded 8x8 font, SDF rounded rects, scissor), input events + focus/capture dispatch, Qt-free `Property<T>`/`bindTwoWay` backend↔GUI binding, layouts (Free/HBox/VBox/Grid), widgets (Label, Button, Checkbox, Slider, LineEdit, ListBox, Panel, …); G3 integration via `ui::makeOverlayPass` (overlay post pass) and `ui::WorldSurface`/`pickUv` (UI texture on a 3D screen model, click via G18 picking); `examples/ui_screenshot` | [g41_ui.png](../../images/g41_ui.png) |
 
 Next: **G12 P5 polish** (3D gizmo, thumbnails) — see
-[REQUIREMENTS.md](../../REQUIREMENTS.md); **G11** (asset cache + JSON config) is partially in place (`io::AssetCache`, `scene::effectsToJson`).
+[requirements.md](../../project/requirements.md); **G11** (asset cache + JSON config) is partially in place (`io::AssetCache`, `scene::effectsToJson`).
 
 Prerequisite for all: build the library and link `FuhGlGraphics::fuhglgraphics`
-(see [DEVELOPMENT.md](../../DEVELOPMENT.md#build-options)).
+(see [../../developer/development.md](../../developer/development.md#build-options)).
