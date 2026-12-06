@@ -48,7 +48,7 @@ directional light.
 | **Menu bar** (top) | File, Edit, Add, View |
 | **Scene** panel (left, 20 %) | the node tree |
 | **Viewport** (centre) | the 3D view of the document |
-| **Tab panel** (right) | Inspector, Assets, Animation, Profiler, Console, Log |
+| **Tab panel** (right) | Inspector, World, Assets, Animation, Profiler, Console, Log |
 | **Status bar** (bottom) | the last message: `picked hero`, `gizmo x`, `saved ...`, errors |
 
 The window title is `<project name> - FuhGlGraphics Editor`, with a leading `* ` while there are
@@ -180,7 +180,9 @@ Paths are relative to the working directory the editor was started from.
 | Item | Creates |
 |---|---|
 | Empty node | a node named `node` under the current selection; **selected afterwards** |
-| Box / Sphere / Quad | a shape named `box` / `sphere` / `quad` at position `(0, 0.6, 0)` |
+| Box / Sphere / Quad / Cylinder / Cone / Torus | a shape named like the item at position `(0, 0.6, 0)` |
+| CSG shape | a node built from the recipe of the **World > CSG** tab |
+| Generate world... / Weather... | opens the matching inner tab of the **World** tab |
 | Point / Directional / Spot light | a light named `point_light` / `directional_light` / `spot_light` with default parameters |
 
 Shapes and lights added from this menu are **not selected automatically** — click them in the tree or
@@ -212,6 +214,11 @@ surface is visibly faceted.
 
 Undo and redo drop the keyboard focus from a text field first, so an edit you were in the middle of
 typing is discarded instead of being re-applied.
+
+## World tab
+
+CSG recipes, world generator with humans and creatures, weather and ambient life: see
+[World generation, CSG, weather and life](world-generation.md).
 
 ## Assets tab
 
@@ -271,7 +278,7 @@ real hardware values.
 
 ![Console tab](../images/editor/editor_console.png)
 
-A command line on the **in-process MCP catalog**: the same 49 tools an external AI client sees, running
+A command line on the **in-process MCP catalog**: the same 50 tools an external AI client sees, running
 on your document.
 
 ```text
@@ -361,6 +368,7 @@ writes a PNG and exits. Without a GL context it exits with code 2. More frames l
   divider ([Window layout](#window-layout)).
 - No rename, re-parenting, duplicate, multi-selection, copy / paste or prefabs in the UI.
 - No material or effect inspector; use the console.
+- World generation blocks the UI while it runs; worlds and their populations are not saved in `.fasset`.
 - glTF import is not an undoable command.
 - No confirmation before *New scene*, *Open* or *Quit* discards unsaved changes.
 - glTF meshes are not embedded in `.fasset`.

@@ -5,6 +5,7 @@ add_library(fuhglgraphics_editor_app STATIC
     editor_app.cpp
     profiler.cpp
     viewport_view.cpp
+    world_panels.cpp
 )
 target_include_directories(fuhglgraphics_editor_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(fuhglgraphics_editor_app PUBLIC fuhglgraphics)

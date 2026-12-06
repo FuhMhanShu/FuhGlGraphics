@@ -52,7 +52,7 @@ streaming with LOD and region cache, JSON scene serialization, GPU profiler.
 
 ### Editor & MCP
 A Qt-free editor on the engine's own UI layer (scene tree, inspector, gizmo, asset browser,
-profiler, undo/redo) and a stdio MCP server with 49 tools.
+profiler, undo/redo) and a stdio MCP server with 50 tools.
 → [docs/editor/user-guide.md](docs/editor/user-guide.md) · [tutorial: build a scene in the editor](docs/tutorials/07-editor.md) · [docs/editor/overview.md](docs/editor/overview.md) · [docs/editor/automation.md](docs/editor/automation.md)
 
 ## What can you build?

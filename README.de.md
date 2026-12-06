@@ -30,7 +30,7 @@ Die meisten Render-Bibliotheken hören bei „zeichne dieses Mesh“ auf. FuhGlG
 | **GENERATE** | Gelände, Biome, Städte, Häuser, Straßen, Vegetation, Kreaturen | `procedural/` |
 | **SIMULATE** | Wetter, Bodenfeuchte, Vegetation, Feuer | `weather/ world/ gpu/sim_fields` |
 | **BUILD** | Szenengraph, Assets, Streaming, Commands | `scene/ io/ assets/ gpu/ command/` |
-| **CONTROL** | Editor und MCP-Server (49 Tools) | `tools/editor mcp/ tools/mcp_server` |
+| **CONTROL** | Editor und MCP-Server (50 Tools) | `tools/editor mcp/ tools/mcp_server` |
 
 Die Architektur im Detail (gemessener Modulgraph, bekannte Layering-Ausnahmen):
 [docs/concepts/architecture.md](docs/concepts/architecture.md); die Lebenszyklen (Frame, Welt, Editor, MCP):

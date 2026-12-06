@@ -42,6 +42,8 @@ void runProceduralHouseTests();
 void runProceduralCitygenTests();
 void runProceduralPlantTests();
 void runMcpTests();
+void runSolidShapesTests();
+void runSpawnTests();
 void runProceduralVegetationTests();
 void runWeatherTests();
 void runUiTests();

@@ -81,6 +81,7 @@ add_library(fuhglgraphics STATIC
     src/world/sim_runtime.cpp
     src/scene/picking.cpp
     src/scene/serialize.cpp
+    src/scene/solid_shapes.cpp
     src/io/json.cpp
     src/io/gltf.cpp
     src/io/asset_cache.cpp
@@ -127,6 +128,7 @@ add_library(fuhglgraphics STATIC
     src/procedural/clutter.cpp
     src/procedural/lifegen.cpp
     src/procedural/ambient_life.cpp
+    src/procedural/spawn.cpp
     src/procedural/house.cpp
     src/procedural/landmarks.cpp
     src/procedural/building_materials.cpp

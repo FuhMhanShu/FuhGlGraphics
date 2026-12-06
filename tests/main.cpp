@@ -44,6 +44,8 @@ int main() {
     runProceduralCitygenTests();
     runProceduralPlantTests();
     runMcpTests();
+    runSolidShapesTests();
+    runSpawnTests();
     runProceduralVegetationTests();
     runWeatherTests();
     runUiTests();

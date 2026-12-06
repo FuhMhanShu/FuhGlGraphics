@@ -33,6 +33,7 @@
 namespace fuhglgraphics::world { class WorldSimulation; }
 namespace fuhglgraphics::assets { class AssetDatabase; }
 namespace fuhglgraphics::weather { class WeatherSystem; }
+namespace fuhglgraphics::procedural { struct GeneratedWorld; }
 
 namespace fuhglgraphics::mcp {
 
@@ -54,6 +55,12 @@ struct ToolHost {
     weather::WeatherSystem* weather = nullptr;
     /// @brief Optional asset database (asset_list / asset_info / asset_import tools).
     assets::AssetDatabase* assets = nullptr;
+    /// @brief Optional world registry (editor: one per document): `procedural_worldgen` publishes the
+    /// generated world under its node name after attaching it; `world_spawn_life` looks it up to plan
+    /// where humans and creatures can stand. Empty = the world is not kept after the call (the
+    /// life tool then reports "no generated world").
+    std::function<void(const std::string& node, std::shared_ptr<const procedural::GeneratedWorld>)> worldPublish;
+    std::function<std::shared_ptr<const procedural::GeneratedWorld>(const std::string& node)> worldLookup;
     /// @brief B3d: the scene_select selection as "root/a/b" paths (resolved lazily against the
     /// scene's runtime view; paths of removed nodes stay listed with exists:false).
     std::vector<std::string> selection;

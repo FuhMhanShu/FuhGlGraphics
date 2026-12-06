@@ -3,6 +3,7 @@
 #include "fuhglgraphics/assets/asset_database.hpp"
 #include "fuhglgraphics/command/terrain_commands.hpp"
 #include "fuhglgraphics/math/deterministic.hpp"
+#include "fuhglgraphics/scene/solid_shapes.hpp"
 #include "fuhglgraphics/weather/weather.hpp"
 #include "fuhglgraphics/world/simulation.hpp"
 #include "fuhglgraphics/water/sea_state.hpp"
@@ -61,8 +62,9 @@ io::Json tSceneSetTrs(const io::Json& a, ToolHost& host, std::string* err) {
 io::Json tSceneAddShape(const io::Json& a, ToolHost& host, std::string* err) {
     if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
     const std::string shape = argStr(a, "shape", "box");
-    if (shape != "box" && shape != "quad" && shape != "sphere") {
-        if (err) *err = "unknown shape: " + shape + " (box|quad|sphere)";
+    const bool solid = scene::isSolidShape(shape); // cylinder | cone | torus | csg (FuhGLCore solids)
+    if (shape != "box" && shape != "quad" && shape != "sphere" && !solid) {
+        if (err) *err = "unknown shape: " + shape + " (box|quad|sphere|cylinder|cone|torus|csg)";
         return jsonNull();
     }
     scene::Node* parent = findNode(*host.scene, argStr(a, "parent", "root"));
@@ -75,8 +77,29 @@ io::Json tSceneAddShape(const io::Json& a, ToolHost& host, std::string* err) {
         spec.obj["halfExtents"] = jsonArray({jsonNumber(he.x), jsonNumber(he.y), jsonNumber(he.z)});
     } else if (shape == "quad") {
         spec.obj["halfSize"] = jsonNumber(argNum(a, "halfSize", 1.0));
-    } else {
+    } else if (shape == "sphere") {
         spec.obj["radius"] = jsonNumber(argNum(a, "radius", 1.0));
+    } else {
+        // solid shapes: pass the provided members through (the spec parser applies defaults/limits)
+        for (const char* k : {"radius", "height", "majorRadius", "minorRadius", "parts", "resolution", "uv"})
+            if (a.contains(k)) spec.obj[k] = a.at(k);
+    }
+    // Resolve the mesh BEFORE the node is created: a failing solid (empty CSG result) must not
+    // leave an empty node behind in the scene / undo history.
+    std::unique_ptr<fuhgl::render::Mesh> mesh;
+    io::Json solidStats;
+    if (host.meshResolver && host.meshArena) {
+        mesh = host.meshResolver(spec);
+    }
+    if (solid && (!mesh || !(host.meshResolver && host.meshArena))) {
+        // no mesh (no GL host, or the spec is invalid): validate on the CPU for a precise message
+        fuhgl::render::MeshData md;
+        std::string serr;
+        if (!scene::solidMeshDataFromSpec(spec, md, &serr)) {
+            if (err) *err = "scene_add_shape: " + serr;
+            return jsonNull();
+        }
+        solidStats = meshStats(md);
     }
     std::string name = argStr(a, "name");
     if (name.empty()) name = shape + std::to_string(parent->childCount() + 1);
@@ -85,18 +108,16 @@ io::Json tSceneAddShape(const io::Json& a, ToolHost& host, std::string* err) {
     scene::Node& node = *nodePtr;
     applyTrsTracked(host, node, a, err);
     io::Json r = payload({{"node", jsonString(name)}});
-    if (host.meshResolver && host.meshArena) {
-        auto mesh = host.meshResolver(spec);
-        if (mesh) {
-            scene::MeshEntry& e = node.attach<scene::MeshComponent>().addMesh(mesh.get());
-            e.albedo = color;
-            host.meshArena->push_back(std::move(mesh));
-            r.obj["attached"] = jsonBool(true);
-            return r;
-        }
+    if (mesh) {
+        scene::MeshEntry& e = node.attach<scene::MeshComponent>().addMesh(mesh.get());
+        e.albedo = color;
+        host.meshArena->push_back(std::move(mesh));
+        r.obj["attached"] = jsonBool(true);
+        return r;
     }
     r.obj["attached"] = jsonBool(false);
     r.obj["meshSpec"] = spec;
+    if (solidStats.isObject()) r.obj["mesh"] = solidStats;
     r.obj["reason"] = jsonString("no GL mesh resolver in host");
     return r;
 }
@@ -864,14 +885,20 @@ const std::vector<ToolDef>& catalog() {
                                {"translation", arrProp("number", "[x,y,z]")},
                                {"rotation", arrProp("number", "quaternion [x,y,z,w]")},
                                {"scale", arrProp("number", "[x,y,z]")}}, {"name"})},
-        {"scene_add_shape", "Add a primitive shape node (box|quad|sphere) with color; attaches a GL mesh when the host has a resolver.",
-         tSceneAddShape, schema({{"shape", prop("string", "box|quad|sphere", {"box", "quad", "sphere"})},
+        {"scene_add_shape", "Add a primitive shape node (box|quad|sphere|cylinder|cone|torus|csg) with color; attaches a GL mesh when the host has a resolver. csg = FuhGLCore solid CSG: `parts` = [{primitive: cube|sphere|cylinder|cone|torus, halfExtents/radius/height/majorRadius/minorRadius, offset:[x,y,z], op: union|subtract|intersect}] folded left to right (first part = start body); saved with the project, undoable.",
+         tSceneAddShape, schema({{"shape", prop("string", "box|quad|sphere|cylinder|cone|torus|csg", {"box", "quad", "sphere", "cylinder", "cone", "torus", "csg"})},
                                  {"name", prop("string", "node name")},
                                  {"parent", prop("string", "parent node")},
                                  {"translation", arrProp("number", "[x,y,z]")},
                                  {"halfExtents", arrProp("number", "box half extents [x,y,z]")},
                                  {"halfSize", prop("number", "quad half size")},
-                                 {"radius", prop("number", "sphere radius")},
+                                 {"radius", prop("number", "sphere / cylinder / cone radius")},
+                                 {"height", prop("number", "cylinder / cone height (axis Y)")},
+                                 {"majorRadius", prop("number", "torus major radius")},
+                                 {"minorRadius", prop("number", "torus minor radius")},
+                                 {"parts", arrProp("object", "csg: [{primitive, halfExtents|radius|height|majorRadius|minorRadius, offset:[x,y,z], op}] (max 16)")},
+                                 {"resolution", prop("integer", "cylinder/cone/torus/csg: voxels per longest edge 8..96 (csg default 48)")},
+                                 {"uv", prop("string", "uv mapping of solids", {"planarXZ", "planarXY", "planarYZ", "spherical", "cylindrical"})},
                                  {"color", arrProp("number", "[r,g,b] 0..1")}}, {"shape"})},
         {"scene_add_light", "Add a light node (directional|point|spot).",
          tSceneAddLight, schema({{"type", prop("string", "directional|point|spot", {"directional", "point", "spot"})},
@@ -1122,8 +1149,44 @@ const std::vector<ToolDef>& catalog() {
                                       {"cityCount", prop("integer", "world: WFC cities on leveled pads")},
                                       {"villageCount", prop("integer", "world: villages (highway hubs)")},
                                       {"housesPerVillage", prop("integer", "world: houses per village")},
+                                      {"era", prop("string", "historical scenario: modern (default rules) | medieval | antique", {"modern", "medieval", "antique"})},
+                                      {"civicBuildings", prop("boolean", "era civic buildings (church, market hall, temple, castle ...)")},
+                                      {"season", prop("number", "0 = summer .. 1 = late autumn (leaf colors)")},
+                                      {"waterLevel", prop("number", "normalized water level 0..0.9 (>0 carves a lake basin)")},
+                                      {"lakeRadius", prop("number", "round lake of this radius around the center (world units)")},
+                                      {"octaves", prop("integer", "terrain fBm octaves 1..10")},
+                                      {"noiseScale", prop("number", "terrain noise scale per world unit")},
+                                      {"warpStrength", prop("number", "terrain domain warp 0..20 (0 = off)")},
+                                      {"heightExponent", prop("number", "terrain contrast pow(h, e); <1 raises peaks")},
+                                      {"terraceSteps", prop("integer", "terrace high ground into N steps (0 = off)")},
+                                      {"treeMinDist", prop("number", "min distance between trees/bushes")},
+                                      {"grassBlades", prop("integer", "grass blades hint for the app (instanced grass)")},
+                                      {"lifeZones", prop("boolean", "derive ambient-life zones (birds, fish, insects, fireflies, particles)")},
+                                      {"wetRoads", prop("boolean", "wet, reflective streets")},
+                                      {"roadSurface", prop("string", "street surface", {"asphalt", "cobble", "paving", "dirt"})},
+                                      {"windSpeed", prop("number", "base wind m/s (grass, trees, ambient particles)")},
+                                      {"windGust", prop("number", "gust amplitude m/s")},
+                                      {"windDirection", prop("number", "wind heading, radians (0 = +Z)")},
+                                      {"humans", prop("integer", "attach:true: also place this many humans (settlements, roads) — see world_spawn_life")},
+                                      {"creatures", prop("integer", "attach:true: also place this many wild creatures by biome")},
+                                      {"humanVariants", prop("integer", "distinct human meshes (1..12)")},
+                                      {"creatureVariants", prop("integer", "distinct creature meshes per biome (1..6)")},
+                                      {"spawnSeed", prop("integer", "placement seed (default: world seed)")},
+                                      {"spawnResolution", prop("integer", "voxels per longest edge of the human/creature meshes 16..96 (default 48)")},
+                                      {"spawnHair", prop("boolean", "strand hair on humans (default true)")},
                                       {"attach", prop("boolean", "attach terrain + placements as nodes")},
                                       {"name", prop("string", "root node name")}, {"parent", prop("string", "parent node")}}, {"mode"})},
+        {"world_spawn_life", "Projects humans and wild creatures into a world made by procedural_worldgen (attach:true): humans stand in settlements / on roads, creatures live in the wild by biome (savanna, forest, jungle, taiga, tundra, desert, mountain), never in water, on steep ground or inside buildings. Each distinct body is meshed once and shared; the placements are one undoable subtree.",
+         tWorldSpawnLife, schema({{"world", prop("string", "world root node name (default \"world\")")},
+                                  {"humans", prop("integer", "humans to place (default 12, max 400)")},
+                                  {"creatures", prop("integer", "creatures to place (default 24, max 800)")},
+                                  {"humanVariants", prop("integer", "distinct human meshes 1..12 (default 3)")},
+                                  {"creatureVariants", prop("integer", "distinct creature meshes per biome 1..6 (default 2)")},
+                                  {"spawnSeed", prop("integer", "placement seed (default: world seed)")},
+                                  {"spawnResolution", prop("integer", "voxels per longest edge of the bodies 16..96 (default 48)")},
+                                  {"spawnHair", prop("boolean", "strand hair on humans (default true)")},
+                                  {"minSpacing", prop("number", "min distance between two placements (default 2)")},
+                                  {"name", prop("string", "name of the life node (default <world>_life)")}})},
     };
     return tools;
 }

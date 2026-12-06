@@ -1,5 +1,6 @@
 #include "tool_catalog_internal.hpp"
 
+#include "fuhglgraphics/math/deterministic.hpp"
 #include "fuhglgraphics/procedural/creature.hpp"
 #include "fuhglgraphics/procedural/creature_rig.hpp"
 #include "fuhglgraphics/procedural/creaturegen.hpp"
@@ -9,6 +10,7 @@
 #include "fuhglgraphics/procedural/marching_cubes.hpp"
 #include "fuhglgraphics/procedural/noise.hpp"
 #include "fuhglgraphics/procedural/sdf.hpp"
+#include "fuhglgraphics/procedural/spawn.hpp"
 #include "fuhglgraphics/procedural/voronoi.hpp"
 #include "fuhglgraphics/procedural/wfc.hpp"
 #include "fuhglgraphics/procedural/worldgen.hpp"
@@ -491,8 +493,9 @@ public:
             return true;
         }
         if (node_ != nullptr) return true; // idempotent
-        w_ = procedural::generateWorld(params_, &report_);
-        node_ = attachGeneratedWorld(*host_, parent_, base_, w_, err, &attached_);
+        *w_ = procedural::generateWorld(params_, &report_);
+        node_ = attachGeneratedWorld(*host_, parent_, base_, *w_, err, &attached_);
+        if (node_ != nullptr && host_->worldPublish) host_->worldPublish(base_, w_); // for world_spawn_life
         return node_ != nullptr;
     }
     void undo() override {
@@ -501,7 +504,7 @@ public:
         node_ = nullptr;
     }
 
-    const procedural::GeneratedWorld& world() const { return w_; }
+    const procedural::GeneratedWorld& world() const { return *w_; }
     const procedural::WorldGenReport& report() const { return report_; }
     int attachedCount() const { return attached_; }
     scene::Node* node() const { return node_; }
@@ -511,12 +514,126 @@ private:
     scene::Node* parent_;
     procedural::WorldGenParams params_;
     std::string base_;
-    procedural::GeneratedWorld w_;
+    std::shared_ptr<procedural::GeneratedWorld> w_ = std::make_shared<procedural::GeneratedWorld>();
     procedural::WorldGenReport report_;
     int attached_ = 0;
     scene::Node* node_ = nullptr;
     std::unique_ptr<scene::Node> kept_;
 };
+
+/// @brief Spawn knobs shared by `procedural_worldgen` (humans/creatures args) and `world_spawn_life`.
+procedural::SpawnParams spawnParamsFrom(const io::Json& a, unsigned seedDefault, int humansDefault, int creaturesDefault,
+                                        int* resolution, bool* hair) {
+    procedural::SpawnParams sp;
+    sp.seed = static_cast<unsigned>(argInt(a, "spawnSeed", static_cast<int>(seedDefault)));
+    sp.humans = clampInt(argInt(a, "humans", humansDefault), 0, 400);
+    sp.creatures = clampInt(argInt(a, "creatures", creaturesDefault), 0, 800);
+    sp.humanVariants = clampInt(argInt(a, "humanVariants", sp.humanVariants), 1, 12);
+    sp.creatureVariants = clampInt(argInt(a, "creatureVariants", sp.creatureVariants), 1, 6);
+    sp.minSpacing = clampFloat(static_cast<float>(argNum(a, "minSpacing", sp.minSpacing)), 0.5f, 50.f);
+    *resolution = clampInt(argInt(a, "spawnResolution", 48), 16, 96);
+    *hair = argBool(a, "spawnHair", true);
+    return sp;
+}
+
+struct SpawnOutcome {
+    int humans = 0, creatures = 0, prototypes = 0;
+    bool attached = false;
+    std::string node;
+};
+
+/// @brief Plans the placements for `w` and (with a GL mesh resolver) attaches them as ONE undoable
+/// subtree below `worldNode`: every prototype mesh is built once and shared by all nodes standing
+/// on the terrain. Without a resolver only the plan is computed (outcome.attached == false).
+bool spawnLifeIntoWorld(ToolHost& host, scene::Node* worldNode, const procedural::GeneratedWorld& w,
+                        const procedural::SpawnParams& sp, int resolution, bool hair, const std::string& lifeName,
+                        SpawnOutcome& out, std::string* err) {
+    const procedural::SpawnPlan plan = procedural::planSpawns(w, sp);
+    out.humans = plan.humansPlaced;
+    out.creatures = plan.creaturesPlaced;
+    out.prototypes = static_cast<int>(plan.prototypes.size());
+    if (plan.points.empty()) return true; // nothing can stand here (no land / no settlements): not an error
+    if (!host.meshDataResolver || !host.meshArena || !worldNode) return true; // data-only host
+    struct Proto {
+        fuhgl::render::Mesh* mesh = nullptr;
+        const MeshData* data = nullptr;
+    };
+    std::vector<Proto> protos;
+    protos.reserve(plan.prototypes.size());
+    for (const procedural::SpawnPrototype& pr : plan.prototypes) {
+        Proto pe;
+        MeshData md = procedural::buildSpawnPrototype(pr, resolution, hair);
+        if (md.vertexCount() > 0) {
+            if (host.meshDataArena) host.meshDataArena->push_back(std::make_unique<MeshData>(md));
+            if (auto mesh = host.meshDataResolver(md)) {
+                pe.mesh = mesh.get();
+                pe.data = host.meshDataArena && !host.meshDataArena->empty() ? host.meshDataArena->back().get() : nullptr;
+                host.meshArena->push_back(std::move(mesh));
+            }
+        }
+        protos.push_back(pe);
+    }
+    // build the subtree detached, then attach it through one command (undo = detach, keep alive)
+    scene::Node& life = worldNode->createChild(lifeName);
+    int idx = 0;
+    for (const procedural::SpawnPoint& pt : plan.points) {
+        const Proto& pe = protos[static_cast<std::size_t>(pt.prototype)];
+        if (!pe.mesh) continue;
+        scene::Node& n = life.createChild((pt.kind == procedural::SpawnKind::Human ? "human_" : "creature_") + std::to_string(idx++));
+        n.translation = pt.position;
+        n.rotation = fuhgl::math::fromEuler(pt.rotY, 0.f, 0.f);
+        scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(pe.mesh);
+        e.meshData = pe.data;
+        e.roughness = 0.7f;
+    }
+    std::shared_ptr<std::unique_ptr<scene::Node>> kept =
+        std::make_shared<std::unique_ptr<scene::Node>>(worldNode->takeChild(&life));
+    scene::Node* lifePtr = kept->get();
+    out.attached = true;
+    out.node = lifeName;
+    if (!host.commands) { // direct: re-attach right away
+        worldNode->addChild(std::move(*kept));
+        return true;
+    }
+    return host.commands->execute(std::make_unique<command::LambdaCommand>(
+        "spawnLife",
+        [worldNode, kept, lifePtr](std::string*) {
+            if (*kept) worldNode->addChild(std::move(*kept));
+            return true;
+        },
+        [worldNode, kept, lifePtr]() { *kept = worldNode->takeChild(lifePtr); }), err);
+}
+
+io::Json tWorldSpawnLife(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    const std::string worldName = argStr(a, "world", "world");
+    std::shared_ptr<const procedural::GeneratedWorld> world = host.worldLookup ? host.worldLookup(worldName) : nullptr;
+    if (!world) {
+        if (err) *err = "no generated world '" + worldName + "' in this session (run procedural_worldgen with attach:true first)";
+        return jsonNull();
+    }
+    scene::Node* wnode = findNode(*host.scene, worldName);
+    if (!wnode) {
+        if (err) *err = "world node not found in the scene: " + worldName + " (deleted or undone?)";
+        return jsonNull();
+    }
+    int res = 48;
+    bool hair = true;
+    const procedural::SpawnParams sp = spawnParamsFrom(a, world->seed, 12, 24, &res, &hair);
+    std::string lifeName = argStr(a, "name", worldName + "_life");
+    for (int n = 2; findNode(*host.scene, lifeName) != nullptr && n < 1000; ++n) lifeName = argStr(a, "name", worldName + "_life") + "_" + std::to_string(n);
+    SpawnOutcome so;
+    if (!spawnLifeIntoWorld(host, wnode, *world, sp, res, hair, lifeName, so, err)) return jsonNull();
+    io::Json r = payload({{"world", jsonString(worldName)},
+                          {"humans", jsonNumber(so.humans)},
+                          {"creatures", jsonNumber(so.creatures)},
+                          {"prototypes", jsonNumber(so.prototypes)},
+                          {"attached", jsonBool(so.attached)}});
+    if (so.attached) r.obj["node"] = jsonString(so.node);
+    else if (so.humans + so.creatures == 0) r.obj["reason"] = jsonString("no placeable spot (water, steep ground or no settlements)");
+    else r.obj["reason"] = jsonString("no GL mesh resolver in host (plan only)");
+    return r;
+}
 
 io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err) {
     const std::string mode = argStr(a, "mode", "landscape");
@@ -549,6 +666,55 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
     p.clutterCount = clampInt(argInt(a, "clutterCount", 1200), 0, 4000); // G39a causal clutter
     p.vegetationVariants = clampInt(argInt(a, "vegetationVariants", 0), 0, 32); // C3b prototype pools
     p.cityHouseVariants = clampInt(argInt(a, "cityHouseVariants", 0), 0, 32);   // C5 house pools
+    // extended knobs: only applied when given, so presets and defaults stay untouched
+    if (a.contains("era")) {
+        procedural::Era e;
+        if (!procedural::eraFromName(argStr(a, "era").c_str(), e)) {
+            if (err) *err = "unknown era: " + argStr(a, "era") + " (modern|medieval|antique)";
+            return jsonNull();
+        }
+        p.era = e;
+    }
+    auto numArg = [&](const char* k, float& v, float lo, float hi) {
+        if (a.contains(k)) v = clampFloat(static_cast<float>(argNum(a, k, v)), lo, hi);
+    };
+    auto intArg = [&](const char* k, int& v, int lo, int hi) {
+        if (a.contains(k)) v = clampInt(argInt(a, k, v), lo, hi);
+    };
+    if (a.contains("civicBuildings")) p.civicBuildings = argBool(a, "civicBuildings", p.civicBuildings);
+    numArg("season", p.season, 0.f, 1.f);
+    numArg("waterLevel", p.waterLevel, 0.f, 0.9f);
+    numArg("lakeRadius", p.lakeRadius, 0.f, p.worldSize);
+    intArg("octaves", p.octaves, 1, 10);
+    numArg("noiseScale", p.noiseScale, 0.005f, 0.3f);
+    numArg("warpStrength", p.warpStrength, 0.f, 20.f);
+    numArg("heightExponent", p.heightExponent, 0.3f, 2.5f);
+    intArg("terraceSteps", p.terraceSteps, 0, 16);
+    numArg("treeMinDist", p.treeMinDist, 2.f, 40.f);
+    intArg("grassBlades", p.grassBlades, 0, 20000);
+    if (a.contains("lifeZones")) p.lifeZones = argBool(a, "lifeZones", p.lifeZones);
+    if (a.contains("wetRoads")) p.wetRoads = argBool(a, "wetRoads", p.wetRoads);
+    if (a.contains("roadSurface")) {
+        const std::string rs = argStr(a, "roadSurface");
+        if (rs == "asphalt") p.roadSurface = procedural::RoadSurface::Asphalt;
+        else if (rs == "cobble") p.roadSurface = procedural::RoadSurface::Cobble;
+        else if (rs == "paving") p.roadSurface = procedural::RoadSurface::Paving;
+        else if (rs == "dirt") p.roadSurface = procedural::RoadSurface::Dirt;
+        else {
+            if (err) *err = "unknown roadSurface: " + rs + " (asphalt|cobble|paving|dirt)";
+            return jsonNull();
+        }
+    }
+    numArg("windSpeed", p.wind.baseSpeed, 0.f, 40.f);
+    numArg("windGust", p.wind.gustAmp, 0.f, 30.f);
+    if (a.contains("windDirection")) { // radians, 0 = +Z (same convention as weather_set)
+        const float wd = clampFloat(static_cast<float>(argNum(a, "windDirection", 0.0)), 0.f, math::dmath::kTwoPi);
+        p.wind.baseDir = Vec3{math::dmath::sin(wd), 0.f, math::dmath::cos(wd)};
+    }
+    // humans / creatures to project into the generated world (needs attach:true; see world_spawn_life)
+    int spawnRes = 48;
+    bool spawnHair = true;
+    const procedural::SpawnParams spawnParams = spawnParamsFrom(a, p.seed, 0, 0, &spawnRes, &spawnHair);
     // Phase 11: stop after a pipeline stage (fast previews: "terrain", "climate", ...)
     const std::string stopAfter = argStr(a, "stopAfter", "");
     if (!stopAfter.empty()) {
@@ -565,12 +731,13 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
         }
     }
     procedural::WorldGenReport report;
-    procedural::GeneratedWorld directWorld; // the non-command path owns the world
     int attached = 0;
     scene::Node* parent = host.scene ? findNode(*host.scene, argStr(a, "parent", "root")) : nullptr;
     const bool doAttach = argBool(a, "attach", false) && parent && host.meshDataResolver && host.meshArena;
     const std::string base = argStr(a, "name", "world");
     const procedural::GeneratedWorld* w = nullptr;
+    scene::Node* worldNode = nullptr;
+    std::shared_ptr<procedural::GeneratedWorld> directPtr; // the non-command path owns the world here
     if (doAttach && host.commands) {
         // 13e: generation + attach as ONE undoable command (AI -> MCP -> Command -> Engine);
         // the command owns the generated world (no copy)
@@ -580,14 +747,25 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
         w = &raw->world();
         report = raw->report();
         attached = raw->attachedCount();
+        worldNode = raw->node();
     } else {
-        directWorld = procedural::generateWorld(p, &report);
-        w = &directWorld;
+        directPtr = std::make_shared<procedural::GeneratedWorld>(procedural::generateWorld(p, &report));
+        w = directPtr.get();
         if (doAttach) {
-            if (!attachGeneratedWorld(host, parent, base, *w, err, &attached)) {
+            worldNode = attachGeneratedWorld(host, parent, base, *w, err, &attached);
+            if (!worldNode) {
                 if (err) *err = "worldgen: nothing attached (no resolver/arena)";
                 return jsonNull();
             }
+            if (host.worldPublish) host.worldPublish(base, directPtr);
+        }
+    }
+    SpawnOutcome life;
+    if (doAttach && worldNode && (spawnParams.humans > 0 || spawnParams.creatures > 0)) {
+        std::string lerr;
+        if (!spawnLifeIntoWorld(host, worldNode, *w, spawnParams, spawnRes, spawnHair, base + "_life", life, &lerr)) {
+            if (err) *err = "world generated, but placing life failed: " + lerr;
+            return jsonNull();
         }
     }
     return payload({{"mode", jsonString(mode)}, {"seed", jsonNumber(p.seed)},
@@ -606,6 +784,8 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
                     {"clutter", jsonNumber(static_cast<double>(w->clutter.size()))},
                     {"lifeZones", jsonNumber(static_cast<double>(w->lifeZones.size()))},
                     {"attachedNodes", jsonNumber(attached)},
+                    {"humans", jsonNumber(life.humans)},
+                    {"creatures", jsonNumber(life.creatures)},
                     {"worldHash", jsonString(procedural::worldHash(*w).hex())},
                     {"stages", [&] {
                          std::vector<io::Json> st;

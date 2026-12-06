@@ -9,6 +9,7 @@
 #include <fuhglgraphics/ui/widgets.hpp>
 
 #include <fuhglgraphics/command/scene_commands.hpp>
+#include <fuhglgraphics/weather/weather.hpp>
 #include <fuhglgraphics/ui/property_grid.hpp>
 #include <fuhglgraphics/ui/text_area.hpp>
 #include <fuhglgraphics/ui/tree_view.hpp>
@@ -316,6 +317,64 @@ int main() {
         for (auto& ch : app.ui().root.children)
             if (auto* p = dynamic_cast<ui::Panel*>(ch.get())) dlg = p;
         EXPECT(dlg == nullptr);
+    }
+    // --- World tab: CSG recipe, generated world + people/creatures, weather, ambient life ---
+    {
+        app.actionNew();
+        frames(app);
+        editor::WorldPanels& wp = app.worldPanels();
+        // CSG: the default recipe (block minus sphere) becomes an undoable node
+        EXPECT(wp.csgCreate());
+        frames(app); // the pick data is linked on the next sync
+        scene::Node* csg = command::findNodeByPath(doc.scene(), "csg");
+        scene::MeshComponent* csgMc = csg ? csg->find<scene::MeshComponent>() : nullptr;
+        EXPECT(csgMc != nullptr && csgMc->meshes.size() == 1);
+        if (csgMc && csgMc->meshes.size() == 1) {
+            const fuhgl::render::Mesh* first = csgMc->meshes[0].mesh;
+            EXPECT(csgMc->meshes[0].meshData != nullptr && first != nullptr);
+            EXPECT(wp.csgLoadSelected() && wp.csgParts().size() == 2);
+            wp.csgParts()[1].radius = 0.5f;
+            EXPECT(wp.csgUpdateSelected());
+            EXPECT(csgMc->meshes[0].mesh != first);
+            app.actionUndo();
+            EXPECT(csgMc->meshes[0].mesh == first);
+            app.actionRedo();
+            // an empty result is refused and changes nothing
+            const fuhgl::render::Mesh* second = csgMc->meshes[0].mesh;
+            wp.csgParts()[1].op = 2; // intersect ...
+            wp.csgParts()[1].offset[0] = 40.f; // ... with a sphere far away
+            EXPECT(!wp.csgUpdateSelected());
+            EXPECT(csgMc->meshes[0].mesh == second);
+        }
+        wp.csgParts()[1].op = 1;
+        wp.csgParts()[1].offset[0] = 0.45f;
+        frames(app);
+        // world: quick preset with people + creatures, then populate again
+        wp.applyPreset(1);
+        EXPECT(wp.generateWorld());
+        scene::Node* world = command::findNodeByPath(doc.scene(), "world");
+        EXPECT(world != nullptr && doc.world("world") != nullptr);
+        scene::Node* crowd = command::findNodeByPath(doc.scene(), "world/world_life");
+        EXPECT(crowd != nullptr && crowd->childCount() > 0);
+        frames(app, 6);
+        EXPECT(wp.lifeActive() && wp.lifeEntities() > 0); // ambient life runs on the generated world
+        EXPECT(wp.populateWorld());
+        EXPECT(command::findNodeByPath(doc.scene(), "world/world_life_2") != nullptr);
+        // weather: add, change type + one parameter (undoable), remove
+        EXPECT(doc.weatherSystem() == nullptr);
+        EXPECT(wp.weatherAdd() && doc.weatherSystem() != nullptr);
+        EXPECT(wp.weatherType("rain") && doc.weatherSystem()->targetType() == fuhglgraphics::weather::WeatherType::Rain);
+        EXPECT(wp.weatherSet("cloudCoverage", 0.9));
+        frames(app, 4);
+        EXPECT(std::fabs(doc.weatherSystem()->params().cloudCoverage - 0.9f) < 1e-3f);
+        app.setLanguage(ui::Language::German); // the new panels retranslate in place
+        frames(app);
+        app.setLanguage(ui::Language::English);
+        EXPECT(wp.weatherRemove() && doc.weatherSystem() == nullptr);
+        frames(app, 3);
+        app.actionNew();
+        frames(app, 2);
+        EXPECT(!wp.lifeActive()); // the world is gone, so is its life
     }
     // --- animation tab: import the fixture glb (clip "spin" rotates node "quad"), play, pause, stop ---
     {

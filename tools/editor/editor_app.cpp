@@ -64,11 +64,15 @@ public:
 
 } // namespace
 
-EditorApp::EditorApp() = default;
+EditorApp::EditorApp() : panels_(std::make_unique<WorldPanels>(*this)) {}
 
 EditorApp::~EditorApp() {
     input_.reset();
-    if (glReady_) gizmo_.release();
+    if (glReady_) {
+        panels_->release();
+        panels_.reset(); // GL meshes of the ambient-life layer go while the context is still alive
+        gizmo_.release();
+    }
 }
 
 bool EditorApp::init(int width, int height, fuhgl::Window* window) {
@@ -172,12 +176,14 @@ void EditorApp::buildUi() {
 
     // right of the tree: viewport | tabs
     auto& rightSplit = mainSplit.add<ui::SplitView>();
-    rightSplit.ratio = 0.74f;
+    rightSplit.ratio = 0.62f;
     rightSplit.handle = 5.f;
     viewport_ = &rightSplit.add<ViewportView>();
     rightTabs_ = &rightSplit.add<ui::TabView>();
     rightTabs_->background = ui_.theme.panelBg;
+    rightTabs_->tabPadding = 5.f;
     inspector_ = &rightTabs_->addPage<ui::PropertyGrid>("Inspector");
+    panels_->build(*rightTabs_);
     {
         auto& page = rightTabs_->addPage<ui::Container>("Assets");
         page.padding = 2.f;
@@ -325,6 +331,16 @@ void EditorApp::buildMenus() {
     add.add("Box", [this] { actionAddShape("box"); });
     add.add("Sphere", [this] { actionAddShape("sphere"); });
     add.add("Quad", [this] { actionAddShape("quad"); });
+    add.add("Cylinder", [this] { actionAddShape("cylinder"); });
+    add.add("Cone", [this] { actionAddShape("cone"); });
+    add.add("Torus", [this] { actionAddShape("torus"); });
+    add.add("CSG shape", [this] {
+        panels_->showTab(0);
+        panels_->csgCreate();
+    });
+    add.addSeparator();
+    add.add("Generate world...", [this] { panels_->showTab(1); });
+    add.add("Weather...", [this] { panels_->showTab(2); });
     add.addSeparator();
     add.add("Point light", [this] { actionAddLight("point"); });
     add.add("Directional light", [this] { actionAddLight("directional"); });
@@ -918,6 +934,7 @@ void EditorApp::frame(float dt) {
     }
     syncFromDocument();
     doc_.tickAnimation(dt);
+    panels_->tick(dt, viewport_->camera.eye());
     if (animLabel_ && doc_.animationPlaying()) {
         char buf[96];
         std::snprintf(buf, sizeof buf, "%s  %s  t = %.2f s", doc_.animationPaused() ? "paused" : "playing", doc_.animationClip().c_str(), doc_.animationTime());
@@ -945,9 +962,11 @@ void EditorApp::frame(float dt) {
         gizmo_.updateForTarget(viewport_->camera);
         gizmo_.appendToFrame(frame, viewport_->camera, width_, height_);
     }
+    panels_->appendToFrame(frame, viewport_->camera, width_, height_);
     frame.effects.applyTo(*renderer_);
+    if (frame.weather) renderer_->skyTime += dt; // clouds drift while the scene has a weather node
     renderer_->render(frame.view, &frame.materialIds, &frame.castShadow, nullptr, nullptr, &frame.decals, frame.water,
-                      &frame.skins);
+                      &frame.skins, &frame.subsurface, frame.weather);
 }
 
 void EditorApp::present() {
