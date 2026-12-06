@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (per-pixel rain wetness from the live sim field)
+
+- `DeferredRenderer::wetnessFromSimField` (opt-in, default off): with a bound sim atlas (`setSimFields`) the G22/G38 wetness film, darkening and puddles use the per-cell surface-wetness channel at each pixel's world position instead of the global camera sample; outside the grid the global amount applies. Lighting and SSR share the same code (`wetness.glsl`, atlas on texture unit 29, needs 30 units). Default output is unchanged (wetness reference shots bit-identical). `gl_smoke_sim_fields` checks off = sim-independent, dry grid = no film, rained grid = darker per pixel.
+
 ### Fixed (point-light cube shadows never shadowed)
 
 - The lighting shader compared the radial distance / far plane against the cube map's raw perspective depth (FuhGLCore's `cubeShadow`), which is always larger, so every point-light cube shadow evaluated to "lit". It now linearizes the stored depth with the face's near/far (new `uShadowNear`) and compares the distance along the face axis (`pointCubeShadow()` in `shaders/deferred/lighting/pbr.glsl`). VSM cube moments are unchanged. `gl_smoke_clusters` checks that a slab shadows the ground and that a shadow light with index 120 works on the clustered path (lights > 64).

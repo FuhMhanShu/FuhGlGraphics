@@ -2132,6 +2132,26 @@ void DeferredRenderer::setWetnessUniforms(fuhgl::Program& p) const {
     p.setUniform("uWetness", wetAmt);
     p.setUniform("uWetnessPuddle", wetnessPuddle);
     p.setUniform("uWetnessNoiseScale", wetnessNoiseScale);
+    // per-pixel wetness from the sim field atlas (unit 29; falls back to the global amount)
+    {
+        constexpr int kWetSimUnit = 29;
+        bool simOn = false;
+        if (wetnessFromSimField && simFields_ && simFields_->texture() != nullptr) {
+            auto& f = fuhgl::gl::functions();
+            fuhgl::gl::GLint maxUnits = 0;
+            f.glGetIntegerv(fuhgl::gl::GL_MAX_TEXTURE_IMAGE_UNITS, &maxUnits);
+            simOn = maxUnits > kWetSimUnit;
+            if (simOn) {
+                fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + kWetSimUnit);
+                f.glBindTexture(fuhgl::gl::GL_TEXTURE_2D, simFields_->texture()->id());
+                p.setUniform("uWetSimGrid", simFields_->gridSize());
+                p.setUniform("uWetSimOriginCell", fuhgl::math::Vec3(simFields_->origin().x, simFields_->origin().y,
+                                                                    simFields_->cellSize()));
+            }
+        }
+        p.setUniform(p.uniformLocation("uWetSim"), simOn ? kWetSimUnit : 0);
+        p.setUniform(p.uniformLocation("uWetSimOn"), simOn ? 1 : 0);
+    }
     {
         float ws[kWetSurfaceSlots * 3];
         for (int i = 0; i < kWetSurfaceSlots; ++i) {

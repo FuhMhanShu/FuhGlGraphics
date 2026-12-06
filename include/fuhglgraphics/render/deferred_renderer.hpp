@@ -477,6 +477,12 @@ public:
     /// @brief Green-dominant albedo (grass, leaves on a splat-textured terrain) gets no film /
     /// puddles regardless of its material ID (render/wetness.hpp wetnessVegetation()).
     bool wetnessVegetationFromAlbedo = true;
+    /// @brief Per-pixel rain wetness from the live simulation field (12d, setSimFields): inside the
+    /// sim grid the surface-wetness channel replaces the global `wetnessAmount` / weather wetness
+    /// for the film, darkening and puddles (dry under sheltered cells, wet near water or where it
+    /// rained); outside the grid the global amount applies. Off by default; needs a bound atlas and
+    /// 30 texture units (the atlas sits on unit 29 in the lighting and SSR passes).
+    bool wetnessFromSimField = false;
 
     /// @brief G31 building weathering (Effect::Weathering): in the lighting pass, building
     /// materials (G-buffer material IDs 5..8: walls/roof/details) get moss/lichen on
