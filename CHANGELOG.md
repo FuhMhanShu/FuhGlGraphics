@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (shader library: GLSL as files)
+
+- The renderer's 38 GLSL blocks moved from C++ literals (`deferred_glsl.hpp`, `fx_glsl.hpp`, removed) to files under `shaders/` and are embedded at build time by `cmake/EmbedShaders.cmake` (`shader::embeddedShaders()`). Behaviour is unchanged: reference screenshots are bit-identical, all tests pass. Comments in the GLSL are ASCII-only now; `test_shader_library` checks the embedded set.
+
 ### Added (rendering 2.0: clustered lighting for glass)
 
 - With `lighting.clusteredLights` the G45 glass pass reads the same cluster lists as the lighting pass (all point/spot lights of the pixel's cluster, the sun stays on its own term) instead of the first 8 lights. Default path unchanged. `gl_smoke_clusters` checks that a 9th light lights the glass only on the clustered path.

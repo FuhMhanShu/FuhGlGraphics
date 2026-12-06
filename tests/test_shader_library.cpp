@@ -5,6 +5,7 @@
 #include "tests.hpp"
 
 #include <fuhglgraphics/assets/asset_database.hpp>
+#include <fuhglgraphics/shader/embedded_shaders.hpp>
 #include <fuhglgraphics/shader/shader_library.hpp>
 
 #include <algorithm>
@@ -144,6 +145,28 @@ void runShaderLibraryTests() {
         lib2.attachAssets(nullptr);
         CHECK(lib2.source("common/math.glsl").find("+ 18.0") == std::string::npos);
         fs::remove_all(proot, pec);
+    }
+
+    // shaders/ files embedded at build time (cmake/EmbedShaders.cmake): sorted, unique, ASCII, #version
+    {
+        std::size_t n = 0;
+        const EmbeddedShader* e = embeddedShaders(&n);
+        CHECK(n >= 38);
+        bool sorted = true, ascii = true, sizes = true, hasFire = false, hasMain = false;
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::string name = e[i].name, text(e[i].text, e[i].size);
+            if (i > 0 && !(std::string(e[i - 1].name) < name)) sorted = false;
+            if (text.empty() || text.size() != e[i].size || e[i].text[e[i].size] != '\0') sizes = false;
+            for (unsigned char c : text)
+                if (c >= 0x80) ascii = false;
+            if (name == "fx/fire.frag") hasFire = text.rfind("#version 330 core", 0) == 0;
+            if (name == "deferred/lighting/main.glsl") hasMain = text.find("void main") != std::string::npos;
+        }
+        CHECK(sorted);
+        CHECK(ascii);
+        CHECK(sizes);
+        CHECK(hasFire);
+        CHECK(hasMain);
     }
 
     CHECK(std::string(stageName(Stage::Compute)) == "compute");

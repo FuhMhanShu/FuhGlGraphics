@@ -15,8 +15,7 @@
 #include <fuhglgraphics/water/water_surface.hpp>
 #include <fuhglgraphics/weather/weather.hpp>
 
-#include "deferred_glsl.hpp"
-#include "fx_glsl.hpp"
+#include "fuhglgraphics/shader/embedded_shaders.hpp"
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/render/lod.hpp>
@@ -26,6 +25,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 namespace fuhglgraphics::render {
 namespace {
@@ -49,53 +49,16 @@ void makeTarget(fuhgl::Texture& tex, fuhgl::gl::GLenum internal, int w, int h, i
 }
 
 // B1: the renderer's GLSL, registered under virtual names in the shader library. The
-// sources are still the C++ literals of deferred_glsl.hpp / fx_glsl.hpp / FuhGLCore's
-// shadow kit; ShaderLibrary::exportSources() writes them as files, setSourceDirectory()
-// makes edited files override them (hot reload via DeferredRenderer::reloadShadersIfChanged).
+// sources are the files under shaders/ (embedded at build time, cmake/EmbedShaders.cmake) plus
+// FuhGLCore's shadow kit; ShaderLibrary::exportSources() writes them as files,
+// setSourceDirectory() makes edited files override them (hot reload via
+// DeferredRenderer::reloadShadersIfChanged).
 void registerDeferredShaderSources(fuhglgraphics::shader::ShaderLibrary& lib) {
-    const struct { const char* name; const char* text; } sources[] = {
-        {"deferred/fullscreen.vert", kFsVert},
-        {"deferred/gbuffer.vert", kGBufferVert},
-        {"deferred/gbuffer_skin.vert", kGBufferVertSkin},
-        {"deferred/gbuffer.frag", kGBufferFrag},
-        {"deferred/decal.vert", kDecalVert},
-        {"deferred/decal.frag", kDecalFrag},
-        {"deferred/lighting/head.glsl", kLightFragHead},
-        {"deferred/lighting/shadow_kit.glsl", kLightFragKit},
-        {"fuhgl/shadow_kit_funcs.glsl", fuhgl::render::kSkFuncs},
-        {"deferred/lighting/probes.glsl", kLightFragProbes},
-        {"deferred/lighting/ssao.glsl", kLightFragSsao},
-        {"deferred/lighting/wetness.glsl", kLightFragWetness},
-        {"deferred/lighting/weathering.glsl", kLightFragWeathering},
-        {"deferred/lighting/bridge_waterline.glsl", kLightFragBridgeWaterline},
-        {"deferred/lighting/pbr.glsl", kLightFragPbr},
-        {"deferred/lighting/sky.glsl", kLightFragSky},
-        {"deferred/lighting/main.glsl", kLightFragTail},
-        {"deferred/ssao.frag", kSsaoFrag},
-        {"deferred/hbao.frag", kHbaoFrag},
-        {"deferred/ssr_body.frag", kSsrFrag},
-        {"deferred/bloom.frag", kBloomFrag},
-        {"deferred/flare.frag", kFlareFrag},
-        {"deferred/gi.frag", kGiFrag},
-        {"deferred/ca.frag", kCaFrag},
-        {"deferred/volumetric.frag", kVolumetricFrag},
-        {"deferred/taa.frag", kTaaFrag},
-        {"deferred/upscale.frag", kUpscaleFrag},
-        {"deferred/dof.frag", kDofFrag},
-        {"deferred/tonemap.frag", kTonemapFrag},
-        {"deferred/comic.frag", kComicFrag},
-        {"deferred/copy.frag", kCopyFrag},
-        {"fx/fire.frag", kFireFrag},
-        {"fx/haze.frag", kHazeFrag},
-        {"deferred/reflection.vert", kReflVert},
-        {"deferred/reflection.frag", kReflFrag},
-        {"deferred/reflection_sky.frag", kReflSkyFrag},
-        {"deferred/water.vert", kWaterVert},
-        {"deferred/water.frag", kWaterFrag},
-        {"deferred/glass.vert", kGlassVert},
-        {"deferred/glass.frag", kGlassFrag},
-    };
-    for (const auto& src : sources) lib.addSource(src.name, src.text);
+    std::size_t count = 0;
+    const fuhglgraphics::shader::EmbeddedShader* embedded = fuhglgraphics::shader::embeddedShaders(&count);
+    for (std::size_t i = 0; i < count; ++i)
+        lib.addSource(embedded[i].name, std::string(embedded[i].text, embedded[i].size));
+    lib.addSource("fuhgl/shadow_kit_funcs.glsl", fuhgl::render::kSkFuncs);
     lib.addSource("material/block.glsl", kMaterialBlockGlsl); // B2 MaterialBlock + uniform aliases
     // composed programs (formerly C++ string concatenation)
     lib.addSource("deferred/lighting.frag",
