@@ -17,4 +17,9 @@ struct EmbeddedShader {
 /// @brief All embedded sources, sorted by name. `count` receives the number of entries.
 const EmbeddedShader* embeddedShaders(std::size_t* count);
 
+/// @brief The text of one embedded shader (path relative to shaders/), NUL-terminated and valid for
+/// the program's lifetime; an empty string when the name is unknown (the shader then fails to
+/// compile with a clear log instead of crashing).
+const char* embeddedSource(const char* name);
+
 } // namespace fuhglgraphics::shader

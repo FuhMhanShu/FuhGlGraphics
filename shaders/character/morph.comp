@@ -1,0 +1,45 @@
+#version 430 core
+// Character morph pass: V = V_base + sum w_i dV_i, N = normalize(N_base + sum w_i dN_i),
+// T = Gram-Schmidt(T_base, N). One invocation per vertex, vertex-major CSR (no atomics).
+layout(local_size_x = 64) in;
+
+struct Vtx { vec4 pos; vec4 nrm; vec4 tan; };
+
+layout(std430, binding = 0) readonly buffer BaseVertex { Vtx baseV[]; };
+layout(std430, binding = 1) readonly buffer VertexRange { uvec2 ranges[]; };
+layout(std430, binding = 2) readonly buffer MorphEntries { uvec4 entries[]; };
+layout(std430, binding = 3) readonly buffer Weights { float weights[]; };
+layout(std430, binding = 4) writeonly buffer OutVertex { Vtx outV[]; };
+
+layout(location = 0) uniform uint uVertexCount;
+
+void main() {
+    uint v = gl_GlobalInvocationID.x;
+    if (v >= uVertexCount) return;
+    Vtx b = baseV[v];
+    vec3 p = b.pos.xyz;
+    vec3 n = b.nrm.xyz;
+    uvec2 r = ranges[v];
+    for (uint k = r.x; k < r.x + r.y; ++k) {
+        uvec4 e = entries[k];
+        float w = weights[e.w];
+        if (w == 0.0) continue;
+        vec2 a = unpackHalf2x16(e.x);
+        vec2 c = unpackHalf2x16(e.y);
+        vec2 d = unpackHalf2x16(e.z);
+        p += w * vec3(a, c.x);
+        n += w * vec3(c.y, d);
+    }
+    float nl = length(n);
+    n = nl > 1e-10 ? n / nl : vec3(0.0, 1.0, 0.0);
+    vec3 t = b.tan.xyz - n * dot(n, b.tan.xyz);
+    float tl = length(t);
+    if (tl < 1e-6) {
+        t = cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0));
+        tl = length(t);
+    }
+    t /= tl;
+    outV[v].pos = vec4(p, 1.0);
+    outV[v].nrm = vec4(n, 0.0);
+    outV[v].tan = vec4(t, b.tan.w < 0.0 ? -1.0 : 1.0);
+}

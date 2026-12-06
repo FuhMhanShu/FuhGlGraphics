@@ -1,0 +1,36 @@
+#version 430 core
+// PSD driver pass: weight of each corrective from the angle of its driving bone.
+// bone = (child - joint) in the parent joint's frame, both rebuilt from the skin dual
+// quaternions; w = smoothstep(dotStart, dotFull, dot(normalize(bone), poseDir)).
+layout(local_size_x = 64) in;
+
+struct DQ { vec4 real; vec4 dual; };
+struct Driver { uvec4 idx; vec4 bindJoint; vec4 bindChild; vec4 poseDir; };
+
+layout(std430, binding = 5) readonly buffer SkinDQ { DQ dq[]; };
+layout(std430, binding = 9) readonly buffer Drivers { Driver drivers[]; };
+layout(std430, binding = 8) writeonly buffer CorrectiveWeights { float cWeights[]; };
+
+layout(location = 0) uniform uint uDriverCount;
+
+vec3 qRotate(vec4 r, vec3 v) { return v + 2.0 * cross(r.xyz, cross(r.xyz, v) + r.w * v); }
+vec3 dqTransform(DQ q, vec3 p) {
+    return qRotate(q.real, p) + 2.0 * (q.real.w * q.dual.xyz - q.dual.w * q.real.xyz + cross(q.real.xyz, q.dual.xyz));
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uDriverCount) return;
+    Driver d = drivers[i];
+    if (d.idx.y == 0xFFFFFFFFu) { cWeights[d.idx.w] = 0.0; return; }
+    vec3 pj = dqTransform(dq[d.idx.x], d.bindJoint.xyz);
+    vec3 pc = dqTransform(dq[d.idx.y], d.bindChild.xyz);
+    vec3 bone = pc - pj;
+    if (d.idx.z != 0xFFFFFFFFu) {
+        vec4 rp = dq[d.idx.z].real;
+        bone = qRotate(vec4(-rp.xyz, rp.w), bone);
+    }
+    float bl = length(bone);
+    vec3 dir = bl > 1e-10 ? bone / bl : vec3(0.0, 1.0, 0.0);
+    cWeights[d.idx.w] = smoothstep(d.poseDir.w, d.bindJoint.w, dot(dir, d.poseDir.xyz));
+}
