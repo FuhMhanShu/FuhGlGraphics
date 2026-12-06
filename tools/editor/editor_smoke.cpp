@@ -276,6 +276,47 @@ int main() {
             if (app.assetList().items[i] == "smoke.fasset") found = static_cast<int>(i);
         EXPECT(found >= 0);
     }
+    // --- water: every console call gets a fresh tool host, so the surface made by water_add_to_scene
+    // must be found again by the following water_* calls ---
+    {
+        app.actionNew();
+        app.consoleOutput().clear();
+        app.runCommand("water_get_params {}");
+        EXPECT(app.consoleOutput().text.get().find("no water surface") != std::string::npos);
+        app.consoleOutput().clear();
+        app.runCommand("water_add_to_scene {}");
+        app.runCommand("water_get_params {}");
+        EXPECT(app.consoleOutput().text.get().find("error") == std::string::npos);
+        app.actionNew();
+    }
+    // --- New scene resets the root effect stack (bloom switched on before must not survive) ---
+    {
+        app.runCommand("scene_set_effect {\"effect\":\"bloom\",\"enabled\":true}");
+        app.actionNew();
+        app.consoleOutput().clear();
+        app.runCommand("render_get_settings {}");
+        EXPECT(app.consoleOutput().text.get().find("\"bloom\"") == std::string::npos);
+    }
+    // --- path dialogs are floating panels: the root column must not squeeze them to height 0 ---
+    {
+        app.actionNew(); // untitled: the dialog starts empty, Enter closes it without opening anything
+        app.actionOpenDialog();
+        frames(app);
+        ui::Panel* dlg = nullptr;
+        for (auto& ch : app.ui().root.children)
+            if (auto* p = dynamic_cast<ui::Panel*>(ch.get())) dlg = p;
+        EXPECT(dlg != nullptr);
+        if (dlg) {
+            EXPECT(dlg->abs.h > 50.f && dlg->abs.w > 200.f);
+            EXPECT(dlg->abs.y >= 0.f && dlg->abs.y + dlg->abs.h < app.ui().logicalHeight());
+        }
+        app.ui().dispatch(key(ui::KeyEnter));
+        frames(app);
+        dlg = nullptr;
+        for (auto& ch : app.ui().root.children)
+            if (auto* p = dynamic_cast<ui::Panel*>(ch.get())) dlg = p;
+        EXPECT(dlg == nullptr);
+    }
     // --- animation tab: import the fixture glb (clip "spin" rotates node "quad"), play, pause, stop ---
     {
         app.actionNew();
