@@ -58,6 +58,14 @@ public:
     MenuList& addMenu(const std::string& title);
     int menuCount() const { return static_cast<int>(menus_.size()); }
     MenuList* menu(int i) { return i >= 0 && i < menuCount() ? &menus_[static_cast<std::size_t>(i)]->list : nullptr; }
+    /// @brief Applies `fn` to every menu title and every item text/shortcut-free label (translation).
+    template <class Fn>
+    void mapTexts(Fn fn) {
+        for (auto& m : menus_) {
+            fn(m->title);
+            for (auto& it : m->list.items) fn(it.text);
+        }
+    }
     int openMenu() const { return open_; }
     void open(int i);
     int hoverItem() const { return hoverItem_; }

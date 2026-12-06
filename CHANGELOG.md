@@ -11,6 +11,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - The remaining GLSL literals (particle billboard/emit/integrate, character morph, pose driver, skinning, skin/eye pixel, SSSS) moved to `shaders/particles/` and `shaders/character/`, looked up with `shader::embeddedSource(name)`; the build embeds `.comp` files as well. Shader text is byte-identical except two ASCII-only comment fixes.
 
+### Added (UI: German translation)
+
+- `ui/i18n.hpp`: `tr()`, `setLanguage()`, `retranslate(root)` - English text is the key, German table with 42 entries (menus, panels, tabs, buttons, dialog titles, status texts). Untranslated text (user data, log lines) is left alone; retranslating is idempotent and reversible.
+- The 8x8 font draws the German letters (a/o/u umlauts in both cases and sharp s): `Font::toGlyphs` maps those seven UTF-8 code points to glyph slots 1..7, composed in the Batch2D atlas from the base glyphs; every other non-ASCII code point still renders as one `?`.
+- Editor: View menu entries "English" / "Deutsch" switch the language live; `--lang en|de` sets it at start. New `test_ui_i18n` (round trip, idempotence, no `?` in any German string).
+
 ### Added (editor: OS file drop)
 
 - Files dropped onto the editor window are opened (`.fasset`) or imported (`.glb`/`.gltf`) via `EditorApp::dropFiles`, using FuhGLCore's new `Window::setDropCallback` (F53: Win32 `WM_DROPFILES`, X11 XDND, Cocoa drag destination). Guarded by `FUHGL_WINDOW_DROP_F53`, so older cores still build. `editor_smoke` covers `dropFiles`.

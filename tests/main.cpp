@@ -49,6 +49,7 @@ int main() {
     runUiTests();
     runUiWindowInputTests();
     runUiTreeViewTests();
+    runUiI18nTests();
     runUiContainersTests();
     runUiMenuTextAreaTests();
     runEditorDocumentTests();

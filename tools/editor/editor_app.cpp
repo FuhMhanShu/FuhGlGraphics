@@ -10,6 +10,8 @@
 #include <fuhglgraphics/scene/component.hpp>
 #include <fuhglgraphics/scene/node.hpp>
 #include <fuhglgraphics/ui/containers.hpp>
+#include <fuhglgraphics/ui/i18n.hpp>
+#include <fuhglgraphics/ui/i18n.hpp>
 #include <fuhglgraphics/ui/menu.hpp>
 #include <fuhglgraphics/ui/overlay.hpp>
 #include <fuhglgraphics/ui/property_grid.hpp>
@@ -75,6 +77,7 @@ bool EditorApp::init(int width, int height, fuhgl::Window* window) {
     }
     ui_.setSize(width_, height_);
     buildUi();
+    if (ui::language() != ui::Language::English) ui::retranslate(ui_.root); // --lang before init
     if (!renderer_->addPostPass(ui::makeOverlayPass(ui_))) {
         std::fprintf(stderr, "editor: overlay pass failed\n");
         return false;
@@ -99,6 +102,13 @@ bool EditorApp::openStartup(const std::string& path) {
         return true;
     }
     return actionOpen(path);
+}
+
+void EditorApp::setLanguage(ui::Language l) {
+    ui::setLanguage(l);
+    ui::retranslate(ui_.root);
+    ui_.layout();
+    logMessage(l == ui::Language::German ? "Sprache: Deutsch" : "language: English");
 }
 
 void EditorApp::resize(int width, int height) {
@@ -196,7 +206,7 @@ void EditorApp::buildUi() {
         stop.clicked.connect([this] { actionStopAnimation(); });
         animLabel_ = &page.add<ui::Label>();
         animLabel_->sizeHint.prefH = 18.f;
-        animLabel_->text.set("no clips (import a glTF with animations)");
+        animLabel_->text.set(ui::tr("no clips (import a glTF with animations)"));
         clips_ = &page.add<ui::ListBox>();
         clips_->sizeHint.stretch = 1.f;
         clips_->activated.connect([this] {
@@ -230,7 +240,7 @@ void EditorApp::buildUi() {
             consoleIn_->text.set("");
             runCommand(line);
         });
-        consoleOut_->append("MCP console - type 'help'");
+        consoleOut_->append(ui::tr("MCP console - type 'help'"));
     }
     {
         auto& logPage = rightTabs_->addPage<ui::Container>("Log");
@@ -245,7 +255,7 @@ void EditorApp::buildUi() {
 
     status_ = &root.add<ui::Label>();
     status_->sizeHint.prefH = 18.f;
-    status_->text.set("ready");
+    status_->text.set(ui::tr("ready"));
 
     viewport_->onPicked = [this](scene::Node* n) { selectPath(n ? command::nodePath(doc_.scene(), n) : std::string()); };
     viewport_->onStatus = [this](const std::string& s) { if (status_) status_->text.set(s); };
@@ -267,15 +277,15 @@ void EditorApp::buildMenus() {
     file.add("Open...", [this] { actionOpenDialog(); }, "Ctrl+O");
     file.add("Save", [this] { actionSaveInteractive(); }, "Ctrl+S");
     file.add("Save as...", [this] {
-        showPathDialog("Save project as (.fasset)", doc_.projectPath().empty() ? "scene.fasset" : doc_.projectPath(),
+        showPathDialog(ui::tr("Save project as (.fasset)"), doc_.projectPath().empty() ? "scene.fasset" : doc_.projectPath(),
                        [this](const std::string& p) { actionSaveAs(p); });
     });
     file.addSeparator();
     file.add("Import glTF...", [this] {
-        showPathDialog("Import glTF / GLB", "model.glb", [this](const std::string& p) { actionImportGltf(p); });
+        showPathDialog(ui::tr("Import glTF / GLB"), "model.glb", [this](const std::string& p) { actionImportGltf(p); });
     });
     file.add("Export glTF (.glb)...", [this] {
-        showPathDialog("Export glTF binary (.glb)", "scene.glb", [this](const std::string& p) { actionExportGlb(p); });
+        showPathDialog(ui::tr("Export glTF binary (.glb)"), "scene.glb", [this](const std::string& p) { actionExportGlb(p); });
     });
     file.addSeparator();
     file.add("Quit", [this] { actionQuit(); }, "Ctrl+Q");
@@ -310,17 +320,20 @@ void EditorApp::buildMenus() {
     (void)tr;
     view.add("Gizmo: rotate", [this] { gizmo_.setMode(GizmoOverlay::Mode::Rotate); }, "E");
     view.add("Gizmo: scale", [this] { gizmo_.setMode(GizmoOverlay::Mode::Scale); }, "R");
+    view.addSeparator();
+    view.add("English", [this] { setLanguage(ui::Language::English); });
+    view.add("Deutsch", [this] { setLanguage(ui::Language::German); });
 }
 
 // ------------------------------------------------------------------------------ actions
 
 void EditorApp::actionOpenDialog() {
-    showPathDialog("Open project (.fasset)", doc_.projectPath(), [this](const std::string& p) { actionOpen(p); });
+    showPathDialog(ui::tr("Open project (.fasset)"), doc_.projectPath(), [this](const std::string& p) { actionOpen(p); });
 }
 
 void EditorApp::actionSaveInteractive() {
     if (doc_.projectPath().empty())
-        showPathDialog("Save project as (.fasset)", "scene.fasset", [this](const std::string& p) { actionSaveAs(p); });
+        showPathDialog(ui::tr("Save project as (.fasset)"), "scene.fasset", [this](const std::string& p) { actionSaveAs(p); });
     else actionSave();
 }
 
@@ -504,7 +517,7 @@ void EditorApp::refreshClips() {
     clipNames_ = std::move(names);
     clips_->items = clipNames_;
     clips_->selected.set(clipNames_.empty() ? -1 : 0);
-    if (clipNames_.empty()) animLabel_->text.set("no clips (import a glTF with animations)");
+    if (clipNames_.empty()) animLabel_->text.set(ui::tr("no clips (import a glTF with animations)"));
 }
 
 bool EditorApp::actionPlayClip(const std::string& name) {
