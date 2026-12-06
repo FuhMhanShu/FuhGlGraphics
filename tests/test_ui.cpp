@@ -254,7 +254,9 @@ void runUiTests() {
     // ================= second round: fixes + new features =================
 
     // --- Font: UTF-8 -> glyphs, multi-line measure, wrap never loops ---
-    CHECK(Font::toGlyphs("a\xC3\xA4" "b") == "a?b");   // one '?' per code point, not per byte
+    CHECK(Font::toGlyphs("a\xC3\xA9" "b") == "a?b");   // one '?' per code point, not per byte
+    CHECK(Font::toGlyphs("\xC3\xA4\xC3\xB6\xC3\xBC\xC3\x84\xC3\x96\xC3\x9C\xC3\x9F") == std::string("\x01\x02\x03\x04\x05\x06\x07"));
+    CHECK(Font::toGlyphs(Font::toGlyphs("Gr\xC3\xBC\xC3\x9F" "e")) == Font::toGlyphs("Gr\xC3\xBC\xC3\x9F" "e")); // idempotent
     CHECK(Font::toGlyphs("x\ty\r") == "x y");          // tab -> space, other controls dropped
     CHECK_NEAR(f.measure("\xE2\x82\xAC").x, 16.0, 1e-6); // euro sign = one glyph cell
     CHECK_NEAR(f.measure("ab\nabcd").x, 64.0, 1e-6);

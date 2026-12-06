@@ -5,7 +5,7 @@ former Qt asset creator (G12). It uses only the engine's own stack: FuhGLCore `W
 UI (`include/fuhglgraphics/ui/`) + the G3 deferred renderer. No Qt anywhere in the repository.
 
 ```
-fuhglgraphics_editor [scene.fasset] [--screenshot out.png --frames N --select NODE --width W --height H]
+fuhglgraphics_editor [scene.fasset] [--screenshot out.png --frames N --select NODE --width W --height H --lang en|de]
 ```
 
 Headless (CI): `FUHGL_BACKEND=surfaceless`; `--screenshot` renders N frames, writes the PNG, exits.

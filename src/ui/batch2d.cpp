@@ -254,7 +254,32 @@ bool Batch2D::create(int maxQuads) {
     std::vector<unsigned char> atlas(static_cast<std::size_t>(kAtlasW) * kAtlasH * 4, 0);
     for (std::size_t i = 0; i < atlas.size(); i += 4) atlas[i] = atlas[i + 1] = atlas[i + 2] = 255;
     for (int g = 0; g < kGlyphs; ++g) {
+        std::uint8_t ext[8];
         const std::uint8_t* rows = fuhgl::render::font8x8Glyph(static_cast<unsigned char>(g));
+        if (g >= 1 && g <= 7) { // German letters: composed from the base glyphs (bit px = column px)
+            const auto base = [](char c) { return fuhgl::render::font8x8Glyph(static_cast<unsigned char>(c)); };
+            switch (g) {
+                case 1: case 2: case 3: { // lower case: the umlaut dots sit above the x-height (rows 0/1 are free)
+                    const std::uint8_t* s = base(g == 1 ? 'a' : g == 2 ? 'o' : 'u');
+                    for (int r = 0; r < 8; ++r) ext[r] = s[r];
+                    ext[0] = 0x12;
+                    ext[1] = 0x00;
+                    break;
+                }
+                case 4: case 5: case 6: { // capitals: the letter moves down one row, dots on top
+                    const std::uint8_t* s = base(g == 4 ? 'A' : g == 5 ? 'O' : 'U');
+                    ext[0] = 0x12;
+                    for (int r = 1; r < 8; ++r) ext[r] = s[r - 1];
+                    break;
+                }
+                default: { // sharp s
+                    static const std::uint8_t kSharpS[8] = {0x1C, 0x36, 0x33, 0x1B, 0x33, 0x33, 0x1B, 0x00};
+                    for (int r = 0; r < 8; ++r) ext[r] = kSharpS[r];
+                    break;
+                }
+            }
+            rows = ext;
+        }
         for (int py = 0; py < kAtlasH; ++py) {
             for (int px = 0; px < kCell; ++px) {
                 const bool on = (rows[py] >> px) & 1;
@@ -397,7 +422,7 @@ void Batch2D::text(const Font& font, const std::string& s, float x, float y, con
             continue;
         }
         const unsigned char c = static_cast<unsigned char>(ch);
-        if (c > 32) {
+        if (c > 32 || (c >= 1 && c <= 7)) {
             const Rect uv{static_cast<float>(c * kGlyphSlot + 1) * kInvAtlasW, 0.f, kGlyphU, 1.f};
             im.pushQuad({cx, cy, cell, cell}, color, &im.fontAtlas, uv, 0.f);
         }

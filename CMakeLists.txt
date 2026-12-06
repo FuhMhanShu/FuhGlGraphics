@@ -143,6 +143,7 @@ add_library(fuhglgraphics STATIC
     src/ui/containers.cpp
     src/ui/property_grid.cpp
     src/ui/menu.cpp
+    src/ui/i18n.cpp
     src/ui/text_area.cpp
     src/ui/tree_view.cpp
     src/ui/window_input.cpp
