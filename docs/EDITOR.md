@@ -67,5 +67,5 @@ picking, inspector edit + undo/redo, add/delete, shortcuts, console, assets, sav
 
 ## Open
 
-OS file drop (needs a drop callback in FuhGLCore's `Window`), UI translations (the Qt UI had EN/DE).
+UI translations (the Qt UI had EN/DE). OS file drop is done: drop `.fasset` (opens) or `.glb`/`.gltf` (imports under the selection) onto the window (Win32, X11 XDND, Cocoa).
 See [EDITOR_ROADMAP.md](EDITOR_ROADMAP.md).

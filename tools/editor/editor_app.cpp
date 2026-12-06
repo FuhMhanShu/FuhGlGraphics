@@ -473,6 +473,30 @@ bool EditorApp::openAsset(int index) {
     return false;
 }
 
+int EditorApp::dropFiles(const std::vector<std::string>& paths) {
+    auto endsWith = [](const std::string& s, const char* ext) {
+        const std::size_t n = std::char_traits<char>::length(ext);
+        if (s.size() < n) return false;
+        for (std::size_t i = 0; i < n; ++i)
+            if (std::tolower(static_cast<unsigned char>(s[s.size() - n + i])) != ext[i]) return false;
+        return true;
+    };
+    int handled = 0;
+    bool opened = false;
+    for (const std::string& p : paths) {
+        if (endsWith(p, ".fasset")) {
+            if (opened) continue; // one scene per drop
+            opened = true;
+            if (actionOpen(p)) ++handled;
+        } else if (endsWith(p, ".glb") || endsWith(p, ".gltf")) {
+            if (actionImportGltf(p)) ++handled;
+        } else {
+            logMessage("drop: unsupported file " + p);
+        }
+    }
+    return handled;
+}
+
 void EditorApp::refreshClips() {
     if (!clips_) return;
     std::vector<std::string> names = doc_.animationClips();

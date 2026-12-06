@@ -64,6 +64,9 @@ int main(int argc, char** argv) {
 
     editor::EditorApp app;
     if (!app.init(args.width, args.height, headless ? nullptr : &window)) return 1;
+#ifdef FUHGL_WINDOW_DROP_F53
+    window.setDropCallback([&app](const std::vector<std::string>& paths) { app.dropFiles(paths); });
+#endif
     if (!app.openStartup(args.project)) {
         if (headless) return 1; // interactive mode keeps running with the error in the log
     }
