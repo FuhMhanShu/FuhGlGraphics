@@ -408,13 +408,16 @@ int main() {
         }
         for (int i = 0; i < 160; ++i) sim.step(dry, 1.f);
         for (int g = 0; g < 8; ++g) streamer.update(camA); // the epoch changed -> batches are re-filtered
-        const std::size_t after = countInstances(streamer);
+        const std::size_t afterAll = countInstances(streamer);
+        const std::size_t charredNow = streamer.stats().charredInstances;
+        const std::size_t after = afterAll - charredNow; // living plants; burnt-down ones are drawn charred
         std::fprintf(stderr, "gl_smoke_streaming: 12e %d ignitions, %llu burning cells, instances %zu -> %zu, refilters %u\n",
                      lit, static_cast<unsigned long long>(sim.stats().burningCells + sim.stats().burntCells), before, after,
                      streamer.stats().vegetationRefilters);
         expect(streamer.stats().vegetationRefilters >= 1, "the simulation advance triggered a re-filter");
         expect(after == expectedSurvivors(streamer), "batch instances == plants that survive the current simulation state");
         expect(after <= before, "burning never adds plants");
+        expect(charredNow > 0 && after + charredNow <= before, "burnt-down plants stay as charred instances (no hole)");
         // off by default: the same simulation without the interval keeps every plant
         world::StreamParams off = ip;
         off.simVegetationInterval = 0;

@@ -230,6 +230,7 @@ struct StreamStats {
     std::size_t cacheBytes = 0;       ///< CPU bytes currently in the region cache
     std::size_t residentGpuBytes = 0; ///< vertex + index bytes of the resident chunks
     std::uint32_t vegetationRefilters = 0; ///< 12e: simulation-driven re-filters of the vegetation batches
+    std::uint32_t charredInstances = 0;    ///< 12e: placements drawn charred (burnt down) instead of vanishing, after the last re-filter
 };
 
 // ---- pure CPU building blocks (no GL, thread safe on a const world) -----------------
@@ -431,6 +432,7 @@ private:
         ChunkMeshKind kind = ChunkMeshKind::Trees;
         fuhgl::render::LodMesh lod;
         std::unique_ptr<render::InstanceBatch> batch;
+        std::unique_ptr<render::InstanceBatch> charBatch; ///< burnt-down placements: same LOD chain, charred material
         int maxInstances = 0;
         bool dirty = false;
         bool requested = false; ///< LOD chain queued on the prototype worker
@@ -448,6 +450,7 @@ private:
     std::vector<render::InstanceBatch*> batchList_;
     std::map<int, int> protoPlacements_;    ///< placements per batch key (vegetation prototype / house part) in the whole world
     fuhgl::render::Material vegMaterial_;   ///< default preset for vegetation batches
+    fuhgl::render::Material charMaterial_;  ///< 12e: charred remains of burnt trees / bushes
     BatchSetup batchSetup_;
     const WorldSimulation* sim_ = nullptr;  ///< 12e (setSimulation)
     std::uint64_t simEpoch_ = ~std::uint64_t(0); ///< stepCount()/interval of the last vegetation filter

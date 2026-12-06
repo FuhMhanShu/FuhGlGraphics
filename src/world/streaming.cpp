@@ -779,6 +779,9 @@ WorldStreamer::WorldStreamer(const GeneratedWorld& world, scene::Node& parent, S
         for (const procedural::PlacedMesh& pm : city.buildings) countHouse(pm);
     vegMaterial_.builtinShader = true;
     vegMaterial_.roughness = 0.9f;
+    charMaterial_.builtinShader = true; // 12e: burnt-down plants stay as dark, matte remains
+    charMaterial_.albedo = {0.06f, 0.05f, 0.045f};
+    charMaterial_.roughness = 0.95f;
     if ((scheduler_->params().instancedVegetation && !world.vegetationPrototypes.empty()) ||
         (scheduler_->params().instancedHouses && !world.housePrototypes.empty()))
         protoWorker_ = std::thread([this] { protoWorkerLoop(); });
@@ -1106,7 +1109,8 @@ void WorldStreamer::syncInstanceBatches() {
         pr.dirty = false;
         changed = true;
         const int id = kv.first;
-        std::vector<fuhgl::math::Mat4> all;
+        std::vector<fuhgl::math::Mat4> all, charred;
+        const bool houseProto = isHouseProtoKey(id);
         for (const auto& rkv : resident_)
             for (const ChunkInstances& ci : rkv.second.instances)
                 if (ci.prototype == id) {
@@ -1114,12 +1118,15 @@ void WorldStreamer::syncInstanceBatches() {
                     if (filterVegetation && ci.ids.size() == ci.world.size()) {
                         // 12e: a placement survives or not depending on the simulation state at its cell
                         for (std::size_t k = 0; k < ci.world.size(); ++k)
-                            if (sim_->survives(ci.world[k].m[12], ci.world[k].m[14], ci.ids[k])) all.push_back(ci.world[k]);
+                            if (sim_->survives(ci.world[k].m[12], ci.world[k].m[14], ci.ids[k]))
+                                all.push_back(ci.world[k]);
+                            else if (!houseProto && sim_->charAt(ci.world[k].m[12], ci.world[k].m[14]) > 0.35f)
+                                charred.push_back(ci.world[k]); // burnt down: a charred remnant, not a hole
                     } else {
                         all.insert(all.end(), ci.world.begin(), ci.world.end());
                     }
                 }
-        if (!pr.batch && !all.empty()) {
+        if (!pr.batch && (!all.empty() || !charred.empty())) {
             // first use: the LOD chain comes from the prototype worker; until it is ready the
             // prototype stays dirty and is retried next update (no GL-thread stall)
             ChunkMeshData md;
@@ -1165,11 +1172,33 @@ void WorldStreamer::syncInstanceBatches() {
             if (batchSetup_) batchSetup_(*pr.batch, pr.kind, id);
         }
         if (pr.batch) pr.batch->setTransforms(all.data(), static_cast<int>(all.size()));
+        if (pr.batch && !charred.empty() && !pr.charBatch) {
+            // first burn-down of this prototype: a second batch over the same LOD chain, dark material
+            pr.charBatch = std::make_unique<render::InstanceBatch>();
+            const bool ok = pr.lod.levelCount() > 1 ? pr.charBatch->create(pr.lod, pr.maxInstances)
+                                                    : pr.charBatch->create(const_cast<fuhgl::render::Mesh&>(pr.lod.level(0)),
+                                                                           pr.maxInstances);
+            if (ok) {
+                pr.charBatch->castShadow = pr.batch->castShadow;
+                if (batchSetup_) batchSetup_(*pr.charBatch, pr.kind, id); // material id etc.
+                pr.charBatch->material = &charMaterial_;                   // ...but always the charred look
+            } else {
+                pr.charBatch.reset();
+            }
+        }
+        if (pr.charBatch) pr.charBatch->setTransforms(charred.data(), static_cast<int>(charred.size()));
     }
     if (!changed) return;
     batchList_.clear();
-    for (auto& kv : protos_)
+    std::uint32_t charredTotal = 0;
+    for (auto& kv : protos_) {
         if (kv.second.batch && kv.second.batch->instanceCount() > 0) batchList_.push_back(kv.second.batch.get());
+        if (kv.second.charBatch && kv.second.charBatch->instanceCount() > 0) {
+            batchList_.push_back(kv.second.charBatch.get());
+            charredTotal += static_cast<std::uint32_t>(kv.second.charBatch->instanceCount());
+        }
+    }
+    stats_.charredInstances = charredTotal;
 }
 
 void WorldStreamer::preload(const Vec3& camPos) {

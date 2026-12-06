@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (12e: burnt-down trees and bushes stay as charred remnants)
+
+- With the live simulation coupled to the `WorldStreamer`, a vegetation placement that no longer survives and stands on a burn scar (`char > 0.35`) is drawn as a charred remnant (same LOD chain, dark matte material, material ID from the batch setup) instead of vanishing; drought-withered plants still thin out. One extra `InstanceBatch` per prototype, created on first burn. `StreamStats::charredInstances`; `gl_smoke_streaming` checks it.
+
 ### Added (per-pixel rain wetness from the live sim field)
 
 - `DeferredRenderer::wetnessFromSimField` (opt-in, default off): with a bound sim atlas (`setSimFields`) the G22/G38 wetness film, darkening and puddles use the per-cell surface-wetness channel at each pixel's world position instead of the global camera sample; outside the grid the global amount applies. Lighting and SSR share the same code (`wetness.glsl`, atlas on texture unit 29, needs 30 units). Default output is unchanged (wetness reference shots bit-identical). `gl_smoke_sim_fields` checks off = sim-independent, dry grid = no film, rained grid = darker per pixel.
