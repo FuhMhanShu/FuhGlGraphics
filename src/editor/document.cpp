@@ -93,6 +93,7 @@ std::string EditorDocument::projectDir() const {
 void EditorDocument::resetContent() {
     const std::uint64_t r = revision();
     scene_.root().clearChildren();
+    scene_.root().effects = scene::Effects{}; // a new / opened document must not inherit the old effect stack
     meshArena_.clear();
     pickData_.clear();
     meshSpecs_.clear();
@@ -380,11 +381,24 @@ void EditorDocument::tickAnimation(float dt) {
         if (res->player.isPlaying()) skinAsset(*res);
 }
 
+namespace {
+/// First water surface in the scene (pre-order), nullptr when there is none. Looked up on every
+/// tool host so that water_get_params / water_set_params keep working after water_add_to_scene
+/// (each tool call gets a fresh host) and never see a surface that undo or delete has destroyed.
+water::WaterSurface* findWaterSurface(scene::Node& n) {
+    if (auto* w = n.find<scene::WaterComponent>()) return &w->surface;
+    for (const auto& c : n.children())
+        if (water::WaterSurface* s = findWaterSurface(*c)) return s;
+    return nullptr;
+}
+} // namespace
+
 mcp::ToolHost EditorDocument::makeToolHost() {
     mcp::ToolHost host;
     host.scene = &scene_;
     host.effects = &scene_.root().effects;
     host.commands = &editor_.commands(); // scene tools run as undoable commands
+    activeWater_ = findWaterSurface(scene_.root());
     host.water = activeWater_;
     host.meshArena = &meshArena_;
     host.meshDataArena = &meshDataArena_;

@@ -1,7 +1,9 @@
 # Scene editor
 
 Edit a scene visually: scene tree, viewport, gizmos, undo/redo and project files. This page covers
-the day-to-day workflow; the [overview](overview.md) has the full UI and layer description.
+the day-to-day workflow; the [overview](overview.md) has the layer description, the
+[user guide](user-guide.md) is the complete manual and [Tutorial 7](../tutorials/07-editor.md) a
+step-by-step walkthrough.
 
 ## Why does it exist?
 
@@ -13,10 +15,10 @@ quickly — and it is the first host of the command system that MCP also uses.
 - **Start**: `fuhglgraphics_editor [scene.fasset]` (built with `FUHGLGRAPHICS_BUILD_TOOLS=ON`).
 - **Scene tree** (left) shows the node hierarchy; clicking a node selects it, as does left click in the
   viewport (picking uses CPU triangles kept for editor-created meshes).
-- **Viewport**: right mouse orbit, middle mouse pan, wheel zoom, `W` / `E` / `R` move / rotate / scale gizmo,
+- **Viewport**: left drag orbit, right / middle drag pan, wheel zoom, left click pick, `W` / `E` / `R` move / rotate / scale gizmo,
   `F` focus, `Del` delete.
-- **Add** menu: box, sphere, quad, point / directional / spot light. **File**: New, Open, Save, Save as,
-  Import glTF.
+- **Add** menu: empty node, box, sphere, quad, point / directional / spot light. **File**: New, Open,
+  Save, Save as, Import glTF, Export glTF (.glb), Quit.
 - **Undo / redo**: `Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`. Every edit — gizmo drag, inspector change, menu
   action, console or MCP tool call — is a `command::Command` on one `CommandStack`; the **Log** tab
   shows it.
@@ -46,7 +48,7 @@ glTF-imported meshes are not embedded in `.fasset`. There is no multi-selection 
 
 ## Related systems
 
-[Inspector](inspector.md) · [Automation](automation.md) · [Scene system](../concepts/scene-system.md)
+[User guide](user-guide.md) · [Inspector](inspector.md) · [Automation](automation.md) · [Scene system](../concepts/scene-system.md)
 
 ## Source / Implementation
 

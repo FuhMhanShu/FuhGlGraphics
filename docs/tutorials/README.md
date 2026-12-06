@@ -1,6 +1,6 @@
 # Journey tutorials
 
-Six steps from an empty window to an AI-controlled world. Each tutorial builds on the previous one, uses
+Seven steps from an empty window to an AI-controlled world (step 7 is the editor tutorial: it needs no code). Each tutorial builds on the previous one, uses
 only real API (the code is compiled against the library) and ends with what you should see.
 
 | # | Tutorial | You build | Pillar |
@@ -11,6 +11,7 @@ only real API (the code is compiled against the library) and ends with what you 
 | 4 | [Generate a world](04-generate-a-world.md) | a reproducible world from a seed | GENERATE |
 | 5 | [Simulate the world](05-simulate-the-world.md) | rain, drought and a spreading wildfire | SIMULATE |
 | 6 | [Control the engine with AI](06-control-with-ai.md) | an MCP session that edits and generates | CONTROL |
+| 7 | [Build a scene in the editor](07-editor.md) | a lit scene, saved and reopened, plus a generated world — all in the GUI | BUILD |
 
 Prerequisite: [installation](../getting-started/installation.md). Steps 4–6 need no GL context for
 their code (steps 1–3 and the screenshots do).
@@ -28,5 +29,6 @@ on one feature each and are numbered by the historical G-numbers. Use them after
 | 4 Generate | [G24 noise](../en/tutorials/g24_procedural_noise.md), [G31 worldgen](../en/tutorials/g31_worldgen.md), [G37 vegetation](../en/tutorials/g37_vegetation.md), [G38 roads](../en/tutorials/g38_roads.md), [G39 ambient life](../en/tutorials/g39_ambient_life.md) |
 | 5 Simulate | [Simulation concept](../concepts/simulation.md), [G38 weather](../en/tutorials/g38_weather.md) |
 | 6 AI | [G12 editor + MCP](../en/tutorials/g12_asset_creator.md), [Automation](../editor/automation.md) |
+| 7 Editor | [Editor user guide](../editor/user-guide.md), [Console cookbook](../editor/console-cookbook.md) |
 
 The complete mapping is the [feature index](../project/feature-index.md).

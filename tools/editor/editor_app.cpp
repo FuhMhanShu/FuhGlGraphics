@@ -45,6 +45,23 @@ void collectPaths(const scene::Scene& sc, scene::Node& n, std::vector<std::strin
     for (const auto& ch : n.children()) collectPaths(sc, *ch, paths, shape, depth + 1);
 }
 
+/// Root column of the editor: menu bar, split view, status bar are stacked by the box layout,
+/// while floating panels (the path dialogs) keep the rect they were given. Without this the
+/// column would squeeze a dialog to height 0 at the bottom edge.
+class EditorRootLayout : public ui::VBoxLayout {
+public:
+    void arrange(ui::Container& c, ui::Rect area) override {
+        std::vector<ui::Widget*> floating;
+        for (auto& ch : c.children)
+            if (ch->visible && dynamic_cast<ui::Panel*>(ch.get()) != nullptr) {
+                ch->visible = false;
+                floating.push_back(ch.get());
+            }
+        ui::VBoxLayout::arrange(c, area);
+        for (ui::Widget* w : floating) w->visible = true;
+    }
+};
+
 } // namespace
 
 EditorApp::EditorApp() = default;
@@ -128,7 +145,7 @@ void EditorApp::logMessage(const std::string& s) {
 void EditorApp::buildUi() {
     ui::Container& root = ui_.root;
     root.padding = 0.f;
-    auto col = std::make_unique<ui::VBoxLayout>();
+    auto col = std::make_unique<EditorRootLayout>();
     col->spacing = 0.f;
     root.setLayout(std::move(col));
 

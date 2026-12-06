@@ -77,7 +77,7 @@ capture, streaming control or asset creation beyond those listed.
 
 ## Related systems
 
-[Engine overview: MCP lifecycle](../concepts/engine-overview.md) · [Scene editor](scene-editor.md)
+[Console cookbook](console-cookbook.md) (verified recipes) · [Engine overview: MCP lifecycle](../concepts/engine-overview.md) · [Scene editor](scene-editor.md)
 
 ## Source / Implementation
 

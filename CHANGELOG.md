@@ -7,6 +7,17 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (editor documentation and tutorial)
+
+- `docs/editor/user-guide.md` (complete manual: layout, viewport, gizmos, inspector, menus, shortcuts, assets, animation, profiler, console, log, formats, undo, language, headless), `docs/editor/console-cookbook.md` (recipes executed against the real editor), `docs/editor/extending.md` (menu item / inspector field / command / MCP tool) and `docs/tutorials/07-editor.md` (30-minute walkthrough). Screenshots in `docs/images/editor/` come from the real `EditorApp` (1920 x 1080).
+- Corrected documentation: left drag orbits and right / middle drag pans (the pages had it the other way round); File > Export glTF and Add > Empty node are listed.
+
+### Fixed (editor)
+
+- File > Open / Save as / Import / Export dialogs were invisible: the root column layout squeezed the floating panel to height 0 at the bottom edge. `EditorRootLayout` leaves `Panel` children at their rect. `editor_smoke` checks the dialog rect and closing.
+- `water_get_params` / `water_set_params` / `water_set_sea_state` in the console failed after `water_add_to_scene` (every console call builds a fresh tool host). `EditorDocument::makeToolHost()` now finds the first water surface in the scene.
+- File > New scene (and Open) kept the previous document's effect stack (for example bloom stayed on); the root effects are reset with the rest of the content.
+
 ### Added (shader library: material permutations)
 
 - `DeferredRenderer::materialPermutations` (opt-in): the G-buffer pass compiles one program per feature set of the drawn materials (albedo texture / normal map / height map / sim tint) via ShaderLibrary defines (`MAT_STATIC`, `MAT_TEX`, `MAT_NORMAL`, `MAT_HEIGHT`, `MAT_SIMTINT`), lazily and through the program-binary cache. Materials without a height map no longer run the parallax march. `materialVariantCount()` reports the compiled sets. The default path and the image are unchanged (bit-identical, `gl_smoke_material_permutations`).

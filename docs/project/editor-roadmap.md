@@ -59,7 +59,7 @@ and — since G2b — image decoding (`io/inflate`, `io/png`, `io/jpeg`, `io/ima
    gizmo), scene tree, inspector, undo/redo + shortcuts, asset browser tab (`.fasset`/glTF),
    MCP console (replaces the chat panel), log, `.fasset` save/open, glTF import / glb export,
    headless smoke test (`fuhglgraphics_editor_smoke`). **Added 2026-12:** file browser + image/model
-   thumbnails, animation playback tab, Profiler tab (render-graph pass timings). OS file drop. **Open:** UI translations.
+   thumbnails, animation playback tab, Profiler tab (render-graph pass timings). OS file drop. UI translations (EN/DE). **Open:** see the usability gaps below.
 6. **DONE - MCP overhaul** (phase 15): scene / world / simulation / weather / terrain-brush API on the
    commands (13b-13g, `sim_*`, `weather_*`, `sim_save/load`), `render_graph_info` profiler tool, in-editor
    console against the in-process catalog (the external-process client was dropped; LLM clients use
@@ -67,3 +67,19 @@ and — since G2b — image decoding (`io/inflate`, `io/png`, `io/jpeg`, `io/ima
 7. **DONE - Qt removed** (2026-12): `tools/asset_creator`, `editor/gl_viewport_widget`,
    `FUHGLGRAPHICS_WITH_QT`, `.pro` files, the CI Qt jobs; docs: ASSET_CREATOR.md -> ../editor/overview.md.
    The Python reference MCP server moved to `tools/mcp_reference/`.
+
+## Usability gaps found while writing the manual (2026-12)
+
+Not bugs in the sense of crashes, but real friction listed in the [user guide](../editor/user-guide.md#limitations-and-gotchas):
+
+- the tab row does not scroll or wrap: with the default split only about four of six tabs are visible,
+  so Console and Log are reachable only after widening the tab panel;
+- the 3D view is rendered full-window behind the panels, so the visible viewport is not the camera
+  centre once a panel is widened;
+- no rename, re-parenting, duplicate, multi-selection or copy / paste in the scene tree;
+- no material / effect inspector (console only);
+- *New scene*, *Open* and *Quit* never ask about unsaved changes; glTF import is not an undoable command;
+- *Add > shape / light* does not select the new node and places every shape at `(0, 0.6, 0)`.
+
+Fixed during the same pass: invisible path dialogs, water tools after `water_add_to_scene`, effect
+stack surviving *New scene*.
