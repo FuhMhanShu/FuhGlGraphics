@@ -3,6 +3,7 @@
 #include "fuhglgraphics/render/effects.hpp"
 #include "fuhglgraphics/scene/component.hpp"
 #include "fuhglgraphics/scene/node.hpp"
+#include "fuhglgraphics/scene/solid_shapes.hpp"
 
 #include <fuhgl/render/mesh.hpp>
 
@@ -608,6 +609,12 @@ std::unique_ptr<fuhgl::render::Mesh> defaultShapeResolver(const io::Json& meshSp
     if (shape == "quad") {
         const float hs = static_cast<float>(meshSpec.at("halfSize").asNumber(0.5));
         mesh->setMeshData(fuhgl::render::shapes::quadData(hs, color));
+        return mesh;
+    }
+    if (isSolidShape(shape)) { // cylinder | cone | torus | csg (FuhGLCore solids)
+        fuhgl::render::MeshData md;
+        if (!solidMeshDataFromSpec(meshSpec, md)) return nullptr;
+        mesh->setMeshData(md);
         return mesh;
     }
     return nullptr;

@@ -40,6 +40,8 @@ add_executable(fuhglgraphics_tests
     test_procedural_citygen.cpp
     test_procedural_plant.cpp
     test_mcp.cpp
+    test_solid_shapes.cpp
+    test_spawn.cpp
     test_procedural_vegetation.cpp
     test_weather.cpp
     test_ui.cpp

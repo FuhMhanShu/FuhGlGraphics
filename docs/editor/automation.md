@@ -10,7 +10,7 @@ behind UI, console and MCP, an AI edit is undoable, logged and identical in effe
 
 ## How it works
 
-- **Catalog**: 49 tools (`mcp/tool_catalog.cpp`), JSON-RPC 2.0 line-delimited on stdio
+- **Catalog**: 50 tools (`mcp/tool_catalog.cpp`), JSON-RPC 2.0 line-delimited on stdio
   (`initialize`, `tools/list`, `tools/call`, `ping`).
 - **Hosts**: a `ToolHost` binds what a tool may touch. A tool whose target is not bound reports an error
   (for example `no simulation in host`).

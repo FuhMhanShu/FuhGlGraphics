@@ -7,6 +7,15 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (editor: CSG, world generator, weather, ambient life, population)
+
+- **World tab** in the editor with four panels: CSG recipe editor (parts, operations, resolution, UVs; Create / Load / Update undoable), world generator with all `procedural_worldgen` settings and presets, weather (type, parameters, time of day, auto-advance) and the ambient-life runtime (birds, fish, butterflies, fireflies, particles) on the generated world. *Add* menu: Cylinder, Cone, Torus, CSG shape. German translations included. Docs: `docs/editor/world-generation.md`.
+- **CSG shapes in the shape-spec system** (`scene/solid_shapes.hpp`): `scene_add_shape` accepts `cylinder | cone | torus | csg` (parts with `union | subtract | intersect`, max 16 parts); they round-trip through `.fasset` and are pickable. `EditorDocument::replaceShape` swaps a node's mesh undoably.
+- **Humans and creatures in generated worlds** (`procedural/spawn.hpp`): `planSpawns` (deterministic: humans in settlements and on roads, creatures by biome, never in water / on steep ground / in buildings) and `buildSpawnPrototype`; new MCP tool `world_spawn_life` (tool count 49 -> 50) and `humans` / `creatures` arguments on `procedural_worldgen`. Bodies are meshed once and shared.
+- `procedural_worldgen` takes the missing knobs (era, civic buildings, season, water level, lake radius, octaves, noise scale, warp, height exponent, terraces, tree distance, grass, life zones, wet roads, road surface, wind speed / gusts / direction). Generated worlds are kept by the editor document so they can be populated later; `EditorDocument::weatherSystem()` exposes the scene's weather.
+- Editor: the weather node drives sky, fog and lighting in the viewport (`frame.weather`); the right panel is a bit wider by default so the extra tab fits.
+- Tests: `test_solid_shapes`, `test_spawn` (plan rules, determinism, tool round trip, undo) and the World tab in `editor_smoke`.
+
 ### Added (editor documentation and tutorial)
 
 - `docs/editor/user-guide.md` (complete manual: layout, viewport, gizmos, inspector, menus, shortcuts, assets, animation, profiler, console, log, formats, undo, language, headless), `docs/editor/console-cookbook.md` (recipes executed against the real editor), `docs/editor/extending.md` (menu item / inspector field / command / MCP tool) and `docs/tutorials/07-editor.md` (30-minute walkthrough). Screenshots in `docs/images/editor/` come from the real `EditorApp` (1920 x 1080).

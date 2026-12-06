@@ -291,6 +291,7 @@ io::Json tProceduralVoronoi(const io::Json& a, ToolHost& host, std::string* err)
 io::Json tProceduralSdf(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tWorldSpawnLife(const io::Json& a, ToolHost& host, std::string* err);
 
 } // namespace tc
 } // namespace fuhglgraphics::mcp

@@ -8,6 +8,7 @@
 
 #include "asset_thumbnailer.hpp"
 #include "viewport_view.hpp"
+#include "world_panels.hpp"
 
 #include <fuhglgraphics/editor/document.hpp>
 #include <fuhglgraphics/editor/gizmo.hpp>
@@ -89,6 +90,8 @@ public:
     std::string assetPath(int index) const;
     const fuhgl::Texture* previewTexture() const;
     ui::ListBox& assetList() { return *assets_; }
+    /// World tab: CSG recipe, world generator + population, weather, ambient life.
+    WorldPanels& worldPanels() { return *panels_; }
     // --- animation tab (clips of imported glTF assets) ---
     ui::ListBox& clipList() { return *clips_; }
     bool actionPlayClip(const std::string& name);  ///< plays on the selected asset(s); false = unknown clip
@@ -134,6 +137,7 @@ private:
 
     EditorDocument doc_;
     GizmoOverlay gizmo_;
+    std::unique_ptr<WorldPanels> panels_;
     std::unique_ptr<render::DeferredRenderer> renderer_;
     ui::UiRoot ui_;
     std::unique_ptr<ui::WindowInput> input_;

@@ -24,6 +24,12 @@
 namespace fuhglgraphics::water {
 class WaterSurface;
 }
+namespace fuhglgraphics::procedural {
+struct GeneratedWorld;
+}
+namespace fuhglgraphics::weather {
+class WeatherSystem;
+}
 
 namespace fuhglgraphics::editor {
 
@@ -81,6 +87,14 @@ public:
     /// attach / water create / glTF; render + scene + water-param tools are GL-free).
     mcp::ToolHost makeToolHost();
 
+    /// @brief The generated world published under `node` by procedural_worldgen (nullptr = none, e.g.
+    /// after newDocument()/open(); worlds are not saved in the .fasset, only their meshes would be).
+    std::shared_ptr<const procedural::GeneratedWorld> world(const std::string& node) const;
+    /// @brief Name of the newest generated world root node ("" = none).
+    const std::string& lastWorldNode() const { return lastWorld_; }
+    /// @brief The first WeatherComponent's system in the scene (pre-order); nullptr when the scene has none.
+    weather::WeatherSystem* weatherSystem();
+
     water::WaterSurface* activeWater() const { return activeWater_; }
     void setActiveWater(water::WaterSurface* w) { activeWater_ = w; }
     io::AssetCache& assetCache() { return assetCache_; }
@@ -91,6 +105,16 @@ public:
     /// @brief Shape-spec -> GL mesh (box|quad|sphere) that also keeps the CPU triangles, so the
     /// shapes are pickable (scene::pick needs MeshEntry::meshData). Needs a current GL context.
     std::unique_ptr<fuhgl::render::Mesh> resolveShape(const io::Json& spec);
+    /// @brief Why the last resolveShape() returned nullptr for a solid shape (e.g. an empty CSG
+    /// intersection); empty when it succeeded or the shape is unknown.
+    const std::string& lastShapeError() const { return lastShapeError_; }
+    /// @brief The shape spec a document-made mesh was resolved from (box/quad/sphere/cylinder/
+    /// cone/torus/csg; nullptr for meshes made elsewhere, e.g. glTF or generated worlds).
+    const io::Json* meshSpec(const fuhgl::render::Mesh* mesh) const;
+    /// @brief Swaps the first mesh of the node at `nodePath` for the shape built from `spec` (one
+    /// undoable command; e.g. re-editing a CSG recipe). The old mesh stays alive for undo.
+    /// Needs a current GL context. False + `err` when the node has no mesh or the shape fails.
+    bool replaceShape(const std::string& nodePath, const io::Json& spec, std::string* err = nullptr);
     /// @brief Links MeshEntry::meshData for every entry whose mesh this document created (call
     /// after edits that add meshes: scene tools, open). Cheap no-op when everything is linked.
     void bindPickData();
@@ -121,6 +145,9 @@ private:
     void skinAsset(io::GltfGpuResources& res);
     std::map<const fuhgl::render::Mesh*, io::Json> meshSpecs_; ///< resolver spec per procedural mesh (saved into .fasset)
     std::map<const fuhgl::render::Mesh*, const fuhgl::render::MeshData*> pickData_; ///< CPU triangles of document-made meshes
+    std::string lastShapeError_;
+    std::map<std::string, std::shared_ptr<const procedural::GeneratedWorld>> worlds_;
+    std::string lastWorld_;
     std::uint64_t external_ = 0;
     std::uint64_t savedRevision_ = 0;
     std::uint64_t base_ = 0;       ///< revision offset kept across newDocument()/open() (monotonic)

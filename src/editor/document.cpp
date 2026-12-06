@@ -2,10 +2,14 @@
 
 #include <fuhglgraphics/editor/document.hpp>
 
+#include <fuhglgraphics/command/command.hpp>
+#include <fuhglgraphics/command/scene_commands.hpp>
+
 #include <fuhglgraphics/io/json.hpp>
 #include <fuhglgraphics/scene/component.hpp>
 #include <fuhglgraphics/scene/node.hpp>
 #include <fuhglgraphics/scene/serialize.hpp>
+#include <fuhglgraphics/scene/solid_shapes.hpp>
 
 #include <fuhgl/gl/info.hpp>
 #include <fuhgl/gl/loader.hpp>
@@ -103,6 +107,8 @@ void EditorDocument::resetContent() {
     meshDataArena_.clear();
     gltfResources_.clear();
     activeWater_ = nullptr;
+    worlds_.clear();
+    lastWorld_.clear();
     editor_.clearSelection();
     editor_.commands().clear();
     cmdAtReset_ = cmdRevision();
@@ -158,6 +164,7 @@ void EditorDocument::buildDemoScene() {
 }
 
 std::unique_ptr<fuhgl::render::Mesh> EditorDocument::resolveShape(const io::Json& spec) {
+    lastShapeError_.clear();
     if (spec.type != io::Json::Type::Object) return nullptr;
     const std::string shape = spec.at("shape").asString();
     const fuhgl::math::Vec3 color = vec3Or(spec.at("color"), {0.8f, 0.8f, 0.85f});
@@ -169,6 +176,12 @@ std::unique_ptr<fuhgl::render::Mesh> EditorDocument::resolveShape(const io::Json
     } else if (shape == "sphere") {
         data = fuhgl::render::makeSphere(static_cast<float>(spec.at("radius").asNumber(1.0)))
                    ->buildMeshData(32, color, fuhgl::render::SolidUv::Spherical);
+    } else if (scene::isSolidShape(shape)) { // cylinder | cone | torus | csg
+        std::string serr;
+        if (!scene::solidMeshDataFromSpec(spec, data, &serr)) {
+            lastShapeError_ = serr;
+            return nullptr;
+        }
     } else {
         return nullptr;
     }
@@ -182,6 +195,11 @@ std::unique_ptr<fuhgl::render::Mesh> EditorDocument::resolveShape(const io::Json
     return mesh;
 }
 
+const io::Json* EditorDocument::meshSpec(const fuhgl::render::Mesh* mesh) const {
+    const auto it = meshSpecs_.find(mesh);
+    return it == meshSpecs_.end() ? nullptr : &it->second;
+}
+
 static void bindPickRec(scene::Node& n, const std::map<const fuhgl::render::Mesh*, const fuhgl::render::MeshData*>& map) {
     if (auto* mc = n.find<scene::MeshComponent>())
         for (scene::MeshEntry& e : mc->meshes)
@@ -190,6 +208,38 @@ static void bindPickRec(scene::Node& n, const std::map<const fuhgl::render::Mesh
                 if (it != map.end()) e.meshData = it->second;
             }
     for (const auto& ch : n.children()) bindPickRec(*ch, map);
+}
+
+bool EditorDocument::replaceShape(const std::string& nodePath, const io::Json& spec, std::string* err) {
+    scene::Node* n = command::findNodeByPath(scene_, nodePath);
+    scene::MeshComponent* mc = n ? n->find<scene::MeshComponent>() : nullptr;
+    if (!mc || mc->meshes.empty()) {
+        if (err) *err = "node has no mesh: " + nodePath;
+        return false;
+    }
+    auto mesh = resolveShape(spec);
+    if (!mesh) {
+        if (err) *err = lastShapeError_.empty() ? std::string("shape could not be built") : lastShapeError_;
+        return false;
+    }
+    fuhgl::render::Mesh* newMesh = mesh.get();
+    const fuhgl::render::MeshData* newData = pickData_[newMesh];
+    fuhgl::render::Mesh* oldMesh = mc->meshes[0].mesh;
+    const fuhgl::render::MeshData* oldData = mc->meshes[0].meshData;
+    meshArena_.push_back(std::move(mesh));
+    const auto assign = [this, nodePath](fuhgl::render::Mesh* m, const fuhgl::render::MeshData* d) {
+        scene::Node* node = command::findNodeByPath(scene_, nodePath);
+        scene::MeshComponent* c = node ? node->find<scene::MeshComponent>() : nullptr;
+        if (!c || c->meshes.empty()) return false;
+        c->meshes[0].mesh = m;
+        c->meshes[0].meshData = d;
+        return true;
+    };
+    return editor_.commands().execute(
+        std::make_unique<command::LambdaCommand>(
+            "replaceShape", [assign, newMesh, newData](std::string*) { return assign(newMesh, newData); },
+            [assign, oldMesh, oldData]() { assign(oldMesh, oldData); }),
+        err);
 }
 
 void EditorDocument::bindPickData() {
@@ -393,6 +443,22 @@ water::WaterSurface* findWaterSurface(scene::Node& n) {
 }
 } // namespace
 
+namespace {
+weather::WeatherSystem* findWeather(scene::Node& n) {
+    if (auto* w = n.find<scene::WeatherComponent>()) return &w->system;
+    for (const auto& c : n.children())
+        if (weather::WeatherSystem* s = findWeather(*c)) return s;
+    return nullptr;
+}
+} // namespace
+
+weather::WeatherSystem* EditorDocument::weatherSystem() { return findWeather(scene_.root()); }
+
+std::shared_ptr<const procedural::GeneratedWorld> EditorDocument::world(const std::string& node) const {
+    const auto it = worlds_.find(node);
+    return it == worlds_.end() ? nullptr : it->second;
+}
+
 mcp::ToolHost EditorDocument::makeToolHost() {
     mcp::ToolHost host;
     host.scene = &scene_;
@@ -400,6 +466,12 @@ mcp::ToolHost EditorDocument::makeToolHost() {
     host.commands = &editor_.commands(); // scene tools run as undoable commands
     activeWater_ = findWaterSurface(scene_.root());
     host.water = activeWater_;
+    host.weather = findWeather(scene_.root()); // weather_get / weather_set follow the scene's WeatherComponent
+    host.worldPublish = [this](const std::string& node, std::shared_ptr<const procedural::GeneratedWorld> w) {
+        worlds_[node] = std::move(w);
+        lastWorld_ = node;
+    };
+    host.worldLookup = [this](const std::string& node) { return world(node); };
     host.meshArena = &meshArena_;
     host.meshDataArena = &meshDataArena_;
     host.meshResolver = [this](const io::Json& spec) { return resolveShape(spec); };
