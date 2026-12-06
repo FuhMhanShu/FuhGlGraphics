@@ -1,7 +1,7 @@
 # FuhGlGraphics — Procedural Creature Generation (G32) design
 
 Status: **design agreed, implementation in `procedural/creaturegen.{hpp,cpp}`.** Language of
-this document: English (docs at this level are English-only, see [README.md](README.md)).
+this document: English (docs at this level are English-only, see [README.md](../README.md)).
 The *algorithms* below are deliberately **language- and engine-agnostic**: no code, no
 frameworks — only mathematics, data structures and step-by-step procedures.
 

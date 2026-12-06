@@ -99,7 +99,7 @@ limbs and torso:
 ## G32 showcase — creatures on Corinthian columns, torch-lit
 
 The G32 pipeline (`procedural/creaturegen.hpp`, design doc:
-[docs/CREATURE_GENERATION.md](../../CREATURE_GENERATION.md)) extends G30: the allometric
+[docs/world/creatures.md](../../world/creatures.md)) extends G30: the allometric
 `deriveBlueprint()` maps ecological inputs (body mass, locomotion, diet, climate) to coupled
 proportions (bone radius ~ M^0.36, predator vs. prey eye position, climate fat/fur rules),
 `buildBlueprintSkeleton()` adds bilateral symmetry + micro-asymmetry, `anatomySdf()` layers
@@ -134,7 +134,7 @@ Closeup of the carnivore in profile — Turing spots and countershading in torch
 
 ## G32 fixes, humans, zombie mode and fantasy modes
 
-The generator was reworked (details: [docs/CREATURE_GENERATION.md](../../CREATURE_GENERATION.md)
+The generator was reworked (details: [docs/world/creatures.md](../../world/creatures.md)
 §10): realistic allometry, feet on the ground, hind legs for bipeds, visible eyes/ears,
 scale-aware anatomy (`deriveAnatomy()`), a correct unwrap axis, readable Turing patterns,
 sagittal knee IK. New: humans of any sex and age (`procedural/humangen.hpp`), a zombie
@@ -191,7 +191,7 @@ Zombie mode on a herbivore, four humans and a carnivore:
 
 `HumanModeParams` replaces the three modeling stages (skeleton -> musculature -> skin) plus the
 gait, the same way `ZombieParams` does for creatures; `strength` 0 leaves the human unchanged.
-Design details: [docs/CREATURE_GENERATION.md](../../CREATURE_GENERATION.md) 9.1.
+Design details: [docs/world/creatures.md](../../world/creatures.md) 9.1.
 
 ```cpp
 HumanModeParams mp;                       // Normal (default) | Robot | Warrior | Vampire

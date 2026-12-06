@@ -6,7 +6,7 @@
 uniformly — they arise *causally* from the world: branches lie only under trees, pebbles only
 in riverbeds, rockfall only at cliff feet. And the air moves: one shared wind field drives
 grass, tree crowns and drifting particles together, so gusts sweep through the scene in order.
-Two modules (design: [docs/AMBIENT_LIFE.md](../../AMBIENT_LIFE.md)):
+Two modules (design: [docs/world/ambient-life.md](../../world/ambient-life.md)):
 `procedural::ClutterGenerator` (`procedural/clutter.hpp`, G39a) and the G39b sims in
 `procedural/lifegen.hpp`. In the G31 landscape, `generateWorld()` already runs both:
 `GeneratedWorld::clutter` holds the scattered items, `GeneratedWorld::lifeZones` the life

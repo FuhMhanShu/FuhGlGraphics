@@ -302,7 +302,7 @@ void runSceneRuntimeTests() {
     cullScene.fillFrame(deepFrame, &cam, 64, 64, false);
     CHECK(deepFrame.view.items.size() == culledItems + 2); // far + farChild appear
 
-    // --- B3b measurement: ~100k nodes, flat update + fill (reference: docs/ARCHITECTURE.md
+    // --- B3b measurement: ~100k nodes, flat update + fill (reference: docs/developer/architecture.md
     // B3a measured 100k nodes at 30.6 ms fill wall time after the B3a fixes) ---
     {
         Scene bench;

@@ -2,6 +2,16 @@
 
 > 🇬🇧 **English version:** [docs/en/tutorials/README.md](../../en/tutorials/README.md)
 
+> **Neu:** ein geführter Weg durch die Engine — [Journey-Tutorials](../../tutorials/README.md) (englisch) — und eine
+> thematische Referenz ([docs/](../../README.md)). Die G-Nummern unten bleiben gültig; der
+> [Feature-Index](../../project/feature-index.md) ordnet jede einer Themenseite zu.
+
+**Nach Thema:**
+[Rendering](../../rendering/deferred-renderer.md) — G3, G5, G7, G8, G10, G13, G15, G16, G17, G21, G22, G23, G40, G43–G45 ·
+[Szene, Assets, Animation](../../concepts/scene-system.md) — G4, G6, G9, G14, G18, G19, G41 ·
+[Weltgenerierung](../../world/world-generation.md) — G20, G24–G31, G37–G39 ·
+[Editor + MCP](../../editor/overview.md) — G12
+
 Ein kleines Tutorial pro Feature. Jedes ist in sich abgeschlossen: Ziel → Code → Ergebnis.
 Eine Zeile pro Anforderung, mit Tutorial und Hero-Screenshot (alle Screenshots in
 [docs/images/](../../images/); die Effekt-Vergleichsbilder liegen in den Tutorials selbst).
@@ -44,8 +54,8 @@ Eine Zeile pro Anforderung, mit Tutorial und Hero-Screenshot (alle Screenshots i
 | G41 | [2D-Engine / UI-Layer](g41_ui_2d.md) — `ui::UiRoot` + `ui::Batch2D` (gebatchte Quads/Linien/Text, eingebetteter 8x8-Font, SDF-Rounded-Rects, Scissor), Input-Events + Fokus/Capture-Dispatch, Qt-freies `Property<T>`/`bindTwoWay`-Binding Backend↔GUI, Layouts (Free/HBox/VBox/Grid), Widgets (Label, Button, Checkbox, Slider, LineEdit, ListBox, Panel, …); G3-Integration über `ui::makeOverlayPass` (Overlay-Post-Pass) und `ui::WorldSurface`/`pickUv` (UI-Textur auf einem 3D-Bildschirm-Modell, Klick über G18-Picking); `examples/ui_screenshot` | [g41_ui.png](../../images/g41_ui.png) |
 
 Nächste: **G12 P5 Polish** (3D-Gizmo, Thumbnails) — siehe
-[REQUIREMENTS.md](../../REQUIREMENTS.md); **G11** (Asset-Cache + JSON-Config) ist teilweise
+[requirements.md](../../project/requirements.md); **G11** (Asset-Cache + JSON-Config) ist teilweise
 umgesetzt (`io::AssetCache`, `scene::effectsToJson`).
 
 Voraussetzung für alle: Bibliothek bauen und `FuhGlGraphics::fuhglgraphics` linken
-(siehe [DEVELOPMENT.md](../../DEVELOPMENT.md#build-options)).
+(siehe [../../developer/development.md](../../developer/development.md#build-options)).

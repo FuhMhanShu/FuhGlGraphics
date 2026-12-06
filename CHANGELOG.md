@@ -7,6 +7,16 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (documentation restructuring: topic-based docs, new README)
+
+- `README.md` rewritten (pillars RENDER / GENERATE / SIMULATE / BUILD / CONTROL, quick start, architecture); `docs/` is now organised by topic (`getting-started`, `concepts`, `rendering`, `world`, `editor`, `tutorials`, `developer`, `project`). Former root documents moved with `git mv` semantics: `ARCHITECTURE.md` -> `docs/developer/architecture.md`, `USER_GUIDE.md` -> `docs/concepts/user-guide.md`, `DEVELOPMENT.md` -> `docs/developer/development.md`, `REQUIREMENTS.md` -> `docs/project/requirements.md`, `EDITOR*.md` -> `docs/editor/`, `docs/project/`, world feature documents -> `docs/world/`. G-numbers are kept as references in `docs/project/feature-index.md`.
+- Module layering: `procedural/noise.hpp` moved to `math/noise.hpp` (namespace `fuhglgraphics::math`); `procedural/noise.hpp` stays as a forwarding header with `using` declarations, so existing code compiles unchanged. This removes the `render` -> `procedural` dependency.
+- Corrected documentation claims that did not match the code (CMake minimum 3.20; MCP `sim_*` / `weather_*` / `asset_*` tools need host bindings that the shipped hosts do not provide).
+
+### Added (module layering guard)
+
+- `tools/check_layering.py` + `tools/layering_baseline.json`: fails when a new module-to-module include edge appears; CI step "Layering check".
+
 ### Added (12e: burnt-down trees and bushes stay as charred remnants)
 
 - With the live simulation coupled to the `WorldStreamer`, a vegetation placement that no longer survives and stands on a burn scar (`char > 0.35`) is drawn as a charred remnant (same LOD chain, dark matte material, material ID from the batch setup) instead of vanishing; drought-withered plants still thin out. One extra `InstanceBatch` per prototype, created on first burn. `StreamStats::charredInstances`; `gl_smoke_streaming` checks it.
@@ -96,7 +106,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 ### Removed (Qt)
 
 - **All Qt code is gone:** `tools/asset_creator/` (Qt6 asset creator, ~2 200 lines), `editor/gl_viewport_widget` (`QOpenGLWidget`), `tests/test_editor_widget.cpp`, `FuhGlGraphics.pro` / `asset_creator.pro` (qmake), the CMake option `FUHGLGRAPHICS_WITH_QT` (and its `find_package(Qt6)` / config-template dependency), the CI Qt jobs (Linux Qt matrix leg, asset creator smoke, Qt build for the glTF demo - it now uses the normal build, PNG/JPEG decode is built in since G2b). Replacement: `fuhglgraphics_editor` (Qt-free). Not ported (listed as open in docs/EDITOR.md): glTF thumbnails, animation playback, UI translations, external-process MCP client.
-- `tools/asset_creator/mcp_server.py` + test moved to `tools/mcp_reference/`; `docs/ASSET_CREATOR.md` replaced by `docs/EDITOR.md`.
+- `tools/asset_creator/mcp_server.py` + test moved to `tools/mcp_reference/`; `docs/editor/overview.md` replaced by `docs/EDITOR.md`.
 - Editor: File -> "Export glTF (.glb)..." (`io::exportSceneGlb`).
 
 ### Added (Editor 2.0: shortcuts + asset browser)
@@ -879,7 +889,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   lens flare + anamorphic streaks, GI, subsurface scattering, wetness and chromatic
   aberration. The CI docs-screenshots job renders the same shot; the G31
   tutorials (en/de) embed it.
-- **G12 P5 polishing** (`tools/asset_creator/`, design: `docs/ASSET_CREATOR.md` §9): 3D gizmo
+- **G12 P5 polishing** (`tools/asset_creator/`, design: `docs/editor/overview.md` §9): 3D gizmo
   on the selected node — `GizmoOverlay` (`gizmo.{hpp,cpp}`) renders translate/rotate/scale
   parts (arrows/rings/center cube from FuhGLCore solids, emissive flat colors) as extra draw
   items appended to the document's `FrameData`, so the gizmo shares the G3 G-buffer depth;
@@ -892,7 +902,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   and on every project (re)load. **Animation playback** in the viewport (View → Play
   animation / `Space`): every `scene::AnimationComponent` player is advanced per painted
   frame with continuous re-rendering; the node TRS captured at play start is restored on
-  stop. Docs: `docs/ASSET_CREATOR.md`, `docs/REQUIREMENTS.md` (G12), G12 tutorials en/de,
+  stop. Docs: `docs/editor/overview.md`, `docs/project/requirements.md` (G12), G12 tutorials en/de,
   `i18n/asset_creator_de.ts`.
 - **G12 P5 — glb export**: new `io::exportSceneGlb` (`include/fuhglgraphics/io/glb_export.hpp`,
   `src/io/glb_export.cpp`, pure CPU, no GL): exports a `scene::Scene` as glTF 2.0 binary —
@@ -903,7 +913,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   (unit test in `tests/test_io.cpp`: export → load → mesh/material/node checks + skip count +
   error path). Asset creator: File → "Export glTF (.glb)..." (no GL context needed); shape
   nodes now keep CPU `meshData` in the document arena so they export too. Docs:
-  `docs/ASSET_CREATOR.md`, `docs/REQUIREMENTS.md` (G12), G12 tutorials en/de,
+  `docs/editor/overview.md`, `docs/project/requirements.md` (G12), G12 tutorials en/de,
   `i18n/asset_creator_de.ts`.
 - **G38 weather system — renderer side (A3–A9)** (`weather/weather.hpp` core was A2; design:
   `docs/WEATHER_SYSTEM.md`, tutorials `docs/{en,de}/tutorials/g38_weather.md`): new
@@ -1115,7 +1125,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ### Added
 
-- **G12 — asset creator Qt tool + MCP layer** (design: [docs/ASSET_CREATOR.md](docs/ASSET_CREATOR.md)):
+- **G12 — asset creator Qt tool + MCP layer** (design: [docs/editor/overview.md](docs/editor/overview.md)):
   - Qt-free MCP library module `mcp/` (`include/fuhglgraphics/mcp/`, `src/mcp/`): `mcp::jsonrpc`
     (JSON-RPC 2.0 line-delimited build/parse/framing/id-matching on `io::Json`),
     `mcp::tool_catalog` (`toolsListJson()`/`callTool()` over a `mcp::ToolHost`) and
@@ -1164,7 +1174,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   demo `examples/worldgen_screenshot` (landscape/city/city-street/pipeline headless PNGs), CI
   docs-screenshots step + lossless optipng compression, references
   `docs/images/g31_{worldgen_{landscape,city,city_street},pipeline{,_street}}.png`,
-  tutorials en/de. Requirement entry G31 in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  tutorials en/de. Requirement entry G31 in [docs/project/requirements.md](docs/project/requirements.md).
   Extensions on top: **PlantGenerator** (`procedural/plant.hpp`, L-system based:
   Deciduous/Fir/Birch trees + bushes with per-kind rules, palettes incl. white birch bark and
   conical fir crown squash; used by the landscape scatter and city parks);
@@ -1210,7 +1220,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   a two-sphere dumbbell), creature case in `tests/gl_smoke_procedural.cpp`, demo
   `examples/creature_screenshot` (dusk sun + CSM + god rays, sky + IBL, SSAO, bloom,
   volumetric fog, TAA + ACES) with references `docs/images/g30_creature_{wide,closeup}.png`,
-  CI step, tutorials en/de. Requirement entry G30 in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  CI step, tutorials en/de. Requirement entry G30 in [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G28 — Voronoi diagrams** (`include/fuhglgraphics/procedural/voronoi.hpp`,
   `src/procedural/voronoi.cpp`): `procedural::voronoi2d(n, min, max, seed)` builds a seeded 2D
@@ -1239,7 +1249,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   sun with CSM shadows + god rays, dusk sky cubemap + IBL, SSAO + volumetric fog, TAA + upscale
   + ACES; references `docs/images/g29_mandelbulb_{wide,closeup}.png`. Tutorial
   `docs/en/tutorials/g29_mandelbulb.md` + German translation. Requirement entry G29 in
-  [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G27 — wave function collapse (tiled)** (`include/fuhglgraphics/procedural/wfc.hpp`,
   `src/procedural/wfc.cpp`): `procedural::Wfc` over a width x height grid. Tiles
@@ -1256,7 +1266,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   point lights + bloom), wear decals (G8), dim directional light with CSM shadows, SSAO,
   volumetric fog, TAA + upscale + ACES; references `docs/images/g27_wfc_{dungeon,overview}.png`.
   Tutorial `docs/en/tutorials/g27_wfc.md` + German translation. Requirement entry G27 in
-  [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G26 — L-systems (Lindenmayer) → mesh** (`include/fuhglgraphics/procedural/lsystem.hpp`,
   `src/procedural/lsystem.cpp`): `procedural::LSystem` with axiom + production rules +
@@ -1273,7 +1283,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   with CSM shadows + god rays, day-sky cubemap + IBL, SSAO + volumetric fog, TAA + upscale +
   ACES; references `docs/images/g26_lsystem_{forest,tree}.png`. Tutorial
   `docs/en/tutorials/g26_lsystem.md` + German translation. Requirement entry G26 in
-  [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G25 — marching cubes (voxel → mesh)** (`include/fuhglgraphics/procedural/marching_cubes.hpp`,
   `src/procedural/marching_cubes.cpp`): `procedural::VolumeGrid` + `sampleField(field, min, max,
@@ -1293,7 +1303,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   CSM shadows + god rays, SSAO + volumetric fog, TAA + upscale + ACES; references
   `docs/images/g25_marching_cubes_{cave,blob}.png`. Tutorial:
   `docs/en/tutorials/g25_marching_cubes.md` + German translation. Requirement entry G25 in
-  [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G24 — procedural noise module (CPU)** (`include/fuhglgraphics/procedural/noise.hpp`,
   header-only `procedural::Noise` value type, deterministic per seed): value noise 2D/3D,
@@ -1309,7 +1319,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   CSM shadows + god rays, SSAO + volumetric fog + wetness + bloom, TAA + upscale + ACES;
   references `docs/images/g24_noise_{wide,ridge}.png`. Tutorial:
   `docs/en/tutorials/g24_procedural_noise.md` + German translation. Requirement entry G24
-  in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  in [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G23 — tonemapping operators + adjustable bloom threshold**
   (`include/fuhglgraphics/render/tonemap.hpp`, `uOperator` in `kTonemapFrag`,
@@ -1324,7 +1334,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   one PNG per operator + ACES with bloom threshold 4) headless to PNG; references
   `docs/images/g23_tonemap_{aces,reinhard,uncharted2,linear,bloomthr4}.png`. Tutorial:
   `docs/en/tutorials/g23_tonemap.md` + German translation.
-  Requirement entry G23 in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  Requirement entry G23 in [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G22 — wetness / rain on PBR materials** (`include/fuhglgraphics/render/wetness.hpp` pure
   helpers, `kLightFragWetness` block in the G3 lighting fragment shader, `Effect::Wetness`
@@ -1340,7 +1350,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   `examples/wetness_screenshot` (dry/wet/puddles) headless to PNG; references
   `docs/images/g22_wetness_{dry,wet,puddles}.png`. Tutorial:
   `docs/en/tutorials/g22_wetness.md` + German translation.
-  Requirement entry G22 in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  Requirement entry G22 in [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G21 — volumetric fog / clouds** (`include/fuhglgraphics/render/volumetric.hpp` pure
   helpers, `kVolumetricFrag` + "volumetric" post pass in the G3 renderer, `Effect::VolumetricFog`
@@ -1357,7 +1367,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   `examples/volumetric_screenshot` (terrain scene, off/on/dense) headless to PNG; references
   `docs/images/g21_volumetric_{off,on,dense}.png`. Tutorial:
   `docs/en/tutorials/g21_volumetric_fog.md` + German translation.
-  Requirement entry G21 in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  Requirement entry G21 in [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G20 — terrain + LOD integration** (`scene::TerrainComponent`,
   `include/fuhglgraphics/scene/component.hpp`, `src/scene/component.cpp`): owns a FuhGLCore
@@ -1374,7 +1384,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   far -> level > 0, lod off -> -1). Demo: `examples/terrain_screenshot` (near/far PNGs with
   printed levels) headless to PNG; references `docs/images/g20_terrain_{near,far}.png`.
   Tutorial: `docs/en/tutorials/g20_terrain_lod.md` + German translation.
-  Requirement entry G20 in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  Requirement entry G20 in [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G19 — scene serialization** (`fuhglgraphics::scene::serialize`,
   `include/fuhglgraphics/scene/serialize.hpp`, `src/scene/serialize.cpp`): Scene <-> `io::Json`
@@ -1393,7 +1403,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   `examples/serialization_screenshot` (original vs. loaded-from-file PNGs match, round-trip
   JSON equal) headless to PNG; references `docs/images/g19_serialization_{original,loaded}.png`.
   Tutorial: `docs/en/tutorials/g19_serialization.md` + German translation.
-  Requirement entry G19 in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  Requirement entry G19 in [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G18 — picking / ray-casting on the scene graph** (`fuhglgraphics::scene::picking`,
   `include/fuhglgraphics/scene/picking.hpp`, `src/scene/picking.cpp`): pure CPU module (no GL) —
@@ -1408,7 +1418,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   marker visibility). Demo: `examples/picking_screenshot` (plaza crates, marker at the hit
   point) headless to PNG; references `docs/images/g18_picking_{marker,nomarker}.png`.
   Tutorial: `docs/en/tutorials/g18_picking.md` + German translation.
-  Requirement entry G18 in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  Requirement entry G18 in [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G17 — bloom** (`include/fuhglgraphics/render/bloom.hpp`, `kBloomFrag` in
   `src/render/deferred_glsl.hpp`, "bloom" post-graph pass in the G3 renderer): after the
@@ -1422,7 +1432,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   `examples/bloom_screenshot` (dusk plaza, HDR lamps + sun disk) headless to PNG; references
   `docs/images/g17_bloom_{on,off,thr4}.png` (re-rendered g15/g16 references with frame-level
   effect params). Tutorial: `docs/en/tutorials/g17_bloom.md` + German translation.
-  Requirement entry G17 in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  Requirement entry G17 in [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G16 — screen-space reflections (SSR)** (`include/fuhglgraphics/render/ssr.hpp`,
   `kSsrFrag` in `src/render/deferred_glsl.hpp`, "ssr" post-graph pass in the G3 renderer):
@@ -1436,7 +1446,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   (unit) + `tests/gl_smoke_ssr.cpp` (label `gl_context`; mirror floor + emissive box: the
   floor region is brighter with SSR on). Demo: `examples/ssr_screenshot` headless to PNG;
   references `docs/images/g16_ssr_{on,off}.png`. Tutorial: `docs/en/tutorials/g16_ssr.md` +
-  German translation. Requirement entry G16 in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  German translation. Requirement entry G16 in [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G15 — SSAO** (`fuhglgraphics::render`, `include/fuhglgraphics/render/ssao.hpp`,
   `src/render/ssao.cpp`): a new post-graph pass `ssao` runs before the lighting pass —
@@ -1449,7 +1459,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   linearization) + `tests/gl_smoke_ssao.cpp` (label `gl_context`; SSAO on vs off differ and
   darken). Demo: `examples/ssao_screenshot` headless to PNG; references
   `docs/images/g15_ssao_{on,off}.png`. Tutorial: `docs/en/tutorials/g15_ssao.md` + German
-  translation. Requirement entry G15 in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  translation. Requirement entry G15 in [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G14 — GPU skinning** (`fuhglgraphics::anim::GpuSkinner`, `include/fuhglgraphics/anim/gpu_skinner.hpp`,
   `src/anim/gpu_skinner.cpp`): the G6 "future work" — a PIMPL class owning one skinned mesh's GPU side:
@@ -1469,7 +1479,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   differ with the effect on, identical with it off). Demo: `examples/gpu_skinning_screenshot`
   (robot arm bent via the palette on the GPU) headless to PNG; reference images
   `docs/images/g14_gpu_skinning_{on,off}.png`. Tutorial: `docs/en/tutorials/g14_gpu_skinning.md` +
-  German translation. Requirement entry G14 in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  German translation. Requirement entry G14 in [docs/project/requirements.md](docs/project/requirements.md).
 
 - **G13 — realistic water** (`fuhglgraphics::water`, `include/fuhglgraphics/water/water_surface.hpp`,
   `src/water/water_surface.cpp`): `water::WaterSurface` — a Gerstner-wave grid mesh
@@ -1493,7 +1503,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   Demo: `examples/water_screenshot` (lake scene: terrain basin, rocks, shore trees, cloud
   sky + IBL, sun, fog) headless to PNG; reference images `docs/images/g13_water_*.png`.
   Tutorial: `docs/en/tutorials/g13_water.md` + German translation. Requirement entry G13
-  in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  in [docs/project/requirements.md](docs/project/requirements.md).
 
 ### Changed
 
@@ -1517,8 +1527,8 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   assets: data-structures panel (scene tree + inspector + asset browser), viewport with
   editing tools on the G3 `DeferredRenderer`, LLM chat over MCP (stdio JSON-RPC 2.0,
   configurable server command). Project files are own `.fasset` JSON. Design doc:
-  [docs/ASSET_CREATOR.md](docs/ASSET_CREATOR.md); requirement entry G12 in
-  [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+  [docs/editor/overview.md](docs/editor/overview.md); requirement entry G12 in
+  [docs/project/requirements.md](docs/project/requirements.md).
 
 ### Added
 
@@ -1589,7 +1599,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   `docs/images/g9_landscape_sky_sun_fog_rays.png` and `g9_landscape_no_rays.png`,
   rendered by the CI `docs-screenshots` job too.
 - Initial skeleton with agreed requirements G1–G11 in
-  [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) plus the dependency wiring:
+  [docs/project/requirements.md](docs/project/requirements.md) plus the dependency wiring:
   CMake ≥ 3.20 static library `fuhglgraphics` (alias/export
   `FuhGlGraphics::fuhglgraphics`, install + `find_package(FuhGlGraphics)`),
   direct FuhGLCore dependency resolved via

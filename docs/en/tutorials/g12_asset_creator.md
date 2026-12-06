@@ -6,7 +6,7 @@
 scene tree + inspector + asset browser, a viewport rendered by the G3
 `DeferredRenderer`, and an **MCP** console — where the MCP surface also exposes the
 **procedural functions (G24–G31)** and the **deferred-render settings (incl. G13 water)**.
-Design: [docs/EDITOR.md](../../EDITOR.md). The Qt-free MCP layer lives in the
+Design: [docs/editor/overview.md](../../editor/overview.md). The Qt-free MCP layer lives in the
 library: `include/fuhglgraphics/mcp/`.
 
 ## 1. The MCP layer (Qt-free, unit-tested — `mcp/`)
@@ -60,7 +60,7 @@ printf '%s\n' \
 fuhglgraphics_editor [scene.fasset] [--screenshot out.png --frames N --select NODE]
 ```
 
-Qt-free (FuhGLCore window + G41 UI + G3 renderer), see [docs/EDITOR.md](../../EDITOR.md):
+Qt-free (FuhGLCore window + G41 UI + G3 renderer), see [docs/editor/overview.md](../../editor/overview.md):
 
 - **Left:** scene tree. **Center:** G3 viewport - orbit camera (right-drag rotate, middle-drag
   pan, wheel zoom), click to pick (`scene::pick`), translate/rotate/scale gizmo (`W`/`E`/`R`; one

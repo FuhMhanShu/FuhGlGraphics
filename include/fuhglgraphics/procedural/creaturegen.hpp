@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file creaturegen.hpp
-/// @brief G32: full procedural-creature pipeline (design: docs/CREATURE_GENERATION.md).
+/// @brief G32: full procedural-creature pipeline (design: docs/world/creatures.md).
 /// Language- and engine-agnostic algorithms implemented on top of G24 noise, G25 marching
 /// cubes, G29 SDF smooth-min and the G30 Skeleton. Pure CPU, deterministic per seed.
 ///

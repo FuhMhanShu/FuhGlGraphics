@@ -2,7 +2,7 @@
 
 /// @file roadgen.hpp
 /// @brief G38: organic road/path network generator (Least-Cost Path + spline geometry +
-/// terrain blending) — design: docs/ROAD_GENERATION.md.
+/// terrain blending) — design: docs/world/roads.md.
 ///
 /// Real traffic networks are not straight lines: people and animals follow the path of
 /// least resistance. This generator connects sites (settlements, farms, viewpoints) with

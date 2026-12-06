@@ -1,5 +1,5 @@
 # fuhglgraphics_editor - Editor 2.0 (Qt-free): Window + G41 UI + G3 renderer on top of the
-# editor core (editor::EditorDocument, command::SceneEditor). See docs/EDITOR_ROADMAP.md.
+# editor core (editor::EditorDocument, command::SceneEditor). See docs/project/editor-roadmap.md.
 add_library(fuhglgraphics_editor_app STATIC
     asset_thumbnailer.cpp
     editor_app.cpp

@@ -1,5 +1,5 @@
 // G37 ecophysiological vegetation generator — see include/fuhglgraphics/procedural/
-// vegetation.hpp and docs/VEGETATION_GENERATION.md. Pipeline (all pure CPU, deterministic
+// vegetation.hpp and docs/world/vegetation.md. Pipeline (all pure CPU, deterministic
 // per seed): EcoEnvironment -> deriveGrowthForm() (climate-to-geometry rules) ->
 // spaceColonization() (light attractors, kill distance, wind vector, self-pruning) ->
 // applyPipeModel() (Da Vinci rule R^n = sum r_i^n) -> branch cylinders + leaf kites/needles/

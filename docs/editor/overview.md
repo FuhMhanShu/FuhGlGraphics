@@ -45,7 +45,7 @@ geometry. Procedural meshes (box / quad / sphere, demo scene, `scene_add_shape`)
 (`EditorDocument::meshSpecs_`, written through `scene::MeshSpecFn`), glTF-imported meshes still have to be
 re-imported (`mesh: null`).
 
-`.fasset` is JSON (`scene/serialize.hpp`, tutorial [G19](en/tutorials/g19_serialization.md)):
+`.fasset` is JSON (`scene/serialize.hpp`, tutorial [G19](../en/tutorials/g19_serialization.md)):
 scene graph with TRS, mesh references (shape specs or glTF), lights, effect settings.
 Meshes created by the editor keep their CPU triangles (`EditorDocument::resolveShape` /
 `bindPickData`) so they are pickable after creation and after loading.
@@ -68,4 +68,4 @@ picking, inspector edit + undo/redo, add/delete, shortcuts, console, assets, sav
 ## Open
 
 OS file drop (needs a drop callback in FuhGLCore's `Window`), UI translations (the Qt UI had EN/DE).
-See [EDITOR_ROADMAP.md](EDITOR_ROADMAP.md).
+See [editor-roadmap.md](../project/editor-roadmap.md).

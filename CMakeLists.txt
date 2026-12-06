@@ -18,7 +18,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-ffp-contract=off)
 endif()
 
-# --- FuhGLCore dependency (resolution order, see docs/REQUIREMENTS.md G1) ---------
+# --- FuhGLCore dependency (resolution order, see docs/project/requirements.md G1) ---------
 # 1) -DFUHGLGRAPHICS_FUHGLCORE_DIR=<path>  -> add_subdirectory (local checkout)
 # 2) find_package(FuhGLCore)               -> installed package
 # 3) FetchContent from github.com/FuhMhanShu/FuhGLCore

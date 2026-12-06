@@ -4,7 +4,7 @@
 
 **Goal:** generate a believable traffic network — highways, country roads, desire paths —
 that follows the physics of the terrain instead of cutting straight lines through it:
-`procedural::RoadGenerator` in `procedural/roadgen.hpp` (design: [docs/ROAD_GENERATION.md](../../ROAD_GENERATION.md)).
+`procedural::RoadGenerator` in `procedural/roadgen.hpp` (design: [docs/world/roads.md](../../world/roads.md)).
 In the G31 landscape, `generateWorld()` already uses it end-to-end: terrain & climate pick
 the settlements, the settlements are connected by the road network, the roads carve their
 bench into the terrain, vegetation keeps off the roads (weeds at the edges), and

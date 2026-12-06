@@ -1,4 +1,4 @@
-// G32 procedural creature pipeline (design: docs/CREATURE_GENERATION.md): allometric
+// G32 procedural creature pipeline (design: docs/world/creatures.md): allometric
 // blueprint -> bilateral skeleton graph -> 3-layer anatomy SDF (bone/muscle/skin + fat +
 // belly sag, simplex + worley detail in the field) -> marching-cubes surface with curvature
 // and material masks -> Gray-Scott Turing pattern + countershading bake (UV-free, object

@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file gbuffer.hpp
-/// @brief Extended G-buffer layout of the G3 deferred renderer (docs/REQUIREMENTS.md G3):
+/// @brief Extended G-buffer layout of the G3 deferred renderer (docs/project/requirements.md G3):
 /// color attachment indices, texture formats and material-ID packing. Shared by the
 /// renderer, by later features that read the G-buffer (G8 decals use position+normal+
 /// material ID) and by the unit tests.

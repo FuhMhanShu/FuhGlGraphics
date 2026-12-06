@@ -4,10 +4,10 @@ Status: **implemented (A2–A9 done).** Renderer side: `render::Effect::Sky` + `
 (kEffectCount 28 → 30), weather uniform block in the lighting pass, `DeferredRenderer::render(...,
 weather)`, `scene::WeatherComponent` → `FrameData::weather` → renderer, G19 serialization of the
 weather state. CPU twins of the procedural sky: `render/sky.hpp`.
-Language of this document: English (docs at this level are English-only, see [README.md](README.md)).
+Language of this document: English (docs at this level are English-only, see [README.md](../README.md)).
 
 Numbering note: G38 follows the PR/design-doc sequence (G32 creature generation …
-G37 vegetation generator). The older table numbering inside [REQUIREMENTS.md](REQUIREMENTS.md)
+G37 vegetation generator). The older table numbering inside [requirements.md](../project/requirements.md)
 is stale for G30+; the new row there uses G38 to stay collision-free.
 
 ## 0. Scope and relation to existing modules
@@ -98,7 +98,7 @@ derived:     sunDirection/sunColor/sunIntensity, ambient*, EffectParams mapping,
 ## 4. Tasks (Aufgaben)
 
 - [x] **A1 — Requirement + tasks** (this document + G38 row in
-      [REQUIREMENTS.md](REQUIREMENTS.md)).
+      [requirements.md](../project/requirements.md)).
 - [x] **A2 — Weather core**: `include/fuhglgraphics/weather/weather.hpp` +
       `src/weather/weather.cpp`: `WeatherType`, `WeatherParams`, `WeatherSystem`
       (presets per type, `setTarget`/`update` smoothstep transitions, time-of-day sun
@@ -135,8 +135,8 @@ derived:     sunDirection/sunColor/sunIntensity, ambient*, EffectParams mapping,
       wired into the `docs-screenshots` CI job (PSNR gate picks them up once the
       checked-in references are copied from the CI artifacts).
 - [x] **A9 — Docs**: tutorials `docs/en/tutorials/g38_weather.md` +
-      `docs/de/tutorials/g38_weather.md`, entries in USER_GUIDE.md, README.md /
-      README.de.md, CHANGELOG.md and the G38 status line in REQUIREMENTS.md;
+      `docs/de/tutorials/g38_weather.md`, entries in ../concepts/user-guide.md, README.md /
+      README.de.md, CHANGELOG.md and the G38 status line in ../project/requirements.md;
       Doxygen comments in the new headers (N3/N6).
 - [x] **A10 — Day/night + realism pass** (review: "does it work at all?"). Fixed: the
       renderer replaced the weather sun with the first directional light (at night = the

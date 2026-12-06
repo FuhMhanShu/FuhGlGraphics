@@ -7,7 +7,7 @@ gleichmäßig gestreut werden — sie entstehen *kausal* aus der Welt: Äste lie
 Bäumen, Kieselsteine nur im Flussbett, Geröll nur am Fuß von Klippen. Und die Luft bewegt sich:
 ein gemeinsames Windfeld treibt Grashalme, Baumkronen und treibende Partikel gemeinsam an, sodass
 Windböen in Reihenfolge durch die Szene ziehen.
-Zwei Module (Design: [docs/AMBIENT_LIFE.md](../../AMBIENT_LIFE.md)):
+Zwei Module (Design: [docs/world/ambient-life.md](../../world/ambient-life.md)):
 `procedural::ClutterGenerator` (`procedural/clutter.hpp`, G39a) und die G39b-Sims in
 `procedural/lifegen.hpp`. In der G31-Landschaft führt `generateWorld()` beides bereits aus:
 `GeneratedWorld::clutter` enthält die gestreuten Objekte, `GeneratedWorld::lifeZones` die

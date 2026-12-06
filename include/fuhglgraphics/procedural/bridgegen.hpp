@@ -7,7 +7,7 @@
 /// three-level geometry along the road spline (deck with curbs/gutters/parapets, substructure
 /// of arches / truss / catenary cables, piers raycast down to the riverbed), abutment blocks
 /// and shore terrain blending, plus entrance props (stone lions, watchtower, toll house,
-/// bollards). Design: docs/ROAD_GENERATION.md section 5.
+/// bollards). Design: docs/world/roads.md section 5.
 ///
 /// Pure CPU, deterministic per seed, no GL. The module only reads the heightmap/flow/biome
 /// grids via RoadInput and writes MeshData + RoadProp — the same data flow as RoadGenerator;

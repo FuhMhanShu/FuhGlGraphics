@@ -8,8 +8,8 @@ Optional: FuhGLCore with **F48** (render graph pass-through / aliasing, feature 
 it the renderer builds and runs unchanged.
 
 This is the *development-technical* part: layout, conventions, build, tests, CI.
-The descriptive part is the [README](../README.md) and [USER_GUIDE.md](USER_GUIDE.md);
-the agreed requirements are in [REQUIREMENTS.md](REQUIREMENTS.md).
+The descriptive part is the [README](../../README.md) and [user-guide.md](../concepts/user-guide.md);
+the agreed requirements are in [requirements.md](../project/requirements.md).
 
 ## Repository layout
 
@@ -70,8 +70,8 @@ tests/                    unit tests + gl smoke tests (own mini runner, no frame
 cmake/                    package config template
 README.md / README.de.md  project readme (English / German)
 SECURITY.md               vulnerability reporting policy
-docs/                     README.md (language picker), USER_GUIDE.md, DEVELOPMENT.md,
-                          REQUIREMENTS.md (English-only), en/tutorials/, de/tutorials/
+docs/                     README.md (language picker), ../concepts/user-guide.md, development.md,
+                          ../project/requirements.md (English-only), en/tutorials/, de/tutorials/
                           (tutorials in English and German), Doxyfile,
                           images/ (screenshots), doxygen/ (gitignored)
 .github/workflows/ci.yml
@@ -80,7 +80,7 @@ docs/                     README.md (language picker), USER_GUIDE.md, DEVELOPMEN
 ## Architecture & conventions
 
 Engine layering, the measured baseline and the consolidation roadmap (render graph, GPU
-resources, profiling, shaders, materials, …) are in [ARCHITECTURE.md](ARCHITECTURE.md).
+resources, profiling, shaders, materials, …) are in [architecture.md](architecture.md).
 
 - **C++17.** English comments/Doxygen, compact code, descriptive variable names.
 - **MVC pattern** where it applies (editor: model = scene/asset data, view = viewport/
@@ -222,5 +222,5 @@ with `-DFUHGL_LINUX_BACKEND=EGL` so the surfaceless backend is compiled in).
    `docs/de/tutorials/` (same file name; cross-links at the top of each file, see the
    `docs/README.md` language picker).
 5. CI green, then PR to `main`.
-6. Update `REQUIREMENTS.md` / `USER_GUIDE.md` / `README.md` / `README.de.md` /
+6. Update `../project/requirements.md` / `../concepts/user-guide.md` / `README.md` / `README.de.md` /
    `CHANGELOG.md`.

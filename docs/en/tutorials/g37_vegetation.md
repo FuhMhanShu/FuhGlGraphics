@@ -7,7 +7,7 @@
 exposure and stand density. `procedural::VegetationGenerator` (`procedural/vegetation.hpp`)
 runs the Space Colonization Algorithm toward light attractors, applies climate-to-geometry
 rules, sizes branch radii by the Da Vinci pipe model and bakes leaf/bark tints into the vertex
-colors. Design doc: [docs/VEGETATION_GENERATION.md](../../VEGETATION_GENERATION.md).
+colors. Design doc: [docs/world/vegetation.md](../../world/vegetation.md).
 
 ## Usage
 

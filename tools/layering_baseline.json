@@ -1,0 +1,100 @@
+{
+  "edges": {
+    "anim": [
+      "scene"
+    ],
+    "assets": [
+      "anim",
+      "io"
+    ],
+    "character": [
+      "anim",
+      "procedural"
+    ],
+    "command": [
+      "io",
+      "render",
+      "scene"
+    ],
+    "editor": [
+      "anim",
+      "command",
+      "io",
+      "mcp",
+      "scene"
+    ],
+    "gpu": [
+      "anim",
+      "assets",
+      "render",
+      "world"
+    ],
+    "io": [
+      "anim",
+      "math",
+      "scene"
+    ],
+    "mcp": [
+      "assets",
+      "command",
+      "io",
+      "math",
+      "procedural",
+      "render",
+      "scene",
+      "water",
+      "weather",
+      "world"
+    ],
+    "particles": [
+      "render"
+    ],
+    "procedural": [
+      "anim",
+      "io",
+      "math"
+    ],
+    "render": [
+      "anim",
+      "gpu",
+      "math",
+      "particles",
+      "probes",
+      "shader",
+      "water",
+      "weather"
+    ],
+    "scene": [
+      "anim",
+      "io",
+      "particles",
+      "probes",
+      "render",
+      "water",
+      "weather"
+    ],
+    "shader": [
+      "assets"
+    ],
+    "ui": [
+      "render",
+      "scene"
+    ],
+    "weather": [
+      "io",
+      "math",
+      "particles",
+      "procedural",
+      "scene"
+    ],
+    "world": [
+      "gpu",
+      "io",
+      "math",
+      "procedural",
+      "render",
+      "scene",
+      "weather"
+    ]
+  }
+}

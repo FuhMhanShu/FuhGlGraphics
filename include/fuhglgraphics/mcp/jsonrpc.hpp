@@ -2,7 +2,7 @@
 
 /// @file jsonrpc.hpp
 /// @brief G12 MCP layer (Qt-free): JSON-RPC 2.0 message build/parse helpers on top of
-/// io::Json (docs/ASSET_CREATOR.md §4/§7). Used by the asset creator's `McpClient`
+/// io::Json (docs/editor/overview.md). Used by the asset creator's `McpClient`
 /// (stdio, line-delimited) and by the in-repo MCP server (mcp/mcp_server.hpp) that
 /// exposes the library's tool catalog (mcp/tool_catalog.hpp) — procedural functions
 /// (G24–G31) and the deferred renderer settings (render::Effect / scene::EffectParams,

@@ -7,7 +7,7 @@
 /// seeded lightning schedule. Per frame it derives the sun light, sky/ambient/fog
 /// colors and the renderer effect parameters (volumetric clouds G21, wetness G22,
 /// exposure) via applyTo(). The GL side (sky pass, rain particles, lightning flash)
-/// consumes these values — see docs/WEATHER_SYSTEM.md.
+/// consumes these values — see docs/world/weather.md.
 
 #include <fuhgl/math.hpp>
 #include <fuhgl/render/light.hpp>

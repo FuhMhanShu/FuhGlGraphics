@@ -4,7 +4,7 @@
 // road spline (deck slab with curbs + drainage gutters + parapets, substructure of arches /
 // truss / catenary cables, piers raycast down to the riverbed), abutment blocks + shore
 // terrain blending, and entrance props (stone lions, watchtower, toll house, bollards).
-// Pure CPU, deterministic per seed — see docs/ROAD_GENERATION.md section 5.
+// Pure CPU, deterministic per seed — see docs/world/roads.md section 5.
 
 #include <fuhglgraphics/procedural/bridgegen.hpp>
 

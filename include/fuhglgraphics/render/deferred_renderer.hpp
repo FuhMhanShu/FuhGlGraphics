@@ -2,7 +2,7 @@
 
 /// @file deferred_renderer.hpp
 /// @brief G3 deferred renderer — a new deferred renderer on top of FuhGLCore
-/// (docs/REQUIREMENTS.md G3) with an "AAA-style" feature set on the GL 3.3 baseline:
+/// (docs/project/requirements.md G3) with an "AAA-style" feature set on the GL 3.3 baseline:
 ///
 /// - extended G-buffer (GBufferAttachment): albedo+normal, metallic/roughness/AO,
 ///   HDR emissive, motion vectors (for TAA), material ID (for G8 decals), optional MSAA

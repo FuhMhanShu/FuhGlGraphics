@@ -2,7 +2,7 @@
 
 /// @file clutter.hpp
 /// @brief G39a: causal micro-scattering (clutter) — "what lies where" is derived from the
-/// world data, not from uniform randomness. Design: docs/AMBIENT_LIFE.md.
+/// world data, not from uniform randomness. Design: docs/world/ambient-life.md.
 ///
 /// Real ground is not evenly scattered: rockfall gathers at the foot of cliffs, riverbeds
 /// hold smooth pebbles / driftwood / reeds where the flow map is high, every tree drops

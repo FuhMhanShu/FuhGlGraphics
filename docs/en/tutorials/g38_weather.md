@@ -6,7 +6,7 @@
 color, intensity), a procedural sky with clouds (`Effect::Sky`), weather-driven volumetric clouds
 (G21), rain particles (G5) + wet ground (G22), and lightning strikes (`Effect::Lightning`) —
 with smooth time-based transitions between weather states. Design doc:
-[docs/WEATHER_SYSTEM.md](../../WEATHER_SYSTEM.md).
+[docs/world/weather.md](../../world/weather.md).
 
 ## The CPU core (no GL)
 

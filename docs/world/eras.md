@@ -48,7 +48,7 @@ openings, civic buildings of every kind and era, city integration).
 
 | | |
 |---|---|
-| ![medieval gate](images/g47_medieval_world_gate.png) medieval city wall + gate towers | ![medieval centre](images/g47_medieval_world_landmark.png) church, manor, half-timbered houses |
-| ![castle](images/g47_medieval_world_castle.png) medieval castle on its hill | ![antique](images/g47_antique_world_landmark.png) antique temples + basilica |
-| ![antique gate](images/g47_antique_world_gate.png) Roman wall | ![palace](images/g47_modern_world_castle.png) modern palace |
-| ![night water](images/g47_night_water.png) night: the lake mirrors the dark sky | |
+| ![medieval gate](../images/g47_medieval_world_gate.png) medieval city wall + gate towers | ![medieval centre](../images/g47_medieval_world_landmark.png) church, manor, half-timbered houses |
+| ![castle](../images/g47_medieval_world_castle.png) medieval castle on its hill | ![antique](../images/g47_antique_world_landmark.png) antique temples + basilica |
+| ![antique gate](../images/g47_antique_world_gate.png) Roman wall | ![palace](../images/g47_modern_world_castle.png) modern palace |
+| ![night water](../images/g47_night_water.png) night: the lake mirrors the dark sky | |

@@ -1,7 +1,7 @@
 # FuhGlGraphics — User Guide (descriptive)
 
-The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requirements are in
-[REQUIREMENTS.md](REQUIREMENTS.md).
+The technical part is in [development.md](../developer/development.md); the agreed requirements are in
+[requirements.md](../project/requirements.md).
 
 ## Concepts
 
@@ -20,9 +20,9 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   background pixels (instead of the skyTop/skyBottom gradient), and `renderer.godRays`
   adds occlusion-tested god rays toward the sun in the tonemap pass (G-buffer depth as
   occluder, sun disk from the first directional light). Quick start:
-  [G3 tutorial](en/tutorials/g3_deferred_renderer.md),
-  result: [screenshot](images/g3_deferred_1280x720.png),
-  landscape with cloud sky + sun + fog + god rays: [screenshot](images/g9_landscape_sky_sun_fog_rays.png).
+  [G3 tutorial](../en/tutorials/g3_deferred_renderer.md),
+  result: [screenshot](../images/g3_deferred_1280x720.png),
+  landscape with cloud sky + sun + fog + god rays: [screenshot](../images/g9_landscape_sky_sun_fog_rays.png).
 
   ```cpp
   fuhglgraphics::render::DeferredRenderer renderer;
@@ -44,10 +44,10 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   (`GltfAsset`: meshes as FuhGLCore `render::MeshData`, materials, images, nodes, scenes).
   `io::instantiateGltf(asset, scene, gpu)` maps the default scene onto the G9 scene graph
   with GL meshes/materials/textures (needs a current GL context). Errors are `bool` + log,
-  never exceptions. Quick start: [G4 tutorial](en/tutorials/g4_gltf_loader.md), demo tool
-  `examples/gltf_demo`, screenshots: [ship](images/g4_gltf_ship.png),
-  [no shadows](images/g4_gltf_ship_no_shadows.png), [no IBL](images/g4_gltf_ship_no_ibl.png),
-  [chest](images/g4_gltf_chest.png).
+  never exceptions. Quick start: [G4 tutorial](../en/tutorials/g4_gltf_loader.md), demo tool
+  `examples/gltf_demo`, screenshots: [ship](../images/g4_gltf_ship.png),
+  [no shadows](../images/g4_gltf_ship_no_shadows.png), [no IBL](../images/g4_gltf_ship_no_ibl.png),
+  [chest](../images/g4_gltf_chest.png).
 
   ```cpp
   fuhglgraphics::io::GltfAsset asset;
@@ -70,8 +70,8 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   (grid/random layouts, one instanced draw call per node). `Scene::fillFrame()` updates world
   transforms + world AABBs, frustum-culls and fills a `FrameData` (SceneView + parallel
   `materialIds`/`castShadow` + merged `Effects`) for the G3 renderer. Quick start:
-  [G9 tutorial](en/tutorials/g9_scene_graph.md), screenshots:
-  [docs/images/](images/g9_scene_graph.png).
+  [G9 tutorial](../en/tutorials/g9_scene_graph.md), screenshots:
+  [docs/images/](../images/g9_scene_graph.png).
 
   ```cpp
   fuhglgraphics::scene::Scene scene;
@@ -92,10 +92,10 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   As a G9 component: attach `scene::ParticleEmitterComponent` to a node — `fillFrame()`
   collects the systems into `FrameData::particleSystems`, pass them to
   `renderer.render(view, &materialIds, &castShadow, &frame.particleSystems)` (toggle:
-  `render::Effect::Particles`). Quick start: [G5 tutorial](en/tutorials/g5_particles.md),
+  `render::Effect::Particles`). Quick start: [G5 tutorial](../en/tutorials/g5_particles.md),
   demo `examples/particles_screenshot`, screenshots:
-  [fire](images/g5_particles_fire.png), [smoke](images/g5_particles_smoke.png),
-  [pollen](images/g5_particles_pollen.png).
+  [fire](../images/g5_particles_fire.png), [smoke](../images/g5_particles_smoke.png),
+  [pollen](../images/g5_particles_pollen.png).
 
   ```cpp
   auto& em = node.attach<fuhglgraphics::scene::ParticleEmitterComponent>();
@@ -116,10 +116,10 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   frame. The G4 glTF loader parses `animations[]`/`skins[]` (incl. JOINTS_0/WEIGHTS_0)
   and `io::instantiateGltf()` maps them onto `GltfGpuResources::{player, skeletons,
   nodePtrs, skinnedMeshes}`. G9 integration: `scene::AnimationComponent` holds a player.
-  Quick start: [G6 tutorial](en/tutorials/g6_animation.md), demo
-  `examples/animation_screenshot`, screenshots: [arm bent](images/g6_animation_bend.png),
-  [arm straight](images/g6_animation_straight.png),
-  [no effects](images/g6_animation_nofx.png).
+  Quick start: [G6 tutorial](../en/tutorials/g6_animation.md), demo
+  `examples/animation_screenshot`, screenshots: [arm bent](../images/g6_animation_bend.png),
+  [arm straight](../images/g6_animation_straight.png),
+  [no effects](../images/g6_animation_nofx.png).
 
   ```cpp
   fuhglgraphics::anim::AnimationPlayer player;
@@ -145,9 +145,9 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   `scene::LightProbeComponent` (owns the grid) — `fillFrame()` puts it into
   `FrameData::lightProbes`, pass it to
   `renderer.render(view, &materialIds, &castShadow, &particleSystems, frame.lightProbes)`.
-  Quick start: [G7 tutorial](en/tutorials/g7_light_probes.md), demo
-  `examples/probes_screenshot`, screenshots: [probes on](images/g7_probes_on.png),
-  [off](images/g7_probes_off.png), [no effects](images/g7_probes_nofx.png).
+  Quick start: [G7 tutorial](../en/tutorials/g7_light_probes.md), demo
+  `examples/probes_screenshot`, screenshots: [probes on](../images/g7_probes_on.png),
+  [off](../images/g7_probes_off.png), [no effects](../images/g7_probes_nofx.png).
 
   ```cpp
   fuhglgraphics::probes::BakeInput bake;
@@ -170,9 +170,9 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   optional albedo texture + normal map, `opacity`, sorted back-to-front, capped at
   `render::kMaxDecals` (16). Toggle: `render::Effect::Decals`. G9:
   `scene::DecalComponent` → `FrameData::decals` →
-  `renderer.render(..., &frame.decals)`. Quick start: [G8 tutorial](en/tutorials/g8_decals.md),
-  demo `examples/decals_screenshot`, screenshots: [on](images/g8_decals_on.png),
-  [off](images/g8_decals_off.png), [no effects](images/g8_decals_nofx.png).
+  `renderer.render(..., &frame.decals)`. Quick start: [G8 tutorial](../en/tutorials/g8_decals.md),
+  demo `examples/decals_screenshot`, screenshots: [on](../images/g8_decals_on.png),
+  [off](../images/g8_decals_off.png), [no effects](../images/g8_decals_nofx.png).
 - **Quick upgrades (G10).** `render::Effect::Dof`: depth of field with a hexagonal bokeh
   kernel — a post pass between upscale and tonemap, CoC from the linearized G-buffer depth
   (`dofFocusDist` / `dofStrength` / `dofMaxCoC` in `EffectParams`). `render::Effect::DebugHud`:
@@ -181,19 +181,19 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   `renderer.hud().fps()`, `renderer.lastFrameMs()`. CI: `docs/screenshot_diff.py` does a
   perceptual PSNR diff of the rendered `docs/images/ci/*.png` against the checked-in
   references in the `docs-screenshots` job. Quick start:
-  [G10 tutorial](en/tutorials/g10_upgrades.md), demo `examples/dof_screenshot`,
-  screenshots: [DoF on](images/g10_dof_on.png), [off](images/g10_dof_off.png),
-  [HUD](images/g10_hud.png).
+  [G10 tutorial](../en/tutorials/g10_upgrades.md), demo `examples/dof_screenshot`,
+  screenshots: [DoF on](../images/g10_dof_on.png), [off](../images/g10_dof_off.png),
+  [HUD](../images/g10_hud.png).
 - **Water (G13).** `water::WaterSurface` — a Gerstner-wave grid mesh with shading
   parameters (colors, fresnel, reflection strength, crest/shore foam, glint), animated via
   `surface.update(dt)`. As a G9 component (`scene::WaterComponent` → `FrameData::water`),
   rendered by the G3 renderer with `render::Effect::Water`: a planar-reflection pass
   (mirrored camera, clipped at the water plane) into `renderer.reflectionTexture()`, then a
   "water" post pass in the HDR chain (waves + fresnel mix of reflection/refraction + foam +
-  sun glint + fog). Quick start: [G13 tutorial](en/tutorials/g13_water.md), demo
-  `examples/water_screenshot`, screenshots: [lake](images/g13_water_1280x720.png),
-  [close-up](images/g13_water_closeup.png),
-  [no reflection/foam](images/g13_water_nofx.png).
+  sun glint + fog). Quick start: [G13 tutorial](../en/tutorials/g13_water.md), demo
+  `examples/water_screenshot`, screenshots: [lake](../images/g13_water_1280x720.png),
+  [close-up](../images/g13_water_closeup.png),
+  [no reflection/foam](../images/g13_water_nofx.png).
 
   ```cpp
   auto& wc = waterNode.attach<fuhglgraphics::scene::WaterComponent>();
@@ -213,25 +213,25 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   hit)` returns the nearest `PickHit` {node, meshEntry, distance, point, triangle} — node
   world AABBs cull subtrees, triangles come from `MeshEntry::meshData` (set by the glTF
   loader for every primitive). Basis for editor selection/gizmos. Quick start:
-  [G18 tutorial](en/tutorials/g18_picking.md), demo `examples/picking_screenshot`,
-  screenshots: [marker at hit](images/g18_picking_marker.png).
+  [G18 tutorial](../en/tutorials/g18_picking.md), demo `examples/picking_screenshot`,
+  screenshots: [marker at hit](../images/g18_picking_marker.png).
 - **Scene serialization (G19).** `scene/serialize.hpp`: `sceneToJson()`/`sceneFromJson()` for an
   in-memory Scene <-> `io::Json` round-trip and `saveScene()`/`loadScene()` for .json files
   (format `{"format":"fuhglgraphics-scene","version":1,"root":{node}}`: node TRS, effects +
   params, instancing, mesh/light/decal/animation components). GL meshes are stored as JSON mesh
   specs and re-created through a `MeshResolver` into a mesh arena — `defaultShapeResolver`
   handles `{"shape":"box"|"quad",...}`; `io::writeJson()`/`writeJsonFile()` are the JSON
-  pretty-printer. Quick start: [G19 tutorial](en/tutorials/g19_serialization.md), demo
-  `examples/serialization_screenshot`, screenshots: [original](images/g19_serialization_original.png),
-  [loaded from JSON](images/g19_serialization_loaded.png).
+  pretty-printer. Quick start: [G19 tutorial](../en/tutorials/g19_serialization.md), demo
+  `examples/serialization_screenshot`, screenshots: [original](../images/g19_serialization_original.png),
+  [loaded from JSON](../images/g19_serialization_loaded.png).
 - **Terrain + LOD (G20).** `scene::TerrainComponent` (needs a GL context for `create()`):
   builds a procedural heightmap + `levels` LOD grids (`terrainLods`, switch distances from
   `LodMesh::defaultDistances` or `customDistances`), `heightAt(x, z)` places objects on the
   terrain. `fillFrame()` emits one draw item with `lod` set — the renderer picks the level per
   frame from the camera distance (`resolveLodMesh`) and reports it in `view.lastLodLevel`;
   `view.lodEnabled = false` forces level 0. Any `MeshEntry::lod` works the same way. Quick
-  start: [G20 tutorial](en/tutorials/g20_terrain_lod.md), demo `examples/terrain_screenshot`,
-  screenshots: [near, LOD 0](images/g20_terrain_near.png), [far, LOD 3](images/g20_terrain_far.png).
+  start: [G20 tutorial](../en/tutorials/g20_terrain_lod.md), demo `examples/terrain_screenshot`,
+  screenshots: [near, LOD 0](../images/g20_terrain_near.png), [far, LOD 3](../images/g20_terrain_far.png).
 - **Volumetric fog / clouds (G21).** `render::Effect::VolumetricFog` runs the "volumetric" post
   pass after particles and before bloom (hdrP → hdrV → hdrB): each view ray is marched
   through a 3D-noise volume (height falloff × fBm clouds) up to the G-buffer depth (sky:
@@ -240,16 +240,16 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   `volumetricDensity`, `volumetricCloudiness`, `volumetricHeightFalloff`, `volumetricNoiseScale`,
   `volumetricAnisotropy`, `volumetricMaxDist`, `volumetricSteps`, `volumetricStrength`,
   `volumetricTime` (cloud drift); pure CPU twins in `render/volumetric.hpp` (`volumetricMarch`
-  etc.). Quick start: [G21 tutorial](en/tutorials/g21_volumetric_fog.md), demo
-  `examples/volumetric_screenshot`, screenshots: [off](images/g21_volumetric_off.png),
-  [on](images/g21_volumetric_on.png), [dense](images/g21_volumetric_dense.png).
+  etc.). Quick start: [G21 tutorial](../en/tutorials/g21_volumetric_fog.md), demo
+  `examples/volumetric_screenshot`, screenshots: [off](../images/g21_volumetric_off.png),
+  [on](../images/g21_volumetric_on.png), [dense](../images/g21_volumetric_dense.png).
 - **Wetness / rain (G22).** `render::Effect::Wetness` modulates the PBR inputs in the lighting
   pass: up-facing surfaces get roughness mixed toward 0.06 and a ~35 % darker albedo at full
   wetness; a noise puddle mask over world xz (params `wetnessAmount`, `wetnessPuddle`,
   `wetnessNoiseScale`) deepens depressions. `wetnessAmount` also boosts the G16 SSR strength.
-  Pure CPU twins in `render/wetness.hpp`. Quick start: [G22 tutorial](en/tutorials/g22_wetness.md),
-  demo `examples/wetness_screenshot`, screenshots: [dry](images/g22_wetness_dry.png),
-  [wet](images/g22_wetness_wet.png), [puddles](images/g22_wetness_puddles.png).
+  Pure CPU twins in `render/wetness.hpp`. Quick start: [G22 tutorial](../en/tutorials/g22_wetness.md),
+  demo `examples/wetness_screenshot`, screenshots: [dry](../images/g22_wetness_dry.png),
+  [wet](../images/g22_wetness_wet.png), [puddles](../images/g22_wetness_puddles.png).
 - **Weather system (G38).** `weather::WeatherSystem` (`weather/weather.hpp`, pure CPU, seeded):
   `WeatherType` presets (`clear`/`partly_cloudy`/`overcast`/`rain`/`thunderstorm`) blended by
   `setTarget(type, seconds)` + `update(dt)` (smoothstep transitions, time-of-day sun path via
@@ -273,41 +273,41 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   (`renderer.setWetSurface(id, render::WetSurface::sealed() / porous() / vegetation() / ...)`):
   cobbles and asphalt mirror with puddles, soil darkens, grass stays matte.
   The state serializes via G19 (`"weather"` component JSON). CPU sky twins: `render/sky.hpp`.
-  Quick start: [G38 weather tutorial](en/tutorials/g38_weather.md), demo
-  `examples/weather_screenshot`, design: [docs/WEATHER_SYSTEM.md](WEATHER_SYSTEM.md),
-  screenshots: [rain](images/g38_weather_rain.png), [storm + flash](images/g38_weather_storm.png).
+  Quick start: [G38 weather tutorial](../en/tutorials/g38_weather.md), demo
+  `examples/weather_screenshot`, design: [docs/world/weather.md](../world/weather.md),
+  screenshots: [rain](../images/g38_weather_rain.png), [storm + flash](../images/g38_weather_storm.png).
 - **Tonemapping operators (G23).** `render::TonemapOperator` (ACES default / Reinhard /
   Uncharted2 / linear) selected per frame: `renderer.tonemapOperator` (shader `uOperator` in
   the tonemap pass) or `effects.params.tonemapOperator` (int, serialized by G19). Pure CPU
   twins `tonemapApply()` etc. in `render/tonemap.hpp`. The bloom threshold from G17 is
-  adjustable the same way via `bloomThreshold`. Quick start: [G23 tutorial](en/tutorials/g23_tonemap.md),
-  demo `examples/tonemap_screenshot`, screenshots: [ACES](images/g23_tonemap_aces.png),
-  [Reinhard](images/g23_tonemap_reinhard.png), [Uncharted2](images/g23_tonemap_uncharted2.png),
-  [linear](images/g23_tonemap_linear.png), [ACES + bloom thr 4](images/g23_tonemap_bloomthr4.png).
+  adjustable the same way via `bloomThreshold`. Quick start: [G23 tutorial](../en/tutorials/g23_tonemap.md),
+  demo `examples/tonemap_screenshot`, screenshots: [ACES](../images/g23_tonemap_aces.png),
+  [Reinhard](../images/g23_tonemap_reinhard.png), [Uncharted2](../images/g23_tonemap_uncharted2.png),
+  [linear](../images/g23_tonemap_linear.png), [ACES + bloom thr 4](../images/g23_tonemap_bloomthr4.png).
 - **Procedural noise (G24).** `procedural::Noise` (`procedural/noise.hpp`, header-only,
   deterministic per seed) provides value/Perlin/Simplex noise in 2D+3D, fBm/ridged/turbulence
   (`Noise::Base` selects the base) and domain warp; `height2()` returns a [0, 1] terrain
   field. Use it to carve `TerrainComponent::heights` (+ `rebuildLod()`), to build volume
   fields for G25 marching cubes, or sky cubemaps. Quick start:
-  [G24 tutorial](en/tutorials/g24_procedural_noise.md), demo `examples/noise_screenshot`,
-  screenshots: [wide](images/g24_noise_wide.png), [ridge + wetness](images/g24_noise_ridge.png).
+  [G24 tutorial](../en/tutorials/g24_procedural_noise.md), demo `examples/noise_screenshot`,
+  screenshots: [wide](../images/g24_noise_wide.png), [ridge + wetness](../images/g24_noise_ridge.png).
 - **Marching cubes (G25).** `procedural::sampleField(field, min, max, nx, ny, nz)` samples a
   scalar volume into a `procedural::VolumeGrid`; `procedural::marchingCubes(grid, isolevel,
   color)` extracts the iso-surface as a watertight indexed `fuhgl::render::MeshData` (linear
   edge interpolation + gradient normals, lattice-edge vertex welding);
   `procedural::marchingCubesChunked(...)` splits big volumes into seam-exact chunks.
   Upload with `mesh.setMeshData(md)` and attach via `MeshComponent`. Quick start:
-  [G25 tutorial](en/tutorials/g25_marching_cubes.md), demo `examples/marching_cubes_screenshot`,
-  screenshots: [cave terrain](images/g25_marching_cubes_cave.png),
-  [crystal blob](images/g25_marching_cubes_blob.png).
+  [G25 tutorial](../en/tutorials/g25_marching_cubes.md), demo `examples/marching_cubes_screenshot`,
+  screenshots: [cave terrain](../images/g25_marching_cubes_cave.png),
+  [crystal blob](../images/g25_marching_cubes_blob.png).
 - **L-systems (G26).** `procedural::LSystem` (`procedural/lsystem.hpp`): set axiom + rules +
   iterations, call `derive()` (string rewriting) and `generate(trunkColor, leafColor)` —
   a 3D turtle (F/f, +−&^\|, [ ] with radius taper, L leaf kites) emits `MeshData`
   (tapered cylinders + leaf-shaped kite quads). Presets: `LSystem::makeTree(variant)`, `makeFern()`,
   `makeBush()`. Upload via `mesh.setMeshData(...)` + `MeshComponent`, place with
-  `heightAt()` / instancing. Quick start: [G26 tutorial](en/tutorials/g26_lsystem.md),
-  demo `examples/lsystem_screenshot`, screenshots: [forest](images/g26_lsystem_forest.png),
-  [tree closeup](images/g26_lsystem_tree.png).
+  `heightAt()` / instancing. Quick start: [G26 tutorial](../en/tutorials/g26_lsystem.md),
+  demo `examples/lsystem_screenshot`, screenshots: [forest](../images/g26_lsystem_forest.png),
+  [tree closeup](../images/g26_lsystem_tree.png).
 - **Ecophysiological vegetation (G37).** `procedural::VegetationGenerator`
   (`procedural/vegetation.hpp`): fill an `EcoEnvironment` (temperature/humidity — the same
   [0,1] values as the G31 world climate maps — plus windExposure/windDir, standDensity,
@@ -322,28 +322,28 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   (drip tips when wet, needles when cold, thorns/succulent when dry, wind lean + reduced
   height when exposed), and branch radii follow the Da Vinci pipe model
   (`applyPipeModel`, R² = Σ rᵢ²). G31 landscape trees already use it. Quick start:
-  [G37 tutorial](en/tutorials/g37_vegetation.md), demo `examples/vegetation_showcase`,
-  design: [docs/VEGETATION_GENERATION.md](VEGETATION_GENERATION.md).
+  [G37 tutorial](../en/tutorials/g37_vegetation.md), demo `examples/vegetation_showcase`,
+  design: [docs/world/vegetation.md](../world/vegetation.md).
 - **Wave function collapse (G27).** `procedural::Wfc w(width, height, borderTag)`;
   `addTile(WfcTile{name, weight, {E, S, W, N tags}})`; `solve(seed)` returns per-cell
   `{tile, rot}` placements (row-major, tile < 0 = unsolved after backtracking). Tiles rotate
   in 90 deg steps (`wfcRotatedTags`), adjacency = equal touching tags, the border is a fixed
   tag. Preset `Wfc::makeDungeonTiles()`. Instantiate placements as scene nodes (merge cells
-  per tile+rotation into one mesh). Quick start: [G27 tutorial](en/tutorials/g27_wfc.md),
-  demo `examples/wfc_screenshot`, screenshots: [dungeon interior](images/g27_wfc_dungeon.png),
-  [top-down overview](images/g27_wfc_overview.png).
+  per tile+rotation into one mesh). Quick start: [G27 tutorial](../en/tutorials/g27_wfc.md),
+  demo `examples/wfc_screenshot`, screenshots: [dungeon interior](../images/g27_wfc_dungeon.png),
+  [top-down overview](../images/g27_wfc_overview.png).
 - **Voronoi diagrams (G28).** `procedural::voronoi2d(n, min, max, seed)` → `Voronoi2D`
   (seed points, convex cell polygons, adjacency edges); `voronoiDistances(v, p, f1, f2)`;
   `procedural::extrudeCells(v, y0, y1, gap, heightJitter, jitterSeed, color, colorJitter)`
   → prism `MeshData` (gap = cracks, heightJitter = crystal shards). Quick start:
-  [G28 tutorial](en/tutorials/g28_voronoi.md), demo `examples/voronoi_screenshot`,
-  screenshots: [shattered plaza](images/g28_voronoi_shattered.png),
-  [crystals](images/g28_voronoi_crystals.png).
+  [G28 tutorial](../en/tutorials/g28_voronoi.md), demo `examples/voronoi_screenshot`,
+  screenshots: [shattered plaza](../images/g28_voronoi_shattered.png),
+  [crystals](../images/g28_voronoi_crystals.png).
 - **SDF / 3D fractals (G29).** `procedural::sdf::{sphere, box, roundedBox, plane, cylinder,
   smoothMin, mandelbulb}` (`procedural/sdf.hpp`); `procedural::meshFromSdf(field, min, max,
   resolution, color)` meshes any SDF into `MeshData` via the G25 marching cubes. Quick start:
-  [G29 tutorial](en/tutorials/g29_mandelbulb.md), demo `examples/mandelbulb_screenshot`,
-  screenshots: [wide](images/g29_mandelbulb_wide.png), [closeup](images/g29_mandelbulb_closeup.png).
+  [G29 tutorial](../en/tutorials/g29_mandelbulb.md), demo `examples/mandelbulb_screenshot`,
+  screenshots: [wide](../images/g29_mandelbulb_wide.png), [closeup](../images/g29_mandelbulb_closeup.png).
 - **Procedural creatures (G30).** `procedural::Skeleton` (nodes with position/radius/`BodyPart`,
   `finalize()` -> world-space ellipsoid+capsule prims with broadphase AABBs);
   `procedural::creatureSdf(skel, params, p)` (G29 `smoothMin` join + G24 simplex detail);
@@ -351,25 +351,25 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   gradient normals, curvature in the vertex color channel (G-buffer multiplies vColor into
   albedo -> creases darken automatically) and cylindrical UVs; `procedural::bakeCreatureMaps`
   bakes albedo + normal maps from object-space 3D noise (seamless). Presets `makeQuadruped()`,
-  `makeReptile()`. Quick start: [G30 tutorial](en/tutorials/g30_creature.md), demo
-  `examples/creature_screenshot`, screenshots: [wide](images/g30_creature_wide.png),
-  [closeup](images/g30_creature_closeup.png).
+  `makeReptile()`. Quick start: [G30 tutorial](../en/tutorials/g30_creature.md), demo
+  `examples/creature_screenshot`, screenshots: [wide](../images/g30_creature_wide.png),
+  [closeup](../images/g30_creature_closeup.png).
 - **Bloom (G17).** `render::Effect::Bloom` runs a post-graph pass `bloom` after particles and
   before TAA: per-channel bright-pass above `bloomThreshold`, 9-tap golden-angle blur at
   `bloomRadius` texels, added with `bloomStrength` (input `hdrP`, output `hdrB`, so TAA
   stabilizes the halo). Params in `EffectParams`: `bloomThreshold`, `bloomStrength`,
   `bloomRadius`; pure helpers `bloomBrightPass()` / `bloomTaps()` in `render/bloom.hpp`. Quick
-  start: [G17 tutorial](en/tutorials/g17_bloom.md), demo `examples/bloom_screenshot`,
-  screenshots: [on](images/g17_bloom_on.png), [off](images/g17_bloom_off.png),
-  [threshold 4](images/g17_bloom_thr4.png).
+  start: [G17 tutorial](../en/tutorials/g17_bloom.md), demo `examples/bloom_screenshot`,
+  screenshots: [on](../images/g17_bloom_on.png), [off](../images/g17_bloom_off.png),
+  [threshold 4](../images/g17_bloom_thr4.png).
 - **Screen-space reflections (G16).** `render::Effect::Ssr` runs a post-graph pass `ssr`
   after lighting: the reflection vector is marched against the G-buffer depth and the hit HDR
   color is added with a fresnel/roughness/edge/distance mask (pure helpers `ssrEdgeFade()` /
   `ssrMask()` in `render/ssr.hpp`). The pass writes `hdrS`, which the water/particles passes
   consume. Params in `EffectParams`: `ssrMaxSteps`, `ssrThickness`, `ssrMaxDist`,
   `ssrStrength`; `renderer.ssrWetnessBoost` adds wetness on top (G22). Quick start:
-  [G16 tutorial](en/tutorials/g16_ssr.md), demo `examples/ssr_screenshot`,
-  screenshots: [on](images/g16_ssr_on.png), [off](images/g16_ssr_off.png).
+  [G16 tutorial](../en/tutorials/g16_ssr.md), demo `examples/ssr_screenshot`,
+  screenshots: [on](../images/g16_ssr_on.png), [off](../images/g16_ssr_off.png).
 - **SSAO (G15).** `render::Effect::Ssao` runs a post-graph pass `ssao` before lighting:
   hemisphere-kernel sampling of the G-buffer (normal + depth, world-space reconstruction,
   per-pixel kernel rotation, linearized-depth compare with range check) into the `ssao`
@@ -377,8 +377,8 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   (`renderer.texSsao()` for inspection). Params in `EffectParams`: `ssaoRadius`,
   `ssaoIntensity`, `ssaoBias`, `ssaoSamples`. Pure helpers `render::ssaoKernel()` /
   `ssaoRotation()` / `linearizeDepth()` in `render/ssao.hpp`. Quick start:
-  [G15 tutorial](en/tutorials/g15_ssao.md), demo `examples/ssao_screenshot`,
-  screenshots: [on](images/g15_ssao_on.png), [off](images/g15_ssao_off.png).
+  [G15 tutorial](../en/tutorials/g15_ssao.md), demo `examples/ssao_screenshot`,
+  screenshots: [on](../images/g15_ssao_on.png), [off](../images/g15_ssao_off.png).
 - **GPU skinning (G14).** `anim::GpuSkinner` owns one skinned mesh's GPU side: VAO with the
   bind-pose vertices plus `JOINTS_0`/`WEIGHTS_0` as float4 attributes (locations 5/6) and an
   SSBO with the joint matrix palette (binding 0). On GL >= 4.3 the G3 G-buffer pass draws it
@@ -388,9 +388,9 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   parallel to `view.items`) and call `skinner.uploadPalette(skeleton.palette)` per frame
   after `Skeleton::updatePalette()`; pass `&frame.skins` as the last `render(...)` argument.
   glTF assets get skinners automatically in `io::instantiateGltf()` on GL >= 4.3. Quick
-  start: [G14 tutorial](en/tutorials/g14_gpu_skinning.md), demo
-  `examples/gpu_skinning_screenshot`, screenshots: [GPU on](images/g14_gpu_skinning_on.png),
-  [CPU fallback](images/g14_gpu_skinning_off.png).
+  start: [G14 tutorial](../en/tutorials/g14_gpu_skinning.md), demo
+  `examples/gpu_skinning_screenshot`, screenshots: [GPU on](../images/g14_gpu_skinning_on.png),
+  [CPU fallback](../images/g14_gpu_skinning_off.png).
   hardening, temporal upscaling, bokeh DoF, screenshot diffs in CI, debug HUD.
 - **Infrastructure (G11) — partially implemented.** `io::AssetCache`
   (`include/fuhglgraphics/io/asset_cache.hpp`) is the on-disk asset cache keyed by the
@@ -410,7 +410,7 @@ The technical part is in [DEVELOPMENT.md](DEVELOPMENT.md); the agreed requiremen
   `procedural_noise` / `procedural_marching_cubes` / `procedural_lsystem` / `procedural_wfc` /
   `procedural_voronoi` / `procedural_sdf` / `procedural_creature` / `procedural_worldgen`
   (G24–G31; `attach:true` adds the generated mesh as a scene node when the host has GL
-  resolvers). Details: [EDITOR.md](EDITOR.md), [G12 tutorial](en/tutorials/g12_asset_creator.md).
+  resolvers). Details: [overview.md](../editor/overview.md), [G12 tutorial](../en/tutorials/g12_asset_creator.md).
 
 ## Error handling
 
