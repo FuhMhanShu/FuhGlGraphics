@@ -98,7 +98,9 @@ The screenshot shows the editor's demo scene with the scene tree on the left and
 animation tabs on the right (1600 × 900). Without
 `--screenshot` it opens a window; with `FUHGL_BACKEND=surfaceless` it renders headless. The console tab
 drives the same command layer as an AI client does ([Automation](editor/automation.md),
-[Journey 6](tutorials/06-control-with-ai.md)). There is no committed editor image in `docs/images/`.
+[Journey 6](tutorials/06-control-with-ai.md)). The editor screenshots used in the manual and the [editor tutorial](tutorials/07-editor.md) are in
+`docs/images/editor/` (rendered with 1920 x 1080 through the real `EditorApp`, see
+[user guide](editor/user-guide.md)).
 
 ## Regenerating the documentation images
 

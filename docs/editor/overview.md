@@ -27,10 +27,11 @@ comes from the inspector, the gizmo, a menu, the MCP console or an external MCP 
 
 ## UI
 
-- **Menu bar:** File (New, Open, Save, Save as, Import glTF, Quit), Edit (Undo, Redo, Delete),
-  Add (Box, Sphere, Quad, point/directional/spot light), View (focus, reset camera, gizmo mode).
+- **Menu bar:** File (New, Open, Save, Save as, Import glTF, Export glTF, Quit), Edit (Undo, Redo,
+  Delete), Add (Empty node, Box, Sphere, Quad, point/directional/spot light), View (focus, reset
+  camera, gizmo mode, English / Deutsch). Complete manual: [user guide](user-guide.md).
 - **Shortcuts:** Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z, Ctrl+S / O / N / Q; viewport: W/E/R gizmo mode,
-  F focus, Del delete; right mouse orbit, middle mouse pan, wheel zoom, left click pick.
+  F focus, Del delete; left drag orbit, right / middle drag pan, wheel zoom, left click pick.
 - **Scene tree** (left), **viewport** (centre), tabs on the right: **Inspector** (name, position,
   rotation in degrees, scale, light parameters), **Assets** (file browser: folders first, **Up** /
   **Refresh**, `.fasset` / `.glb` / `.gltf` / `.png` / `.jpg`; selecting shows a 128 px thumbnail - images decoded,
@@ -67,5 +68,5 @@ picking, inspector edit + undo/redo, add/delete, shortcuts, console, assets, sav
 
 ## Open
 
-UI translations (the Qt UI had EN/DE). OS file drop is done: drop `.fasset` (opens) or `.glb`/`.gltf` (imports under the selection) onto the window (Win32, X11 XDND, Cocoa).
+UI translations are done (English / German, `ui/i18n.hpp`). OS file drop is done: drop `.fasset` (opens) or `.glb`/`.gltf` (imports under the selection) onto the window (Win32, X11 XDND, Cocoa).
 See [editor-roadmap.md](../project/editor-roadmap.md).
