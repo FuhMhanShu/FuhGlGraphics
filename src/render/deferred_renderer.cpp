@@ -98,6 +98,11 @@ struct DeferredRenderer::Impl {
     fuhgl::math::Vec3 bbColor[32]; // G44 blackbody LUT (500 K .. 2600 K), luminance-normalized
     float bbLum[32] = {};          // relative luminance, 1 at 1500 K
     std::vector<fuhgl::math::Vec3> ssaoKernel; ///< G15: generated once per createInternal
+    struct GbufferVariant {
+        fuhgl::render::Material mat;
+        std::uint8_t state = 0; ///< 0 = not tried, 1 = ready, 2 = failed (falls back to the generic program)
+    };
+    GbufferVariant gbufferVariants[16]; ///< material permutations, index = feature mask
     bool skinProgramReady = false; ///< G14: the GLSL 430 skinning G-buffer program (GL >= 4.3)
     // B1: which library/generation the programs were built from (reused across createInternal)
     const fuhglgraphics::shader::ShaderLibrary* programLib = nullptr;
@@ -527,6 +532,13 @@ void DeferredRenderer::refreshGpuTracking() {
     im.trackPointShadow.setBytes(pointShadowMap_.size() > 0 ? shadowBytes(pointShadowMap_.size(), 6, pointShadowMap_.moments()) : 0u);
 }
 
+int DeferredRenderer::materialVariantCount() const {
+    int n = 0;
+    if (impl_)
+        for (const Impl::GbufferVariant& v : impl_->gbufferVariants) n += v.state == 1 ? 1 : 0;
+    return n;
+}
+
 void DeferredRenderer::setShaderLibrary(fuhglgraphics::shader::ShaderLibrary* library) {
     shaderLib_ = library ? library : &fuhglgraphics::shader::ShaderLibrary::shared();
 }
@@ -909,7 +921,62 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     };
     const bool skinAvailable = im.skinProgramReady && effectEnabled(Effect::GpuSkinning);
     const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1};
-    const ItemLocs plainLocs = locsOf(prog); // leaves the plain program current
+    ItemLocs plainLocs = locsOf(prog); // leaves the plain program current
+    // Material permutations: per feature mask (1 albedo tex, 2 normal map, 4 height map, 8 sim tint)
+    // a compile-time variant of the G-buffer program; set up once per frame on first use.
+    struct PermFrame {
+        ItemLocs locs{};
+        bool init = false;
+    };
+    PermFrame permFrame[16];
+    fuhgl::Program* curProg = &prog;
+    auto plainFor = [&](unsigned mask, const ItemLocs*& locsOut) -> fuhgl::Program& {
+        locsOut = &plainLocs;
+        if (!materialPermutations) return prog;
+        Impl::GbufferVariant& v = im.gbufferVariants[mask & 15u];
+        if (v.state == 0) {
+            v.state = 2;
+            if (v.mat.create()) {
+                fuhglgraphics::shader::ProgramDesc d;
+                d.name = "gbuffer permutation";
+                d.stages.push_back({fuhglgraphics::shader::Stage::Vertex,
+                                    shaderLib_->source("deferred/gbuffer.vert"), "deferred/gbuffer.vert"});
+                d.stages.push_back({fuhglgraphics::shader::Stage::Fragment,
+                                    shaderLib_->source("deferred/gbuffer.frag"), "deferred/gbuffer.frag"});
+                d.defines = {{"MAT_STATIC", ""},
+                             {"MAT_TEX", (mask & 1u) ? "1" : "0"},
+                             {"MAT_NORMAL", (mask & 2u) ? "1" : "0"},
+                             {"MAT_HEIGHT", (mask & 4u) ? "1" : "0"},
+                             {"MAT_SIMTINT", (mask & 8u) ? "1" : "0"}};
+                if (shaderLib_->build(v.mat.program(), d)) {
+                    v.mat.program().bindUniformBlock("MaterialBlock", kMaterialBlockBinding);
+                    v.state = 1;
+                }
+            }
+        }
+        if (v.state != 1) return prog;
+        PermFrame& pf = permFrame[mask & 15u];
+        fuhgl::Program& p = v.mat.program();
+        if (!pf.init) {
+            p.use();
+            p.setUniform("uViewProj", viewProj);
+            p.setUniform("uPrevViewProj", prevViewProj);
+            p.setUniform("uCamPos", scene.camera->eye());
+            p.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
+                                                          static_cast<float>(internalHeight_)));
+            setSpecAA(p);
+            pf.locs = locsOf(p);
+            pf.init = true;
+            curProg = &p;
+        }
+        locsOut = &pf.locs;
+        return p;
+    };
+    auto featureMask = [](const fuhgl::render::Material* m, bool simTinted) {
+        unsigned mask = simTinted ? 8u : 0u;
+        if (m && m->builtinShader) mask |= (m->albedoTexture ? 1u : 0u) | (m->normalMap ? 2u : 0u) | (m->heightMap ? 4u : 0u);
+        return mask;
+    };
     fuhgl::gl::GLuint boundTex[3] = {~0u, ~0u, ~0u}; // albedo, normal, height units
     auto bindTex = [&](int k, int unit, const fuhgl::Texture* t) {
         if (!t || boundTex[k] == t->id()) return;
@@ -959,10 +1026,17 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             skin->draw();
             ++profiler_.counters().drawCalls;
             ++profiler_.counters().instances;
-            prog.use(); // restore the plain program for the following items
+            curProg = &sp; // the plain item below re-selects its program
             continue;
         }
-        setItemUniforms(prog, plainLocs, item, i, mesh->instanceCount() > 0 ? 1 : 0);
+        const ItemLocs* locs = nullptr;
+        fuhgl::Program& pp = plainFor(
+            featureMask(item.material, simBound && simTint && i < simTint->size() && (*simTint)[i]), locs);
+        if (curProg != &pp) {
+            pp.use();
+            curProg = &pp;
+        }
+        setItemUniforms(pp, *locs, item, i, mesh->instanceCount() > 0 ? 1 : 0);
         mesh->draw();
         {   // Milestone A counters (triangle estimate: indexed or plain triangle lists)
             FrameCounters& c = profiler_.counters();
@@ -980,16 +1054,23 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         for (InstanceBatch* batch : *instanceBatches_)
             if (batch && batch->instanceCount() > 0) batch->cull(viewProj, scene.camera->eye());
         prog.use();
+        curProg = &prog;
         const fuhgl::math::Mat4 identity{};
         for (std::size_t b = 0; b < instanceBatches_->size(); ++b) {
             InstanceBatch* batch = (*instanceBatches_)[b];
             if (!batch || batch->instanceCount() <= 0) continue;
-            prog.setUniform(plainLocs.model, identity);
-            prog.setUniform(plainLocs.instanced, 1);
-            prog.setUniform(plainLocs.materialId, batch->materialId);
+            const ItemLocs* bl = nullptr;
+            fuhgl::Program& bp = plainFor(featureMask(batch->material, false), bl);
+            if (curProg != &bp) {
+                bp.use();
+                curProg = &bp;
+            }
+            bp.setUniform(bl->model, identity);
+            bp.setUniform(bl->instanced, 1);
+            bp.setUniform(bl->materialId, batch->materialId);
             const bool preset = batch->material && batch->material->builtinShader;
-            prog.setUniform(plainLocs.sss, preset ? batch->subsurface : 0.f);
-            prog.setUniform(plainLocs.simTint, 0); // 12d: batches opt out (vegetation handles burns on the CPU)
+            bp.setUniform(bl->sss, preset ? batch->subsurface : 0.f);
+            bp.setUniform(bl->simTint, 0); // 12d: batches opt out (vegetation handles burns on the CPU)
             mats.bind(batchSlot[b]);
             if (preset) {
                 bindTex(0, fuhgl::render::kTextureUnitAlbedo, batch->material->albedoTexture);

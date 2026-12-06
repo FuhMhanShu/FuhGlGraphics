@@ -20,6 +20,21 @@ uniform sampler2D uSimTex;      // unit kTextureUnitSimFields (2): 12d RGBA16F s
 uniform int uSimTint;           // 12d: per-item opt-in (terrain) -- apply the sim tint in-shader
 uniform vec2 uSimGrid;          // sim grid extent in cells (w, h)
 uniform vec3 uSimOriginCell;    // sim world origin x/z + cell size
+// Material permutations: the four per-material features are runtime branches by default (one
+// program for every material). With MAT_STATIC the renderer compiles a variant per feature set
+// (MAT_TEX / MAT_NORMAL / MAT_HEIGHT / MAT_SIMTINT as 0 or 1) - the dead branches (and the whole
+// parallax march) disappear; the output is identical.
+#ifdef MAT_STATIC
+#define USE_TEX (MAT_TEX == 1)
+#define USE_NORMAL (MAT_NORMAL == 1)
+#define USE_HEIGHT (MAT_HEIGHT == 1)
+#define USE_SIMTINT (MAT_SIMTINT == 1)
+#else
+#define USE_TEX (uUseTex == 1)
+#define USE_NORMAL (uUseNormalMap == 1)
+#define USE_HEIGHT (uUseHeightMap == 1)
+#define USE_SIMTINT (uSimTint == 1)
+#endif
 layout(location = 0) out vec4 oAlbedo;
 layout(location = 1) out vec4 oNormal;
 layout(location = 2) out vec4 oPbr;
@@ -36,7 +51,7 @@ void main() {
     vec2 duv2 = dFdy(vUV);
     vec3 T = normalize(dp1 * duv2.y - dp2 * duv1.y);
     vec3 B = normalize(-dp1 * duv2.x + dp2 * duv1.x);
-    if (uUseHeightMap == 1) {
+    if (USE_HEIGHT) {
         // parallax occlusion mapping (POM): march the view ray through the height layers
         // in tangent space, then sample albedo/normal at the offset UV (mirrors
         // render/parallax.hpp on the CPU)
@@ -73,11 +88,11 @@ void main() {
         uv = curUV;
     }
     vec3 albedo = uAlbedo * vColor;
-    if (uUseTex == 1) albedo *= texture(uMatTex, uv).rgb;
+    if (USE_TEX) albedo *= texture(uMatTex, uv).rgb;
     // 12d: live simulation tint -- the same drought/ash math as WorldSimulation::surfaceTint(),
     // applied in the same stage (authored sRGB space) as the CPU bake it replaces, so both
     // paths render identically for an identical field state
-    if (uSimTint == 1) {
+    if (USE_SIMTINT) {
         vec2 suv = clamp((vWorldPos.xz - uSimOriginCell.xy) / (uSimOriginCell.z * uSimGrid), 0.0, 1.0);
         vec4 f = texture(uSimTex, suv); // r = moisture, g = surfaceWet, b = vegetation, a = char
         float greenness = clamp((albedo.y - max(albedo.x, albedo.z)) * 6.0, 0.0, 1.0);
@@ -86,7 +101,7 @@ void main() {
         albedo = mix(albedo, vec3(1.25, 1.0, 0.5) * lum, 0.75 * dryness);
         albedo = mix(albedo, vec3(0.045, 0.040, 0.036), 0.9 * clamp(f.a, 0.0, 1.0));
     }
-    if (uUseNormalMap == 1) {
+    if (USE_NORMAL) {
         vec3 nTS = texture(uNormalTex, uv).rgb * 2.0 - 1.0;
         N = normalize(T * nTS.x + B * nTS.y + N * nTS.z);
     }
