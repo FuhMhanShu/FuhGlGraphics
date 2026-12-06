@@ -152,7 +152,7 @@ add_library(FuhGlGraphics::fuhglgraphics ALIAS fuhglgraphics)
 # --- shaders/ (GLSL files) embedded at build time ---------------------------------------
 file(GLOB_RECURSE FUHGL_SHADER_FILES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vert"
-     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.frag")
+     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.frag" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.comp")
 set(FUHGL_EMBEDDED_SHADERS_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/embedded_shaders.cpp")
 add_custom_command(
     OUTPUT "${FUHGL_EMBEDDED_SHADERS_CPP}"

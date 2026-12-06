@@ -151,7 +151,7 @@ void runShaderLibraryTests() {
     {
         std::size_t n = 0;
         const EmbeddedShader* e = embeddedShaders(&n);
-        CHECK(n >= 38);
+        CHECK(n >= 49);
         bool sorted = true, ascii = true, sizes = true, hasFire = false, hasMain = false;
         for (std::size_t i = 0; i < n; ++i) {
             const std::string name = e[i].name, text(e[i].text, e[i].size);

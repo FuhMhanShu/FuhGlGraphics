@@ -1,0 +1,23 @@
+#version 430 core
+layout(local_size_x = 64) in;
+struct Particle { vec4 a, b, c, d; };
+layout(std430, binding = 0) buffer Particles { Particle p[]; };
+layout(std430, binding = 1) buffer Counter { uint emitted; uint alive; };
+uniform float uDt;
+uniform uint uMax;
+uniform float uGravity; uniform vec3 uWind; uniform float uDrag;
+uniform float uSize0, uGrow;
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= uMax) return;
+    if (p[idx].b.w <= 0.0) return; // dead
+    float life = p[idx].b.w - uDt;
+    if (life <= 0.0) atomicAdd(alive, 0xFFFFFFFFu); // died this step
+    vec3 vel = p[idx].b.xyz;
+    vel += (uWind + vec3(0.0, uGravity, 0.0)) * uDt;
+    vel *= exp(-uDrag * uDt);
+    vec3 pos = p[idx].a.xyz + vel * uDt;
+    float age = p[idx].d.x - life;
+    p[idx].a = vec4(pos, uSize0 + uGrow * age);
+    p[idx].b = vec4(vel, max(life, 0.0));
+}
