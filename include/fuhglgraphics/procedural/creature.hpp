@@ -17,6 +17,7 @@
 #include <fuhgl/render/mesh.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -36,7 +37,29 @@ enum class BodyPart { Torso, Neck, Head, Jaw, LegUpper, LegLower, Foot, Tail, Ho
 /// muscle belly (muscle layer; the skin is its smooth hull); `Fat` = a subcutaneous fat pad
 /// (skin layer only).
 enum class TissueLayer : std::uint8_t { Body = 0, Skeletal = 1, Muscle = 2, Fat = 3,
-                                        DeepBone = 4 ///< bone under the muscles: views only, never shapes the skin
+                                        DeepBone = 4, ///< bone under the muscles: views only, never shapes the skin
+                                        Skin = 5      ///< transition shape of a lofted skin (`LoftSkin`): skin only
+};
+
+/// @brief Skin surface lofted from measured cross sections (the human measurement sheet):
+/// the trunk joins superellipse slices bottom -> top, the limbs are round tubes along joint
+/// pairs with a radius profile; `TissueLayer::Skin` prims (shoulders, breasts, buttocks) and
+/// the hands / feet of the tissue body blend in. Replaces the muscle hull as the skin.
+struct LoftSkin {
+    struct Slice { float y, halfWidth, halfDepth, zMid; }; ///< rest frame, ascending y
+    std::vector<Slice> trunk;
+    float exponent = 2.3f;              ///< superellipse exponent of the slices
+    int spine[4] = {-1, -1, -1, -1};    ///< joints the trunk rides on, bottom -> top
+    fuhgl::math::Vec3 spineRest[4]{};   ///< their rest positions
+    struct Tube {
+        int a = -1, b = -1;             ///< joints at t = 0 and t = 1
+        float r[9]{};                   ///< radius at t = i / 8
+        float dz[9]{};                  ///< forward offset of the axis at t = i / 8
+    };
+    std::vector<Tube> tubes;
+    float blendK = 0.02f;               ///< union radius of trunk and tubes
+    float shapeK = 0.03f;               ///< union radius of the Skin-layer shapes
+    float endK = 0.012f;                ///< union radius of hands and feet
 };
 
 /// @brief One skeleton node. Body axis = +Z (head forward), up = +Y. `offset` is relative to
@@ -125,6 +148,9 @@ public:
     void bounds(fuhgl::math::Vec3& mn, fuhgl::math::Vec3& mx) const;
 
     std::vector<SkeletonNode> nodes;
+    /// @brief optional lofted skin (shared, copied with poses: the tubes follow the posed
+    /// joints, the trunk follows the posed spine)
+    std::shared_ptr<const LoftSkin> loft;
 
 private:
     std::vector<fuhgl::math::Vec3> m_world;

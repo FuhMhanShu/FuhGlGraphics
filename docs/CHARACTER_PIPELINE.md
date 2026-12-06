@@ -339,6 +339,18 @@ the lower back - the midline had sunk ~6 cm above the sacrum and the buttocks be
 step. Remaining: lower legs ~1 cm deep from the skin hull; upper chest ~1 cm deep in
 front.
 
+### Skin after the measurement sheet (loft)
+
+Humans no longer get their skin from the muscle hull plus a fat offset. `addHumanSheetSkin`
+(`human_sheet.cpp`) builds it the way `Anleitung_fuer_die_KI.md` describes: the trunk is a loft
+of the sheet's `rumpf_profil` cross sections (superellipse, exponent 2.3; monotone cubic between
+rows; three tapering neck rows above), arms and legs are round tubes with the `glieder` radius
+profiles along shoulder-elbow-wrist / hip-knee-ankle, and the transitions from the surface views
+(trapezius slope, buttocks, breasts) are `TissueLayer::Skin` shapes blended softly in. Hands and
+feet still come from the tissue body. Woman/man sheets are mixed by sex x puberty (children =
+average); heights map through the joints, widths/depths/radii scale by the blueprint's proportions
+relative to the neutral adult of that sex. Posing maps a point back to rest per spine segment.
+
 ### Voxel comparison with the measurement sheet
 
 `tools/silhouette/voxel_body.cpp` voxelizes the body (skin SDF, A-pose, sheet scale, 1 cm);

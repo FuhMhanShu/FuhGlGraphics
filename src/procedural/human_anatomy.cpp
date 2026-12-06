@@ -109,7 +109,11 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
     const int torso = T.find("torso"), waist = T.find("waist"), pelvis = T.find("pelvis"), neck = T.find("neck");
     const int head = T.find("head");
     if (torso < 0 || waist < 0 || pelvis < 0 || neck < 0 || head < 0) return;
-    const Vec3 C = T.P(torso), W = T.P(waist), Pv = T.P(pelvis);
+    // anatomical anchors of chest, waist and pelvis (the rig joints sit at the measurement
+    // sheet ratios 0.716 / 0.348 / 0.036 of the trunk; the bones keep their places)
+    const float tl = bp.trunkLength;
+    const Vec3 C = T.P(torso) - Vec3{0.f, 0.036f * tl, 0.f}, W = T.P(waist) + Vec3{0.f, 0.052f * tl, 0.f},
+               Pv = T.P(pelvis) + Vec3{0.f, 0.084f * tl, -0.003f * bp.stature};
     const Vec3 hc = T.P(head) - Vec3{0.f, 0.07f * hh, -0.02f * hh}; // head frame center
     const float chW = bp.chestWidth, chD = bp.chestDepth, waW = bp.waistWidth, waD = bp.waistDepth;
     const float hiW = bp.hipWidth, hiD = bp.hipDepth;
@@ -531,7 +535,7 @@ void paintAnatomyView(SurfaceMasks& surf, const Skeleton& skel, AnatomyView view
         int bi = -1;
         for (int i = 0; i < static_cast<int>(prims.size()); ++i) {
             const Skeleton::Prim& pr = prims[static_cast<std::size_t>(i)];
-            if (pr.carve || pr.layer == TissueLayer::Body || pr.layer == TissueLayer::Fat) continue;
+            if (pr.carve || pr.layer == TissueLayer::Body || pr.layer == TissueLayer::Fat || pr.layer == TissueLayer::Skin) continue;
             if (view == AnatomyView::Skeleton && pr.layer != TissueLayer::Skeletal && pr.layer != TissueLayer::DeepBone) continue;
             const float d = primDistance(pr, p);
             if (d < best) { best = d; bi = i; }

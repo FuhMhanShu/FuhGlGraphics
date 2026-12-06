@@ -177,14 +177,16 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     // trunk: chest (root, upright ellipsoid) -> waist -> pelvis; the stoop shifts the upper
     // body forward relative to the pelvis
     const float r0 = 0.5f * bp.chestDepth;
-    const float yC = yHip + 0.68f * trunk;
+    // spine joints at the measurement sheet ratios (chest 0.716, waist 0.348, pelvis 0.036 of the
+    // trunk above the hip joints - the same for man and woman)
+    const float yC = yHip + 0.716f * trunk;
     const int torso = b.add("torso", -1, {0.f, yC, 0.012f * H * k}, r0,
                             {0.5f * bp.chestWidth / r0, 0.34f * trunk / r0, 1.f}, BodyPart::Torso);
     const float rw = 0.5f * bp.waistDepth;
-    const int waist = b.add("waist", torso, {0.f, yHip + 0.40f * trunk, 0.f}, rw,
+    const int waist = b.add("waist", torso, {0.f, yHip + 0.348f * trunk, 0.f}, rw,
                             {0.5f * bp.waistWidth / rw, 0.26f * trunk / rw, 1.f}, BodyPart::Torso);
     const float rp = 0.5f * bp.hipDepth;
-    const int pelvis = b.add("pelvis", waist, {0.f, yHip + 0.12f * trunk, -0.006f * H}, rp,
+    const int pelvis = b.add("pelvis", waist, {0.f, yHip + 0.036f * trunk, -0.003f * H}, rp,
                              {0.5f * bp.hipWidth / rp, 0.20f * trunk / rp, 1.f}, BodyPart::Torso);
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
@@ -209,7 +211,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
 
     // neck + head (face toward +Z), forward stoop for the elderly
     // (neck and head over the spine: sheet neck joint z -0.012 m, head centre z 0)
-    const int neck = b.add("neck", torso, {0.f, yShoulder + 0.35f * bp.neckLength, (-0.007f + 0.04f * k) * H},
+    const int neck = b.add("neck", torso, {0.f, yShoulder + 0.275f * bp.neckLength, (-0.007f + 0.04f * k) * H},
                            bp.neckR, {1.f, 1.25f, 1.f}, BodyPart::Neck);
     const Vec3 hc{0.f, yShoulder + bp.neckLength + 0.5f * hh - 0.02f * H * k, (0.001f + 0.07f * k) * H};
     const float rh = 0.5f * hh;
@@ -539,13 +541,15 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const std::string suf = sd == 0 ? "L" : "R";
-        const float hx = sx * 0.26f * bp.hipWidth; // hip joints 0.053-0.058 H off centre (sheet)
+        // sheet: hip joints 0.0529 H (man) / 0.0585 H (woman) off centre, knees x1.14 / x1.10,
+        // ankles x1.285 / x1.245 of that
+        const float hx = sx * lerpF(0.26f, male ? 0.2645f : 0.2388f, bp.puberty) * bp.hipWidth;
         const Vec3 hip{hx, yHip, -0.004f * H};
         const int l1 = b.add("hip" + suf, pelvis, hip, bp.thighR, {1.f, 1.f, 1.f}, BodyPart::LegUpper);
         // knees and ankles slightly outside the hips (sheet stance: 0.108 / 0.122 m vs 0.095)
-        const Vec3 kn{hx * 1.1f, yHip - bp.thigh, 0.010f * H + 0.012f * H * bp.elderly};
+        const Vec3 kn{hx * lerpF(1.1f, male ? 1.14f : 1.10f, bp.puberty), yHip - bp.thigh, 0.010f * H + 0.012f * H * bp.elderly};
         const int l2 = b.add("knee" + suf, l1, kn, bp.kneeR, {0.9f, 0.9f, 0.9f}, BodyPart::LegLower);
-        const Vec3 an{hx * 1.2f, bp.ankleHeight, -0.004f * H};
+        const Vec3 an{hx * lerpF(1.2f, male ? 1.285f : 1.245f, bp.puberty), bp.ankleHeight, -0.004f * H};
         const int l3 = b.add("ankle" + suf, l2, an, bp.ankleR, {1.f, 1.f, 1.f}, BodyPart::Foot);
         const float toeR = 0.19f * bp.footLength;
         b.add("toe" + suf, l3, {an.x + sx * 0.01f * H, 0.55f * toeR, an.z + 0.55f * bp.footLength}, toeR,
@@ -595,7 +599,10 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         }
     Skeleton s = std::move(b.s);
     s.finalize();
-    if (bp.anatomical) addHumanAnatomy(s, bp);
+    if (bp.anatomical) {
+        addHumanAnatomy(s, bp);
+        addHumanSheetSkin(s, bp);
+    }
     return s;
 }
 

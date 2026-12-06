@@ -118,6 +118,13 @@ Skeleton humanArmRestPosture(const Skeleton& rest);
 /// narrower, more subcutaneous fat; muscle volume from `bp.muscle`.
 void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp);
 
+/// @brief Skin built after the human measurement sheet ("Koerper_Bauanleitung"): trunk loft
+/// of superellipse cross sections, limb tubes from the radius profiles along the joints and
+/// the transition shapes of the sheet's surface views (`Skeleton::loft`, TissueLayer::Skin
+/// nodes). Scaled to the body through its joints and blueprint proportions. The anatomy
+/// layers stay inside (views); the skin surface comes from the loft.
+void addHumanSheetSkin(Skeleton& skel, const HumanBlueprint& bp);
+
 /// @brief Colors a surface meshed with `Anatomy::view` = Muscles / Skeleton like an anatomy
 /// reference: ivory bones, red muscle bellies with fiber streaks, whitish tendons and
 /// aponeuroses toward the muscle ends.
