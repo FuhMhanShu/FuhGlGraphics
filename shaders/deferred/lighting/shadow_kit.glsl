@@ -5,7 +5,8 @@ uniform samplerCube uShadowCube;            // unit 13 (point-light cube depth)
 uniform samplerCube uShadowCubeMoments;     // unit 14 (point-light cube VSM moments)
 uniform sampler2D uSceneDepth;              // unit 5 = uGDepth (contact shadows)
 uniform vec3 uLightPos;                     // point-shadow light position
-uniform float uShadowFar;                   // point-shadow far plane (cube depth normalize)
+uniform float uShadowFar;                   // point-shadow far plane
+uniform float uShadowNear;                  // point-shadow near plane (linearizes the cube depth)
 uniform float uNormalOffset;               // normal-offset bias, world units
 uniform float uLightSize;                   // PCSS world-space light size
 uniform float uShadowWorldWidth;            // PCSS: world width covered by one map layer

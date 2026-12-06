@@ -214,6 +214,60 @@ int main() {
         renderer.setEffectEnabled(Effect::Glass, false);
     }
 
+    // --- point shadow follows the global light index, also beyond the 64-light UBO window ---
+    {
+        auto shadowDelta = [&](int idx, bool clustered, double& lumOff, double& lumOn) {
+            scene.lights = makeLights(150);
+            for (auto& l : scene.lights) l.intensity *= 0.03f; // dim fill: the shadowed light must not be saturated away
+            scene.lights[idx] = fuhgl::render::Light::point({0.f, 2.f, 8.f}, {1.f, 1.f, 1.f}, 60.f, 14.f);
+            renderer.lighting.clusteredLights = clustered;
+            renderer.disablePointShadow();
+            renderer.render(scene);
+            const auto off = grab();
+            renderer.enablePointShadow(idx, 512);
+            renderer.setEffectEnabled(Effect::PointShadows, true);
+            renderer.render(scene);
+            const auto on = grab();
+            renderer.disablePointShadow();
+            int maxD = 0;
+            double meanD = 0;
+            diff(off, on, maxD, meanD);
+            lumOff = meanLum(off);
+            lumOn = meanLum(on);
+            return maxD;
+        };
+        double l0 = 0, l1 = 0;
+        {
+            // one light above a slab: the cube shadow must darken the ground below it
+            fuhgl::render::Mesh slab;
+            fuhgl::render::shapes::box(slab, {5.f, 0.1f, 5.f}, {1.f, 1.f, 1.f});
+            scene.items.push_back({&slab, &gm, fuhgl::math::translate({0.f, 3.f, 6.f})});
+            scene.lights.clear();
+            scene.lights.push_back(fuhgl::render::Light::point({0.f, 7.f, 6.f}, {1.f, 1.f, 1.f}, 60.f, 14.f));
+            renderer.lighting.clusteredLights = false;
+            renderer.disablePointShadow();
+            renderer.render(scene);
+            const auto a = grab();
+            renderer.enablePointShadow(0, 512);
+            renderer.setEffectEnabled(Effect::PointShadows, true);
+            renderer.render(scene);
+            const auto b = grab();
+            int md = 0;
+            double mn = 0;
+            diff(a, b, md, mn);
+            expect(md > 40 && meanLum(b) < meanLum(a) * 0.9, "point cube shadow: a slab shadows the ground below it");
+            renderer.disablePointShadow();
+            scene.items.pop_back();
+        }
+        const int dLow = shadowDelta(5, true, l0, l1);
+        std::fprintf(stderr, "gl_smoke_clusters: point shadow on light #5 (clustered): max diff %d, lum %.3f -> %.3f\n", dLow, l0, l1);
+        expect(dLow > 20, "control: point shadow works on a low light index");
+        const int dHigh = shadowDelta(120, true, l0, l1);
+        std::fprintf(stderr, "gl_smoke_clusters: point shadow on light #120 (clustered): max diff %d, lum %.3f -> %.3f\n", dHigh, l0, l1);
+        expect(dHigh > 20, "point shadow works for a light index > 64 on the clustered path");
+        expect(l1 < l0, "the shadow darkens the scene");
+    }
+
     if (failures) return 1;
     std::fprintf(stderr, "gl_smoke_clusters: ok\n");
     return 0;
