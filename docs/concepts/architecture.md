@@ -64,13 +64,13 @@ Module → module edges from `#include` (64 edges; `--public` restricts the scan
 | --- | --- |
 | anim | scene *(src)* |
 | assets | anim, io |
-| character | anim, procedural |
+| character | anim, procedural, shader *(src)* |
 | command | io, render, scene |
 | editor | anim, command, io, mcp, scene |
 | gpu | anim, assets, render *(src)*, world *(src)* |
 | io | anim, math, scene |
 | mcp | assets, command, io, math, procedural, render, scene, water, weather, world |
-| particles | render *(src)* |
+| particles | render *(src)*, shader *(src)* |
 | procedural | anim, io, math |
 | render | anim, gpu, math, particles, probes, shader, water, weather |
 | scene | anim, io, particles, probes, render, water, weather |
@@ -124,6 +124,11 @@ The smells that were suspected, and what the code says:
 and **fails on any new edge**; CI runs it on Linux. Removing a dependency never fails the check —
 run `python3 tools/check_layering.py --update` afterwards to tighten the baseline.
 `--report`, `--report --public` and `--dot` print the graph.
+
+**Accepted edges.** `character → shader` and `particles → shader` (66 edges in total) appeared when the
+particle and character GLSL moved into shader files that are loaded through the shader library. They are
+intended: GLSL is shared infrastructure. `character` has no dependants, so it does not join the cycle;
+`particles` was already part of it.
 
 ## How to add a system
 

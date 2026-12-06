@@ -2,9 +2,11 @@
 //
 // Usage: fuhglgraphics_editor [project.fasset] [--width W] [--height H]
 //        fuhglgraphics_editor --screenshot out.png [project.fasset] [--frames N] [--width W] [--height H]
-//        [--select node/path]  (the screenshot mode renders headless - surfaceless EGL - and exits 2 without a GL context)
+//        [--lang en|de] [--select node/path]  (the screenshot mode renders headless - surfaceless EGL - and exits 2 without a GL context)
 
 #include "editor_app.hpp"
+
+#include <fuhglgraphics/ui/i18n.hpp>
 
 #include <fuhgl/fuhgl.hpp>
 
@@ -20,7 +22,7 @@
 namespace {
 
 struct Args {
-    std::string project, screenshot, select;
+    std::string project, screenshot, select, lang;
     int width = 1600, height = 900, frames = 8;
 };
 
@@ -28,6 +30,7 @@ Args parseArgs(int argc, char** argv) {
     Args a;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) a.screenshot = argv[++i];
+        else if (std::strcmp(argv[i], "--lang") == 0 && i + 1 < argc) a.lang = argv[++i];
         else if (std::strcmp(argv[i], "--select") == 0 && i + 1 < argc) a.select = argv[++i];
         else if (std::strcmp(argv[i], "--width") == 0 && i + 1 < argc) a.width = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--height") == 0 && i + 1 < argc) a.height = std::atoi(argv[++i]);
@@ -63,7 +66,18 @@ int main(int argc, char** argv) {
     }
 
     editor::EditorApp app;
+    if (!args.lang.empty()) {
+        fuhglgraphics::ui::Language l;
+        if (!fuhglgraphics::ui::parseLanguage(args.lang, l)) {
+            std::fprintf(stderr, "editor: unknown --lang '%s' (en|de)\n", args.lang.c_str());
+            return 2;
+        }
+        fuhglgraphics::ui::setLanguage(l);
+    }
     if (!app.init(args.width, args.height, headless ? nullptr : &window)) return 1;
+#ifdef FUHGL_WINDOW_DROP_F53
+    window.setDropCallback([&app](const std::vector<std::string>& paths) { app.dropFiles(paths); });
+#endif
     if (!app.openStartup(args.project)) {
         if (headless) return 1; // interactive mode keeps running with the error in the log
     }

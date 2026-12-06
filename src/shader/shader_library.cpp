@@ -1,4 +1,7 @@
 #include "fuhglgraphics/shader/shader_library.hpp"
+#include "fuhglgraphics/shader/embedded_shaders.hpp"
+
+#include <cstring>
 #include "fuhglgraphics/assets/asset_database.hpp"
 
 #include <algorithm>
@@ -20,6 +23,15 @@
 namespace fs = std::filesystem;
 
 namespace fuhglgraphics::shader {
+
+const char* embeddedSource(const char* name) {
+    std::size_t n = 0;
+    const EmbeddedShader* e = embeddedShaders(&n);
+    for (std::size_t i = 0; i < n; ++i)
+        if (std::strcmp(e[i].name, name) == 0) return e[i].text;
+    return "";
+}
+
 
 namespace {
 

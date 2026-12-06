@@ -12,6 +12,7 @@
 #include <fuhglgraphics/editor/document.hpp>
 #include <fuhglgraphics/editor/gizmo.hpp>
 #include <fuhglgraphics/render/deferred_renderer.hpp>
+#include <fuhglgraphics/ui/i18n.hpp>
 #include <fuhglgraphics/ui/ui_root.hpp>
 #include <fuhglgraphics/ui/window_input.hpp>
 
@@ -78,6 +79,10 @@ public:
     const std::string& browseDir() const { return browseDir_; }
     /// Entry `index`: folder -> enter it, .fasset -> open, glTF -> import, image -> no-op (false).
     bool openAsset(int index);
+    /// @brief Files dropped onto the window (Window::setDropCallback): the first .fasset is opened,
+    /// every .glb/.gltf is imported under the selection, other types are ignored (logged).
+    /// @return the number of files that were opened or imported
+    int dropFiles(const std::vector<std::string>& paths);
     /// Shows the thumbnail of entry `index` in the preview (nullptr texture for folders/unsupported).
     void previewAsset(int index);
     bool assetIsDir(int index) const;
@@ -105,6 +110,8 @@ public:
     void actionAddShape(const std::string& shape);
     void actionAddLight(const std::string& type);
     void actionFocusSelected();
+    /// @brief Switches the UI language (menus, panels, labels re-texted in place).
+    void setLanguage(ui::Language l);
     void actionQuit() { quit_ = true; }
     /// @brief Selects a node by name path ("" = scene root).
     void selectNode(const std::string& path) { selectPath(path); }

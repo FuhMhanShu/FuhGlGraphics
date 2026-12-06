@@ -54,13 +54,12 @@ and — since G2b — image decoding (`io/inflate`, `io/png`, `io/jpeg`, `io/ima
    TabView, SplitView, PropertyGrid (`ui/containers.hpp`, `ui/property_grid.hpp`; `LineEdit` commits on blur).
    MenuBar + ContextMenu (`ui/menu.hpp`), TextArea (`ui/text_area.hpp`).
    **Done in the editor (2026-12):** in-UI file browser (assets tab: folders, Up, thumbnails).
-   **Open:** drag & drop of OS files (FuhGLCore `Window` has no drop callback yet), sub-menus, TextArea undo/wrap.
+   OS file drop DONE (FuhGLCore F53 `Window::setDropCallback`, `EditorApp::dropFiles`). **Open:** sub-menus, TextArea undo/wrap.
 5. **DONE - new editor `tools/editor`** on Window + UI + renderer: menus, viewport (orbit/pick/
    gizmo), scene tree, inspector, undo/redo + shortcuts, asset browser tab (`.fasset`/glTF),
    MCP console (replaces the chat panel), log, `.fasset` save/open, glTF import / glb export,
    headless smoke test (`fuhglgraphics_editor_smoke`). **Added 2026-12:** file browser + image/model
-   thumbnails, animation playback tab, Profiler tab (render-graph pass timings). **Open:** OS file
-   drop (needs FuhGLCore window support), UI translations.
+   thumbnails, animation playback tab, Profiler tab (render-graph pass timings). OS file drop. **Open:** UI translations.
 6. **DONE - MCP overhaul** (phase 15): scene / world / simulation / weather / terrain-brush API on the
    commands (13b-13g, `sim_*`, `weather_*`, `sim_save/load`), `render_graph_info` profiler tool, in-editor
    console against the in-process catalog (the external-process client was dropped; LLM clients use

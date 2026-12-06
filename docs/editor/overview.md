@@ -5,7 +5,7 @@ former Qt asset creator (G12). It uses only the engine's own stack: FuhGLCore `W
 UI (`include/fuhglgraphics/ui/`) + the G3 deferred renderer. No Qt anywhere in the repository.
 
 ```
-fuhglgraphics_editor [scene.fasset] [--screenshot out.png --frames N --select NODE --width W --height H]
+fuhglgraphics_editor [scene.fasset] [--screenshot out.png --frames N --select NODE --width W --height H --lang en|de]
 ```
 
 Headless (CI): `FUHGL_BACKEND=surfaceless`; `--screenshot` renders N frames, writes the PNG, exits.
@@ -67,5 +67,5 @@ picking, inspector edit + undo/redo, add/delete, shortcuts, console, assets, sav
 
 ## Open
 
-OS file drop (needs a drop callback in FuhGLCore's `Window`), UI translations (the Qt UI had EN/DE).
+UI translations (the Qt UI had EN/DE). OS file drop is done: drop `.fasset` (opens) or `.glb`/`.gltf` (imports under the selection) onto the window (Win32, X11 XDND, Cocoa).
 See [editor-roadmap.md](../project/editor-roadmap.md).

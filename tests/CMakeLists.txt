@@ -45,6 +45,7 @@ add_executable(fuhglgraphics_tests
     test_ui.cpp
     test_ui_window_input.cpp
     test_ui_tree_view.cpp
+    test_ui_i18n.cpp
     test_ui_containers.cpp
     test_ui_menu_textarea.cpp
     test_editor_document.cpp
@@ -360,6 +361,11 @@ add_executable(fuhglgraphics_gl_smoke_sim_fields gl_smoke_sim_fields.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_sim_fields PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_sim_fields COMMAND fuhglgraphics_gl_smoke_sim_fields)
 set_tests_properties(fuhglgraphics_gl_smoke_sim_fields PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+add_executable(fuhglgraphics_gl_smoke_material_permutations gl_smoke_material_permutations.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_material_permutations PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_material_permutations COMMAND fuhglgraphics_gl_smoke_material_permutations)
+set_tests_properties(fuhglgraphics_gl_smoke_material_permutations PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 
 # Milestone B2 material system smoke test (label "gl_context"): MaterialBlock UBO path in the
 # G-buffer pass — shared materials deduplicated, per-item MaterialInstance overrides visible in

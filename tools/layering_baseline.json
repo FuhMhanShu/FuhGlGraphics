@@ -9,7 +9,8 @@
     ],
     "character": [
       "anim",
-      "procedural"
+      "procedural",
+      "shader"
     ],
     "command": [
       "io",
@@ -47,7 +48,8 @@
       "world"
     ],
     "particles": [
-      "render"
+      "render",
+      "shader"
     ],
     "procedural": [
       "anim",

@@ -45,7 +45,7 @@ the G-numbers; `docs/en|de/tutorials` stay in place with a thematic header. All 
 ## Architecture Changes
 
 `render` no longer depends on `procedural`. New guard `tools/check_layering.py` with `tools/layering_baseline.json`
-(64 edges): a new module edge fails CI, a removed one is reported.
+(66 edges): a new module edge fails CI, a removed one is reported.
 
 ## New Examples
 
@@ -89,7 +89,7 @@ None: documentation and header moves only; no runtime code path changed.
 | Build (default X11 config) | green |
 | Unit tests (`-L unit`) after the noise move | 100 % passed (475 s) |
 | EGL build + headless GL smoke tests (`-L gl_context`, Mesa llvmpipe) | 43 / 43 passed |
-| `check_layering.py` | ok, 64 edges |
+| `check_layering.py` | ok, 66 edges |
 | `check_doc_links.py` | 145 files, 0 broken |
 | Showcase script | 5 / 5 ok |
 

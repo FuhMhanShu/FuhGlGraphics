@@ -282,6 +282,12 @@ int main() {
         fuhglgraphicstest::writeGltfFixture(dir / "anim");
         EXPECT(app.actionImportGltf((dir / "anim" / "quad.glb").string()));
         frames(app);
+        // dropped files: a .glb is imported again (second copy), unknown types are ignored
+        EXPECT(app.dropFiles({(dir / "anim" / "quad.glb").string(), (dir / "anim" / "readme.txt").string()}) == 1);
+        EXPECT(app.dropFiles({}) == 0);
+        app.actionNew();
+        EXPECT(app.actionImportGltf((dir / "anim" / "quad.glb").string()));
+        frames(app);
         EXPECT(app.clipList().items.size() == 1 && app.clipList().items[0] == "spin");
         scene::Node* quad = command::findNodeByPath(doc.scene(), "parent/quad");
         EXPECT(quad != nullptr);

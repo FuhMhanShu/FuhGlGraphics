@@ -483,6 +483,14 @@ public:
     /// rained); outside the grid the global amount applies. Off by default; needs a bound atlas and
     /// 30 texture units (the atlas sits on unit 29 in the lighting and SSR passes).
     bool wetnessFromSimField = false;
+    /// @brief Material permutations (B1): the G-buffer pass compiles one program per feature set
+    /// of the drawn materials (albedo texture / normal map / height map / sim tint, up to 16),
+    /// lazily on first use and through the program-binary cache, instead of one program with
+    /// runtime branches. Materials without a height map skip the parallax march entirely. The
+    /// image is identical; off by default. Skinned items keep the single skinning program.
+    bool materialPermutations = false;
+    /// @brief Number of compiled G-buffer permutations (0 while materialPermutations is off).
+    int materialVariantCount() const;
 
     /// @brief G31 building weathering (Effect::Weathering): in the lighting pass, building
     /// materials (G-buffer material IDs 5..8: walls/roof/details) get moss/lichen on
