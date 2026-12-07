@@ -1,109 +1,175 @@
 # Showcase
 
-Five demos show the engine as scenarios rather than as a feature list. They are existing tools —
-nothing here is a separate program — mapped to one name each so that they are easy to run and to refer to.
+**One seed, one world, from generation to AI control.** Every image on this page is real engine output:
+seed 1337, era medieval, rendered headless by the example tools in this repository. Under each image is the
+command that makes it.
 
-| Demo | Pillars | Tool |
+![Seed 1337: castle behind the city wall, lake and peaks](images/showcase/hero.png)
+
+| Chapter | What you see |
+| --- | --- |
+| [1 · Generate](#1--generate) | A seed becomes terrain, rivers, a city, vegetation and life — stage by stage |
+| [2 · Simulate](#2--simulate) | Weather moves through the world; a dry storm becomes a wildfire |
+| [3 · Render](#3--render) | The frame behind it: deferred PBR, shadows, IBL, post chain |
+| [4 · Water](#4--water) | Waves derived from wind, fetch and depth |
+| [5 · Edit](#5--edit) and [6 · Control with AI](#6--control-with-ai) | One command model for the editor and for MCP |
+| [Run the complete showcase](#run-the-complete-showcase) | One script reproduces every image |
+
+## 1 · Generate
+
+![Pipeline: the same seed after each of the six stages](images/showcase/generate.gif)
+
+`--mode stages` stops the generator after each stage (`WorldGenParams::stopAfter`) and renders the partial
+world from one fixed camera. The tool also prints the stage fingerprints; these are the real values for seed
+1337 / medieval:
+
+| Stage | Hash | Time (2-core VM, CPU) |
 | --- | --- | --- |
-| `demo_renderer` | RENDER | `fuhglgraphics_scene_screenshot` |
-| `demo_water` | RENDER | `fuhglgraphics_water_screenshot` (and `fuhglgraphics_sea_state_screenshot`) |
-| `demo_world` | GENERATE | `fuhglgraphics_worldgen_screenshot --mode world` |
-| `demo_simulation` | SIMULATE | `fuhglgraphics_worldgen_screenshot --mode wildfire` (+ weather) |
-| `demo_editor` | BUILD, CONTROL | `fuhglgraphics_editor --screenshot` |
+| Terrain | `99a6e5ce158ba312` | 37 ms |
+| Hydrology | `31707412cfeffffc` | 6 ms |
+| Climate | `feb5b81b5fa47cf8` | 10 ms |
+| Settlements | `09f552595f7a24b4` | 331 ms |
+| Vegetation | `9c669934ccbcd368` | 328 ms |
+| Life | `3bbea46700bc1d72` | 29 ms |
 
-Run all five headless into one directory:
-
-```sh
-tools/render_showcase.sh build showcase_out
-```
-
-(Linux headless needs an EGL build and Mesa: [installation](getting-started/installation.md).)
-
-## demo_renderer — a frame through the render graph
-
-![Scene graph demo](images/g9_scene_graph.png)
-
-A scene graph with textured ground, a two-mesh hero node, an instanced pillar grid and three lamps; sun
-with cascaded shadows, IBL, TAA, upscaling and tonemapping.
+The last row is the hash of the finished world. Same seed, parameters and engine version → same hashes; if one
+differs, the first differing row names the stage that diverged.
+Details and limits: [Procedural worlds](concepts/procedural-worlds.md).
 
 ```sh
-./build/examples/fuhglgraphics_scene_screenshot --out demo_renderer.png
+./build/examples/fuhglgraphics_worldgen_screenshot --prefix stages --mode stages --seed 1337 --era medieval
 ```
 
-Scenario: *a frame passes through the passes* — G-buffer → shadows → SSAO → lighting → post chain.
-Read: [Deferred renderer](rendering/deferred-renderer.md), [Journey 1](tutorials/01-first-scene.md).
+| | |
+| --- | --- |
+| ![Gate](images/showcase/world_gate.png) | ![Village](images/showcase/world_village.png) |
 
-## demo_water — physical water
+The finished world from ground level (`--mode world` writes the map, a panorama and five more views per run):
 
-![Water](images/g13_water_1280x720.png)
+```sh
+./build/examples/fuhglgraphics_worldgen_screenshot --prefix world --mode world --seed 1337 --era medieval
+```
+
+![Panorama](images/showcase/world_panorama.png)
+
+Read: [Tutorial 4](tutorials/04-generate-a-world.md) · [Terrain](world/terrain.md) · [Roads](world/roads.md) ·
+[Cities](world/cities.md) · [Eras](world/eras.md)
+
+## 2 · Simulate
+
+### A storm becomes a wildfire
+
+![Wildfire sequence](images/showcase/wildfire.gif)
+
+| Spring | The strike | Ignition | Wildfire | Aftermath |
+| --- | --- | --- | --- | --- |
+| ![](images/showcase/fire_1_spring.png) | ![](images/showcase/fire_2_storm.png) | ![](images/showcase/fire_3_ignition.png) | ![](images/showcase/fire_4_wildfire.png) | ![](images/showcase/fire_5_aftermath.png) |
+
+The tool runs the real `world::WorldSimulation`: a wet spring, a dry summer, then a thunderstorm whose
+lightning flash enters as `SimInputs::lightningFlash`. The simulation picks the strike cell itself and ignites
+it only if the cell carries dry fuel; wind spreads the fire, burnt trees thin out, the terrain tints to ash.
+The tool tries successive simulation seeds until a strike lands in the middle of the map (a camera
+requirement, not a scripted ignition). Nothing is edited between frames except the time that passes.
+
+```sh
+./build/examples/fuhglgraphics_worldgen_screenshot --prefix fire --mode firestory --seed 1337
+```
+
+Scope: the fire is a localized event on a coarse grid (a few percent of the cells), not a fluid simulation.
+
+### Weather over the same world
+
+| Dawn | Noon | Sunset | Night |
+| --- | --- | --- | --- |
+| ![](images/showcase/day_dawn.png) | ![](images/showcase/day_noon.png) | ![](images/showcase/day_sunset.png) | ![](images/showcase/day_night.png) |
+
+```sh
+./build/examples/fuhglgraphics_worldgen_screenshot --prefix day  --mode daycycle --seed 1337 --era medieval
+./build/examples/fuhglgraphics_worldgen_screenshot --prefix rain --mode rain     --seed 1337 --era medieval
+```
+
+![Rain storm over the town](images/showcase/rain_storm.png)
+
+Read: [Simulation](concepts/simulation.md) · [Weather](world/weather.md) · [Tutorial 5](tutorials/05-simulate-the-world.md)
+
+## 3 · Render
+
+![Scene graph demo](images/showcase/renderer.png)
+
+A scene graph with textured ground, an instanced pillar grid, three lamps, cascaded sun shadows, IBL, TAA,
+upscaling and tonemapping — the same render graph that draws the world above.
+
+```sh
+./build/examples/fuhglgraphics_scene_screenshot --out renderer.png --width 1600 --height 900
+```
+
+Read: [Deferred renderer](rendering/deferred-renderer.md) · [Render graph](developer/render-graph.md) ·
+[Tutorial 1](tutorials/01-first-scene.md)
+
+## 4 · Water
+
+![Water](images/showcase/water.png)
 
 Gerstner waves with planar reflection, refraction, foam and a sun glint. The sea-state tool derives the waves
-from wind speed, fetch and depth:
+from wind speed, fetch and depth — Beaufort 9:
 
 ```sh
-./build/examples/fuhglgraphics_water_screenshot --out demo_water.png
-./build/examples/fuhglgraphics_sea_state_screenshot --out sea9.png --beaufort 9
+./build/examples/fuhglgraphics_water_screenshot     --out water.png --width 1600 --height 900
+./build/examples/fuhglgraphics_sea_state_screenshot --out sea9.png  --beaufort 9 --width 1600 --height 900
 ```
 
-![Beaufort 9](images/g43_sea_beaufort9.png)
+![Beaufort 9](images/showcase/sea_beaufort9.png)
 
-Read: [Water](rendering/water.md).
+Read: [Water](rendering/water.md)
 
-## demo_world — a seed becomes a world
+## 5 · Edit
 
-![World map](images/g31_worldgen_world_map.png)
-
-Terrain with rivers and a lake, a walled city on a leveled pad, villages, hamlets, one road network,
-vegetation and clutter — all from `worldPresetParams(seed)`. The tool writes several views per run
-(`<prefix>_panorama.png`, `<prefix>_world_map.png`, `_world_gate.png`, `_world_village.png`, `_world_castle.png`,
-`_world_landmark.png`, `_world_meadow.png`):
+The Qt-free editor runs on one `CommandStack`: menus, inspector, gizmo and console create the same undoable
+commands. The World tab holds CSG, Generate, Weather and Life panels.
 
 ```sh
-./build/examples/fuhglgraphics_worldgen_screenshot --prefix demo_world --mode world --seed 7 --era medieval
+./build/tools/editor/fuhglgraphics_editor
 ```
 
-| City gate | Village | Medieval era | Antique era |
-| --- | --- | --- | --- |
-| ![](images/g31_worldgen_world_gate.png) | ![](images/g31_worldgen_world_village.png) | ![](images/g47_medieval_world_gate.png) | ![](images/g47_antique_world_gate.png) |
+Read: [Editor user guide](editor/user-guide.md) · [Tutorial 7](tutorials/07-editor.md)
 
-Scenario: *a seed turns into a world.* Read: [World generation](world/world-generation.md),
-[Journey 4](tutorials/04-generate-a-world.md).
+## 6 · Control with AI
 
-## demo_simulation — a storm becomes a wildfire
+![Editor console session](images/showcase/editor_console.png)
 
-![Wildfire](images/g46_wildfire.png)
-
-A landscape after a dry summer: the coupled simulation lets lightning start a fire that the wind pushes
-across the vegetation; burn scars and drought colours appear on the terrain (`--live-sim` samples them live
-from the simulation's field atlas instead of baking them); the image is written as `<prefix>_wildfire.png`. The weather tool shows the other half — the
-sky and rain that drive the simulation:
+The editor can run console lines headless and take a screenshot; the three lines below are the same
+`tools/call` requests an MCP client sends, and `command_log` prints what the engine recorded:
 
 ```sh
-./build/examples/fuhglgraphics_worldgen_screenshot --prefix demo_simulation --mode wildfire --live-sim
-./build/examples/fuhglgraphics_weather_screenshot --out storm.png --weather storm --tod 17
+./build/tools/editor/fuhglgraphics_editor --screenshot editor_console.png --width 1600 --height 900 --frames 12 --tab 5 \
+  --console 'scene_add_shape {"shape":"sphere","name":"ball","radius":0.8,"translation":[0,0.9,2]}' \
+  --console 'scene_set_material {"name":"ball","albedo":[0.9,0.15,0.1],"metallic":0.9,"roughness":0.25}' \
+  --console 'scene_add_light {"type":"point","name":"lamp","translation":[-2,1.8,1],"color":[0.3,0.5,1.0],"intensity":40,"range":8}' \
+  --console 'command_log {}'
 ```
 
-![Storm](images/g38_weather_storm.png)
+What is bound depends on the host. The stock MCP server has no command stack (no undo), no simulation and no
+renderer, and there is no tool that returns a frame; the editor console binds the command stack and the GL
+meshes; `weather_*` / `sim_*` tools need an application that binds them, and neither shipped host does.
 
-Read: [Simulation](concepts/simulation.md), [Fire](rendering/fire.md), [Weather](world/weather.md),
-[Journey 5](tutorials/05-simulate-the-world.md).
+Read: [Automation](editor/automation.md) · [Console cookbook](editor/console-cookbook.md) ·
+[Tutorial 6](tutorials/06-control-with-ai.md)
 
-## demo_editor — build and control
+## Run the complete showcase
 
 ```sh
-./build/tools/editor/fuhglgraphics_editor --screenshot demo_editor.png --frames 30
+tools/render_showcase.sh build showcase_out 1337          # renders everything (about 25 min with software GL)
+python3 tools/make_showcase_media.py showcase_out          # picks, compresses, builds the GIFs → docs/images/showcase/
 ```
 
-The screenshot shows the editor's demo scene with the scene tree on the left and the inspector / assets /
-animation tabs on the right (1600 × 900). Without
-`--screenshot` it opens a window; with `FUHGL_BACKEND=surfaceless` it renders headless. The console tab
-drives the same command layer as an AI client does ([Automation](editor/automation.md),
-[Journey 6](tutorials/06-control-with-ai.md)). The editor screenshots used in the manual and the [editor tutorial](tutorials/07-editor.md) are in
-`docs/images/editor/` (rendered with 1920 x 1080 through the real `EditorApp`, see
-[user guide](editor/user-guide.md)).
+`render_showcase.sh` writes one log per tool into the output directory; a failing tool does not stop the rest.
+`make_showcase_media.py` only copies, losslessly recompresses and sequences real frames; the GIFs are
+slideshows of the PNGs above (Pillow needed, otherwise they are skipped). Linux headless needs an EGL build
+and Mesa: [installation](getting-started/installation.md). Absolute timings depend on the machine; the
+stage hashes do not.
 
-## Regenerating the documentation images
+## Where the other images went
 
-The CI job `docs-screenshots` renders the reference images (`docs/images/`) with the tools above on Mesa
-llvmpipe ([CI](developer/ci.md)). Image file names keep the historical G-numbers (for example
-`g46_wildfire.png`, `g47_*`) so that existing links stay valid.
+The per-feature reference images (SSAO on/off, bloom, probes, decals, …) are not part of this story. They
+live next to the pages that explain the effect, for example [post-processing](rendering/post-processing.md)
+and [lighting](rendering/lighting.md), and are rendered by the `docs-screenshots` CI job.

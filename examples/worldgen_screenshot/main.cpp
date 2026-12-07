@@ -21,7 +21,7 @@
 // Rendered headless (surfaceless EGL) to PNG for docs/images/.
 //
 // Usage: fuhglgraphics_worldgen_screenshot --prefix g31_worldgen [--width 1280] [--height 720]
-//          [--frames 16] [--seed 777] [--mode both|landscape|city|pipeline|village|world|tropical|wildfire] [--era modern|medieval|antique] [--style town]
+//          [--frames 16] [--seed 777] [--mode both|landscape|city|pipeline|village|world|tropical|wildfire|stages|firestory] [--era modern|medieval|antique] [--style town]
 //          [--fx all|none|hbao,ssr,bloom,volumetric,wetness] (village extra-effect selection)
 //          [--surface asphalt|cobble|paving|dirt] [--wet]
 //   writes <prefix>_landscape.png, <prefix>_roads.png (street-level at the main hamlet),
@@ -36,6 +36,10 @@
 //   <prefix>_village.png and <prefix>_pipeline*.png (skipping unselected modes).
 //   --mode village: big landscape + small procedural village on the lake shore with many
 //   effects (water, CSM shadows, IBL, HBAO, SSR, bloom, volumetric fog, wetness).
+//   --mode stages: one seed rendered after every generation stage (<prefix>_stage_1_terrain.png ... _6_life.png)
+//     and the per-stage world hashes on stderr. --mode firestory: a dry thunderstorm becomes a wildfire,
+//     five frames from one camera (<prefix>_fire_1_spring.png ... _5_aftermath.png), the strike comes from the
+//     simulation's own lightning logic (no manual ignite).
 //   --mode tropical: writes <prefix>_tropical_sunset.png — a big sea bay with a fishing
 //   village on the west beach, rendered at sunset with light cloud cover (G38 weather
 //   drives sun/sky/volumetric clouds, tropical climate maps drive jungle vegetation).
@@ -504,6 +508,26 @@ fuhgl::Texture makeSplatAlbedoTex(const fuhglgraphics::procedural::GeneratedWorl
             o[1] = static_cast<unsigned char>(std::min(1.f, c.y) * 255.f);
             o[2] = static_cast<unsigned char>(std::min(1.f, c.z) * 255.f);
             o[3] = 255;
+        }
+    return makeTexFromRGBA(g, g, data);
+}
+
+// Neutral height-ramp albedo for the early pipeline stages (Terrain / Hydrology), where the
+// climate stage has not produced a splatmap yet: low ground dark soil, high ground pale rock.
+fuhgl::Texture makeHeightAlbedoTex(const fuhglgraphics::procedural::GeneratedWorld& world) {
+    const int g = world.gridW;
+    std::vector<unsigned char> data(static_cast<std::size_t>(g) * g * 4, 255);
+    const fuhgl::math::Vec3 low{0.30f, 0.25f, 0.19f}, high{0.74f, 0.72f, 0.68f};
+    for (int j = 0; j < g; ++j)
+        for (int i = 0; i < g; ++i) {
+            const std::size_t s = static_cast<std::size_t>(i) + static_cast<std::size_t>(g) * j;
+            const float h = std::min(1.f, std::max(0.f, world.heightmap[s]));
+            const float t = h * h * (3.f - 2.f * h); // smoothstep
+            const std::uint32_t n = hashPx(i, j, 99u);
+            const float v = 0.94f + 0.12f * ((n & 0xffu) / 255.f);
+            data[s * 4 + 0] = static_cast<unsigned char>(std::min(1.f, (low.x + (high.x - low.x) * t) * v) * 255.f);
+            data[s * 4 + 1] = static_cast<unsigned char>(std::min(1.f, (low.y + (high.y - low.y) * t) * v) * 255.f);
+            data[s * 4 + 2] = static_cast<unsigned char>(std::min(1.f, (low.z + (high.z - low.z) * t) * v) * 255.f);
         }
     return makeTexFromRGBA(g, g, data);
 }
@@ -1941,6 +1965,402 @@ int main(int argc, char** argv) {
         }
         std::fprintf(stderr, "worldgen_screenshot: wrote %s (%zu fires, %zu trees left)\n", path.c_str(),
                      fires.size(), world.trees.size());
+    }
+
+    // --- stages (showcase): ONE seed, rendered after every stage of the generation pipeline,
+    //     always from the same camera. `--mode stages --seed 1337` writes <prefix>_stage_1_terrain.png
+    //     ... <prefix>_stage_6_life.png and prints the per-stage hashes (the determinism proof
+    //     quoted in the README). Plain vertex-coloured materials: it shows the DATA each stage adds,
+    //     not the final look (that is --mode world).
+    if (args.mode == "stages") {
+        using procedural::WorldStage;
+        const WorldStage order[] = {WorldStage::Terrain, WorldStage::Hydrology, WorldStage::Climate,
+                                    WorldStage::Settlements, WorldStage::Vegetation, WorldStage::Done};
+        const char* labels[] = {"terrain", "hydrology", "climate", "settlements", "vegetation", "life"};
+        for (int si = 0; si < 6; ++si) {
+            procedural::WorldGenParams p = procedural::worldPresetParams(args.seed);
+            p.era = args.era;
+            p.stopAfter = order[si];
+            procedural::WorldGenReport report;
+            const procedural::GeneratedWorld world = procedural::generateWorld(p, &report);
+            const procedural::WorldHash wh = procedural::worldHash(world);
+            std::fprintf(stderr, "worldgen_screenshot: stages seed %u after %s: world hash %s (exact %016llx)\n",
+                         args.seed, labels[si], wh.hex().c_str(), static_cast<unsigned long long>(wh.exact));
+            for (const procedural::WorldStageRecord& r : report.stages)
+                std::fprintf(stderr, "worldgen_screenshot: stage hash %s %016llx %.1f ms\n",
+                             procedural::worldStageName(r.stage), static_cast<unsigned long long>(r.hash), r.ms);
+
+            scene::Scene scene;
+            MeshArena arena;
+            const bool hasSplat = world.splatmap.size() == static_cast<std::size_t>(world.gridW) * world.gridW * 4;
+            const fuhgl::Texture terrainTex = hasSplat ? makeSplatAlbedoTex(world) : makeHeightAlbedoTex(world);
+            fuhgl::render::Mesh terrainMesh;
+            terrainMesh.setMeshData(terrainMeshData(world));
+            {
+                scene::MeshEntry& te = scene.root().createChild("terrain").attach<scene::MeshComponent>().addMesh(&terrainMesh);
+                te.albedoTexture = &terrainTex;
+                te.roughness = 1.f;
+                te.castShadow = true;
+                te.materialId = 1;
+            }
+            scene.root().effects.enable(render::Effect::Water);
+            scene::Node& wn = scene.root().createChild("water");
+            wn.translation = {0.f, world.waterLevelWorld, 0.f};
+            scene::WaterComponent* water = &wn.attach<scene::WaterComponent>();
+            water->surface.create(192, p.worldSize * 1.1f);
+            water->surface.waves = {
+                {{1.f, 0.15f}, 0.22f, 16.f, 2.0f, 0.55f},
+                {{0.7f, 0.7f}, 0.14f, 8.f, 1.4f, 0.45f},
+                {{-0.5f, 0.86f}, 0.08f, 4.5f, 1.0f, 0.35f},
+            };
+            water->surface.reflectionStrength = 0.8f;
+            water->surface.deepColor = {0.004f, 0.05f, 0.11f};
+            water->surface.shallowColor = {0.06f, 0.30f, 0.38f};
+
+            // plain materials: the colour comes from a small facade / roof table, not from textures
+            const fuhgl::math::Vec3 facadeCol[6] = {{0.55f, 0.30f, 0.22f}, {0.82f, 0.77f, 0.66f}, {0.58f, 0.57f, 0.54f},
+                                                    {0.46f, 0.33f, 0.21f}, {0.72f, 0.58f, 0.40f}, {0.62f, 0.62f, 0.62f}};
+            const fuhgl::math::Vec3 roofCol[6] = {{0.55f, 0.22f, 0.15f}, {0.25f, 0.27f, 0.30f}, {0.36f, 0.29f, 0.22f},
+                                                  {0.62f, 0.52f, 0.27f}, {0.45f, 0.47f, 0.50f}, {0.30f, 0.30f, 0.30f}};
+            auto addPart = [&](scene::MeshComponent& mc, const fuhgl::render::MeshData& md,
+                               const fuhgl::math::Vec3& albedo, float rough, std::uint32_t mid) {
+                if (md.vertexCount() == 0) return;
+                scene::MeshEntry& e = mc.addMesh(arena.add(md));
+                e.albedo = albedo;
+                e.roughness = rough;
+                e.castShadow = true;
+                e.materialId = mid;
+            };
+            auto addPlaced = [&](scene::Node& parent, const std::string& prefix,
+                                 const std::vector<procedural::PlacedMesh>& v, std::uint32_t mid) {
+                for (std::size_t i = 0; i < v.size(); ++i) {
+                    const procedural::PlacedMesh& t = v[i];
+                    scene::Node& n = parent.createChild(prefix + std::to_string(i));
+                    n.translation = t.position;
+                    n.rotation = fuhgl::math::fromAxisAngle(t.rotY, {0.f, 1.f, 0.f});
+                    n.scale = {t.scale, t.scale, t.scale};
+                    scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(world.meshOf(t)));
+                    e.albedo = t.tint;
+                    e.roughness = 0.9f;
+                    e.castShadow = true;
+                    e.materialId = mid;
+                }
+            };
+            auto addHouse = [&](scene::Node& parent, const std::string& name, const procedural::PlacedMesh& b) {
+                scene::Node& n = parent.createChild(name);
+                n.translation = b.position;
+                n.rotation = fuhgl::math::fromAxisAngle(b.rotY, {0.f, 1.f, 0.f});
+                n.scale = {b.scale, b.scale, b.scale};
+                scene::MeshComponent& mc = n.attach<scene::MeshComponent>();
+                const int f = std::min(5, std::max(0, b.facade)), r = std::min(5, std::max(0, b.roofMaterial));
+                addPart(mc, b.mesh, facadeCol[f], 0.9f, 7);
+                addPart(mc, b.roofMesh, roofCol[r], 0.85f, 6);
+                addPart(mc, b.detailMesh, {0.30f, 0.22f, 0.16f}, 0.8f, 8);
+            };
+            if (world.roads.vertexCount() > 0) addMeshNode(scene, arena, "roads", world.roads, {0.50f, 0.44f, 0.36f}, 0.95f, 1, false);
+            if (world.bridges.vertexCount() > 0) addMeshNode(scene, arena, "bridges", world.bridges, {0.45f, 0.38f, 0.30f}, 0.8f, 10, true);
+            for (std::size_t i = 0; i < world.buildings.size(); ++i) addHouse(scene.root(), "house" + std::to_string(i), world.buildings[i]);
+            for (std::size_t ci = 0; ci < world.cities.size(); ++ci) {
+                const procedural::PlacedCity& c = world.cities[ci];
+                scene::Node& cn = scene.root().createChild("city" + std::to_string(ci));
+                cn.translation = c.origin;
+                scene::MeshComponent& cmc = cn.attach<scene::MeshComponent>();
+                addPart(cmc, c.ground, {0.46f, 0.43f, 0.38f}, 1.f, 2);
+                addPart(cmc, c.pavements, {0.62f, 0.60f, 0.56f}, 1.f, 2);
+                addPart(cmc, c.districts, {0.50f, 0.47f, 0.42f}, 1.f, 4);
+                addPart(cmc, c.roads, {0.34f, 0.33f, 0.32f}, 0.95f, 3);
+                addPart(cmc, c.walls, {0.66f, 0.63f, 0.58f}, 0.9f, 5);
+                for (std::size_t i = 0; i < c.buildings.size(); ++i) addHouse(cn, "chouse" + std::to_string(i), c.buildings[i]);
+                for (std::size_t i = 0; i < c.landmarks.size(); ++i) {
+                    const procedural::PlacedMesh& lm = c.landmarks[i];
+                    scene::Node& ln = cn.createChild("landmark" + std::to_string(i));
+                    ln.translation = lm.position;
+                    ln.rotation = fuhgl::math::fromAxisAngle(lm.rotY, {0.f, 1.f, 0.f});
+                    scene::MeshComponent& lmc = ln.attach<scene::MeshComponent>();
+                    addPart(lmc, lm.mesh, {0.70f, 0.67f, 0.62f}, 0.85f, 5);
+                    addPart(lmc, lm.roofMesh, {0.42f, 0.30f, 0.24f}, 0.85f, 6);
+                    addPart(lmc, lm.detailMesh, {0.55f, 0.50f, 0.44f}, 0.55f, 5);
+                }
+                addPlaced(cn, "parkbush", c.bushes, 7);
+            }
+            for (std::size_t i = 0; i < world.landmarks.size(); ++i) {
+                const procedural::PlacedMesh& lm = world.landmarks[i];
+                scene::Node& ln = scene.root().createChild("wlandmark" + std::to_string(i));
+                ln.translation = lm.position;
+                ln.rotation = fuhgl::math::fromAxisAngle(lm.rotY, {0.f, 1.f, 0.f});
+                scene::MeshComponent& lmc = ln.attach<scene::MeshComponent>();
+                addPart(lmc, lm.mesh, {0.70f, 0.67f, 0.62f}, 0.85f, 5);
+                addPart(lmc, lm.roofMesh, {0.42f, 0.30f, 0.24f}, 0.85f, 6);
+                addPart(lmc, lm.detailMesh, {0.55f, 0.50f, 0.44f}, 0.55f, 5);
+            }
+            addPlaced(scene.root(), "tree", world.trees, 30);
+            addPlaced(scene.root(), "bush", world.bushes, 31);
+            addPlaced(scene.root(), "rock", world.rocks, 32);
+            addPlaced(scene.root(), "roadprop", world.roadProps, 33);
+            attachClutter(scene, arena, world.clutter);
+
+            addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{-0.75f, 0.50f, 0.40f}));
+            scene.root().effects.params.shadowRadius = 260.f;
+            scene.root().effects.params.shadowCenter = {0.f, world.waterLevelWorld, 0.f};
+            cam.position = {0.f, p.worldSize * 0.54f, p.worldSize * 0.48f};
+            aimAt(cam, {0.f, world.waterLevelWorld, -p.worldSize * 0.02f});
+            const std::string path = args.prefix + "_stage_" + std::to_string(si + 1) + "_" + labels[si] + ".png";
+            renderer.resetTemporalHistory();
+            if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, path, &water->surface, &env)) {
+                std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", path.c_str());
+                return 1;
+            }
+            std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", path.c_str());
+        }
+    }
+
+    // --- firestory (showcase): a dry storm becomes a wildfire --------------------------------
+    //     `--mode firestory --seed 1337` writes five frames from ONE camera:
+    //       <prefix>_fire_1_spring.png    healthy vegetation, clear sky
+    //       <prefix>_fire_2_storm.png     parched land under a dry thunderstorm, the strike
+    //       <prefix>_fire_3_ignition.png  20 s later: the strike cell burns
+    //       <prefix>_fire_4_wildfire.png  110 s later: the wind has pushed the front downhill
+    //       <prefix>_fire_5_aftermath.png the fire is out: burn scars, charred trees
+    //     Nothing is ignited by hand: the simulation receives SimInputs::lightningFlash pulses and
+    //     picks the strike cell itself (seeded). The tool only scans simulation seeds for a strike
+    //     that lands on dry fuel inside the view (the seed it picked is printed).
+    if (args.mode == "firestory") {
+        procedural::WorldGenParams p;
+        p.era = args.era;
+        p.mode = procedural::WorldGenParams::Mode::Landscape;
+        p.seed = args.seed;
+        p.worldSize = 200.f;
+        p.terrainGrid = 129;
+        p.terrainHeight = 14.f;
+        p.waterLevel = 0.30f;
+        p.lakeRadius = 40.f;
+        p.treeCount = 320;
+        p.bushCount = 240;
+        p.rockCount = 40;
+        p.treeMinDist = 5.f;
+        p.riverCount = 8;
+        p.settlementCount = 0;
+        p.vegetationVariants = 12;
+        const procedural::GeneratedWorld world = procedural::generateWorld(p);
+
+        world::SimInputs spring;   // wet spring: soil fills, vegetation grows
+        spring.rain = 0.5f; spring.sun = 0.5f; spring.airTemperature = 0.6f; spring.windSpeed = 1.f;
+        world::SimInputs summer;   // hot dry summer
+        summer.sun = 1.f; summer.airTemperature = 0.8f; summer.windSpeed = 4.f; summer.windDirection = 0.9f;
+        world::SimInputs storm = summer; // dry thunderstorm: strong wind, no rain
+        storm.windSpeed = 7.f;
+        world::SimInputs cooldown;       // the storm moves on, rain puts the last embers out
+        cooldown.rain = 0.6f; cooldown.sun = 0.3f; cooldown.airTemperature = 0.45f; cooldown.windSpeed = 2.f; cooldown.windDirection = 0.9f;
+
+        world::WorldSimulation sim;
+        std::vector<unsigned char> blobSpring, blobDry, blobIgnition, blobWildfire, blobAfter;
+        fuhgl::math::Vec3 strike{0.f, 0.f, 0.f};
+        bool found = false;
+        unsigned simSeed = args.seed;
+        for (int attempt = 0; attempt < 80 && !found; ++attempt, ++simSeed) {
+            world::SimParams sp;
+            sp.resolution = 128;
+            sp.seed = simSeed;
+            if (!sim.init(world, sp)) { std::fprintf(stderr, "worldgen_screenshot: simulation init failed\n"); return 1; }
+            for (int i = 0; i < 200; ++i) sim.step(spring, 1.f);
+            sim.serialize(blobSpring);
+            for (int i = 0; i < 500; ++i) sim.step(summer, 1.f);
+            sim.serialize(blobDry);
+            for (int k = 0; k < 40; ++k) { // strike after strike (one rising flash edge each)
+                world::SimInputs flash = storm;
+                flash.lightningFlash = 1.f;
+                sim.step(flash, 0.5f);
+                sim.step(storm, 0.5f);
+                if (sim.stats().ignitions == 0) continue;
+                const std::vector<render::FireSource> fs = sim.fireSources(1, 1);
+                if (!fs.empty() && std::fabs(fs.front().position.x) < world.sizeX * 0.30f &&
+                    std::fabs(fs.front().position.z) < world.sizeZ * 0.30f &&
+                    fs.front().position.y > world.waterLevelWorld + 1.f) {
+                    strike = fs.front().position;
+                    found = true;
+                }
+                break; // first ignition decides: in view -> accept, else next simulation seed
+            }
+        }
+        if (!found) { std::fprintf(stderr, "worldgen_screenshot: firestory: no usable lightning strike found\n"); return 1; }
+        std::fprintf(stderr, "worldgen_screenshot: firestory: simulation seed %u, strike %d at (%.1f, %.1f, %.1f)\n",
+                     simSeed - 1, sim.stats().strikes, strike.x, strike.y, strike.z);
+        auto logState = [&](const char* what) {
+            const world::SimStats st = sim.stats();
+            std::fprintf(stderr, "worldgen_screenshot: firestory: %-9s burning %d burnt %d of %d cells, vegetation %.2f, hash %016llx\n",
+                         what, st.burningCells, st.burntCells, st.cells, st.meanVegetation,
+                         static_cast<unsigned long long>(sim.hash()));
+        };
+        for (int i = 0; i < 8; ++i) sim.step(storm, 1.f);
+        sim.serialize(blobIgnition);
+        logState("ignition");
+        for (int i = 0; i < 52; ++i) sim.step(storm, 1.f);
+        sim.serialize(blobWildfire);
+        logState("wildfire");
+        for (int i = 0; i < 600 && sim.stats().burningCells > 0; ++i) sim.step(cooldown, 1.f);
+        for (int i = 0; i < 30; ++i) sim.step(cooldown, 1.f);
+        sim.serialize(blobAfter);
+        logState("aftermath");
+
+        // one camera for all five frames: centred on the final burn scar (centroid + radius of the
+        // burnt cells), upwind and a little to the side, so the whole fire front stays in view
+        float scx = strike.x, scz = strike.z, scr = 10.f;
+        {
+            double sx = 0.0, sz = 0.0;
+            int n = 0;
+            for (float z = -world.sizeZ * 0.5f; z < world.sizeZ * 0.5f; z += 1.f)
+                for (float x = -world.sizeX * 0.5f; x < world.sizeX * 0.5f; x += 1.f)
+                    if (sim.charAt(x, z) > 0.5f) { sx += x; sz += z; ++n; }
+            if (n > 0) {
+                scx = static_cast<float>(sx / n);
+                scz = static_cast<float>(sz / n);
+                // robust radius: 85th percentile of the distances (a lone spot fire must not push the camera away)
+                std::vector<float> dist;
+                for (float z = -world.sizeZ * 0.5f; z < world.sizeZ * 0.5f; z += 1.f)
+                    for (float x = -world.sizeX * 0.5f; x < world.sizeX * 0.5f; x += 1.f)
+                        if (sim.charAt(x, z) > 0.5f) dist.push_back(std::hypot(x - scx, z - scz));
+                std::sort(dist.begin(), dist.end());
+                scr = std::max(10.f, dist[dist.size() * 85 / 100]);
+            }
+            std::fprintf(stderr, "worldgen_screenshot: firestory: burn scar centre (%.1f, %.1f), radius %.1f m\n", scx, scz, scr);
+        }
+        const float wdx = std::sin(storm.windDirection), wdz = std::cos(storm.windDirection);
+        const float camDist = std::max(48.f, scr * 2.4f + 22.f);
+        const float camX = scx - wdx * camDist + wdz * camDist * 0.30f, camZ = scz - wdz * camDist - wdx * camDist * 0.30f;
+        const float camGround = std::max(world.heightAt(camX, camZ), world.waterLevelWorld);
+        const float camHeight = camDist * 0.42f;
+        const fuhgl::math::Vec3 lookAt{scx, world.heightAt(scx, scz) + 1.f, scz};
+
+        struct FireShot { const char* name; const std::vector<unsigned char>* blob; weather::WeatherType type; float tod; bool bolt; };
+        const FireShot shots[] = {
+            {"spring", &blobSpring, weather::WeatherType::Clear, 11.5f, false},
+            {"storm", &blobDry, weather::WeatherType::Thunderstorm, 18.2f, true},
+            {"ignition", &blobIgnition, weather::WeatherType::Thunderstorm, 18.2f, false},
+            {"wildfire", &blobWildfire, weather::WeatherType::Thunderstorm, 18.4f, false},
+            {"aftermath", &blobAfter, weather::WeatherType::PartlyCloudy, 7.0f, false},
+        };
+        int frameNo = 0;
+        for (const FireShot& sh : shots) {
+            ++frameNo;
+            if (!args.only.empty() && args.only != sh.name) continue;
+            std::string err;
+            if (!sim.deserialize(*sh.blob, &err)) { std::fprintf(stderr, "worldgen_screenshot: restore failed: %s\n", err.c_str()); return 1; }
+            // burnt trees / bushes thin out (seeded per placement), nothing near the camera
+            std::vector<procedural::PlacedMesh> trees = world.trees, bushes = world.bushes;
+            std::uint32_t id = 0;
+            const auto burnt = [&](const procedural::PlacedMesh& pm) { return !sim.survives(pm.position.x, pm.position.z, id++); };
+            trees.erase(std::remove_if(trees.begin(), trees.end(), burnt), trees.end());
+            id = 100000u;
+            bushes.erase(std::remove_if(bushes.begin(), bushes.end(), burnt), bushes.end());
+            const auto nearCam = [&](const procedural::PlacedMesh& pm) {
+                return std::hypot(pm.position.x - camX, pm.position.z - camZ) < 12.f;
+            };
+            trees.erase(std::remove_if(trees.begin(), trees.end(), nearCam), trees.end());
+            bushes.erase(std::remove_if(bushes.begin(), bushes.end(), nearCam), bushes.end());
+
+            scene::Scene scene;
+            MeshArena arena;
+            const fuhgl::Texture splatTex = makeSplatAlbedoTex(
+                world, [&](const fuhgl::math::Vec3& c, float x, float z) { return sim.surfaceTint(c, x, z); });
+            fuhgl::render::Mesh terrainMesh;
+            terrainMesh.setMeshData(terrainMeshData(world));
+            {
+                scene::MeshEntry& te = scene.root().createChild("terrain").attach<scene::MeshComponent>().addMesh(&terrainMesh);
+                te.albedo = {1.f, 1.f, 1.f};
+                te.albedoTexture = &splatTex;
+                te.roughness = 1.f;
+                te.castShadow = true;
+                te.materialId = 1;
+            }
+            scene.root().effects.enable(render::Effect::Water);
+            scene::Node& wn = scene.root().createChild("lake");
+            wn.translation = {0.f, world.waterLevelWorld, 0.f};
+            scene::WaterComponent* water = &wn.attach<scene::WaterComponent>();
+            if (!water->surface.create(160, p.worldSize * 1.1f)) return 1;
+            water->surface.reflectionStrength = 0.2f;
+            water->surface.deepColor = {0.004f, 0.05f, 0.11f};
+            water->surface.shallowColor = {0.06f, 0.30f, 0.38f};
+            auto addPlant = [&](const std::string& prefix, const std::vector<procedural::PlacedMesh>& plants, std::uint32_t mid) {
+                for (std::size_t i = 0; i < plants.size(); ++i) {
+                    const procedural::PlacedMesh& t = plants[i];
+                    scene::Node& n = scene.root().createChild(prefix + std::to_string(i));
+                    n.translation = t.position;
+                    n.rotation = fuhgl::math::fromAxisAngle(t.rotY, {0.f, 1.f, 0.f});
+                    n.scale = {t.scale, t.scale, t.scale};
+                    scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(arena.add(world.meshOf(t)));
+                    e.albedo = sim.surfaceTint(t.tint * 0.5f, t.position.x, t.position.z) * 2.f; // drought browns the crowns
+                    e.roughness = 0.9f;
+                    e.castShadow = true;
+                    e.materialId = mid;
+                }
+            };
+            addPlant("tree", trees, 30);
+            addPlant("bush", bushes, 31);
+            addPlant("rock", world.rocks, 32);
+            // no instanced grass here: it is not driven by the simulation and would hide the burn scar
+            const std::vector<render::FireSource> fires = sim.fireSources(24, 4);
+            for (std::size_t i = 0; i < fires.size(); ++i) {
+                scene::FireComponent& fc = scene.root().createChild("fire" + std::to_string(i)).attach<scene::FireComponent>();
+                fc.fire = fires[i];
+                fc.fire.radius = std::min(fc.fire.radius, 2.5f);
+                fc.fire.height = 3.f + 5.f * fires[i].intensity;
+                fc.fire.intensity = 1.5f + fires[i].intensity;
+                fc.fire.plumeHeight = 3.f * fc.fire.height;
+                fc.fire.hazeStrength = 0.4f;
+                fc.emitLight = i < 6;
+                fc.lightIntensity = 40.f;
+                fc.lightRange = 18.f;
+            }
+            addSunAndSky(scene, cam, fuhgl::math::normalize(fuhgl::math::Vec3{-0.35f, 0.35f, 0.85f}));
+            scene::WeatherComponent& wcomp = scene.root().createChild("weather").attach<scene::WeatherComponent>();
+            wcomp.system = weather::WeatherSystem(args.seed);
+            weather::WeatherParams wp = weather::presetFor(sh.type);
+            wp.rainIntensity = 0.f; // dry thunderstorm: lightning without rain
+            wp.fogDensity = 0.0009f;
+            wp.wetness = sh.type == weather::WeatherType::PartlyCloudy ? 0.5f : 0.f;
+            if (sh.type == weather::WeatherType::Thunderstorm) wp.cloudCoverage = 0.85f;
+            if (sh.type == weather::WeatherType::PartlyCloudy) wp.cloudCoverage = 0.5f;
+            wcomp.system.setDayOfYear(200);
+            wcomp.system.setParams(wp);
+            wcomp.system.setTimeOfDay(sh.tod);
+            for (render::Effect e : {render::Effect::Sky, render::Effect::VolumetricFog, render::Effect::Bloom,
+                                     render::Effect::Fire, render::Effect::HeatHaze, render::Effect::Lightning})
+                scene.root().effects.enable(e);
+            scene.root().effects.params.bloomThreshold = 1.4f;
+            scene.root().effects.params.shadowCenter = {strike.x, strike.y, strike.z};
+            scene.root().effects.params.shadowRadius = 120.f;
+            renderer.bloomThreshold = 1.4f;
+            renderer.volumetricSteps = 32;
+            renderer.volumetricMaxDist = 220.f;
+
+            // the strike frame: time the weather system's flash into the last rendered frame and put
+            // the bolt on the cell the simulation picked
+            fuhgl::render::Mesh boltMesh;
+            if (sh.bolt) {
+                weather::WeatherSystem probe = wcomp.system;
+                int k = 0;
+                while (k < 20000 && !(k >= args.frames && probe.lightningFlash() > 0.45f && probe.lightningFlash() < 0.7f)) { probe.update(1.f / 60.f); ++k; }
+                for (int i = 0; i < k - args.frames + 1; ++i) wcomp.system.update(1.f / 60.f);
+                const fuhgl::math::Vec3 dir{0.08f, -1.f, 0.05f};
+                boltMesh.setMeshData(weather::makeLightningBolt(args.seed * 7u + 3u, dir, 30.f));
+                scene::Node& bn = scene.root().createChild("bolt");
+                bn.scale = {1.0f, 3.2f, 1.0f}; // 96 m tall, thin; the bolt ends on the strike cell
+                bn.translation = strike + fuhgl::math::Vec3{-0.08f * 30.f * bn.scale.x, 30.f * bn.scale.y, -0.05f * 30.f * bn.scale.z};
+                scene::MeshEntry& be = bn.attach<scene::MeshComponent>().addMesh(&boltMesh);
+                be.castShadow = false;
+                be.materialId = 0;
+                be.emissive = {14.f, 16.f, 22.f};
+            }
+            cam.position = {camX, camGround + camHeight, camZ};
+            aimAt(cam, lookAt);
+            const std::string path = args.prefix + "_fire_" + std::to_string(frameNo) + "_" + sh.name + ".png";
+            renderer.resetTemporalHistory();
+            if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, path, &water->surface, &env, &wcomp.system)) {
+                std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", path.c_str());
+                return 1;
+            }
+            std::fprintf(stderr, "worldgen_screenshot: wrote %s (%zu fires, %zu trees)\n", path.c_str(), fires.size(), trees.size());
+        }
     }
 
     // --- tropical: a big sea bay with a fishing village on the west beach, rendered at

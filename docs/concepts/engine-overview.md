@@ -1,12 +1,30 @@
 # Engine overview
 
-FuhGlGraphics is a **procedural real-time world engine**: it can generate a world from a seed,
-stream it to the GPU, simulate weather and fire on it, render it with a deferred PBR pipeline, and
-be edited by a human or driven by an LLM — all through the same scene graph and command system.
+**A seed becomes a living world** — and this page shows how, in one picture first and in detail after.
 
-This page explains how the pieces work together, following four lifecycles. Each diagram was
-checked against the code; the file that implements a step is named next to it. For the module
-layering see [Architecture](architecture.md).
+```
+Seed ─► Generate ─► Stream ─► Simulate ─► Render ─► Edit ─► Control
+        procedural/  world/     world/      render/   tools/    mcp/
+        (CPU data)   streaming  weather/    (render   editor    command/
+                                            graph)
+```
+
+![Seed 1337: one generateWorld() call, rendered](../images/showcase/hero.png)
+
+## How it actually works
+
+- **Data first.** `generateWorld()` returns plain CPU data (`GeneratedWorld`). It needs no GL context; the
+  streamer, the simulation and the renderer all read that same data.
+- **Time is fixed-step.** The simulation advances in fixed steps on one coarse grid (moisture, vegetation,
+  fuel, fire); the renderer only reads its fields.
+- **One frame is one render graph.** The passes are declared once, ordered and timed by the graph
+  ([frame lifecycle](#frame-lifecycle)).
+- **One command model.** The editor and the MCP tools change state through `command::CommandStack`
+  where the host binds it ([MCP lifecycle](#mcp-lifecycle)).
+- **You own the loop.** There is no `Engine` object; applications call `update` on the systems they use.
+
+The sections below follow the four lifecycles; each diagram was checked against the code and names the file that
+implements a step. For the module layering see [Architecture](architecture.md).
 
 ## The five pillars
 
@@ -104,7 +122,7 @@ Culling / LOD               terrain + object LOD steps per chunk, per-kind draw 
 Rendering                   the normal frame lifecycle above
 ```
 
-- **Determinism.** The same seed, parameters and world version give the same world; `worldHash()`
+- **Determinism.** The same seed, parameters and engine version give the same world; `worldHash()`
   fingerprints every stage so a mismatch names the stage that diverged. See
   [Procedural worlds](procedural-worlds.md#determinism).
 - **Asset generation** in the sense of "meshes for the GPU" happens in the chunk builders
@@ -177,8 +195,9 @@ See [Editor automation](../editor/automation.md) for the tools and examples.
 - There is no single `Engine` object or fixed main loop; applications wire the systems
   themselves (the order above is a convention, shown in `tools/editor` and `examples/`).
 - Node-level culling is CPU-side; only instance batches are GPU-culled.
-- The coupled simulation, world generation and weather are not yet reachable from the stock MCP
-  server or the editor UI.
+- World generation is reachable from the stock MCP server (`procedural_worldgen`) and from the editor's
+  World tab. The coupled simulation and the weather system are not: the `sim_*` / `weather_*` tools exist
+  but need an application that binds them, and neither the stock server nor the editor console does.
 
 ## Related systems
 

@@ -72,6 +72,9 @@ public:
     // --- actions (menu + MCP/tests) -------------------------------------------------------
     /// Console tab: `help`, `tools`, `<tool> {json}` through the in-process MCP catalog.
     void runCommand(const std::string& line);
+    /// Shows right-hand tab `index` (0 Inspector, 1 World, 2 Assets, 3 Animation, 4 Profiler, 5 Console, 6 Log;
+    /// clamped). Used by `--tab` of the headless screenshot mode.
+    void showRightTab(int index);
     ui::TextArea& consoleOutput() { return *consoleOut_; }
     /// Asset browser: lists the current directory (folders first, ".." = parent); files shown are
     /// .fasset/.glb/.gltf/.png/.jpg. The directory follows the project when it changes.
