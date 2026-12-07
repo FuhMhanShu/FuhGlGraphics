@@ -98,6 +98,13 @@ jobs:
       - name: Headless GL smoke tests (label "gl_context")
         run: FUHGL_BACKEND=surfaceless ctest --test-dir build --output-on-failure -L gl_context
 
+      # PI-3: the same renderer programs with every 330 shader converted to GLSL 1.40 (GL 3.1 / Pi 4 path).
+      # Needs FuhGLCore with gl::makeGlslVariant() (Shader::compile() performs the conversion).
+      - name: GLSL 1.40 variants (renderer programs built from converted shaders)
+        run: |
+          FUHGL_GLSL_TARGET=140 FUHGL_BACKEND=surfaceless ctest --test-dir build --output-on-failure \
+            -R "fuhglgraphics_gl_smoke_(shader_library|render|tonemap|bloom|shader_variants)$"
+
   # Render the G3 reference screenshots (docs/images/) headless and upload them as an
   # artifact for review; the checked-in copies live in docs/images/.
   docs-screenshots:

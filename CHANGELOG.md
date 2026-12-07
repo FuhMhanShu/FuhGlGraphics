@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Raspberry Pi port, PI-3: GLSL variants)
+
+- The embedded `#version 330 core` shaders now also run as **GLSL 1.40** (desktop GL 3.1, Mesa V3D on the Pi 4) and **3.10 es**. The conversion lives in FuhGLCore (`gl::makeGlslVariant()`, applied by `Shader::compile()` below GL 3.3 or with `FUHGL_GLSL_TARGET=330|140|310es`); on GL >= 3.3 the shader text is unchanged. `ShaderLibrary` adds the GLSL target to the program-binary cache key for non-330 targets (the 330 key is unchanged).
+- Compute and other `#version 430` shaders are not converted and stay GL >= 4.3 (CPU fallbacks: particles, GPU skinning, instance culling, see `effectSupported()`).
+- Test `gl_smoke_shader_variants`: every standalone 330 vertex/fragment shader compiles headless as 330, 1.40 and 3.10 es; the set of 430 shaders is pinned. CI additionally runs the renderer smoke tests with `FUHGL_GLSL_TARGET=140`. Programs the renderer assembles in C++ (G-buffer, lighting, SSR) are covered by that CI step, not by the standalone test. With the 3.10 es target a program that mixes a 430 stage with a converted stage fails to link; that combination only exists on GL >= 4.3 desktop contexts.
+- `deferred/upscale.frag`: explicit `float(i - 1)` instead of an implicit int-to-float conversion (GLSL ES forbids it; result unchanged).
+
 ### Added (editor: CSG, world generator, weather, ambient life, population)
 
 - **World tab** in the editor with four panels: CSG recipe editor (parts, operations, resolution, UVs; Create / Load / Update undoable), world generator with all `procedural_worldgen` settings and presets, weather (type, parameters, time of day, auto-advance) and the ambient-life runtime (birds, fish, butterflies, fireflies, particles) on the generated world. *Add* menu: Cylinder, Cone, Torus, CSG shape. German translations included. Docs: `docs/editor/world-generation.md`.

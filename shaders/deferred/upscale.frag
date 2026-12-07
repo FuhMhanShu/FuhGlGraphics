@@ -19,10 +19,10 @@ void main() {
     int k = 0;
     for (int j = 0; j < 3; ++j)
         for (int i = 0; i < 3; ++i) {
-            float wx = (i == 1) ? 1.0 : sin(3.14159265 * (i - 1 - f.x)) / (3.14159265 * (i - 1 - f.x)) *
-                                     sin(3.14159265 * (i - 1 - f.x) * 0.5) / (3.14159265 * (i - 1 - f.x) * 0.5);
-            float wy = (j == 1) ? 1.0 : sin(3.14159265 * (j - 1 - f.y)) / (3.14159265 * (j - 1 - f.y)) *
-                                     sin(3.14159265 * (j - 1 - f.y) * 0.5) / (3.14159265 * (j - 1 - f.y) * 0.5);
+            float wx = (i == 1) ? 1.0 : sin(3.14159265 * (float(i - 1) - f.x)) / (3.14159265 * (float(i - 1) - f.x)) *
+                                     sin(3.14159265 * (float(i - 1) - f.x) * 0.5) / (3.14159265 * (float(i - 1) - f.x) * 0.5);
+            float wy = (j == 1) ? 1.0 : sin(3.14159265 * (float(j - 1) - f.y)) / (3.14159265 * (float(j - 1) - f.y)) *
+                                     sin(3.14159265 * (float(j - 1) - f.y) * 0.5) / (3.14159265 * (float(j - 1) - f.y) * 0.5);
             float w = wx * wy;
             vec2 tuv = (base + vec2(float(i), float(j)) + 0.5) / uSrcSize;
             tap[k] = texture(uSrc, clamp(tuv, vec2(0.001), vec2(0.999))).rgb;
