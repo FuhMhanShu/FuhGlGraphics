@@ -9,6 +9,7 @@ int main() {
     runPostPassTests();
     runSceneTests();
     runWorldStreamingTests();
+    runTierProfileTests();
     runIoTests();
     runImageDecoderTests();
     runParticlesTests();

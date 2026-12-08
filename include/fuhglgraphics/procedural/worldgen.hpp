@@ -28,6 +28,7 @@
 #include <fuhgl/render/mesh.hpp>
 
 #include <cstdint>
+#include <atomic>
 #include <functional>
 #include <string>
 #include <utility>
@@ -76,6 +77,7 @@ struct WorldStageRecord {
 struct WorldGenReport {
     std::vector<WorldStageRecord> stages;
     double totalMs = 0.0;
+    bool cancelled = false; ///< PI-5: stopped by WorldGenParams::cancel before all stages ran
     /// @brief First stage whose hash differs from `other` (Done when equal throughout).
     WorldStage firstDivergence(const WorldGenReport& other) const;
 };
@@ -137,6 +139,14 @@ struct WorldGenParams {
     int workerThreads = 0;
     /// Phase 11: stop after this stage (fast previews: terrain only, terrain + climate, ...).
     WorldStage stopAfter = WorldStage::Done;
+    /// PI-5: loading bar. Called after each stage with the finished stage and the approximate share
+    /// [0,1] of the whole generation that is done (fixed weights per stage, measured on the preset
+    /// world with bench_worldgen — a progress estimate, not a time prediction). Runtime-only.
+    std::function<void(WorldStage stage, float fraction)> progress;
+    /// PI-5: cooperative cancel. Checked between stages: when it reads true after a stage, the
+    /// pipeline stops there (like stopAfter), GeneratedWorld::cancelled / WorldGenReport::cancelled
+    /// are set. A stage that is running is NOT interrupted. Runtime-only, not serialized.
+    const std::atomic<bool>* cancel = nullptr;
     /// Phase 11: hooks called after each stage (runtime-only, not serialized).
     std::vector<WorldStageHook> stageHooks;
     int rockCount = 40;           ///< scattered rocks on steep/rocky splatmask areas (0 = off)
@@ -293,6 +303,7 @@ struct PlacedCity {
 struct GeneratedWorld {
     WorldGenParams::Mode mode = WorldGenParams::Mode::Landscape;
     unsigned seed = 0;
+    bool cancelled = false; ///< PI-5: generation stopped early by WorldGenParams::cancel (not part of worldHash)
 
     // --- landscape terrain (mode == Landscape) ---
     std::vector<float> heightmap;          ///< gridW*gridH samples, row-major (index = x + gridW*z), [0,1]

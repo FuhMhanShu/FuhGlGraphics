@@ -125,6 +125,38 @@ void testGoldenWorldHash() {
     CHECK(h.exact == 0x226d377ce411262full); // bit-identical world (dmath + no contraction)
 }
 
+// PI-5: progress callback (monotonic, ends at 1) and cooperative cancel between stages. Neither may
+// change the generated data of the stages that did run.
+void testProgressAndCancel() {
+    WorldGenParams p = landscapeParams();
+    std::vector<float> fr;
+    std::vector<WorldStage> st;
+    p.progress = [&](WorldStage s, float f) { st.push_back(s); fr.push_back(f); };
+    const GeneratedWorld full = generateWorld(p);
+    CHECK(!full.cancelled);
+    CHECK(!fr.empty());
+    for (std::size_t i = 1; i < fr.size(); ++i) CHECK(fr[i] >= fr[i - 1]);
+    CHECK(fr.back() == 1.f);
+
+    // cancel requested from the progress callback after the first stage
+    std::atomic<bool> cancel{false};
+    WorldGenParams q = landscapeParams();
+    q.cancel = &cancel;
+    q.progress = [&](WorldStage, float) { cancel.store(true); };
+    WorldGenReport rep;
+    const GeneratedWorld part = generateWorld(q, &rep);
+    CHECK(part.cancelled);
+    CHECK(rep.cancelled);
+    CHECK(rep.stages.size() == 1); // stopped right after Terrain
+    CHECK(part.trees.empty()); // vegetation stage did not run
+
+    // a cancel that is never set changes nothing: same hash as without the pointer
+    std::atomic<bool> never{false};
+    WorldGenParams r = landscapeParams();
+    r.cancel = &never;
+    CHECK(worldHash(generateWorld(r)).exact == worldHash(full).exact);
+}
+
 } // namespace
 
 void runWorldgenDeterminismTests() {
@@ -133,4 +165,5 @@ void runWorldgenDeterminismTests() {
     testSeedChangesTheWorld();
     testStageHashesAreRecorded();
     testGoldenWorldHash();
+    testProgressAndCancel();
 }

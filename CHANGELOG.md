@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Raspberry Pi port, PI-5: tier scaling)
+
+- `world/tier_profile.hpp`: `HardwareTier` (Low/Mid/High) with `detectHardwareTier(version, features)`, `tierProfile()` (streaming radius, upload budget and slices, LOD steps, draw distances, worker threads, CPU cache, decor density, max texture size) and `applyTierToWorldGen()`. Only decorative counts change (`clutterCount`, `grassBlades`); terrain, climate, settlements, roads, buildings, trees, bushes and rocks never do (P10). `test_tier_profile` pins identical per-stage hashes (Terrain..Vegetation) on all tiers. All values are provisional, not measured on a Pi.
+- `chooseTextureCodec(features)`: BC (desktop) > ASTC > ETC2 > raw. Only the choice exists; there is no ETC2/ASTC encoder yet.
+- `WorldGenParams::progress` (stage + fraction for a loading bar) and `WorldGenParams::cancel` (checked between stages, sets `GeneratedWorld::cancelled` / `WorldGenReport::cancelled`; a running stage is not interrupted).
+
 ### Added (Raspberry Pi port, PI-6: ARM64 CI, determinism, benchmark)
 
 - CI: `build-and-test` also runs on a native Linux ARM64 runner (`ubuntu-24.04-arm`): unit tests including the golden world hashes, layering/doc checks, MCP smoke. macOS (Apple arm64) already covered the hashes on ARM; this adds GCC on aarch64.

@@ -526,6 +526,20 @@ std::vector<fuhgl::math::Vec2> poissonScatter(float half, float minDist, int max
 
 // Phase 11: stage bookkeeping — timing, cumulative hash (when a report is requested), hooks,
 // stopAfter. stage() returns false when the pipeline must stop here.
+// PI-5: cumulative share of the total generation time after each stage (preset world, bench_worldgen:
+// terrain 5 %, hydrology 1 %, climate 1 %, settlements 36 %, vegetation 53 %, life 4 %). Rounded.
+float progressAfter(WorldStage s) {
+    switch (s) {
+        case WorldStage::Terrain: return 0.05f;
+        case WorldStage::Hydrology: return 0.06f;
+        case WorldStage::Climate: return 0.07f;
+        case WorldStage::Settlements: return 0.43f;
+        case WorldStage::Vegetation: return 0.96f;
+        case WorldStage::Life: case WorldStage::City: case WorldStage::Done: return 1.f;
+    }
+    return 1.f;
+}
+
 struct StageRunner {
     const WorldGenParams& p;
     GeneratedWorld& w;
@@ -544,7 +558,14 @@ struct StageRunner {
             report->totalMs += r.ms;
         }
         t0 = std::chrono::steady_clock::now(); // hooks + hashing are not billed to the next stage
-        return p.stopAfter != s;
+        if (p.progress) p.progress(s, progressAfter(s));
+        if (p.stopAfter == s) return false;
+        if (p.cancel && p.cancel->load(std::memory_order_relaxed) && s != WorldStage::Life && s != WorldStage::City) {
+            w.cancelled = true;
+            if (report) report->cancelled = true;
+            return false;
+        }
+        return true;
     }
 };
 

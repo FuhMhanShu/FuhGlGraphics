@@ -5,6 +5,7 @@ add_executable(fuhglgraphics_tests
     test_postpass.cpp
     test_scene.cpp
     test_world_streaming.cpp
+    test_tier_profile.cpp
     test_io.cpp
     test_io_image.cpp
     test_particles.cpp

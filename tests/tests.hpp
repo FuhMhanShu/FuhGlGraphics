@@ -7,6 +7,7 @@ void runRenderTests();
 void runPostPassTests();
 void runSceneTests();
 void runWorldStreamingTests();
+void runTierProfileTests();
 void runIoTests();
 void runImageDecoderTests();
 void runParticlesTests();
