@@ -13,6 +13,7 @@
 
 #include "streaming.hpp"
 #include "../procedural/worldgen.hpp"
+#include "../render/hardware_tier.hpp"
 
 #include <fuhgl/gl/info.hpp>
 
@@ -20,15 +21,9 @@
 
 namespace fuhglgraphics::world {
 
-/// @brief Device class. Low = Pi 4/5 class (GL 3.1 / GLES 3.1), Mid = ~2020 PC (GL 3.3 - 4.2),
-/// High = GL 4.3+ with compute. Detection gives the *capability* tier; an app or settings menu may
-/// pick a lower one (a 2020 PC with GL 4.6 is detected High and may still run Mid).
-enum class HardwareTier { Low, Mid, High };
-const char* hardwareTierName(HardwareTier t);
-
-/// @brief Capability tier from version + feature flags only (the GL loader is desktop GL: a GLES 3.1
-/// context reports its version too and lands in Low) (pure, no GL calls, unit-testable).
-HardwareTier detectHardwareTier(const fuhgl::gl::Version& version, const fuhgl::gl::Features& f);
+using render::HardwareTier;           // defined in render/hardware_tier.hpp (the renderer gates effects by it too)
+using render::hardwareTierName;
+using render::detectHardwareTier;
 
 /// @brief Texture codec a device can sample directly. Raw = uncompressed RGBA8 (always works).
 /// Only the *choice* is implemented here; there is no ETC2/ASTC encoder yet, so on ARM the

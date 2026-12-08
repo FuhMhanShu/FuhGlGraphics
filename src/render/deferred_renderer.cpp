@@ -1368,6 +1368,12 @@ void DeferredRenderer::renderGBufferPass() {
     temporal_.setPrevViewProj(fuhgl::math::jitterViewProj(s.camera->viewProj(s.aspect), s.jitter));
 }
 
+void DeferredRenderer::renderFrame(const FrameInputs& in) {
+    if (!in.scene) return;
+    render(*in.scene, in.materialIds, in.castShadow, in.particleSystems, in.lightProbes, in.decals, in.water,
+           in.skins, in.subsurface, in.weather, in.simTint);
+}
+
 void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
                               const std::vector<std::uint32_t>* materialIds,
                               const std::vector<bool>* castShadow,

@@ -1,6 +1,7 @@
 #include "fuhglgraphics/render/gpu_profiler.hpp"
 
 #include <fuhgl/gl/debug.hpp>
+#include <fuhgl/gl/info.hpp>
 #include <fuhgl/gl/loader.hpp>
 #include <fuhgl/gl/types.hpp>
 
@@ -200,7 +201,10 @@ void GpuProfiler::create(bool useGl, int framesInFlight) {
     im.gl = useGl;
     if (useGl) {
         auto& f = fuhgl::gl::functions();
-        im.timers = f.glGenQueries && f.glDeleteQueries && f.glQueryCounter && f.glGetQueryObjectui64v;
+        // PI-4: timer queries are optional. Pi 4 (Mesa V3D, GL 3.1) may lack GL_ARB_timer_query; a loader
+        // that resolved the entry points anyway must not make the profiler issue unsupported calls.
+        im.timers = f.glGenQueries && f.glDeleteQueries && f.glQueryCounter && f.glGetQueryObjectui64v &&
+                    fuhgl::gl::queryDeviceInfo().features.timerQuery;
     } else {
         im.timers = false;
     }

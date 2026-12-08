@@ -4,15 +4,6 @@
 
 namespace fuhglgraphics::world {
 
-const char* hardwareTierName(HardwareTier t) {
-    switch (t) {
-        case HardwareTier::Low: return "low";
-        case HardwareTier::Mid: return "mid";
-        case HardwareTier::High: return "high";
-    }
-    return "?";
-}
-
 const char* textureCodecName(TextureCodec c) {
     switch (c) {
         case TextureCodec::Raw: return "raw";
@@ -21,12 +12,6 @@ const char* textureCodecName(TextureCodec c) {
         case TextureCodec::Astc: return "astc";
     }
     return "?";
-}
-
-HardwareTier detectHardwareTier(const fuhgl::gl::Version& v, const fuhgl::gl::Features& f) {
-    if (!v.atLeast(3, 3)) return HardwareTier::Low;   // Pi 4 / Mesa V3D: GL 3.1, GLES 3.1
-    if (v.atLeast(4, 3) && f.compute) return HardwareTier::High;
-    return HardwareTier::Mid;
 }
 
 TextureCodec chooseTextureCodec(const fuhgl::gl::Features& f) {

@@ -21,6 +21,7 @@
 #include "debug_hud.hpp"
 #include "decals.hpp"
 #include "effects.hpp"
+#include "frame_renderer.hpp"
 #include "temporal.hpp"
 #include "fire.hpp"
 #include "glass.hpp"
@@ -90,10 +91,10 @@ inline constexpr int kTextureUnitSimFields = 2;
 /// then per frame fill a fuhgl::render::SceneView and call render(scene).
 /// The frame lands LDR-tonemapped in output(); the extended G-buffer and the HDR
 /// image are exposed for inspection and for later features (G8 decals, ...).
-class DeferredRenderer {
+class DeferredRenderer : public IFrameRenderer {
 public:
     DeferredRenderer();
-    ~DeferredRenderer();
+    ~DeferredRenderer() override;
 
     DeferredRenderer(const DeferredRenderer&) = delete;
     DeferredRenderer& operator=(const DeferredRenderer&) = delete;
@@ -103,9 +104,9 @@ public:
     /// @brief Creates the G-buffer + post chain at `width` x `height` output size.
     /// `msaaSamples` > 0 enables a multisampled G-buffer with resolve (Effect::Msaa).
     /// Needs a current GL context with GL >= 3.3.
-    bool create(int width, int height, int msaaSamples = 0);
+    bool create(int width, int height, int msaaSamples = 0) override;
     /// @brief Recreates all targets at a new output size (MSAA setting is kept).
-    void resize(int width, int height);
+    void resize(int width, int height) override;
 
     /// @brief Renders one full frame into output(): shadow depth pass (if enabled)
     /// -> G-buffer -> MSAA resolve -> post graph (lighting -> TAA -> upscale -> tonemap).
@@ -146,9 +147,9 @@ public:
                 const std::vector<bool>* simTint = nullptr); // 12d sim-field tint opt-in, parallel to scene.items (FrameData::simTint)
 
     /// @brief LDR output target (RGBA8, tonemapped when Effect::Tonemap is on).
-    fuhgl::Framebuffer& output();
-    int width() const { return width_; }
-    int height() const { return height_; }
+    fuhgl::Framebuffer& output() override;
+    int width() const override { return width_; }
+    int height() const override { return height_; }
     int msaaSamples() const { return msaa_; }
     /// @brief Internal (pre-upscale) resolution = output size * renderScale.
     /// @brief Statistics of the last clustered-lighting build (zeros while it is off or unused).
@@ -294,13 +295,17 @@ public:
     /// @brief Enables/disables one effect. Unsupported effects are refused with a
     /// warning and stay off (graceful degradation). Effect::Msaa is a create()
     /// parameter and cannot be toggled at runtime.
-    void setEffectEnabled(Effect e, bool on);
+    void setEffectEnabled(Effect e, bool on) override;
     /// @brief True when the effect is both requested and supported by the current GPU.
     bool effectEnabled(Effect e) const;
     /// @brief Enables/disables all effects at once (still capability-gated).
     void setAllEffects(bool on);
     /// @brief True when the current GPU can run this effect at all (pure mapping, F39).
-    bool effectSupported(Effect e) const { return render::effectSupported(e, glMajor_, glMinor_); }
+    bool effectSupported(Effect e) const override { return render::effectSupported(e, glMajor_, glMinor_); }
+
+    /// @brief PI-4: IFrameRenderer entry point — forwards FrameInputs to render().
+    void renderFrame(const FrameInputs& in) override;
+    RendererKind kind() const override { return RendererKind::Deferred; }
 
     // --- shadows on the FuhGLCore F45 shadow kit (ShadowMap/CascadeShadowMap are thin
     // wrappers over ShadowTarget there; CubeShadowMap covers point lights) -------------

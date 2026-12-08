@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Raspberry Pi port, PI-4 foundations)
+
+- `render/frame_renderer.hpp`: `IFrameRenderer` (create/resize/`renderFrame(FrameInputs)`/output/effect gating/`kind()`); `DeferredRenderer` implements it, `render()` is unchanged. The Low-Tier `LowRenderer` (on the FuhGLCore ForwardRenderer) is NOT implemented yet.
+- `render/hardware_tier.hpp`: `HardwareTier` + `detectHardwareTier()` (moved here from `world/`, still usable as `world::HardwareTier`), `effectAllowedOnTier()` (Low keeps tonemap, upscale, shadows, CSM, particles, water, sky, HUD) and `effectSupported(effect, DeviceInfo, tier)` = GL version gate + tier gate.
+- `GpuProfiler`: GPU timer queries are only used when the device reports them (`gl::Features::timerQuery`), not merely because the entry points resolved.
+
 ### Added (Raspberry Pi port, PI-5: tier scaling)
 
 - `world/tier_profile.hpp`: `HardwareTier` (Low/Mid/High) with `detectHardwareTier(version, features)`, `tierProfile()` (streaming radius, upload budget and slices, LOD steps, draw distances, worker threads, CPU cache, decor density, max texture size) and `applyTierToWorldGen()`. Only decorative counts change (`clutterCount`, `grassBlades`); terrain, climate, settlements, roads, buildings, trees, bushes and rocks never do (P10). `test_tier_profile` pins identical per-stage hashes (Terrain..Vegetation) on all tiers. All values are provisional, not measured on a Pi.
