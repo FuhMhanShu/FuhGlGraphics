@@ -10,7 +10,7 @@
 #include <cmath>
 #include <cstring>
 
-#if defined(__AVX2__) && defined(__FMA__)
+#if defined(__AVX2__)
 #include <immintrin.h>
 #define FUHGL_MORPH_AVX2 1
 #elif defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
@@ -36,7 +36,9 @@ void axpy(float* y, const float* x, float a, std::uint32_t n) {
 #if defined(FUHGL_MORPH_AVX2)
     const __m256 va = _mm256_set1_ps(a);
     for (; i + 8 <= n; i += 8)
-        _mm256_storeu_ps(y + i, _mm256_fmadd_ps(va, _mm256_loadu_ps(x + i), _mm256_loadu_ps(y + i)));
+        // mul + add, NOT fmadd: one rounding per operation keeps the result bit-identical to the SSE2/NEON/scalar
+        // paths and to the reference (x86 = ARM, see CMakeLists.txt -ffp-contract=off)
+        _mm256_storeu_ps(y + i, _mm256_add_ps(_mm256_loadu_ps(y + i), _mm256_mul_ps(va, _mm256_loadu_ps(x + i))));
 #elif defined(FUHGL_MORPH_SSE2)
     const __m128 va = _mm_set1_ps(a);
     for (; i + 4 <= n; i += 4)
@@ -180,7 +182,7 @@ void applyMorphsReference(const CharacterLod& lod, const std::vector<ActiveMorph
 
 const char* morphSimdPath() {
 #if defined(FUHGL_MORPH_AVX2)
-    return "avx2+fma";
+    return "avx2";
 #elif defined(FUHGL_MORPH_SSE2)
     return "sse2";
 #elif defined(FUHGL_MORPH_NEON)

@@ -60,7 +60,7 @@ void applyMorphs(const CharacterLod& lod, const std::vector<ActiveMorph>& active
 void applyMorphsReference(const CharacterLod& lod, const std::vector<ActiveMorph>& active,
                           MorphedMesh& out);
 
-/// @brief Name of the SIMD path compiled in ("avx2+fma", "sse2", "neon" or "scalar").
+/// @brief Name of the SIMD path compiled in ("avx2", "sse2", "neon" or "scalar").
 const char* morphSimdPath();
 
 // --- GPU morphing (vertex-major CSR) ----------------------------------------------------
