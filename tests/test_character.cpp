@@ -158,7 +158,7 @@ void testMorphing(const ch::CharacterAsset& a) {
         eGpu = std::fmax(eGpu, std::fabs(m1.px[v] - gpu.px[v]) + std::fabs(m1.py[v] - gpu.py[v]) + std::fabs(m1.pz[v] - gpu.pz[v]));
         eN = std::fmax(eN, std::fabs(fuhgl::math::length(Vec3{m1.nx[v], m1.ny[v], m1.nz[v]}) - 1.f));
     }
-    CHECK(eSimd < 1e-5f);
+    CHECK(eSimd == 0.f); // every SIMD path (AVX2, SSE2, NEON) is bit-identical to the scalar reference
     CHECK(eGpu < 1e-3f);
     CHECK(eN < 1e-4f);
     CHECK(gb.byteSize() > 0);

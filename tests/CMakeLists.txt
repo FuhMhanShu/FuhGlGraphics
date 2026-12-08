@@ -351,6 +351,12 @@ target_link_libraries(fuhglgraphics_gl_smoke_shader_library PRIVATE fuhglgraphic
 add_test(NAME fuhglgraphics_gl_smoke_shader_library COMMAND fuhglgraphics_gl_smoke_shader_library)
 set_tests_properties(fuhglgraphics_gl_smoke_shader_library PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 
+# PI-6: world generation benchmark (label "bench": not part of the "unit" run; CI passes --max-ms).
+add_executable(fuhglgraphics_bench_worldgen bench_worldgen.cpp)
+target_link_libraries(fuhglgraphics_bench_worldgen PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_bench_worldgen COMMAND fuhglgraphics_bench_worldgen --runs 1)
+set_tests_properties(fuhglgraphics_bench_worldgen PROPERTIES LABELS "bench")
+
 # PI-3: every embedded 330 shader compiled as GLSL 1.40 / 3.10 es (Low-Tier set must pass).
 add_executable(fuhglgraphics_gl_smoke_shader_variants gl_smoke_shader_variants.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_shader_variants PRIVATE fuhglgraphics)
