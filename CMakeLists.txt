@@ -77,6 +77,7 @@ add_library(fuhglgraphics STATIC
     src/scene/scene_query.cpp
     src/scene/scene.cpp
     src/world/streaming.cpp
+    src/world/tier_profile.cpp
     src/world/simulation.cpp
     src/world/sim_runtime.cpp
     src/scene/picking.cpp

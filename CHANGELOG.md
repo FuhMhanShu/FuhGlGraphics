@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Raspberry Pi port, PI-5: tier scaling)
+
+- `world/tier_profile.hpp`: `HardwareTier` (Low/Mid/High) with `detectHardwareTier(version, features)`, `tierProfile()` (streaming radius, upload budget and slices, LOD steps, draw distances, worker threads, CPU cache, decor density, max texture size) and `applyTierToWorldGen()`. Only decorative counts change (`clutterCount`, `grassBlades`); terrain, climate, settlements, roads, buildings, trees, bushes and rocks never do (P10). `test_tier_profile` pins identical per-stage hashes (Terrain..Vegetation) on all tiers. All values are provisional, not measured on a Pi.
+- `chooseTextureCodec(features)`: BC (desktop) > ASTC > ETC2 > raw. Only the choice exists; there is no ETC2/ASTC encoder yet.
+- `WorldGenParams::progress` (stage + fraction for a loading bar) and `WorldGenParams::cancel` (checked between stages, sets `GeneratedWorld::cancelled` / `WorldGenReport::cancelled`; a running stage is not interrupted).
+
 ### Added (Raspberry Pi port, PI-3: GLSL variants)
 
 - The embedded `#version 330 core` shaders now also run as **GLSL 1.40** (desktop GL 3.1, Mesa V3D on the Pi 4) and **3.10 es**. The conversion lives in FuhGLCore (`gl::makeGlslVariant()`, applied by `Shader::compile()` below GL 3.3 or with `FUHGL_GLSL_TARGET=330|140|310es`); on GL >= 3.3 the shader text is unchanged. `ShaderLibrary` adds the GLSL target to the program-binary cache key for non-330 targets (the 330 key is unchanged).
