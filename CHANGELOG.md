@@ -13,6 +13,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `chooseTextureCodec(features)`: BC (desktop) > ASTC > ETC2 > raw. Only the choice exists; there is no ETC2/ASTC encoder yet.
 - `WorldGenParams::progress` (stage + fraction for a loading bar) and `WorldGenParams::cancel` (checked between stages, sets `GeneratedWorld::cancelled` / `WorldGenReport::cancelled`; a running stage is not interrupted).
 
+### Added (Raspberry Pi port, PI-6: ARM64 CI, determinism, benchmark)
+
+- CI: `build-and-test` also runs on a native Linux ARM64 runner (`ubuntu-24.04-arm`): unit tests including the golden world hashes, layering/doc checks, MCP smoke. macOS (Apple arm64) already covered the hashes on ARM; this adds GCC on aarch64.
+- `fuhglgraphics_bench_worldgen` (label `bench`): generates the preset world, prints per-stage times (median) and the world hash; CI (Linux x86-64 and ARM64) fails if the hash differs from the pinned value or the median exceeds 15 s. Frame-time and idle-load benchmarks are not included: they need the Low-Tier renderer (PI-4).
+- Morph SIMD audit: the AVX2 path used `fmadd` while SSE2/NEON/scalar round twice, so builds with `-mavx2 -mfma` produced different last bits. It now uses mul + add; `test_character` requires SIMD == scalar reference bit for bit. Checked with SSE2 and with `-mavx2 -mfma` builds.
+
 ### Added (Raspberry Pi port, PI-3: GLSL variants)
 
 - The embedded `#version 330 core` shaders now also run as **GLSL 1.40** (desktop GL 3.1, Mesa V3D on the Pi 4) and **3.10 es**. The conversion lives in FuhGLCore (`gl::makeGlslVariant()`, applied by `Shader::compile()` below GL 3.3 or with `FUHGL_GLSL_TARGET=330|140|310es`); on GL >= 3.3 the shader text is unchanged. `ShaderLibrary` adds the GLSL target to the program-binary cache key for non-330 targets (the 330 key is unchanged).

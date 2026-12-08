@@ -23,6 +23,8 @@ jobs:
           - os: ubuntu-latest
           - os: windows-latest
           - os: macos-latest
+          # PI-6: native ARM64 Linux (GCC, armv8-a baseline): same unit tests incl. the golden world hashes
+          - os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     steps:
       # Pinned to the v4.2.2 commit SHA (immutable) — a moving tag could be repointed.
@@ -47,6 +49,13 @@ jobs:
 
       - name: Unit tests (label "unit" — no GL context required)
         run: ctest --test-dir build -C Release --output-on-failure -L unit
+
+      # PI-6: world generation benchmark on Linux x86-64 AND ARM64. Fails when the world hash of the preset
+      # world differs from the pinned value (x86 = ARM determinism) or the median exceeds the limit.
+      # 15 s is the Pi 4 target of docs/project (PI-5) and a loose upper bound for the CI runners, not a tuned value.
+      - name: World generation benchmark + cross-architecture hash
+        if: runner.os == 'Linux'
+        run: ./build/tests/fuhglgraphics_bench_worldgen --runs 3 --max-ms 15000 --expect-hash 0cdbce1e12218a45
 
       # G12 MCP server smoke (Qt-free, built with FUHGLGRAPHICS_BUILD_TOOLS=ON): speak
       # JSON-RPC 2.0 over stdio — initialize, tools/list (procedural + render + water
