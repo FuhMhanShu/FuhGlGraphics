@@ -5,6 +5,7 @@
 #include "fuhglgraphics/assets/asset_database.hpp"
 
 #include <algorithm>
+#include <fuhgl/gl/glsl_variants.hpp>
 #include <fuhgl/gl/loader.hpp>
 #include <fuhgl/gl/program.hpp>
 #include <fuhgl/gl/shader.hpp>
@@ -503,6 +504,12 @@ bool ShaderLibrary::build(fuhgl::Program& target, const ProgramDesc& desc, std::
     // preprocess every stage; the cache key covers the final texts + the driver
     std::vector<PreprocessResult> pps;
     std::string keyText = driverId();
+    // PI-3: sources are converted per GLSL target inside fuhgl::Shader::compile(); a forced or
+    // automatic non-330 target must not reuse a binary of another one. 330 keeps the old key.
+    if (const fuhgl::gl::GlslTarget t = fuhgl::gl::activeGlslTarget(); t != fuhgl::gl::GlslTarget::Glsl330) {
+        keyText += "|glsl=";
+        keyText += fuhgl::gl::glslTargetName(t);
+    }
     std::vector<std::string> deps;
     for (const StageDesc& sd : desc.stages) {
         PreprocessResult pp = preprocess(sd.source, sd.name.empty() ? desc.name : sd.name, desc.defines);
