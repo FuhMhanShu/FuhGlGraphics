@@ -854,6 +854,88 @@ void testZombie() {
 }
 
 
+/// @brief Regression coverage for individual facial geometry and layered zombie decay.
+void testHumanIdentityAndDecay() {
+    using namespace fuhglgraphics::procedural;
+    HumanTraits traits;
+    traits.sex = Sex::Male;
+    const HumanBlueprint bp = deriveHumanBlueprint(traits, 13u);
+    const Skeleton healthy = buildHumanSkeleton(bp);
+    const Skeleton repeat = buildHumanSkeleton(deriveHumanBlueprint(traits, 13u));
+    const Skeleton different = buildHumanSkeleton(deriveHumanBlueprint(traits, 42u));
+    const int eye = nodeIndex(healthy, "eyeL"), nose = nodeIndex(healthy, "nose");
+    CHECK_NEAR(healthy.worldPos(eye).x, repeat.worldPos(eye).x, 1e-7f);
+    CHECK_NEAR(healthy.nodes[nose].radius, repeat.nodes[nose].radius, 1e-7f);
+    // Compare normalized geometry, so different stature alone cannot pass this test.
+    const float otherHeight = deriveHumanBlueprint(traits, 42u).headHeight;
+    CHECK(std::fabs(healthy.worldPos(eye).x / bp.headHeight -
+                    different.worldPos(nodeIndex(different, "eyeL")).x / otherHeight) > 1e-4f);
+    CHECK(std::fabs(healthy.nodes[nose].radius / bp.headHeight -
+                    different.nodes[nodeIndex(different, "nose")].radius / otherHeight) > 1e-4f);
+
+    ZombieParams params;
+    params.decay = 1.f;
+    params.missingParts = false;
+    params.bigWounds = 0;
+    Skeleton decayed = healthy;
+    zombifySkeleton(decayed, params);
+    CHECK(healthy.loft && decayed.loft && healthy.loft != decayed.loft);
+    CHECK_NEAR(decayed.loft->tubes.front().r[4], 0.82f * healthy.loft->tubes.front().r[4], 1e-6f);
+    CHECK_NEAR(decayed.loft->trunk[4].halfWidth, 0.92f * healthy.loft->trunk[4].halfWidth, 1e-6f);
+    CHECK_NEAR(healthy.loft->tubes.front().r[4], repeat.loft->tubes.front().r[4], 1e-7f);
+    for (std::size_t i = 0; i < healthy.nodes.size(); ++i) {
+        const auto layer = healthy.nodes[i].layer;
+        if (layer == TissueLayer::Skeletal || layer == TissueLayer::DeepBone)
+            CHECK_NEAR(decayed.nodes[i].radius, healthy.nodes[i].radius, 1e-7f);
+        if (layer == TissueLayer::Muscle)
+            CHECK_NEAR(decayed.nodes[i].radius, 0.78f * healthy.nodes[i].radius, 1e-6f);
+    }
+    const int shoulder = nodeIndex(healthy, "shoulderL"), elbow = nodeIndex(healthy, "elbowL");
+    CHECK_NEAR(fuhgl::math::length(decayed.worldPos(elbow) - decayed.worldPos(shoulder)),
+               fuhgl::math::length(healthy.worldPos(elbow) - healthy.worldPos(shoulder)), 1e-5f);
+    CHECK(std::fabs(decayed.nodes[elbow].offset.x) < 0.3f * std::fabs(healthy.nodes[elbow].offset.x));
+
+    const Gait gait = deriveHumanGait(bp);
+    const int kneeL = nodeIndex(healthy, "kneeL"), kneeR = nodeIndex(healthy, "kneeR");
+    bool seenLeft = false, seenRight = false;
+    params.armRaise = 0.f;
+    for (unsigned seed = 1u; seed <= 12u; ++seed) {
+        params.seed = seed;
+        Skeleton pose = healthy;
+        zombifySkeleton(pose, params);
+        const Gait slow = zombifyGait(gait, params);
+        const bool left = slow.limpLeft;
+        const int affected = left ? kneeL : kneeR, unaffected = left ? kneeR : kneeL;
+        CHECK(std::fabs(pose.nodes[affected].offset.x - healthy.nodes[affected].offset.x) > 1e-4f);
+        CHECK_NEAR(pose.nodes[unaffected].offset.x, healthy.nodes[unaffected].offset.x, 1e-7f);
+        seenLeft |= left;
+        seenRight |= !left;
+    }
+    CHECK(seenLeft && seenRight);
+
+    // A very fresh zombie should not receive fully developed automatic wounds.
+    params.decay = 0.05f;
+    params.bigWounds = -1;
+    Skeleton early = healthy;
+    zombifySkeleton(early, params);
+    CHECK(early.nodes.size() == healthy.nodes.size());
+    CHECK(early.jointCount() == healthy.jointCount());
+
+    params.decay = 0.f;
+    const HumanLook look = deriveHumanLook(traits, 13u);
+    const HumanLook fresh = zombifyLook(look, params);
+    CHECK_NEAR(fuhgl::math::length(fresh.iris - look.iris), 0.f, 1e-7f);
+    CHECK_NEAR(fresh.dirt, look.dirt, 1e-7f);
+    CHECK(fresh.clothing == look.clothing);
+    const Anatomy an = deriveHumanAnatomy(bp);
+    const Anatomy freshAn = zombifyAnatomy(an, healthy, params);
+    CHECK(freshAn.seed == an.seed);
+    CHECK_NEAR(freshAn.woundCoverage, an.woundCoverage, 1e-7f);
+    const Palette palette = derivePalette(Ecology{});
+    CHECK_NEAR(fuhgl::math::length(zombifyPalette(palette, params).accent - palette.accent), 0.f, 1e-7f);
+}
+
+
 void testHumanModes() {
     using namespace fuhglgraphics::procedural;
     HumanTraits t;
@@ -1292,6 +1374,7 @@ void runProceduralCreaturegenTests() {
     testGaitFixes();
     testHumans();
     testZombie();
+    testHumanIdentityAndDecay();
     testHumanModes();
     testRig();
     testHairAndBigWounds();

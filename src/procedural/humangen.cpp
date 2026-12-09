@@ -144,7 +144,9 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
     bp.breast = male ? 0.f : P * clamp01(0.45f + 0.35f * hash01(seed, 6u) + 0.4f * f0);
     bp.bellyFat = clamp01(1.6f * (fat - 0.4f) + (male ? 0.35f : 0.2f) * bp.elderly);
     bp.browRidge = male ? 0.85f * P : 0.f;
-    bp.jaw = 0.3f + (male ? 0.5f : 0.15f) * P;
+    // Individual jaw shape is independent of stature and stable across age morphs.
+    bp.jaw = clamp01(0.3f + (male ? 0.5f : 0.15f) * P +
+                     (hash01(seed, 101u) - 0.5f) * 0.24f);
     bp.kyphosis = bp.elderly * (0.55f + 0.45f * hash01(seed, 7u));
     // hair
     HairStyle hs = t.hair;
@@ -369,7 +371,10 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     };
     // nose: bridge (unlinked) -> tip (linked: the capsule between them is the nasal ridge),
     // nostril wings and carved nostrils; children have small, upturned noses
-    const float noseS = lerpF(0.65f, 1.f, g) * (male ? 1.1f : 0.92f); // larger male nose
+    // Separate seeded identity channels keep related parts (tip, wings and nostrils)
+    // in the same proportions. Variation is bounded to keep the surface probes reliable.
+    const float noseS = lerpF(0.65f, 1.f, g) * (1.f + (male ? 0.10f : -0.08f) * P) *
+                        lerpF(0.86f, 1.14f, hash01(bp.seed, 102u)); // larger male nose
     // a slender dorsum (narrow capsule from the nasion) ending in a small, defined tip; the
     // wings sit back and low beside the tip (a big tip sphere reads as a bulbous nose)
     const float tipY = yTip, tipZ = surfZ(0.f, tipY) + lerpF(0.025f, 0.042f, g) * noseS;
@@ -391,7 +396,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     const float eyeR = lerpF(0.06f, 0.056f, g) * hh * (1.f + 0.04f * fe); // female eyes read larger // ~25 mm eyeball (sheet: wide, open eyes)
     const float er = eyeR / hh;
     // reference heads: eyes at half the head height (top..chin), interpupillary 0.28
-    const float ex = 0.138f, ey = eyeLine;
+    const float ex = 0.138f * lerpF(0.94f, 1.06f, hash01(bp.seed, 103u)), ey = eyeLine;
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const std::string suf = sd == 0 ? "L" : "R";
@@ -419,8 +424,9 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         const float brow = 0.045f + 0.02f * bp.browRidge;
         // lower, straighter male brows; higher female brows
         const float by = ey + 0.078f - 0.008f * ma + 0.008f * fe;
-        feat("brow" + suf, head, sx * 0.13f, by, surfZ(0.13f, by) - 0.03f, brow, {1.8f, 0.6f, 0.8f});
-        const float ck = lerpF(0.065f, 0.05f, g) * (1.f + 0.45f * bp.babyFat);
+        feat("brow" + suf, head, sx * (ex - 0.008f), by, surfZ(ex - 0.008f, by) - 0.03f, brow, {1.8f, 0.6f, 0.8f});
+        const float ck = lerpF(0.065f, 0.05f, g) * (1.f + 0.45f * bp.babyFat) *
+                         (1.f + 0.25f * (bp.fat - 0.35f));
         // cheek "apple" just below the cheekbone (lower cheek fat reads as jowls)
         // cheek apple halfway between eye and nose base (photos); higher it pushes the lower lid up
         feat("cheek" + suf, head, sx * 0.16f, ey - 0.15f, surfZ(0.16f, ey - 0.15f) - 0.07f, 0.8f * ck, {1.1f, 0.85f, 0.8f});
@@ -428,7 +434,7 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         // ear (proportion sheet): top at the eye line, lobe at the nose base -> ~0.2 head
         // heights long, close to the head (seen from the front it barely shows beside the
         // cheeks). Everything below is scaled by es around the ear center.
-        const float es = 0.78f;
+        const float es = 0.78f * lerpF(0.90f, 1.10f, hash01(bp.seed, 104u));
         const float earY = -0.06f; // reference: top at the brows, lobe at the nose base
         const float earX = surfX(earY, -0.03f) + 0.004f; // close to the head (reference)
         const Vec3 ec0 = hc + Vec3{sx * earX * hh, earY * hh, -0.03f * hh};
@@ -730,6 +736,7 @@ HumanLook deriveHumanLook(const HumanTraits& t, unsigned seed) {
 HumanLook zombifyLook(const HumanLook& look, const ZombieParams& zp) {
     HumanLook z = look;
     const float d = clamp01(zp.decay);
+    if (d <= 0.f) return look; // a fresh zombie retains its living appearance
     const auto sicken = [d](const Vec3& c, float hue, float satMul, float valMul, float minSat) {
         Hsv h = rgbToHsv(c);
         h.h = lerpHue(h.h, hue, 0.8f * d);
@@ -739,10 +746,10 @@ HumanLook zombifyLook(const HumanLook& look, const ZombieParams& zp) {
     };
     z.skin = sicken(look.skin, 95.f, 0.7f, 0.44f, 0.34f); // reference: clearly green
     z.lips = fuhgl::math::lerp(look.lips, Vec3{0.24f, 0.17f, 0.21f}, d);
-    z.iris = fuhgl::math::lerp(look.iris, Vec3{0.80f, 0.82f, 0.74f}, 0.4f + 0.6f * d); // milky
+    z.iris = fuhgl::math::lerp(look.iris, Vec3{0.80f, 0.82f, 0.74f}, d); // milky
     z.sclera = fuhgl::math::lerp(look.sclera, Vec3{0.74f, 0.70f, 0.50f}, d);
     z.hair = sicken(look.hair, 40.f, 0.5f, 0.8f, 0.f);
-    z.hairDensity = look.hairDensity * (1.f - 0.35f * d);
+    z.hairDensity = look.hairDensity * (1.f - 0.65f * d);
     // clothes keep their hue (still recognizable as clothing), just faded and grimy
     const auto fade = [d](const Vec3& c) {
         Hsv h = rgbToHsv(c);
@@ -763,7 +770,7 @@ HumanLook zombifyLook(const HumanLook& look, const ZombieParams& zp) {
     z.shoes = fade(look.shoes);
     z.rot = std::fmax(look.rot, d);
     z.blood = std::fmax(look.blood, 0.85f * d);
-    z.dirt = std::fmax(look.dirt, 0.25f + 0.45f * d);
+    z.dirt = std::fmax(look.dirt, 0.70f * d);
     z.torn = std::fmax(look.torn, 0.55f * d);
     if (z.clothing == Clothing::Pants) { // dark, worn trousers: torn at the hem, few holes
         z.dirt = std::fmax(look.dirt, 0.03f * d);
@@ -1686,7 +1693,7 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
             const float r = 0.5f + 0.5f * coarse;
             const float t = 0.66f - 0.3f * look.rot;
             col = fuhgl::math::lerp(col, look.rotColor * (0.8f + 0.3f * fine),
-                                    0.8f * fuhgl::math::smoothstep(t, t + 0.1f, r));
+                                    0.8f * look.rot * fuhgl::math::smoothstep(t, t + 0.1f, r));
             // dark veins
             const float vein = 1.f - fuhgl::math::smoothstep(0.0f, 0.04f, std::fabs(nz.simplex3(p.x * 30.f / H, p.y * 30.f / H, p.z * 30.f / H)));
             col = col * (1.f - 0.35f * look.rot * vein);

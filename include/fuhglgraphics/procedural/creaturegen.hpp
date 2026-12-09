@@ -327,7 +327,8 @@ struct Gait {
     fuhgl::math::Vec3 moveDir{0.f, 0.f, 1.f}; ///< travel direction (xz-plane, normalized inside)
     std::vector<float> legPhases; ///< per-leg phase offsets in [0,1); default: lateral walk
     float armSwing = 0.35f;       ///< free limbs (ArmUpper chains): swing amplitude [rad]
-    float limp = 0.f;             ///< 0..1: right-side legs take shorter, lower, late steps
+    float limp = 0.f;             ///< 0..1: affected legs take shorter, lower, late steps
+    bool limpLeft = false;        ///< false = right side (legacy default), true = left side
 };
 
 /// @brief Mass -> gait (docs 5.3/5.4): cycleHz ~ M^-0.18, stride ~ M^0.3 (bounded by the leg
@@ -370,7 +371,7 @@ struct ZombieParams {
     float armRaise = 1.f;        ///< humans: 0 = arms hanging .. 1 = classic outstretched arms
     bool missingParts = true;    ///< allow lost ears/hand/tail tip/horn (seeded, decay-scaled)
     /// @brief number of large open wounds (torn chest with ribs, neck bite, torn cheek with
-    /// teeth, limb stripped to the bone, thigh chunk); -1 = from decay (1 + 3.2 decay)
+    /// teeth, limb stripped to the bone, thigh chunk); -1 = from decay (round(4 * decay))
     int bigWounds = -1;
 };
 

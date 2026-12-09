@@ -1286,7 +1286,7 @@ std::vector<Vec3> creatureGaitPose(const Skeleton& skel, const Gait& gait, float
         float ph = !gait.legPhases.empty() ? gait.legPhases[legIdx % gait.legPhases.size()]
                                            : (hind ? 0.f : 0.25f) + (L.left ? 0.f : 0.5f);
         ++legIdx;
-        const float limp = L.left ? 0.f : clamp01(gait.limp);
+        const float limp = L.left == gait.limpLeft ? clamp01(gait.limp) : 0.f;
         ph += 0.08f * limp;
         L.ang = phase + kTwoPi * ph;
         L.l1 = fuhgl::math::length(rest[L.lo] - rest[i]);
@@ -1425,8 +1425,7 @@ void addBoneChain(Skeleton& s, int parent, const std::string& name, const std::v
 /// torn chest/flank with ribs, neck bite, torn cheek with teeth (humans), limb stripped to the
 /// bone, thigh chunk. Seeded choice and count.
 void addBigWounds(Skeleton& s, const ZombieParams& zp) {
-    const float d = clamp01(zp.decay);
-    int count = zp.bigWounds >= 0 ? zp.bigWounds : static_cast<int>(std::round(1.f + 3.2f * d));
+    const int count = zombieWoundCount(zp);
     if (count <= 0 || s.nodes.empty()) return;
     const bool upright = s.nodes[0].ellipsoid.y > s.nodes[0].ellipsoid.z;
     const auto find = [&](const std::string& nm) {
@@ -1558,13 +1557,24 @@ void zombifySkeleton(Skeleton& skel, const ZombieParams& zp) {
     const float d = clamp01(zp.decay);
     const unsigned sd = zp.seed;
     const bool upright = skel.nodes[0].ellipsoid.y > skel.nodes[0].ellipsoid.z;
-    const float sgn = hash01(sd, 1u) < 0.5f ? -1.f : 1.f; // tilt / limp / missing side
+    const float sgn = zombieLimpLeft(sd) ? -1.f : 1.f; // tilt / limp / missing side
     const char limpSide = sgn < 0.f ? 'L' : 'R';
     const auto endsWith = [](const std::string& s, char c) { return !s.empty() && s.back() == c; };
     const auto startsWith = [](const std::string& s, const char* p) { return s.rfind(p, 0) == 0; };
 
     for (int i = 0; i < n; ++i) {
         SkeletonNode& nd = skel.nodes[i];
+        // Bones retain their thickness. Wasting affects soft tissue in the anatomy
+        // views as well as the lofted skin; the rig joints remain addressable.
+        if (nd.layer == TissueLayer::Skeletal || nd.layer == TissueLayer::DeepBone) continue;
+        if (nd.layer == TissueLayer::Fat) {
+            nd.radius *= 1.f - 0.65f * d;
+            continue;
+        }
+        if (nd.layer == TissueLayer::Muscle) {
+            nd.radius *= 1.f - 0.22f * d;
+            continue;
+        }
         // emaciation: wasted limbs, sunken flanks
         switch (nd.part) {
             case BodyPart::LegUpper: case BodyPart::LegLower: case BodyPart::ArmUpper:
@@ -1595,35 +1605,44 @@ void zombifySkeleton(Skeleton& skel, const ZombieParams& zp) {
             nd.offset = fuhgl::math::fromAxisAngle(sgn * 0.6f * d, {0.f, 1.f, 0.f}) * nd.offset;
         }
     }
-    // human arms: the classic outstretched zombie reach (asymmetric), elbows slightly bent
-    if (zp.armRaise > 0.f) {
-        for (int i = 0; i < n; ++i) {
-            const SkeletonNode& nd = skel.nodes[i];
-            if (nd.part != BodyPart::ArmUpper) continue;
-            const int par = nd.parent;
-            if (par >= 0 && skel.nodes[par].part == BodyPart::ArmUpper) continue;
-            const bool high = endsWith(nd.name, 'L') == (hash01(sd, 2u) < 0.5f);
-            const float ang = (high ? 1.45f : 1.1f) * clamp01(zp.armRaise) * (0.6f + 0.4f * d);
-            rotateSubtree(skel, i, fuhgl::math::fromAxisAngle(-ang, {1.f, 0.f, 0.f}));
+    // Loft geometry otherwise ignores the shrunken joint radii. Copy on write:
+    // skeletons are copied for morph targets and the healthy original must stay intact.
+    if (skel.loft && d > 0.f) {
+        auto decayedLoft = std::make_shared<LoftSkin>(*skel.loft);
+        for (auto& tube : decayedLoft->tubes)
+            for (float& radius : tube.r) radius *= 1.f - 0.18f * d;
+        for (auto& slice : decayedLoft->trunk) {
+            slice.halfWidth *= 1.f - 0.08f * d;
+            slice.halfDepth *= 1.f - 0.12f * d;
         }
+        skel.loft = std::move(decayedLoft);
     }
+    raiseZombieArms(skel, zp);
     // missing / broken parts (seeded, likelier with more decay)
     if (zp.missingParts && d > 0.f) {
         const auto shrink = [&](const std::string& name, float f) {
-            for (SkeletonNode& nd : skel.nodes)
-                if (nd.name == name) { nd.radius *= f; nd.ellipsoid = nd.ellipsoid * (0.5f + 0.5f * f); }
+            std::vector<char> affected(static_cast<std::size_t>(n), 0);
+            for (int i = 0; i < n; ++i) {
+                SkeletonNode& nd = skel.nodes[i];
+                const bool root = nd.name == name;
+                const bool child = nd.parent >= 0 && affected[static_cast<std::size_t>(nd.parent)];
+                if (!root && !child) continue;
+                affected[static_cast<std::size_t>(i)] = 1;
+                nd.radius *= f;
+                if (child) nd.offset = nd.offset * f;
+            }
         };
         const std::string other = sgn < 0.f ? "R" : "L";
-        if (hash01(sd, 3u) < 0.3f + 0.5f * d) shrink("ear" + other, 0.12f);
-        if (hash01(sd, 4u) < 0.15f + 0.4f * d) shrink("hand" + other, 0.15f);
-        if (hash01(sd, 5u) < 0.2f + 0.5f * d)
+        if (hash01(sd, 3u) < 0.8f * d) shrink("ear" + other, 0.12f);
+        if (hash01(sd, 4u) < 0.55f * d) shrink("hand" + other, 0.15f);
+        if (hash01(sd, 5u) < 0.7f * d)
             for (SkeletonNode& nd : skel.nodes)
                 if (nd.name == "hornTip" + other) nd.offset = nd.offset * 0.35f;
         // tail: the last segments rotted away
         std::vector<int> tail;
         for (int i = 0; i < n; ++i)
             if (skel.nodes[i].part == BodyPart::Tail) tail.push_back(i);
-        if (!tail.empty() && hash01(sd, 6u) < 0.25f + 0.6f * d) {
+        if (!tail.empty() && hash01(sd, 6u) < 0.85f * d) {
             const int lose = std::max(1, static_cast<int>(std::round(0.4f * d * tail.size())));
             for (int k = 0; k < lose && k < static_cast<int>(tail.size()) - 1; ++k) {
                 SkeletonNode& nd = skel.nodes[tail[tail.size() - 1 - k]];
@@ -1642,10 +1661,11 @@ void zombifySkeleton(Skeleton& skel, const ZombieParams& zp) {
 Anatomy zombifyAnatomy(const Anatomy& an, const Skeleton& skel, const ZombieParams& zp) {
     Anatomy z = an;
     const float d = clamp01(zp.decay);
+    if (d <= 0.f) return an; // no decomposition of the flesh yet
     const float R = skel.nodes.empty() ? 0.3f : std::fmax(0.02f, skel.nodes[0].radius);
     z.woundDepth = 0.22f * R * d;
     z.woundFreq = 2.6f / R;
-    z.woundCoverage = 0.04f + 0.1f * d; // small rot pits; the big wounds are carve nodes
+    z.woundCoverage = 0.14f * d; // small rot pits; the big wounds are carve nodes
     z.detailAmp = an.detailAmp * (1.f + 1.5f * d);
     z.fatThickness = an.fatThickness * (1.f - 0.8f * d);
     z.sagAmp = an.sagAmp * (1.f + 0.8f * d);
@@ -1656,6 +1676,7 @@ Anatomy zombifyAnatomy(const Anatomy& an, const Skeleton& skel, const ZombiePara
 Palette zombifyPalette(const Palette& pal, const ZombieParams& zp) {
     Palette z = pal;
     const float d = clamp01(zp.decay);
+    if (d <= 0.f) return pal;
     const auto sicken = [d](const Vec3& c, float hue, float satMul, float valMul) {
         Hsv h = rgbToHsv(c);
         h.h = lerpHue(h.h, hue, 0.75f * d);
@@ -1666,7 +1687,7 @@ Palette zombifyPalette(const Palette& pal, const ZombieParams& zp) {
     z.dorsal = sicken(pal.dorsal, 78.f, 0.4f, 0.8f);
     z.ventral = sicken(pal.ventral, 70.f, 0.45f, 0.8f);
     z.patternColor = sicken(pal.patternColor, 30.f, 0.6f, 0.6f);
-    z.accent = fuhgl::math::lerp(pal.accent, Vec3{0.84f, 0.86f, 0.74f}, 0.5f + 0.5f * d); // milky eyes
+    z.accent = fuhgl::math::lerp(pal.accent, Vec3{0.84f, 0.86f, 0.74f}, d); // milky eyes
     z.keratin = fuhgl::math::lerp(pal.keratin, Vec3{0.52f, 0.45f, 0.28f}, d);
     z.roughness = lerpF(pal.roughness, 0.72f, d);
     z.furDensity = pal.furDensity * (1.f - 0.6f * d); // fur falls out
@@ -1685,6 +1706,7 @@ Gait zombifyGait(const Gait& g, const ZombieParams& zp) {
     z.breathAmp = 0.f;                               // the dead don't breathe
     z.armSwing = g.armSwing * (1.f - 0.85f * d);     // stiff, outstretched arms
     z.limp = std::fmax(g.limp, 0.6f * d);
+    if (d > 0.f) z.limpLeft = zombieLimpLeft(zp.seed);
     return z;
 }
 

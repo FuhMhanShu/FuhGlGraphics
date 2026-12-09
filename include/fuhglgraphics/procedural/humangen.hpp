@@ -83,7 +83,7 @@ struct HumanBlueprint {
 };
 
 /// @brief Traits -> proportions via growth curves and dimorphism/ageing rules (see file
-/// comment). Deterministic per seed (small individual variation of widths and lengths).
+/// comment). Deterministic per seed (individual body proportions and facial features).
 HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed);
 
 /// @brief Builds the human skeleton graph (upright torso, facing +Z, feet on y = 0).
