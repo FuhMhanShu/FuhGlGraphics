@@ -1,0 +1,49 @@
+name: Raspberry Pi 5
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: raspberry-pi-5-main
+  cancel-in-progress: false
+
+jobs:
+  hardware:
+    # Only trusted main builds use this persistent machine.
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, ARM64]
+    timeout-minutes: 120
+    steps:
+      - name: Identify Raspberry Pi hardware
+        shell: bash
+        run: |
+          model=$(tr -d '\0' < /proc/device-tree/model)
+          echo "Hardware: $model ($(uname -m))"
+          [[ "$model" == "Raspberry Pi 5 Model B"* ]]
+          [[ "$(uname -m)" == "aarch64" ]]
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Configure CPU tests
+        run: >-
+          cmake -S . -B build-pi5 -DCMAKE_BUILD_TYPE=Release
+          -DFUHGLGRAPHICS_BUILD_TESTS=ON
+          -DFUHGLGRAPHICS_BUILD_EXAMPLES=OFF
+          -DFUHGLGRAPHICS_BUILD_TOOLS=OFF
+          -DFUHGLGRAPHICS_FUHGLCORE_GIT_TAG=2dea2539a518769685e093e6f28e35844b8e7ff4
+
+      - name: Build unit tests and benchmark
+        run: cmake --build build-pi5 --parallel 2 --target fuhglgraphics_tests fuhglgraphics_bench_worldgen
+
+      - name: Run unit tests
+        run: ctest --test-dir build-pi5 --output-on-failure --no-tests=error -L unit
+
+      - name: Measure world generation and verify the reference hash
+        run: ./build-pi5/tests/fuhglgraphics_bench_worldgen --runs 3 --max-ms 15000 --expect-hash 0cdbce1e12218a45
