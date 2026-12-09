@@ -1359,7 +1359,7 @@ std::vector<AnalyticVariant> humanExpressions(const Skeleton& s, bool zombie) {
 procedural::ZombieParams restZombie(const procedural::ZombieParams& zp) {
     procedural::ZombieParams r = zp;
     r.armRaise = 0.f;
-    if (r.bigWounds < 0) r.bigWounds = static_cast<int>(std::round(1.f + 3.2f * pd::clamp01(zp.decay)));
+    if (r.bigWounds < 0) r.bigWounds = pd::zombieWoundCount(zp);
     return r;
 }
 
@@ -1367,18 +1367,7 @@ procedural::ZombieParams restZombie(const procedural::ZombieParams& zp) {
 /// rule as zombifySkeleton, applied as a rotation of the arm subtrees).
 Skeleton zombiePosture(const Skeleton& rest, const procedural::ZombieParams& zp) {
     Skeleton s = rest;
-    const float d = pd::clamp01(zp.decay);
-    if (zp.armRaise > 0.f) {
-        for (std::size_t i = 0; i < s.nodes.size(); ++i) {
-            const procedural::SkeletonNode& nd = s.nodes[i];
-            if (nd.part != BodyPart::ArmUpper) continue;
-            if (nd.parent >= 0 && s.nodes[static_cast<std::size_t>(nd.parent)].part == BodyPart::ArmUpper) continue;
-            const bool left = !nd.name.empty() && nd.name.back() == 'L';
-            const bool high = left == (pd::hash01(zp.seed, 2u) < 0.5f);
-            const float ang = (high ? 1.45f : 1.1f) * pd::clamp01(zp.armRaise) * (0.6f + 0.4f * d);
-            pd::rotateSubtree(s, static_cast<int>(i), fuhgl::math::fromAxisAngle(-ang, Vec3{1.f, 0.f, 0.f}));
-        }
-    }
+    pd::raiseZombieArms(s, zp);
     s.finalize();
     return s;
 }

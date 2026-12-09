@@ -244,6 +244,45 @@ inline void rotateSubtree(Skeleton& s, int root, const fuhgl::math::Quat& q) {
     }
 }
 
+/// @brief Automatic wound budget grows from zero to four; explicit counts are
+/// retained for art direction and for stable morph-target topology.
+inline int zombieWoundCount(const ZombieParams& zp) {
+    return zp.bigWounds >= 0 ? zp.bigWounds :
+        static_cast<int>(std::round(4.f * clamp01(zp.decay)));
+}
+
+/// @brief Same seeded injury side for the skeleton and locomotion.
+inline bool zombieLimpLeft(unsigned seed) { return hash01(seed, 1u) < 0.5f; }
+
+/// @brief Shared reach pose for remeshing and character animation. Bring the A-pose
+/// arms inward before pitching them forward; rotate whole subtrees to retain bone
+/// lengths and attached tissue. A zero raise leaves the caller's rest pose unchanged.
+inline void raiseZombieArms(Skeleton& s, const ZombieParams& zp) {
+    const float raise = clamp01(zp.armRaise);
+    if (raise <= 0.f) return;
+    const float decay = clamp01(zp.decay);
+    const int count = static_cast<int>(s.nodes.size());
+    for (int i = 0; i < count; ++i) {
+        const SkeletonNode& shoulder = s.nodes[i];
+        if (shoulder.part != BodyPart::ArmUpper || shoulder.layer != TissueLayer::Body) continue;
+        if (shoulder.parent >= 0 && s.nodes[shoulder.parent].part == BodyPart::ArmUpper) continue;
+        const bool left = !shoulder.name.empty() && shoulder.name.back() == 'L';
+        const float side = left ? -1.f : 1.f;
+        for (int j = i + 1; j < count; ++j) {
+            const SkeletonNode& elbow = s.nodes[j];
+            if (elbow.parent != i || elbow.part != BodyPart::ArmLower || elbow.layer != TissueLayer::Body) continue;
+            const float spread = std::atan2(side * elbow.offset.x, -elbow.offset.y);
+            // At full reach both arms are near parallel, rather than spread in an A-pose.
+            rotateSubtree(s, i, fuhgl::math::fromAxisAngle(
+                side * (0.12f - spread) * raise, {0.f, 0.f, 1.f}));
+            break;
+        }
+        const bool high = left == (hash01(zp.seed, 2u) < 0.5f);
+        const float pitch = (high ? 1.45f : 1.1f) * raise * (0.6f + 0.4f * decay);
+        rotateSubtree(s, i, fuhgl::math::fromAxisAngle(-pitch, {1.f, 0.f, 0.f}));
+    }
+}
+
 /// @brief Colors large open zombie wounds: depth below the *healed* surface (the same body
 /// without the wound carves) drives fresh red -> dark flesh, a yellowish fat rim at the edge and
 /// a bruise ring on the intact skin around it.

@@ -448,6 +448,10 @@ stature multiplier, body fat, muscle, skin/hair/eye tone, hair style.
 - **Gait** (`deriveHumanGait`): Froude-similar cadence `∝ sqrt(g / leg)`, stride 0.3 · leg,
   arm swing opposite to the same-side leg; the elderly walk slower with shorter steps.
 
+Individual facial geometry is derived deterministically from the seed: jaw prominence,
+nose dimensions (including the nostrils), eye spacing and ear size vary independently.
+Cheek volume also responds to body fat. The seed remains stable across body morphs.
+
 ## 9. Zombie mode (creatures and humans)
 
 One `ZombieParams { decay, seed, armRaise, missingParts }` drives four transforms that work on
@@ -457,13 +461,21 @@ any skeleton/palette/gait from §1–§8:
   (upright: neck juts forward) or a hanging head (quadrupeds), tilted head, gaping jaw,
   knock-kneed limp leg and inward-turned foot, outstretched asymmetric arms (humans), and —
   seeded, likelier with decay — a lost ear, hand, rotted tail tip or broken horn.
+  Anatomical humans lose volume in the lofted skin, muscle and fat layers while intact
+  bones retain their thickness. The loft is copied before modification, so healthy
+  skeletons and other morph targets are not changed. The reach pose narrows the arms
+  before raising them and is shared by the procedural and baked character pipelines.
 - `zombifyAnatomy`: rotten wounds carved into the flesh layers (`woundMask` = low-frequency
   patch mask × worley pits; the bone layer stays, deep wounds expose it), more folds, less fat.
 - `zombifyPalette` / `zombifyLook`: HSV shift toward a desaturated sickly grey-green, milky
   eyes, yellowed keratin, rot blotches, dark veins, dried blood around mouth/hands with drips;
   clothes keep their hue but fade, get grimy, blood-stained and torn (skin shows through).
-- `zombifyGait`: slower cadence, short shuffling steps (low lift), limp (late, short right
-  steps), more sway, stiff arms, no breathing.
+- `zombifyGait`: slower cadence, short shuffling steps (low lift), limp (late,
+  short steps on the same seeded side as the skeleton injury), more sway, stiff arms, no breathing.
+
+Automatic large wounds increase from zero to four as decay rises; missing-part probability
+starts at zero too. At decay zero the skin, anatomy and color palette remain unchanged; explicit arm
+raise and undead locomotion (including no breathing) are still independent of decay.
 
 ## 9.1 Fantasy modes: robot, warrior, vampire (humans)
 
@@ -630,7 +642,7 @@ appended to the body mesh (`appendMesh`), so it is skinned with the head and exp
 
 ## 14. Large zombie wounds
 
-`ZombieParams::bigWounds` (default `1 + 3.2 · decay`) adds open wounds as **wound carve nodes**
+`ZombieParams::bigWounds` (automatic `round(4 · decay)`) adds open wounds as **wound carve nodes**
 (`SkeletonNode::wound`, ragged edge via fBm on the carve distance) attached to the nearest
 joint, so they follow posing/skinning: torn chest (humans) / flank (animals) with **exposed
 ribs**, neck bite, torn cheek with **teeth rows** (humans), a limb stripped to the bone (forearm
