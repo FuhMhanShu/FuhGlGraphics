@@ -6,8 +6,8 @@
 /// skin paint uses), grown segment by segment with stiffness + comb direction + gravity and
 /// kept outside the head/neck/shoulders by SDF collision (push-out along the gradient);
 /// child strands are cloned around each guide with clumping toward the tip and optional curls;
-/// every strand becomes a tapered ribbon lying on the hair surface (normals = outward head
-/// direction, so the hair is lit like a volume). Styles: short (combed back from a side
+/// every strand becomes a tapered ribbon lying on the hair surface (normals perpendicular to the tangent,
+/// oriented outward, so the hair is lit like a volume). Styles: short (combed back from a side
 /// part), long (center part, falls over the shoulders), bald fringe, infant fuzz, plus a
 /// full beard for bearded men. Zombie looks thin the hair out in patches.
 /// The result is a plain MeshData (vertex colors) that can be appended to the body mesh, so
@@ -19,11 +19,11 @@ namespace fuhglgraphics::procedural {
 
 /// @brief Hair generation parameters; negative values = derived from the blueprint.
 struct HairParams {
-    int strands = 3000;       ///< total strand budget for the scalp
-    int strandsPerClump = 7;  ///< children per guide strand
+    int strands = 3000;       ///< upper bound on scalp ribbons (including wisps); 0 disables all hair
+    int strandsPerClump = 5;  ///< children per guide strand
     float length = -1.f;      ///< strand length [m] (auto: style/sex/age)
     float curl = -1.f;        ///< 0 straight .. 1 tight curls (auto: seeded)
-    float clump = 0.65f;      ///< 0 loose .. 1 strands converge into locks at the tips
+    float clump = 0.58f;      ///< 0 loose .. 1 strands converge into locks at the tips
     float width = -1.f;       ///< ribbon width at the root [m] (auto)
     bool beard = true;        ///< strands for a full beard (HumanBlueprint::facialHair >= 1)
 };

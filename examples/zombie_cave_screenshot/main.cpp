@@ -191,7 +191,8 @@ fuhgl::render::MeshData zombieMesh(unsigned seed, pg::Sex sex, float age, int re
     t.skinTone = 0.35f;
     t.hairTone = 0.15f;
     t.bodyFat = 0.2f;
-    const pg::HumanBlueprint bp = pg::deriveHumanBlueprint(t, seed);
+    pg::HumanBlueprint bp = pg::deriveHumanBlueprint(t, seed);
+    bp.strandHair = true;
     pg::Skeleton skel = pg::buildHumanSkeleton(bp);
     pg::Anatomy an = pg::deriveHumanAnatomy(bp);
     pg::HumanLook look = pg::deriveHumanLook(t, seed);
