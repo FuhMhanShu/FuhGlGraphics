@@ -213,6 +213,8 @@ fang nodes are ordinary joints, so rigging and `exportRiggedGlb()` are unchanged
 Large open wounds (torn chest with ribs, neck bite, torn cheek with teeth, limb stripped to the
 bone) and strand hair (`procedural/hairgen.hpp`, appended to the skinned mesh):
 
+For anatomical humans, open wounds are aligned to the current skin surface. The cut removes skin, fat and muscle at different depths while preserving the original skeleton, including the ribs. Shading follows the actual tissue and irregular wound edges. Non-anatomical creatures retain the legacy exposed-bone fallback.
+
 ![G32 lineup: wounds](../../images/g32_lineup_wounds.png)
 
 Walk-cycle poses (IK feet on the ground, arm swing; zombie shuffle with outstretched arms):

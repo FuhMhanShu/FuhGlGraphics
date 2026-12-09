@@ -1353,17 +1353,39 @@ void testHairAndBigWounds() {
         if (zs.nodes[i].part == BodyPart::Bone) ++boneNodes;
         if (zs.nodes[i].name == "woundChest") chest = i;
     }
-    CHECK(woundNodes >= 4 && boneNodes >= 12 && chest >= 0); // 4 ribs x 3 nodes at least
+    CHECK(woundNodes >= 4 && boneNodes == 0 && chest >= 0);
     if (chest >= 0) {
         Skeleton healed = zs;
         for (SkeletonNode& nd : healed.nodes)
-            if (nd.wound) nd.radius = 1e-6f;
+            if (nd.wound) nd.noGeometry = true;
         healed.finalize();
-        const Anatomy za = deriveHumanAnatomy(bm);
+        const Anatomy za = zombifyAnatomy(deriveHumanAnatomy(bm), zs, zp);
+        const AnatomyField woundedField(zs, za), healedField(healed, za);
         const Vec3 wc = zs.worldPos(chest);
-        const Vec3 in = wc + fuhgl::math::normalize(zs.worldPos(0) - wc) * (0.9f * zs.nodes[chest].radius);
-        CHECK(anatomySdf(healed, za, in) < 0.f);  // inside the intact chest ...
-        CHECK(anatomySdf(zs, za, in) > anatomySdf(healed, za, in) + 0.005f); // ... torn open
+        const float radius = zs.nodes[chest].radius;
+        bool opened = false, preserved = false;
+        // sample the crater volume: at least one piece of previously solid skin
+        // is removed while original rib samples remain solid inside the wound.
+        for (int x = -4; x <= 4; ++x)
+            for (int y = -4; y <= 4; ++y)
+                for (int z = -4; z <= 4; ++z) {
+                    const Vec3 p = wc + Vec3{float(x), float(y), float(z)} * (radius / 4.f);
+                    if (healedField(p) < -0.003f && woundedField(p) > 0.003f) opened = true;
+                }
+        for (const auto& pr : zs.prims()) {
+            if (pr.layer != TissueLayer::DeepBone || zs.nodes[pr.node].name.rfind("rib", 0) != 0) continue;
+            const Vec3 midpoint = pr.capsule ? (pr.a + pr.b) * 0.5f : pr.a;
+            if (fuhgl::math::length(midpoint - wc) < radius && healedField(midpoint) < -0.003f) {
+                CHECK(woundedField(midpoint) < 0.f);
+                preserved = true;
+            }
+        }
+        CHECK(opened);
+        CHECK(preserved);
+        // Anatomical views do not depend on wound nodes.
+        Anatomy boneView = za;
+        boneView.view = AnatomyView::Skeleton;
+        CHECK_NEAR(anatomySdf(zs, boneView, wc), anatomySdf(healed, boneView, wc), 1e-6f);
     }
     ZombieParams none = zp;
     none.bigWounds = 0;

@@ -218,6 +218,8 @@ Großflächige Wunden (aufgerissene Brust mit Rippen, Halsbiss, aufgerissene Wan
 bis auf den Knochen abgenagte Gliedmaße) und Strähnen-Haare (`procedural/hairgen.hpp`, an das
 geskinnte Mesh angehängt):
 
+Bei anatomischen Menschen werden Wunden an die aktuelle Hautoberfläche angepasst. Der Wundschnitt entfernt Haut, Fett und Muskulatur in unterschiedlichen Tiefen, lässt aber die vorhandenen Knochen (einschließlich Rippen) stehen. Die Färbung folgt dem tatsächlichen Gewebe und den unregelmäßigen Schnittkanten. Nicht-anatomische Kreaturen verwenden weiterhin den bisherigen Ersatzknochen-Pfad.
+
 ![G32 Lineup: Wunden](../../images/g32_lineup_wounds.png)
 
 Gang-Posen (IK-Füße auf dem Boden, Armschwung; Zombie-Schlurfen mit ausgestreckten Armen):

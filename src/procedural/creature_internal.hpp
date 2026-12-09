@@ -47,6 +47,30 @@ inline float primDistance(const Skeleton::Prim& prim, const Vec3& p) {
                         : ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
 }
 
+/// @brief Exact tissue primitive profile used by both anatomy meshing and wound shading.
+/// The smooth-ended fusiform profile preserves the tendon radius at each attachment.
+inline float tissueDistance(const Skeleton::Prim& prim, const Vec3& p) {
+    if (!prim.capsule) return ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
+    const Vec3 ab = prim.b - prim.a;
+    const float l2 = fuhgl::math::dot(ab, ab);
+    const float t = l2 > 1e-12f ? fuhgl::math::clamp(fuhgl::math::dot(p - prim.a, ab) / l2, 0.f, 1.f) : 0.f;
+    const float sn = std::fmax(0.f, std::sin(fuhgl::math::kPi * t));
+    const float profile = prim.tendon + (1.f - prim.tendon) * sn * sn * (3.f - 2.f * sn);
+    return fuhgl::math::length((p - prim.a) - ab * t) - (prim.ra + (prim.rb - prim.ra) * t) * profile;
+}
+
+inline bool anatomicalBone(const Skeleton::Prim& prim) {
+    return prim.layer == TissueLayer::Skeletal || prim.layer == TissueLayer::DeepBone;
+}
+
+/// @brief Shared ragged wound field, so the colored rim follows the cut geometry.
+inline float openWoundDistance(const Skeleton::Prim& prim, const Vec3& p, const Noise& noise) {
+    const float frequency = 2.5f / prim.ra;
+    return ellipsoidSdf(p, prim.a, prim.ra, prim.ell) +
+           0.22f * prim.ra * noise.fbm3(p.x * frequency + 5.1f, p.y * frequency,
+                                       p.z * frequency - 2.3f, 3, Noise::Base::Simplex);
+}
+
 /// @brief Index of the prim nearest to p (signed distance), -1 for an empty skeleton.
 inline int nearestPrim(const Skeleton& skel, const Vec3& p) {
     float best = 1e9f;
@@ -291,25 +315,66 @@ struct WoundShader {
     Anatomy an;
     std::vector<int> woundPrims;
     const Skeleton* skel = nullptr;
+    Noise noise{1u};
+    std::vector<int> tissuePrims;
 
     void init(const Skeleton& s, const Anatomy& a) {
         skel = &s;
         an = a;
+        noise = Noise(a.seed);
         woundPrims.clear();
-        for (int i = 0; i < static_cast<int>(s.prims().size()); ++i)
-            if (s.prims()[i].wound) woundPrims.push_back(i);
+        tissuePrims.clear();
+        for (int i = 0; i < static_cast<int>(s.prims().size()); ++i) {
+            const auto& pr = s.prims()[i];
+            if (pr.wound) woundPrims.push_back(i);
+            if (a.tissueSkinK > 0.f && !pr.carve &&
+                (anatomicalBone(pr) || pr.layer == TissueLayer::Muscle || pr.layer == TissueLayer::Fat))
+                tissuePrims.push_back(i);
+        }
         if (woundPrims.empty()) return;
         healed = s;
         for (SkeletonNode& nd : healed.nodes)
-            if (nd.wound) { nd.radius = 1e-6f; nd.ellipsoid = {1.f, 1.f, 1.f}; }
+            if (nd.wound) { nd.noGeometry = true; }
         healed.finalize();
     }
     bool any() const { return !woundPrims.empty(); }
+
+    float distance(const Vec3& p, float& radius) const {
+        float nearest = 1e9f;
+        for (int i : woundPrims) {
+            const auto& pr = skel->prims()[i];
+            // Avoid evaluating noise for vertices far from the wound.
+            const float base = ellipsoidSdf(p, pr.a, pr.ra, pr.ell);
+            const float wd = an.tissueSkinK > 0.f && base < pr.ra
+                ? openWoundDistance(pr, p, noise) : base;
+            if (wd < nearest) { nearest = wd; radius = pr.ra; }
+        }
+        return nearest;
+    }
+
+    /// @brief Find the real tissue closest to a cut surface (never on undamaged skin).
+    const Skeleton::Prim* exposedTissue(const Vec3& p, float radius) const {
+        const Skeleton::Prim* nearest = nullptr;
+        float best = 0.12f * radius;
+        for (int i : tissuePrims) {
+            const auto& pr = skel->prims()[i];
+            const float d = std::fabs(tissueDistance(pr, p));
+            if (d < best) { best = d; nearest = &pr; }
+        }
+        return nearest;
+    }
 
     /// @brief Node of the exposed bone at p (ribs/teeth lie INSIDE the body ellipsoids, so the
     /// nearest-prim lookup would color them as flesh), -1 if none.
     int boneAt(const Vec3& p) const {
         if (!skel) return -1;
+        if (!tissuePrims.empty()) {
+            float radius = 1.f;
+            if (distance(p, radius) > 0.04f * radius ||
+                anatomySdf(healed, an, p) > -0.07f * radius) return -1;
+            const auto* tissue = exposedTissue(p, radius);
+            return tissue && anatomicalBone(*tissue) ? tissue->node : -1;
+        }
         int best = -1;
         float bd = 1e9f, br = 1.f;
         for (const Skeleton::Prim& pr : skel->prims()) {
@@ -324,12 +389,8 @@ struct WoundShader {
     /// colors (fine = small-scale noise in [-1, 1] for mottling).
     bool shade(const Vec3& p, float fine, Vec3& col) const {
         if (woundPrims.empty()) return false;
-        float best = 1e9f, ra = 1.f;
-        for (int i : woundPrims) {
-            const Skeleton::Prim& pr = skel->prims()[i];
-            const float wd = ellipsoidSdf(p, pr.a, pr.ra, pr.ell);
-            if (wd < best) { best = wd; ra = pr.ra; }
-        }
+        float ra = 1.f;
+        const float best = distance(p, ra);
         if (best > 0.6f * ra) return false;
         const float depth = std::fmax(0.f, -anatomySdf(healed, an, p));
         // bruised, blood-smeared skin around the crater
@@ -344,20 +405,39 @@ struct WoundShader {
                            (0.85f + 0.3f * fine);
         col = fuhgl::math::lerp(col, Vec3{0.66f, 0.55f, 0.32f} * (0.9f + 0.2f * fine), 0.8f * rim);
         col = fuhgl::math::lerp(col, flesh, inner);
+        if (!tissuePrims.empty() && best < 0.f && depth > 0.07f * ra) {
+            const auto* tissue = exposedTissue(p, ra);
+            if (tissue && tissue->layer == TissueLayer::Fat)
+                col = fuhgl::math::lerp(col, Vec3{0.56f, 0.43f, 0.25f} * (0.9f + 0.2f * fine), 0.8f * inner);
+            if (tissue && tissue->layer == TissueLayer::Muscle) {
+                // Fibres follow the actual muscle axis rather than a world-space stripe.
+                const Vec3 axis = tissue->capsule ? fuhgl::math::normalize(tissue->b - tissue->a) : Vec3{0.f, 1.f, 0.f};
+                const Vec3 delta = p - tissue->a;
+                const Vec3 transverse = delta - axis * fuhgl::math::dot(delta, axis);
+                const float f = 30.f / std::fmax(tissue->ra, 1e-5f);
+                const float fibre = noise.simplex3(transverse.x * f, transverse.y * f, transverse.z * f);
+                col = fuhgl::math::lerp(col, Vec3{0.38f, 0.065f, 0.055f} * (0.8f + 0.25f * fibre), 0.8f * inner);
+            }
+        }
         return true;
     }
 };
 
 /// @brief Exposed bone / teeth color with blood staining.
 inline Vec3 boneColor(const Skeleton& s, int node, const Vec3& p, float fine) {
-    Vec3 c{0.86f, 0.81f, 0.66f};
-    const std::string& nm = s.nodes[static_cast<std::size_t>(node)].name;
+    const auto& bone = s.nodes[static_cast<std::size_t>(node)];
+    const bool realBone = bone.layer == TissueLayer::Skeletal || bone.layer == TissueLayer::DeepBone;
+    // Anatomical bone is covered in residual tissue, not polished white.
+    Vec3 c = realBone ? Vec3{0.63f, 0.55f, 0.40f} : Vec3{0.86f, 0.81f, 0.66f};
+    const std::string& nm = bone.name;
     if (nm.rfind("teeth", 0) == 0) { // tooth gaps
         const float g = std::fabs(std::sin((p.x * 3.f + p.z) * 260.f));
         c = c * (0.55f + 0.45f * fuhgl::math::smoothstep(0.1f, 0.35f, g));
     }
-    const float blood = fuhgl::math::smoothstep(0.25f, 0.6f, fine);
-    return fuhgl::math::lerp(c * (0.92f + 0.1f * fine), Vec3{0.40f, 0.07f, 0.05f}, 0.45f * blood);
+    const float blood = realBone ? fuhgl::math::smoothstep(-0.15f, 0.45f, fine)
+                                 : fuhgl::math::smoothstep(0.25f, 0.6f, fine);
+    return fuhgl::math::lerp(c * (0.92f + 0.1f * fine), Vec3{0.40f, 0.07f, 0.05f},
+                            (realBone ? 0.65f : 0.45f) * blood);
 }
 
 } // namespace fuhglgraphics::procedural::detail
