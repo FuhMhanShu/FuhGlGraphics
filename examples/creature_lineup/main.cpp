@@ -249,7 +249,8 @@ Actor humanActor(pg::Sex sex, float age, unsigned seed, float skinTone, float ha
     t.hairTone = hairTone;
     t.eyeTone = hash01(seed);
     t.bodyFat = bodyFat;
-    const pg::HumanBlueprint bp = pg::deriveHumanBlueprint(t, seed);
+    pg::HumanBlueprint bp = pg::deriveHumanBlueprint(t, seed);
+    bp.strandHair = true;
     pg::Skeleton skel = pg::buildHumanSkeleton(bp);
     pg::Anatomy an = pg::deriveHumanAnatomy(bp);
     pg::HumanLook look = pg::deriveHumanLook(t, seed);

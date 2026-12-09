@@ -361,7 +361,8 @@ MeshData buildSpawnPrototype(const SpawnPrototype& proto, int resolution, bool h
         t.ageYears = proto.ageYears;
         t.skinTone = proto.skinTone;
         t.hairTone = proto.hairTone;
-        const HumanBlueprint hb = deriveHumanBlueprint(t, proto.seed);
+        HumanBlueprint hb = deriveHumanBlueprint(t, proto.seed);
+        hb.strandHair = hair;
         Skeleton skel = buildHumanSkeleton(hb);
         const Anatomy an = deriveHumanAnatomy(hb);
         const HumanLook look = deriveHumanLook(t, proto.seed);

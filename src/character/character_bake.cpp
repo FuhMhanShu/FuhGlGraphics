@@ -1768,12 +1768,12 @@ CharacterAsset bakeHumanCharacter(const procedural::HumanTraits& traits, unsigne
             HairParams hp;
             hp.strands = lod < budget.size() ? budget[lod] : 0;
             if (hp.strands <= 0) return fuhgl::render::MeshData{};
-            // locks instead of single fibers: strongly clumped, wide ribbons; coarser LODs
+            // Distributed, finer locks; coarser LODs
             // keep the coverage with fewer, wider ribbons
-            hp.strandsPerClump = 10;
-            hp.clump = 0.82f;
+            hp.strandsPerClump = 6;
+            hp.clump = 0.58f;
             const float cover = std::sqrt(4200.f / static_cast<float>(hp.strands));
-            hp.width = (bpPaint.hair == HairStyle::Long ? 0.0085f : 0.0045f) * (bpPaint.stature / 1.7f) * cover;
+            hp.width = (bpPaint.hair == HairStyle::Long ? 0.0058f : 0.0042f) * (bpPaint.stature / 1.7f) * cover;
             return generateHair(*baseSkel, bpPaint, look, *baseAn, hp, seed);
         };
     }

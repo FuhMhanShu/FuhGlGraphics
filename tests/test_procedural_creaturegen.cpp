@@ -1253,8 +1253,20 @@ void testHairAndBigWounds() {
         t.hair = hs;
         return std::make_pair(t, deriveHumanBlueprint(t, seed));
     };
+    // Mouth identity changes width/fullness without adding or removing rig nodes.
+    HumanTraits faceTraits;
+    faceTraits.ageYears = 30.f;
+    faceTraits.hair = HairStyle::Short;
+    const Skeleton face1 = buildHumanSkeleton(deriveHumanBlueprint(faceTraits, 11u));
+    const Skeleton face2 = buildHumanSkeleton(deriveHumanBlueprint(faceTraits, 37u));
+    const int corner1 = nodeIndex(face1, "lipUpperBR"), corner2 = nodeIndex(face2, "lipUpperBR");
+    CHECK(corner1 >= 0 && corner2 >= 0);
+    CHECK(face1.nodes.size() == face2.nodes.size());
+    if (corner1 >= 0 && corner2 >= 0)
+        CHECK(std::fabs(face1.worldPos(corner1).x - face2.worldPos(corner2).x) > 1e-5f);
     // long hair: hangs below the head, strands stay outside the body, deterministic
     auto [tw, bw] = make(Sex::Female, 30.f, 4u, HairStyle::Long);
+    bw.strandHair = true;
     const Skeleton sw = buildHumanSkeleton(bw);
     const Anatomy aw = deriveHumanAnatomy(bw);
     const HumanLook lw = deriveHumanLook(tw, 4u);
@@ -1263,6 +1275,29 @@ void testHairAndBigWounds() {
     const auto hairW = generateHair(sw, bw, lw, aw, hp, 4u);
     CHECK(hairW.vertexCount() > 1000 && hairW.indices.size() % 3 == 0);
     CHECK(generateHair(sw, bw, lw, aw, hp, 4u).vertices == hairW.vertices);
+    // Zero budgets and hairless modes produce no stray ribbons. The maximum
+    // scalp budget includes hairline wisps, not just the large locks.
+    HairParams tiny = hp;
+    tiny.beard = false;
+    tiny.strands = 0;
+    CHECK(generateHair(sw, bw, lw, aw, tiny, 4u).indices.empty());
+    tiny.strands = 19;
+    tiny.strandsPerClump = 0;
+    const auto sparse = generateHair(sw, bw, lw, aw, tiny, 4u);
+    CHECK(sparse.vertexCount() <= static_cast<std::size_t>(19 * 2 * 17));
+    HumanLook hairless = lw;
+    hairless.hairDensity = 0.f;
+    CHECK(generateHair(sw, bw, hairless, aw, hp, 4u).vertices.empty());
+    // Each ribbon plane has finite unit normals (even at nearly vertical roots).
+    bool validNormals = true;
+    for (std::size_t i = 0; i < hairW.vertexCount(); ++i) {
+        const float* vertex = &hairW.vertices[i * 11];
+        const Vec3 normal{vertex[3], vertex[4], vertex[5]};
+        const float len = fuhgl::math::length(normal);
+        validNormals = validNormals && std::isfinite(len) && std::fabs(len - 1.f) < 1e-4f;
+    }
+    CHECK(validNormals);
+
     const Vec3 hc = sw.worldPos(nodeIndex(sw, "head"));
     float minY = 1e9f;
     int inside = 0;
@@ -1283,6 +1318,7 @@ void testHairAndBigWounds() {
     CHECK(overFace == 0);
     // short hair stays close to the scalp; bald heads get at most a thin fringe
     auto [tm, bm] = make(Sex::Male, 35.f, 6u, HairStyle::Short);
+    bm.strandHair = true;
     const Skeleton sm = buildHumanSkeleton(bm);
     const auto hairM = generateHair(sm, bm, deriveHumanLook(tm, 6u), deriveHumanAnatomy(bm), hp, 6u);
     CHECK(hairM.vertexCount() > 500);

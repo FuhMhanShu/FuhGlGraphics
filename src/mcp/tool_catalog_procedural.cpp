@@ -326,7 +326,8 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
         t.skinTone = clampFloat(static_cast<float>(argNum(a, "skinTone", 0.35)), 0.f, 1.f);
         t.hairTone = clampFloat(static_cast<float>(argNum(a, "hairTone", 0.5)), 0.f, 1.f);
         t.bodyFat = clampFloat(static_cast<float>(argNum(a, "bodyFat", 0.35)), 0.f, 1.f);
-        const procedural::HumanBlueprint hb = procedural::deriveHumanBlueprint(t, seed);
+        procedural::HumanBlueprint hb = procedural::deriveHumanBlueprint(t, seed);
+        hb.strandHair = argBool(a, "hair", true);
         procedural::Skeleton skel = procedural::buildHumanSkeleton(hb);
         procedural::Anatomy an = procedural::deriveHumanAnatomy(hb);
         procedural::HumanLook look = procedural::deriveHumanLook(t, seed);
