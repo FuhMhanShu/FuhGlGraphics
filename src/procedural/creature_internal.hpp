@@ -75,7 +75,7 @@ inline float openWoundDistance(const Skeleton::Prim& prim, const Vec3& p, const 
 /// silhouette; fine serrations affect primarily skin, not the underlying bone.
 /// Positive offsets shrink a cutter, negative offsets retract tissue farther.
 struct WoundCuts {
-    float skin, fat, muscle, tendon;
+    float skin, fat, muscle, tendon, flap;
 };
 
 inline WoundCuts anatomicalWoundCuts(const Skeleton::Prim& prim, const Vec3& p,
@@ -89,7 +89,29 @@ inline WoundCuts anatomicalWoundCuts(const Skeleton::Prim& prim, const Vec3& p,
     const float fat = coarse + prim.ra * (lerpF(0.16f, 0.045f, decay) + 0.035f * serration);
     const float muscle = coarse + prim.ra * (lerpF(0.45f, -0.035f, decay) + 0.025f * serration);
     const float tendon = muscle + prim.ra * lerpF(0.08f, 0.23f, decay);
-    return {skin, fat, muscle, tendon};
+    // Evaluate lobes on the ellipsoid direction, not on a noisy volume.
+    // Each lobe extends continuously from an existing edge into the opening.
+    const Vec3 scaled{q.x / prim.ell.x, q.y / prim.ell.y, q.z / prim.ell.z};
+    const Vec3 radial = fuhgl::math::length(scaled) > 1e-5f
+                            ? fuhgl::math::normalize(scaled) : Vec3{0.f, 1.f, 0.f};
+    const float lobe = noise.simplex3(radial.x * 2.2f + 3.f, radial.y * 2.2f,
+                                      radial.z * 2.2f - 6.f) + 0.12f * radial.y;
+    const float reach = prim.ra * lerpF(0.06f, 0.34f, decay) *
+                        fuhgl::math::smoothstep(-0.02f, 0.43f, lobe);
+    return {skin, fat, muscle, tendon, skin + reach};
+}
+
+/// @brief A thin skin sheet anchored to the uncut rim. Its free end
+/// curls inward and tapers; the entire sheet remains inside the intact body.
+/// The two cut distances are continuous even where multiple wounds overlap.
+inline float woundFlapDistance(float intact, float skinCut, float flapCut) {
+    const float reach = std::fmax(0.f, flapCut - skinCut);
+    if (reach < 1e-6f) return 1e9f;
+    const float progress = clamp01(-skinCut / reach);
+    const float fold = 0.42f * reach * progress * progress;
+    const float halfThickness = reach * lerpF(0.26f, 0.10f, progress);
+    const float sheet = std::fabs(intact + fold + halfThickness) - halfThickness;
+    return std::fmax(sheet, -flapCut);
 }
 
 /// @brief Distance along the real posed muscle axis, and its visible tendon
@@ -114,6 +136,29 @@ inline float muscleTendonDistance(const Skeleton::Prim& prim, const Vec3& p, flo
     const float t = muscleAxialPosition(prim, p);
     const float length = fuhgl::math::length(prim.b - prim.a);
     return std::fmax(tissueSdf, (std::fmin(t, 1.f - t) - 0.16f) * length);
+}
+
+/// @brief Fine residual muscle fibres aligned with the actual posed
+/// capsule axis. Restrict every fibre to its original muscle volume so
+/// nothing is added outside the intact anatomy or across unrelated muscles.
+inline float frayedMuscleDistance(const Skeleton::Prim& prim, const Vec3& p,
+                                  float original, float muscleCut, float decay,
+                                  const Noise& noise) {
+    if (!prim.capsule || prim.layer != TissueLayer::Muscle) return 1e9f;
+    const Vec3 axis = prim.b - prim.a;
+    const float lengthSquared = fuhgl::math::dot(axis, axis);
+    if (lengthSquared < 1e-12f) return 1e9f;
+    const Vec3 delta = p - prim.a;
+    const float t = fuhgl::math::dot(delta, axis) / lengthSquared;
+    const Vec3 transverse = (delta - axis * t) / std::fmax(prim.ra, 1e-5f);
+    // Slow longitudinal variation keeps short, torn fibre bundles rather
+    // than isotropic bumps. A positive offset retains narrow projections.
+    const float fibre = noise.simplex3(transverse.x * 3.5f + 0.7f * t,
+                                        transverse.y * 3.5f + 2.1f,
+                                        transverse.z * 3.5f - 0.7f * t);
+    const float reach = prim.ra * 0.40f * decay *
+                        fuhgl::math::smoothstep(0.04f, 0.50f, fibre);
+    return std::fmax(original, -muscleCut - reach);
 }
 
 /// @brief Index of the prim nearest to p (signed distance), -1 for an empty skeleton.
@@ -397,6 +442,23 @@ struct WoundShader {
         return nearest;
     }
 
+    /// @brief Skin flaps are part of the cut surface, not deeper tissues.
+    /// 'intact' is the healed field (including its fine surface detail).
+    bool flapAt(const Vec3& p, float intact) const {
+        if (tissuePrims.empty()) return false;
+        const float decay = clamp01(an.woundDepth / (0.22f * std::fmax(0.02f, skel->nodes[0].radius)));
+        float skin = 1e9f, flap = 1e9f, radius = 0.f;
+        for (int i : woundPrims) {
+            const auto& pr = skel->prims()[i];
+            if (ellipsoidSdf(p, pr.a, pr.ra, pr.ell) > pr.ra) continue;
+            const auto cuts = anatomicalWoundCuts(pr, p, noise, decay);
+            if (cuts.skin < skin) { skin = cuts.skin; radius = pr.ra; }
+            flap = std::fmin(flap, cuts.flap);
+        }
+        return radius > 0.f && skin < -0.015f * radius &&
+               woundFlapDistance(intact, skin, flap) < 0.035f * radius;
+    }
+
     /// @brief Find the real tissue closest to a cut surface (never on undamaged skin).
     const Skeleton::Prim* exposedTissue(const Vec3& p, float radius) const {
         const Skeleton::Prim* nearest = nullptr;
@@ -419,8 +481,9 @@ struct WoundShader {
             float retained = original;
             if (pr.layer == TissueLayer::Fat) retained = std::fmax(original, -fatCut);
             if (pr.layer == TissueLayer::Muscle)
-                retained = std::fmin(std::fmax(original, -muscleCut),
-                                     std::fmax(muscleTendonDistance(pr, p, original), -tendonCut));
+                retained = std::fmin(std::fmin(std::fmax(original, -muscleCut),
+                                     std::fmax(muscleTendonDistance(pr, p, original), -tendonCut)),
+                                     frayedMuscleDistance(pr, p, original, muscleCut, decay, noise));
             const float d = std::fabs(retained);
             if (d < best) { best = d; nearest = &pr; }
         }
@@ -433,8 +496,9 @@ struct WoundShader {
         if (!skel) return -1;
         if (!tissuePrims.empty()) {
             float radius = 1.f;
-            if (distance(p, radius) > 0.04f * radius ||
-                anatomySdf(healed, an, p) > -0.07f * radius) return -1;
+            if (distance(p, radius) > 0.04f * radius) return -1;
+            const float intact = anatomySdf(healed, an, p);
+            if (intact > -0.07f * radius || flapAt(p, intact)) return -1;
             const auto* tissue = exposedTissue(p, radius);
             return tissue && anatomicalBone(*tissue) ? tissue->node : -1;
         }
@@ -456,7 +520,17 @@ struct WoundShader {
         float ra = 1.f;
         const float best = distance(p, ra);
         if (best > 0.6f * ra) return false;
-        const float depth = std::fmax(0.f, -anatomySdf(healed, an, p));
+        const float intact = anatomySdf(healed, an, p);
+        const float depth = std::fmax(0.f, -intact);
+        if (flapAt(p, intact)) {
+            // The outside of a curled sheet retains skin colour, while
+            // the deep side reveals a darker, damaged edge.
+            const float fold = fuhgl::math::smoothstep(0.035f * ra, 0.16f * ra, depth);
+            col = fuhgl::math::lerp(col, Vec3{0.29f, 0.10f, 0.075f} * (0.9f + 0.2f * fine),
+                                    0.35f + 0.45f * fold);
+            if (exposedWeight) *exposedWeight = 0.6f;
+            return true;
+        }
         // bruised, blood-smeared skin around the crater
         const bool anatomical = !tissuePrims.empty();
         const float ring = 1.f - fuhgl::math::smoothstep(0.f, (anatomical ? 0.35f : 0.6f) * ra, std::fmax(0.f, best));

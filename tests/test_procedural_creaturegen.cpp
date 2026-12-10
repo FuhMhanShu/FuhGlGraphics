@@ -1270,6 +1270,27 @@ void testAnatomicalWoundProfiles() {
         if (std::fabs(late.skin - openWoundDistance(cutter, point, noise)) > 1e-4f) serrated = true;
     }
     CHECK(serrated);
+    // A curled sheet connects at the wound rim, projects into the cut, and
+    // terminates before the centre. It does not create external geometry.
+    constexpr float reach = 0.02f;
+    CHECK(woundFlapDistance(-0.002f, 0.f, reach) < 0.f);
+    CHECK(woundFlapDistance(-0.006f, -0.01f, reach - 0.01f) < 0.f);
+    CHECK(woundFlapDistance(-0.006f, -0.025f, reach - 0.025f) > 0.f);
+    CHECK(woundFlapDistance(0.001f, -0.01f, reach - 0.01f) > 0.f);
+    CHECK(woundFlapDistance(-0.04f, -0.01f, reach - 0.01f) > 0.f);
+    CHECK(woundFlapDistance(-0.002f, -0.01f, -0.01f) > 1e8f);
+    bool longFlap = false, bareRim = false;
+    for (int i = 0; i < 80; ++i) {
+        const float angle = kTwoPi * static_cast<float>(i) / 80.f;
+        const Vec3 point = cutter.a + Vec3{std::cos(angle), 1.4f * std::sin(angle), 0.f} * cutter.ra;
+        const auto early = anatomicalWoundCuts(cutter, point, noise, 0.1f);
+        const auto late = anatomicalWoundCuts(cutter, point, noise, 1.f);
+        CHECK(late.flap >= late.skin);
+        CHECK(late.flap - late.skin + 1e-7f >= early.flap - early.skin);
+        longFlap |= late.flap - late.skin > 0.15f * cutter.ra;
+        bareRim |= late.flap - late.skin < 0.01f * cutter.ra;
+    }
+    CHECK(longFlap && bareRim);
     Skeleton::Prim muscle{};
     muscle.layer = TissueLayer::Muscle;
     muscle.capsule = true;
@@ -1283,6 +1304,22 @@ void testAnatomicalWoundProfiles() {
     CHECK_NEAR(muscleTendonWeight(muscle, belly), 0.f, 1e-6f);
     CHECK(muscleTendonDistance(muscle, attachment, tissueDistance(muscle, attachment)) < 0.f);
     CHECK(muscleTendonDistance(muscle, belly, tissueDistance(muscle, belly)) > 0.f);
+    // Fraying can retain narrow projections, but never outside the actual
+    // muscle or in the centre of a deep cut. Verify reproducibility and decay.
+    bool hasFray = false;
+    for (int i = 0; i < 30; ++i) {
+        const Vec3 point = belly + Vec3{0.001f * i, -0.002f, 0.004f};
+        const float original = tissueDistance(muscle, point);
+        const float base = std::fmax(original, 0.001f);
+        const float early = frayedMuscleDistance(muscle, point, original, -0.001f, 0.f, noise);
+        const float late = frayedMuscleDistance(muscle, point, original, -0.001f, 1.f, noise);
+        CHECK_NEAR(base, early, 1e-7f);
+        CHECK(late >= original && late <= early);
+        CHECK_NEAR(late, frayedMuscleDistance(muscle, point, original, -0.001f, 1.f, noise), 1e-7f);
+        CHECK(frayedMuscleDistance(muscle, point, 0.002f, -0.001f, 1.f, noise) >= 0.002f);
+        hasFray |= late < early - 1e-5f;
+    }
+    CHECK(hasFray);
     muscle.tendon = 1.f; // uniform capsules must never become tendons
     CHECK_NEAR(muscleTendonWeight(muscle, attachment), 0.f, 1e-6f);
     CHECK(muscleTendonDistance(muscle, attachment, tissueDistance(muscle, attachment)) > 1e8f);

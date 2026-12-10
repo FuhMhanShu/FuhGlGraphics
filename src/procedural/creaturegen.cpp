@@ -415,7 +415,7 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, dBoneX = 1e9f, carveK = 0.f, eyeK = 0.f;
     // Separate large wound cutters from facial openings. Each soft tissue layer
     // receives its own cut; the original bone field is not subtracted.
-    float wound = 1e9f, muscleCut = 1e9f, fatCut = 1e9f, tendonCut = 1e9f;
+    float wound = 1e9f, muscleCut = 1e9f, fatCut = 1e9f, tendonCut = 1e9f, flapCut = 1e9f;
     float tTendon = 1e9f;
     float overKw = 0.f, overW = 0.f; // distance-weighted overlay blend radius (continuous)
     float dLate = 1e9f, lateK = 0.f;  // carves after the overlays (eye fissures)
@@ -500,6 +500,7 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
                     fatCut = std::fmin(fatCut, cuts.fat);
                     muscleCut = std::fmin(muscleCut, cuts.muscle);
                     tendonCut = std::fmin(tendonCut, cuts.tendon);
+                    flapCut = std::fmin(flapCut, cuts.flap);
                     continue;
                 }
                 dc = openWoundDistance(prim, p, nz);
@@ -612,11 +613,25 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
         // Intersect with the intact body to prevent hidden anatomy protruding
         // through undamaged skin, and never fill the skull's anatomical openings.
         const float fat = std::fmax(tFat, -fatCut);
-        const float muscle = std::fmax(tMuscle, -muscleCut);
+        float muscle = std::fmax(tMuscle, -muscleCut);
+        // Only evaluate individual fibre bundles near an open muscle cut.
+        // Each candidate is restricted to its own underlying posed capsule.
+        if (wound < 0.f && intact < 0.01f && tMuscle < 0.01f) {
+            const float decay = clamp01(an.woundDepth / (0.22f * std::fmax(0.02f, skel.nodes[0].radius)));
+            for (const auto& prim : skel.prims()) {
+                if (prim.layer != TissueLayer::Muscle || !prim.capsule || prim.carve) continue;
+                if (p.x < prim.aabbMin.x || p.x > prim.aabbMax.x ||
+                    p.y < prim.aabbMin.y || p.y > prim.aabbMax.y ||
+                    p.z < prim.aabbMin.z || p.z > prim.aabbMax.z) continue;
+                muscle = std::fmin(muscle, frayedMuscleDistance(prim, p, tissueDistance(prim, p),
+                                                                muscleCut, decay, nz));
+            }
+        }
         // Tendons are existing attachment sections of muscles, not added
         // strands: the less aggressive cutter retains only these sections.
         const float tendon = std::fmax(tTendon, -tendonCut);
-        const float retained = std::fmin(tBone, std::fmin(fat, std::fmin(muscle, tendon)));
+        const float flap = woundFlapDistance(intact, wound, flapCut);
+        const float retained = std::fmin(flap, std::fmin(tBone, std::fmin(fat, std::fmin(muscle, tendon))));
         d = std::fmax(intact, std::fmin(std::fmax(intact, -wound), retained));
     }
     if (dBoneX < 1e8f) d = std::fmin(d, dBoneX);
