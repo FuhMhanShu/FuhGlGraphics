@@ -59,6 +59,7 @@ Shadows and temporal effects (TAA, upscaling) have no own G-tutorial: [shadows](
 | G38 | Weather system | [weather](../world/weather.md) | [en](../en/tutorials/g38_weather.md) |
 | G39 | Ambient life, clutter | [ambient-life](../world/ambient-life.md) | [en](../en/tutorials/g39_ambient_life.md) |
 | G42 | World streaming | [streaming](../world/streaming.md) | — |
+| PA-1/PA-2 | Modular dungeons and independent era objects | [game-assets](../world/game-assets.md) | — |
 | — | Eras, landmarks | [eras](../world/eras.md) | — |
 | 12e | Coupled simulation | [simulation](../concepts/simulation.md) | — |
 

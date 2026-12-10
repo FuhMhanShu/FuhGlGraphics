@@ -124,6 +124,7 @@ add_library(fuhglgraphics STATIC
     src/character/character_ssss.cpp
     src/procedural/hairgen.cpp
     src/procedural/worldgen.cpp
+    src/procedural/game_assets.cpp
     src/procedural/roadgen.cpp
     src/procedural/bridgegen.cpp
     src/procedural/clutter.cpp
