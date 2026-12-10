@@ -241,3 +241,7 @@ target_link_libraries(fuhglgraphics_creature_lineup PRIVATE fuhglgraphics)
 # Character pipeline (steps 1-3): GPU morph/PSD/DQS + skin and eye shaders, headless PNGs.
 add_executable(fuhglgraphics_character_screenshot character_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_character_screenshot PRIVATE fuhglgraphics)
+
+# PA-1/PA-2 scene preview, compatible with the GL 3.1 forward path.
+add_executable(fuhglgraphics_game_assets_screenshot game_assets_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_game_assets_screenshot PRIVATE fuhglgraphics)

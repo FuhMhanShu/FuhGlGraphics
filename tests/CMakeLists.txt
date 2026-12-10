@@ -428,3 +428,16 @@ add_executable(fuhglgraphics_gl_smoke_pi5 gl_smoke_pi5.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_pi5 PRIVATE FuhGLCore::fuhglcore)
 add_test(NAME fuhglgraphics_gl_smoke_pi5 COMMAND fuhglgraphics_gl_smoke_pi5)
 set_tests_properties(fuhglgraphics_gl_smoke_pi5 PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# PA-1/PA-2: deterministic standalone game content, independently runnable.
+add_executable(fuhglgraphics_test_game_assets test_game_assets.cpp)
+target_link_libraries(fuhglgraphics_test_game_assets PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_test_game_assets COMMAND fuhglgraphics_test_game_assets)
+set_tests_properties(fuhglgraphics_test_game_assets PROPERTIES LABELS "unit")
+
+# Build the same real preview even when examples are disabled.
+add_executable(fuhglgraphics_gl_smoke_game_assets ../examples/game_assets_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_game_assets PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_dungeon COMMAND fuhglgraphics_gl_smoke_game_assets --mode dungeon)
+add_test(NAME fuhglgraphics_gl_smoke_era_props COMMAND fuhglgraphics_gl_smoke_game_assets --mode props)
+set_tests_properties(fuhglgraphics_gl_smoke_dungeon fuhglgraphics_gl_smoke_era_props PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
