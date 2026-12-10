@@ -8,6 +8,7 @@
 // terrain heightfield, legs out of phase).
 
 #include "test_framework.hpp"
+#include "../src/procedural/creature_internal.hpp"
 
 #include <fuhglgraphics/procedural/creaturegen.hpp>
 #include <fuhglgraphics/procedural/humangen.hpp>
@@ -1244,6 +1245,49 @@ void testRig() {
 }
 
 
+// The shared cutters and tendon profile must be identical for meshing and
+// shading, including arbitrary posed muscle axes.
+void testAnatomicalWoundProfiles() {
+    using namespace fuhglgraphics::procedural;
+    using namespace fuhglgraphics::procedural::detail;
+    Skeleton::Prim cutter{};
+    cutter.a = {0.1f, 0.3f, -0.2f};
+    cutter.ra = 0.08f;
+    cutter.ell = {1.f, 1.4f, 0.8f};
+    const Noise noise(123u);
+    bool serrated = false;
+    for (int i = 0; i < 24; ++i) {
+        const float angle = kTwoPi * static_cast<float>(i) / 24.f;
+        const Vec3 point = cutter.a + Vec3{std::cos(angle), 1.4f * std::sin(angle), 0.f} * cutter.ra;
+        const auto early = anatomicalWoundCuts(cutter, point, noise, 0.1f);
+        const auto late = anatomicalWoundCuts(cutter, point, noise, 1.f);
+        const auto repeat = anatomicalWoundCuts(cutter, point, noise, 1.f);
+        CHECK_NEAR(early.skin, late.skin, 1e-7f);
+        CHECK_NEAR(late.skin, repeat.skin, 1e-7f);
+        CHECK(late.muscle < early.muscle && late.fat < early.fat);
+        CHECK(late.tendon > late.muscle);
+        CHECK(late.fat > late.muscle);
+        if (std::fabs(late.skin - openWoundDistance(cutter, point, noise)) > 1e-4f) serrated = true;
+    }
+    CHECK(serrated);
+    Skeleton::Prim muscle{};
+    muscle.layer = TissueLayer::Muscle;
+    muscle.capsule = true;
+    muscle.a = {-0.03f, 0.12f, 0.05f};
+    muscle.b = {0.11f, 0.25f, 0.23f};
+    muscle.ra = muscle.rb = 0.03f;
+    muscle.tendon = 0.25f;
+    const Vec3 attachment = muscle.a + (muscle.b - muscle.a) * 0.04f;
+    const Vec3 belly = (muscle.a + muscle.b) * 0.5f;
+    CHECK(muscleTendonWeight(muscle, attachment) > 0.5f);
+    CHECK_NEAR(muscleTendonWeight(muscle, belly), 0.f, 1e-6f);
+    CHECK(muscleTendonDistance(muscle, attachment, tissueDistance(muscle, attachment)) < 0.f);
+    CHECK(muscleTendonDistance(muscle, belly, tissueDistance(muscle, belly)) > 0.f);
+    muscle.tendon = 1.f; // uniform capsules must never become tendons
+    CHECK_NEAR(muscleTendonWeight(muscle, attachment), 0.f, 1e-6f);
+    CHECK(muscleTendonDistance(muscle, attachment, tissueDistance(muscle, attachment)) > 1e8f);
+}
+
 void testHairAndBigWounds() {
     using namespace fuhglgraphics::procedural;
     const auto make = [](Sex sx, float age, unsigned seed, HairStyle hs) {
@@ -1487,5 +1531,6 @@ void runProceduralCreaturegenTests() {
     testHumanIdentityAndDecay();
     testHumanModes();
     testRig();
+    testAnatomicalWoundProfiles();
     testHairAndBigWounds();
 }

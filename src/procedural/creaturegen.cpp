@@ -415,7 +415,8 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, dBoneX = 1e9f, carveK = 0.f, eyeK = 0.f;
     // Separate large wound cutters from facial openings. Each soft tissue layer
     // receives its own cut; the original bone field is not subtracted.
-    float wound = 1e9f, muscleCut = 1e9f, fatCut = 1e9f;
+    float wound = 1e9f, muscleCut = 1e9f, fatCut = 1e9f, tendonCut = 1e9f;
+    float tTendon = 1e9f;
     float overKw = 0.f, overW = 0.f; // distance-weighted overlay blend radius (continuous)
     float dLate = 1e9f, lateK = 0.f;  // carves after the overlays (eye fissures)
     // tissue bodies (TissueLayer nodes): bones, muscles, fat pads in their own channels
@@ -459,6 +460,8 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
                 case TissueLayer::Skin: tShape = sminK(tShape, pd, (loft ? loft->shapeK : tissueK) * prim.blend); break;
                 case TissueLayer::Muscle:
                     tMuscle = sminK(tMuscle, pd, an.muscleBlendK * prim.blend * 0.5f);
+                    if (skinView && an.woundDepth > 0.f)
+                        tTendon = std::fmin(tTendon, muscleTendonDistance(prim, p, pd));
                     if (prim.part == BodyPart::Head) break;
                     if (loft) {
                         if (prim.part == BodyPart::Hand || prim.part == BodyPart::Foot) tEnd = sminK(tEnd, pd, tissueK * prim.blend);
@@ -490,16 +493,16 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
         if (prim.carve) { // sockets/slits/wounds: subtracted after the union (below)
             float dc = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
             if (prim.wound) {
-                dc = openWoundDistance(prim, p, nz);
                 if (tissueBody) {
                     const float decay = clamp01(an.woundDepth / (0.22f * std::fmax(0.02f, skel.nodes[0].radius)));
-                    wound = std::fmin(wound, dc);
-                    // Smaller cutters retain progressively deeper tissue; decay erodes
-                    // more muscle while maintaining the actual skeleton.
-                    fatCut = std::fmin(fatCut, dc + prim.ra * lerpF(0.12f, 0.04f, decay));
-                    muscleCut = std::fmin(muscleCut, dc + prim.ra * lerpF(0.45f, 0.12f, decay));
+                    const WoundCuts cuts = anatomicalWoundCuts(prim, p, nz, decay);
+                    wound = std::fmin(wound, cuts.skin);
+                    fatCut = std::fmin(fatCut, cuts.fat);
+                    muscleCut = std::fmin(muscleCut, cuts.muscle);
+                    tendonCut = std::fmin(tendonCut, cuts.tendon);
                     continue;
                 }
+                dc = openWoundDistance(prim, p, nz);
             }
             dCarve = std::fmin(dCarve, dc);
             carveK = std::fmax(carveK, 0.35f * prim.ra * std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z)));
@@ -610,7 +613,10 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
         // through undamaged skin, and never fill the skull's anatomical openings.
         const float fat = std::fmax(tFat, -fatCut);
         const float muscle = std::fmax(tMuscle, -muscleCut);
-        const float retained = std::fmin(tBone, std::fmin(fat, muscle));
+        // Tendons are existing attachment sections of muscles, not added
+        // strands: the less aggressive cutter retains only these sections.
+        const float tendon = std::fmax(tTendon, -tendonCut);
+        const float retained = std::fmin(tBone, std::fmin(fat, std::fmin(muscle, tendon)));
         d = std::fmax(intact, std::fmin(std::fmax(intact, -wound), retained));
     }
     if (dBoneX < 1e8f) d = std::fmin(d, dBoneX);
