@@ -31,9 +31,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Configure CPU tests
+      - name: Configure CPU and EGL tests
         run: >-
           cmake -S . -B build-pi5 -DCMAKE_BUILD_TYPE=Release
+          -DFUHGL_LINUX_BACKEND=EGL
           -DFUHGLGRAPHICS_BUILD_TESTS=ON
           -DFUHGLGRAPHICS_BUILD_EXAMPLES=OFF
           -DFUHGLGRAPHICS_BUILD_TOOLS=OFF
@@ -47,3 +48,12 @@ jobs:
 
       - name: Measure world generation and verify the reference hash
         run: ./build-pi5/tests/fuhglgraphics_bench_worldgen --runs 3 --max-ms 15000 --expect-hash 0cdbce1e12218a45
+
+      - name: Build the V3D graphics probe
+        run: cmake --build build-pi5 --parallel 2 --target fuhglgraphics_gl_smoke_pi5
+
+      - name: Probe hardware OpenGL and verify the rendered triangle
+        env:
+          FUHGL_BACKEND: surfaceless
+          EGL_PLATFORM: surfaceless
+        run: ./build-pi5/tests/fuhglgraphics_gl_smoke_pi5 --require-v3d

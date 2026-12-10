@@ -422,3 +422,9 @@ if(FUHGLGRAPHICS_GLSLANG)
              COMMAND fuhglgraphics_character_shaders ${FUHGLGRAPHICS_GLSLANG} ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(fuhglgraphics_character_shaders PROPERTIES LABELS "shader")
 endif()
+
+# Exercise the same GLSL 1.40 pixel probe on Mesa CI and the physical Pi.
+add_executable(fuhglgraphics_gl_smoke_pi5 gl_smoke_pi5.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_pi5 PRIVATE FuhGLCore::fuhglcore)
+add_test(NAME fuhglgraphics_gl_smoke_pi5 COMMAND fuhglgraphics_gl_smoke_pi5)
+set_tests_properties(fuhglgraphics_gl_smoke_pi5 PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
