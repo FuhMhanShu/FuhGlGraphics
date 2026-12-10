@@ -57,3 +57,31 @@ jobs:
           FUHGL_BACKEND: surfaceless
           EGL_PLATFORM: surfaceless
         run: ./build-pi5/tests/fuhglgraphics_gl_smoke_pi5 --require-v3d
+
+      # Exercise the actual downstream world application against the exact
+      # libraries just tested, not a second independently fetched graphics SDK.
+      # The engine revision is immutable and reviewed; never run PR heads here.
+      - name: Install the tested graphics SDK
+        run: cmake --install build-pi5 --prefix "$PWD/build-pi5/sdk"
+
+      - name: Check out the reviewed GameEngine demo
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: FuhMhanShu/FuhGameEngine
+          ref: 73d965b88ef5b9921a1818dfcbfbba4d914b07de
+          path: engine-smoke
+          persist-credentials: false
+
+      - name: Build GameEngine against the hardware-tested SDK
+        run: |
+          cmake -S engine-smoke -B build-pi5/engine -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/build-pi5/sdk"
+          cmake --build build-pi5/engine --parallel 2 --target fuhgame_hello_world
+
+      - name: Render seed 42 on the Pi GPU and verify terrain depth
+        env:
+          FUHGL_BACKEND: surfaceless
+          EGL_PLATFORM: surfaceless
+        run: |
+          timeout 90 ./build-pi5/engine/fuhgame_hello_world --seed 42 --once
+          echo "GameEngine terrain depth readback passed"
