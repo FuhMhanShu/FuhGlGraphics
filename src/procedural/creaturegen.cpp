@@ -1406,7 +1406,8 @@ namespace {
 /// @brief Adds a carve node (crater) for a large open wound to `parent`, centred slightly
 /// outside the surface point `surf` along `dir`.
 int addWoundCarve(Skeleton& s, int parent, const std::string& name, const Vec3& surf, const Vec3& dir,
-                  float size, const Vec3& ell = {1.f, 1.f, 1.f}, const Anatomy* probe = nullptr) {
+                  float size, const Vec3& ell = {1.f, 1.f, 1.f}, const Anatomy* probe = nullptr,
+                  float depth = 1.f) {
     // Offset along the surface normal, shallow for anatomical tissue, larger for legacy blobs.
     const Vec3 dn = fuhgl::math::normalize(dir);
     const float along = std::fabs(dn.x) * ell.x + std::fabs(dn.y) * ell.y + std::fabs(dn.z) * ell.z;
@@ -1415,6 +1416,7 @@ int addWoundCarve(Skeleton& s, int parent, const std::string& name, const Vec3& 
         // Find the outward zero crossing near the anatomical landmark. The
         // cached prims and positions represent the intact body until the caller finalizes.
         const AnatomyField field(s, *probe);
+        float closestCrossing = 1e9f;
         float previous = -size * 1.5f;
         float previousDistance = field(surf + dn * previous);
         for (int step = 1; step <= 24; ++step) {
@@ -1426,14 +1428,22 @@ int addWoundCarve(Skeleton& s, int parent, const std::string& name, const Vec3& 
                     const float mid = 0.5f * (lo + hi);
                     if (field(surf + dn * mid) < 0.f) lo = mid; else hi = mid;
                 }
-                surface = surf + dn * (0.5f * (lo + hi));
-                break;
+                const float crossing = 0.5f * (lo + hi);
+                // Adjacent limbs may intersect the probe ray. Use the crossing closest
+                // to the intended landmark instead of the first surface along the ray.
+                if (std::fabs(crossing) < closestCrossing) {
+                    closestCrossing = std::fabs(crossing);
+                    surface = surf + dn * crossing;
+                }
             }
             previous = offset;
             previousDistance = distance;
         }
     }
-    const Vec3 c = surface + dn * ((probe ? 0.10f : 0.3f) * size * along);
+    // Shallow early-stage wounds remain farther outside the surface. Explicit
+    // wound counts retain their topology while growing in depth with decay.
+    const float offset = probe ? lerpF(0.65f, 0.10f, clamp01(depth)) : 0.3f;
+    const Vec3 c = surface + dn * (offset * size * along);
     const int i = s.addNode(name, parent, c - s.worldPos(parent), size, ell, BodyPart::Torso);
     s.nodes[static_cast<std::size_t>(i)].carve = true;
     s.nodes[static_cast<std::size_t>(i)].wound = true;
@@ -1481,11 +1491,27 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
     const unsigned sd = zp.seed * 7919u + 17u;
     const float side = hash01(sd, 1u) < 0.5f ? -1.f : 1.f;
     const std::string sideS = side < 0.f ? "L" : "R", otherS = side < 0.f ? "R" : "L";
-    // candidate order: chest first, then a seeded shuffle of the rest
-    std::vector<int> kinds = {1, 2, 3, 4};
+    // Anatomical bodies shuffle every region, including the chest. The order
+    // depends only on the seed, never decay, so increasing the budget extends
+    // a stable sequence (important for fixed-topology morph targets).
+    // Preserve the established flank-first order for non-anatomical creatures.
+    std::vector<int> kinds = anatomical ? std::vector<int>{0, 1, 2, 3, 4}
+                                       : std::vector<int>{1, 2, 3, 4};
     for (int k = static_cast<int>(kinds.size()) - 1; k > 0; --k)
         std::swap(kinds[static_cast<std::size_t>(k)], kinds[static_cast<std::size_t>(static_cast<int>(hash01(sd, 10u + k) * (k + 1)) % (k + 1))]);
-    kinds.insert(kinds.begin(), 0);
+    if (!anatomical) kinds.insert(kinds.begin(), 0);
+    const float decay = clamp01(zp.decay);
+    const auto vary = [&](unsigned key, float lo, float hi) {
+        return anatomical ? lerpF(lo, hi, hash01(sd, key)) : 1.f;
+    };
+    // Size and penetration are decoupled so a broad shallow injury need not
+    // expose bone. A separate seed sample preserves identity across decay.
+    const auto woundSize = [&](unsigned key) {
+        return anatomical ? vary(key, 0.85f, 1.15f) * lerpF(0.72f, 1.f, decay) : 1.f;
+    };
+    const auto woundDepth = [&](unsigned key) {
+        return anatomical ? decay * vary(key, 0.80f, 1.15f) : 1.f;
+    };
     int made = 0;
     for (int kind : kinds) {
         if (made >= count) break;
@@ -1494,11 +1520,15 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
                 const SkeletonNode& t = s.nodes[0];
                 const Vec3 c = s.worldPos(0);
                 const Vec3 R = t.ellipsoid * t.radius;
-                const Vec3 dir = upright ? Vec3{side * 0.45f, -0.25f, 1.f} : Vec3{side, 0.15f, 0.15f};
-                const float size = 0.8f * std::fmin(R.x, std::fmin(R.y, R.z));
+                const Vec3 dir = upright ? Vec3{side * 0.45f * vary(31u, 0.75f, 1.55f),
+                                               -0.25f * vary(32u, 0.45f, 1.10f), 1.f}
+                                           : Vec3{side, 0.15f, 0.15f};
+                const float size = 0.8f * std::fmin(R.x, std::fmin(R.y, R.z)) * woundSize(33u);
                 // large, torn-open chest/flank: wide across the body, flat in depth
                 addWoundCarve(s, 0, "woundChest", c + onEllipsoid(dir, R), dir, size,
-                              upright ? Vec3{1.2f, 1.4f, anatomical ? 1.15f : 0.7f} : Vec3{0.7f, 1.2f, 1.6f}, surfaceProbe);
+                              upright ? Vec3{1.2f * vary(34u, 0.75f, 1.25f), 1.4f * vary(35u, 0.75f, 1.25f),
+                                             anatomical ? 1.15f : 0.7f} : Vec3{0.7f, 1.2f, 1.6f},
+                              surfaceProbe, woundDepth(36u));
                 // ribs: arcs around the long axis just under the skin, across the wound
                 const Vec3 Ri = R * 0.84f;
                 const Vec3 dn = fuhgl::math::normalize(dir);
@@ -1529,8 +1559,8 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
                 const Vec3 c = s.worldPos(nk);
                 const Vec3 R = s.nodes[nk].ellipsoid * s.nodes[nk].radius;
                 const Vec3 dir = upright ? Vec3{side * 0.9f, 0.1f, 0.45f} : Vec3{side, 0.4f, 0.2f};
-                addWoundCarve(s, nk, "woundNeck", c + onEllipsoid(dir, R), dir, 1.1f * s.nodes[nk].radius,
-                              {1.f, 1.3f, 1.f}, surfaceProbe);
+                addWoundCarve(s, nk, "woundNeck", c + onEllipsoid(dir, R), dir, 1.1f * s.nodes[nk].radius * woundSize(41u),
+                              {1.f, 1.3f * vary(42u, 0.8f, 1.2f), 1.f}, surfaceProbe, woundDepth(43u));
                 ++made;
                 break;
             }
@@ -1541,7 +1571,8 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
                     const Vec3 hc = s.worldPos(hd);
                     const Vec3 R = s.nodes[hd].ellipsoid * s.nodes[hd].radius;
                     const Vec3 dir{side * 0.75f, -0.35f, 0.6f};
-                    addWoundCarve(s, hd, "woundCheek", hc + onEllipsoid(dir, R), dir, 0.13f * hh, {1.f, 0.9f, 1.2f}, surfaceProbe);
+                    addWoundCarve(s, hd, "woundCheek", hc + onEllipsoid(dir, R), dir, 0.13f * hh * woundSize(51u),
+                                  {1.f, 0.9f * vary(52u, 0.8f, 1.25f), 1.2f}, surfaceProbe, woundDepth(53u));
                     for (int row = 0; !anatomical && row < 2; ++row) { // upper + lower teeth rows on that side
                         std::vector<Vec3> pts;
                         const float y = row == 0 ? -0.30f : -0.33f; // at the lip line
@@ -1567,11 +1598,20 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
                 if (a < 0 || b < 0) break;
                 const Vec3 pa = s.worldPos(a), pb = s.worldPos(b);
                 const float r = 0.85f * s.nodes[a].radius;
-                const Vec3 out{(otherS == "L" ? -1.f : 1.f), 0.f, 0.6f};
+                Vec3 out{(otherS == "L" ? -1.f : 1.f), 0.f, 0.6f};
+                if (anatomical) {
+                    // The forearm may be raised or hanging. Probe across its
+                    // actual axis, not along its length.
+                    const Vec3 axis = fuhgl::math::normalize(pb - pa);
+                    const Vec3 transverse = out - axis * fuhgl::math::dot(out, axis);
+                    if (fuhgl::math::length(transverse) > 1e-4f) out = transverse;
+                }
                 for (int j = 0; j < 3; ++j) {
-                    const float t = 0.25f + 0.25f * static_cast<float>(j);
+                    const float t = (0.25f + 0.25f * static_cast<float>(j)) +
+                                    (anatomical ? 0.12f * (hash01(sd, 61u) - 0.5f) : 0.f);
                     const Vec3 on = pa + (pb - pa) * t + fuhgl::math::normalize(out) * r;
-                    addWoundCarve(s, a, "woundLimb" + std::to_string(j), on, out, 1.05f * r, {1.f, 1.f, 1.f}, surfaceProbe);
+                    addWoundCarve(s, a, "woundLimb" + std::to_string(j), on, out, 1.05f * r * woundSize(62u + static_cast<unsigned>(j)),
+                                  {1.f, 1.f, 1.f}, surfaceProbe, woundDepth(65u));
                 }
                 if (!anatomical) addBoneChain(s, a, "limbBone", {pa + (pb - pa) * 0.12f, pa + (pb - pa) * 0.88f}, 0.33f * s.nodes[a].radius);
                 ++made;
@@ -1584,7 +1624,8 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
                 const Vec3 pa = s.worldPos(hp), pb = s.worldPos(kn);
                 const float r = 0.85f * s.nodes[hp].radius;
                 const Vec3 out{side * 0.6f, 0.f, 1.f};
-                addWoundCarve(s, hp, "woundThigh", pa + (pb - pa) * 0.45f + fuhgl::math::normalize(out) * r, out, 0.8f * r, {1.f, 1.f, 1.f}, surfaceProbe);
+                addWoundCarve(s, hp, "woundThigh", pa + (pb - pa) * (0.45f * vary(71u, 0.75f, 1.25f)) + fuhgl::math::normalize(out) * r, out,
+                              0.8f * r * woundSize(72u), {1.f, 1.f, 1.f}, surfaceProbe, woundDepth(73u));
                 if (!anatomical) addBoneChain(s, hp, "femur", {pa + (pb - pa) * 0.3f, pa + (pb - pa) * 0.6f}, 0.3f * s.nodes[hp].radius);
                 ++made;
                 break;

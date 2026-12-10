@@ -371,7 +371,9 @@ struct ZombieParams {
     float armRaise = 1.f;        ///< humans: 0 = arms hanging .. 1 = classic outstretched arms
     bool missingParts = true;    ///< allow lost ears/hand/tail tip/horn (seeded, decay-scaled)
     /// @brief number of large open wounds (torn chest with ribs, neck bite, torn cheek with
-    /// teeth, limb stripped to the bone, thigh chunk); -1 = from decay (round(4 * decay))
+    /// teeth, limb stripped to the bone, thigh chunk); -1 = from decay (round(4 * decay)).
+    /// Anatomical humans select regions in a seed-dependent order; a larger budget
+    /// extends that sequence, and decay controls wound size and penetration.
     int bigWounds = -1;
 };
 

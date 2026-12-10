@@ -218,7 +218,7 @@ Großflächige Wunden (aufgerissene Brust mit Rippen, Halsbiss, aufgerissene Wan
 bis auf den Knochen abgenagte Gliedmaße) und Strähnen-Haare (`procedural/hairgen.hpp`, an das
 geskinnte Mesh angehängt):
 
-Bei anatomischen Menschen werden Wunden an die aktuelle Hautoberfläche angepasst. Der Wundschnitt entfernt Haut, Fett und Muskulatur in unterschiedlichen Tiefen, lässt aber die vorhandenen Knochen (einschließlich Rippen) stehen. Die Färbung folgt dem tatsächlichen Gewebe und den unregelmäßigen Schnittkanten. Nicht-anatomische Kreaturen verwenden weiterhin den bisherigen Ersatzknochen-Pfad.
+Bei anatomischen Menschen werden Wunden an die aktuelle Hautoberfläche angepasst. Der Wundschnitt entfernt Haut, Fett und Muskulatur in unterschiedlichen Tiefen, lässt aber die vorhandenen Knochen (einschließlich Rippen) stehen. Die Färbung folgt dem tatsächlichen Gewebe und den unregelmäßigen Schnittkanten. Nicht-anatomische Kreaturen verwenden weiterhin den bisherigen Ersatzknochen-Pfad. Der Seed bestimmt außerdem Reihenfolge, Größe und Proportionen der menschlichen Wundregionen. Fortgeschrittener Zerfall vergrößert und vertieft diese Wunden, ohne ihre Reihenfolge zu ändern. Die Oberflächensuche am Unterarm folgt dessen tatsächlicher Ausrichtung.
 
 ![G32 Lineup: Wunden](../../images/g32_lineup_wounds.png)
 

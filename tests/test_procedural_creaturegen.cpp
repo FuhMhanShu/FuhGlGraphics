@@ -1342,10 +1342,62 @@ void testHairAndBigWounds() {
     for (unsigned int i : m.indices) idxOk = idxOk && i < m.vertexCount();
     CHECK(idxOk && m.vertexCount() == hairM.vertexCount() + hairB.vertexCount());
 
-    // large zombie wounds: carve nodes + exposed bone, really carved into the body
+    // A one-region budget must not always start on the chest. The first
+    // selected region is reproducible and is retained as decay/budget grow.
+    bool seenChest = false, seenOther = false, seenDifferentOther = false;
+    std::string firstOther;
+    for (unsigned seed = 1u; seed <= 16u; ++seed) {
+        ZombieParams one = zp;
+        one.seed = seed;
+        one.bigWounds = 1;
+        one.decay = 0.25f;
+        one.missingParts = false;
+        Skeleton shallow = sm, repeated = sm, deep = sm, expanded = sm;
+        zombifySkeleton(shallow, one);
+        zombifySkeleton(repeated, one);
+        one.decay = 1.f;
+        zombifySkeleton(deep, one);
+        one.bigWounds = 5;
+        zombifySkeleton(expanded, one);
+        std::vector<const SkeletonNode*> shallowWounds, deepWounds, repeatedWounds, expandedWounds;
+        const auto collect = [](const Skeleton& skeleton, auto& wounds) {
+            for (const auto& node : skeleton.nodes)
+                if (node.wound) wounds.push_back(&node);
+        };
+        collect(shallow, shallowWounds);
+        collect(repeated, repeatedWounds);
+        collect(deep, deepWounds);
+        collect(expanded, expandedWounds);
+        CHECK(!shallowWounds.empty());
+        CHECK(shallowWounds.size() == repeatedWounds.size());
+        CHECK(shallowWounds.size() == deepWounds.size());
+        CHECK(expandedWounds.size() >= shallowWounds.size());
+        for (std::size_t i = 0; i < shallowWounds.size() &&
+             i < repeatedWounds.size() && i < deepWounds.size() && i < expandedWounds.size(); ++i) {
+            const auto& wound = *shallowWounds[i];
+            CHECK(wound.name == repeatedWounds[i]->name);
+            CHECK(wound.name == deepWounds[i]->name);
+            CHECK(wound.name == expandedWounds[i]->name);
+            CHECK_NEAR(wound.radius, repeatedWounds[i]->radius, 1e-7f);
+            CHECK_NEAR(fuhgl::math::length(wound.offset - repeatedWounds[i]->offset), 0.f, 1e-7f);
+            CHECK(deepWounds[i]->radius > wound.radius);
+        }
+        if (!shallowWounds.empty()) {
+            const auto& name = shallowWounds.front()->name;
+            if (name == "woundChest") seenChest = true;
+            else {
+                seenOther = true;
+                if (firstOther.empty()) firstOther = name;
+                else if (name != firstOther) seenDifferentOther = true;
+            }
+        }
+    }
+    CHECK(seenChest && seenOther && seenDifferentOther);
+
+    // All five regions: verify the original ribs actually survive the chest cut.
     Skeleton zs = sm;
     zp.seed = 3u;
-    zp.bigWounds = 4;
+    zp.bigWounds = 5;
     zombifySkeleton(zs, zp);
     int woundNodes = 0, boneNodes = 0, chest = -1;
     for (int i = 0; i < static_cast<int>(zs.nodes.size()); ++i) {
