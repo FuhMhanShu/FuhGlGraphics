@@ -18,6 +18,9 @@ Render everything in real time. Edit the world by hand — or drive it through M
 **Generate it. Stream it. Simulate it. Render it. Edit it. Control it with AI.**
 [Showcase](docs/showcase.md) · [30 seconds to your first world](#30-seconds-to-your-first-world) · [Documentation](docs/README.md)
 
+
+**Planned content expansion:** reusable, seeded dungeon/room modules and standalone historical-era objects for independent game projects, with shared content authoring and export. See the [game-content roadmap](docs/world/procedural-game-assets.md).
+
 ---
 
 ## One Seed. One World.

@@ -19,6 +19,9 @@ Alles in Echtzeit rendern. Die Welt von Hand bearbeiten — oder per MCP und KI 
 **Erzeugen. Streamen. Simulieren. Rendern. Bearbeiten. Per KI steuern.**
 [Showcase](docs/showcase.md) · [In 30 Sekunden zur ersten Welt](#in-30-sekunden-zur-ersten-welt) · [Dokumentation](docs/README.md)
 
+
+**Geplanter Ausbau:** prozedurale Dungeons/Raummodule und eigenständige Objekte aus unterschiedlichen Zeitepochen, mit gemeinsamem Asset-Katalog, Editorvorschau und Export. Siehe [Content-Roadmap](docs/world/procedural-game-assets.md) (Englisch).
+
 ---
 
 ## Ein Seed. Eine Welt.

@@ -83,3 +83,11 @@ Not bugs in the sense of crashes, but real friction listed in the [user guide](.
 
 Fixed during the same pass: invisible path dialogs, water tools after `water_add_to_scene`, effect
 stack surviving *New scene*.
+
+## Planned shared content authoring for FuhGameEngine
+
+FuhGameEngine owns the complete project and gameplay editor. FuhGlGraphics
+supplies reusable catalog, generation previews, parameter validation and
+undoable content commands for modular dungeons and standalone historical
+objects. See the [procedural game asset track](../world/procedural-game-assets.md)
+and [project roadmap](roadmap.md). No gameplay runtime dependency is introduced.

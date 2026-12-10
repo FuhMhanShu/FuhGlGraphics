@@ -1,6 +1,6 @@
 # FuhGlGraphics — Requirements
 
-Status: final (agreed with maintainer). Language of this document: English.
+Status: base requirements agreed with maintainer; planned PA track added 2026-12-10. Language of this document: English.
 Code, comments and API docs are English.
 
 ## 1. Goal
@@ -10,7 +10,7 @@ importer, implemented as an application layer **on top of FuhGLCore**. Direct
 dependencies: FuhGLCore (G1) only (Qt6, G2, was removed in 2026-12: the editor is Qt-free). On top of that it
 adds a new deferred renderer (G3) plus the roadmap items 1–8 (G4–G11). It does
 **not** implement its own GL loading, windowing or math — those come from
-FuhGLCore.
+FuhGLCore. It provides reusable procedural game-content generators for authored, generated and hybrid levels; see the planned PA track below.
 
 ## 2. Non-goals
 
@@ -20,8 +20,7 @@ FuhGLCore.
 - No vendored third-party sample assets (the glTF format itself is
   royalty-free, but most sample models are CC-BY → own generated fixtures
   instead; the JSON parser has no external dependency).
-- The editor stays minimal (viewport, scene tree, inspector, asset browser)
-  — not an IDE. The library core remains Qt-free
+- The graphics editor provides reusable content-authoring tools (viewport, scene tree, inspector, asset browser and generator previews), not a full gameplay IDE. FuhGameEngine supplies project/Play mode and gameplay-specific editors. The library core remains Qt-free
   (there is no Qt dependency any more).
 
 ## 3. Functional requirements
@@ -67,6 +66,21 @@ FuhGLCore.
 | G43 | Sea state ("Seegang") for G13 water | `water::SeaState` (U10 or Beaufort, wind direction, fetch, depth, spreading, JONSWAP gamma, choppiness, swell) → `seaStateStats()` (CEM fetch-limited Hs/Tp capped at the fully developed sea, peak wavelength with dispersion, Monahan whitecap coverage, Douglas code) → `generateSeaWaves()` (log-band JONSWAP discretization rescaled to m0 = Hs²/16, finite-depth dispersion, Mitsuyasu cos^2s spreading, random phases, trochoidal factor Q, mesh-resolution cutoff) → `applySeaState()`; `GerstnerWave::phase`, `WaterSurface::kMaxWaves` 32, `sampleHeight()` (buoyancy), `jacobianAt()`; shader: Jacobian whitecaps, crest transmission, point-light glitter, open-sea depth, ripple fade (all opt-in, legacy defaults); MCP `water_set_sea_state`; pure CPU twins unit-tested |
 | G44 | Physically based fire + heat haze | `render::FireSource` (+ `scene::FireComponent`, `FrameData::fires`, `DeferredRenderer::setFires`): `Effect::Fire` fullscreen raymarch of a turbulent flame temperature field, emission = blackbody (Planck × CIE 1931 multi-lobe fit → linear sRGB, relative radiance) LUT, soot absorption; `Effect::HeatHaze`: Gladstone–Dale refractive index of air, Morton–Taylor–Turner plume (z^-5/3), intermittent turbulent interfaces, ray-bending integral perpendicular to the view ray, screen offset from the deflection angle (hazeStrength 1 = physical); `fireLight()` flickering blackbody point light; particles `EmitterConfig::temperature` (blackbody-cooled embers / flame sprites); volumetric fog point-light in-scatter (`volumetricPointLights`, opt-in); CPU twins `blackbodyRgb`, `blackbodyLuminance`, `airRefractiveIndex`, `plumeExcessTemperature`, `fireTemperatureAt`, `heatHazeDeflection`, `fireFlicker` |
 | G45 | Glass / transparent dielectrics | `render::GlassMaterial` (IOR, Abbe number, transmittance color per distance, thickness, solid/shell, roughness, tint, emissive) + presets (window, bottle, crystal, frosted), `render::GlassItem`, `scene::GlassComponent` → `FrameData::glass` → `DeferredRenderer::setGlass`; `Effect::Glass` forward pass after particles/fire/haze: exact dielectric Fresnel, per-channel Snell refraction (Cauchy fit), thin shells (lateral pane shift) vs. solid bodies (chord + back-surface refraction), Beer–Lambert absorption, frosted disk blur, GGX highlights of sun + point lights, sky cube + screen-space reflection; documented limits: no glass-behind-glass, transparents in front are covered, no shadow; CPU twins `fresnelDielectric`, `cauchyIor`, `dispersionIors`, `glassTransmittance`, `refractDir`, `paneLateralShift` |
+
+### 3.1 Procedural game-content extensions (planned)
+
+New IDs are independent of historical G-numbers; none implies a shipped feature.
+
+| ID | Requirement | Acceptance |
+| --- | --- | --- |
+| PA-1 | Standalone seeded dungeon/room/corridor layout and modular geometry; portal compatibility, connectivity, authored overrides, mesh/material outputs and sockets | Connected valid layout for a seed corpus; deterministic hash, bounded failure on impossible constraints, independent headless preview |
+| PA-2 | Reusable standalone object families for existing Antique/Medieval/Modern profiles; extensible future era/style profiles, materials, dimensions, variants, sockets, LODs | Finite/valid mesh, era rule tests, original world behavior unchanged, representative preview lineup |
+| PA-3 | Shared AssetDatabase catalog, parameter schema/version, preview controls, commands, serialization and supported export/import | Definition round-trip, validation, stable IDs and cache invalidation; same data in graphics host and game editor |
+| PA-4 | CPU generation without GL, bounded budgets, portable deterministic paths, low-tier meshes, GL-thread publishing | GL-free tests, GL smoke, x86-64/ARM64 hashes and Pi 5 measurements; Pi 4 pending |
+
+Detailed scope, staged implementation and ownership boundaries:
+[procedural game assets](../world/procedural-game-assets.md).
+Game rules (including loot/encounters, physics and networking) stay outside FuhGlGraphics.
 
 ## 4. Non-functional requirements
 

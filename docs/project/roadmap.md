@@ -8,8 +8,7 @@ topic pages.
 ## Not planned
 
 No second renderer or graphics API (Vulkan, DirectX), no audio, no physics or networking engine, no
-new effect "because it exists elsewhere" ([requirements](requirements.md), non-goals). A new feature needs a
-use case in one of the five pillars.
+new effect "because it exists elsewhere" ([requirements](requirements.md), non-goals). A new feature needs a concrete use case, including authoring content for independent game projects.
 
 ## Phases
 
@@ -22,6 +21,26 @@ use case in one of the five pillars.
 | 5. AI-native | Everything a human does, a command can do | commands for terrain brush / worldgen attach / material edits in every host; material and effect panels in the editor on top of the same commands; shared material block proposal ([materials](../concepts/materials.md)) |
 
 Each item is small enough to land with a test; none changes the public API without a compatibility header.
+
+## Complementary game-content track (planned, 2026-12-10)
+
+The [FuhGameEngine](https://github.com/FuhMhanShu/FuhGameEngine) M3 editor
+milestone adds project/asset/level/prefab authoring. FuhGlGraphics supplies
+reusable content primitives, not gameplay logic. The existing outdoor world
+is one use case; independent dungeon, interior, arena and era-object
+generation must also work.
+
+| Increment | Goal | Consumer and acceptance |
+| --- | --- | --- |
+| PA-3a | Reusable generator/asset schema, stable IDs and versioned parameters | Standalone assets round-trip; Engine M3 project import |
+| PA-1a | Connected room graph, corridors, portals and modular dungeon geometry | CPU reproducibility + connectivity checks; headless dungeon preview |
+| PA-2a | Standalone object generators for Antique, Medieval and Modern profiles | Valid geometry/materials and a preview lineup; existing worlds unchanged |
+| PA-3b | Catalog, shared generator UI/commands, export and overrides | Engine M3 uses the same content data, no second graphics editor |
+| PA-4+ | Additional periods/themes, vertical dungeons, interiors and optimization | Measured reference-project requirements, Pi 5 tests, optional expansions |
+
+See [procedural game assets](../world/procedural-game-assets.md) for precise
+responsibilities, proposed data contracts and test gates. Original roadmap
+phases remain valid; work is sliced to avoid destabilizing existing generators.
 
 ## Source of truth
 
