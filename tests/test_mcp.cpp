@@ -22,6 +22,7 @@
 #include <fuhglgraphics/weather/weather.hpp>
 #include <fuhglgraphics/world/simulation.hpp>
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -1024,7 +1025,14 @@ void testAssetTools() {
     fs::remove_all(root, ec);
     fs::create_directories(root / "shaders");
     fs::create_directories(root / "data");
-    auto put = [&](const char* rel, const char* text) { std::ofstream(root / rel) << text; };
+    int timestampOffset = 0;
+    auto put = [&](const char* rel, const char* text) {
+        const fs::path path = root / rel;
+        std::ofstream(path) << text;
+        // Match test_asset_database: a same-size edit must have a distinct mtime,
+        // even on filesystems where consecutive writes share a clock tick.
+        fs::last_write_time(path, fs::file_time_type::clock::now() + std::chrono::seconds(++timestampOffset));
+    };
     put("shaders/common.glsl", "#pragma once\nfloat c() { return 1.0; }\n");
     put("shaders/a.frag", "#version 330 core\n#include \"common.glsl\"\nvoid main() {}\n");
     put("data/x.json", "{}");
