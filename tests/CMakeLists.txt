@@ -432,6 +432,9 @@ set_tests_properties(fuhglgraphics_gl_smoke_pi5 PROPERTIES LABELS "gl_context" S
 # PA-1/PA-2: deterministic standalone game content, independently runnable.
 add_executable(fuhglgraphics_test_game_assets test_game_assets.cpp)
 target_link_libraries(fuhglgraphics_test_game_assets PRIVATE fuhglgraphics)
+# The Pi 5 main-only workflow builds fuhglgraphics_tests explicitly before
+# running the entire unit label. Keep the standalone unit target in that build.
+add_dependencies(fuhglgraphics_tests fuhglgraphics_test_game_assets)
 add_test(NAME fuhglgraphics_test_game_assets COMMAND fuhglgraphics_test_game_assets)
 set_tests_properties(fuhglgraphics_test_game_assets PROPERTIES LABELS "unit")
 
