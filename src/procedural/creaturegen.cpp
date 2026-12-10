@@ -413,6 +413,9 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     float dHead = 1e9f;
     const bool tissueBody = an.tissueSkinK > 0.f;
     float dCarve = 1e9f, dEye = 1e9f, dOver = 1e9f, dBoneX = 1e9f, carveK = 0.f, eyeK = 0.f;
+    // Separate large wound cutters from facial openings. Each soft tissue layer
+    // receives its own cut; the original bone field is not subtracted.
+    float wound = 1e9f, muscleCut = 1e9f, fatCut = 1e9f;
     float overKw = 0.f, overW = 0.f; // distance-weighted overlay blend radius (continuous)
     float dLate = 1e9f, lateK = 0.f;  // carves after the overlays (eye fissures)
     // tissue bodies (TissueLayer nodes): bones, muscles, fat pads in their own channels
@@ -442,20 +445,7 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
                 tBoneCarve = std::fmin(tBoneCarve, ellipsoidSdf(p, prim.a, prim.ra, prim.ell));
                 continue;
             }
-            float pd;
-            if (prim.capsule) {
-                // fusiform belly: full radius in the middle, `tendon` x radius at the ends
-                const Vec3 ab = prim.b - prim.a;
-                const float l2 = fuhgl::math::dot(ab, ab);
-                const float t = l2 > 1e-12f ? fuhgl::math::clamp(fuhgl::math::dot(p - prim.a, ab) / l2, 0.f, 1.f) : 0.f;
-                // zero slope at both ends (s^2 (3 - 2 s)): a steep profile end left a C1 kink in
-                // the field where t clamps -> thin crease lines at every muscle end
-                const float sn = std::fmax(0.f, std::sin(fuhgl::math::kPi * t));
-                const float prof = prim.tendon + (1.f - prim.tendon) * sn * sn * (3.f - 2.f * sn);
-                pd = fuhgl::math::length((p - prim.a) - ab * t) - (prim.ra + (prim.rb - prim.ra) * t) * prof;
-            } else {
-                pd = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
-            }
+            const float pd = tissueDistance(prim, p);
             switch (prim.layer) {
                 // head tissue (skull, jaw muscles) stays inside the sculpted head: it is shown in
                 // the anatomy views but never shapes the skin
@@ -499,9 +489,17 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
         }
         if (prim.carve) { // sockets/slits/wounds: subtracted after the union (below)
             float dc = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
-            if (prim.wound) { // ragged, torn edge
-                const float f = 2.5f / prim.ra;
-                dc += 0.22f * prim.ra * nz.fbm3(p.x * f + 5.1f, p.y * f, p.z * f - 2.3f, 3, Noise::Base::Simplex);
+            if (prim.wound) {
+                dc = openWoundDistance(prim, p, nz);
+                if (tissueBody) {
+                    const float decay = clamp01(an.woundDepth / (0.22f * std::fmax(0.02f, skel.nodes[0].radius)));
+                    wound = std::fmin(wound, dc);
+                    // Smaller cutters retain progressively deeper tissue; decay erodes
+                    // more muscle while maintaining the actual skeleton.
+                    fatCut = std::fmin(fatCut, dc + prim.ra * lerpF(0.12f, 0.04f, decay));
+                    muscleCut = std::fmin(muscleCut, dc + prim.ra * lerpF(0.45f, 0.12f, decay));
+                    continue;
+                }
             }
             dCarve = std::fmin(dCarve, dc);
             carveK = std::fmax(carveK, 0.35f * prim.ra * std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z)));
@@ -604,6 +602,17 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     }
     if (dLate < 1e8f) d = -sminK(-d, dLate, lateK);
     if (dEye < 1e8f) d = sminK(d, dEye, std::fmin(eyeK, 0.1f * an.skinBlendK));
+    if (wound < 1e8f) {
+        const float intact = d;
+        if (tBoneCarve < 1e8f) tBone = -sminK(-tBone, tBoneCarve, 0.3f * an.boneBlendK);
+        // CSG: skin minus wound, then the remaining fat, muscle and true bone.
+        // Intersect with the intact body to prevent hidden anatomy protruding
+        // through undamaged skin, and never fill the skull's anatomical openings.
+        const float fat = std::fmax(tFat, -fatCut);
+        const float muscle = std::fmax(tMuscle, -muscleCut);
+        const float retained = std::fmin(tBone, std::fmin(fat, muscle));
+        d = std::fmax(intact, std::fmin(std::fmax(intact, -wound), retained));
+    }
     if (dBoneX < 1e8f) d = std::fmin(d, dBoneX);
     // skin sheets between joints (wing membranes): thin, joined to their bones with a small radius
     if (!skel.membranes.empty()) d = sminK(d, membraneSdf(skel, p), 0.2f * an.skinBlendK);
@@ -1397,11 +1406,34 @@ namespace {
 /// @brief Adds a carve node (crater) for a large open wound to `parent`, centred slightly
 /// outside the surface point `surf` along `dir`.
 int addWoundCarve(Skeleton& s, int parent, const std::string& name, const Vec3& surf, const Vec3& dir,
-                  float size, const Vec3& ell = {1.f, 1.f, 1.f}) {
-    // centre outside the skin by 30 % of the radius along the (flattened) normal axis
+                  float size, const Vec3& ell = {1.f, 1.f, 1.f}, const Anatomy* probe = nullptr) {
+    // Offset along the surface normal, shallow for anatomical tissue, larger for legacy blobs.
     const Vec3 dn = fuhgl::math::normalize(dir);
     const float along = std::fabs(dn.x) * ell.x + std::fabs(dn.y) * ell.y + std::fabs(dn.z) * ell.z;
-    const Vec3 c = surf + dn * (0.3f * size * along);
+    Vec3 surface = surf;
+    if (probe) {
+        // Find the outward zero crossing near the anatomical landmark. The
+        // cached prims and positions represent the intact body until the caller finalizes.
+        const AnatomyField field(s, *probe);
+        float previous = -size * 1.5f;
+        float previousDistance = field(surf + dn * previous);
+        for (int step = 1; step <= 24; ++step) {
+            const float offset = size * (-1.5f + 3.f * step / 24.f);
+            const float distance = field(surf + dn * offset);
+            if (previousDistance <= 0.f && distance > 0.f) {
+                float lo = previous, hi = offset;
+                for (int k = 0; k < 10; ++k) {
+                    const float mid = 0.5f * (lo + hi);
+                    if (field(surf + dn * mid) < 0.f) lo = mid; else hi = mid;
+                }
+                surface = surf + dn * (0.5f * (lo + hi));
+                break;
+            }
+            previous = offset;
+            previousDistance = distance;
+        }
+    }
+    const Vec3 c = surface + dn * ((probe ? 0.10f : 0.3f) * size * along);
     const int i = s.addNode(name, parent, c - s.worldPos(parent), size, ell, BodyPart::Torso);
     s.nodes[static_cast<std::size_t>(i)].carve = true;
     s.nodes[static_cast<std::size_t>(i)].wound = true;
@@ -1428,6 +1460,19 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
     const int count = zombieWoundCount(zp);
     if (count <= 0 || s.nodes.empty()) return;
     const bool upright = s.nodes[0].ellipsoid.y > s.nodes[0].ellipsoid.z;
+    const bool anatomical = std::any_of(s.prims().begin(), s.prims().end(), anatomicalBone);
+    Anatomy probe;
+    const Anatomy* surfaceProbe = nullptr;
+    if (anatomical && s.loft) {
+        // Loft coefficients scale with stature in human_sheet.cpp.
+        const float height = s.loft->blendK / 0.02f;
+        probe.skinBlendK = 0.026f * height;
+        probe.muscleBlendK = 0.012f * height;
+        probe.boneBlendK = 0.004f * height;
+        probe.tissueSkinK = 0.7f * probe.skinBlendK;
+        probe.sagAmp = probe.detailAmp = probe.scaleAmp = 0.f;
+        surfaceProbe = &probe;
+    }
     const auto find = [&](const std::string& nm) {
         for (int i = 0; i < static_cast<int>(s.nodes.size()); ++i)
             if (s.nodes[i].name == nm) return i;
@@ -1453,11 +1498,11 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
                 const float size = 0.8f * std::fmin(R.x, std::fmin(R.y, R.z));
                 // large, torn-open chest/flank: wide across the body, flat in depth
                 addWoundCarve(s, 0, "woundChest", c + onEllipsoid(dir, R), dir, size,
-                              upright ? Vec3{1.2f, 1.4f, 0.7f} : Vec3{0.7f, 1.2f, 1.6f});
+                              upright ? Vec3{1.2f, 1.4f, anatomical ? 1.15f : 0.7f} : Vec3{0.7f, 1.2f, 1.6f}, surfaceProbe);
                 // ribs: arcs around the long axis just under the skin, across the wound
                 const Vec3 Ri = R * 0.84f;
                 const Vec3 dn = fuhgl::math::normalize(dir);
-                for (int k = 0; k < 4; ++k) {
+                for (int k = 0; !anatomical && k < 4; ++k) {
                     std::vector<Vec3> pts;
                     const float off = (static_cast<float>(k) - 1.5f) * 0.55f * size;
                     for (int j = -1; j <= 1; ++j) {
@@ -1485,7 +1530,7 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
                 const Vec3 R = s.nodes[nk].ellipsoid * s.nodes[nk].radius;
                 const Vec3 dir = upright ? Vec3{side * 0.9f, 0.1f, 0.45f} : Vec3{side, 0.4f, 0.2f};
                 addWoundCarve(s, nk, "woundNeck", c + onEllipsoid(dir, R), dir, 1.1f * s.nodes[nk].radius,
-                              {1.f, 1.3f, 1.f});
+                              {1.f, 1.3f, 1.f}, surfaceProbe);
                 ++made;
                 break;
             }
@@ -1496,8 +1541,8 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
                     const Vec3 hc = s.worldPos(hd);
                     const Vec3 R = s.nodes[hd].ellipsoid * s.nodes[hd].radius;
                     const Vec3 dir{side * 0.75f, -0.35f, 0.6f};
-                    addWoundCarve(s, hd, "woundCheek", hc + onEllipsoid(dir, R), dir, 0.13f * hh, {1.f, 0.9f, 1.2f});
-                    for (int row = 0; row < 2; ++row) { // upper + lower teeth rows on that side
+                    addWoundCarve(s, hd, "woundCheek", hc + onEllipsoid(dir, R), dir, 0.13f * hh, {1.f, 0.9f, 1.2f}, surfaceProbe);
+                    for (int row = 0; !anatomical && row < 2; ++row) { // upper + lower teeth rows on that side
                         std::vector<Vec3> pts;
                         const float y = row == 0 ? -0.30f : -0.33f; // at the lip line
                         for (int j = 0; j < 4; ++j) {
@@ -1526,9 +1571,9 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
                 for (int j = 0; j < 3; ++j) {
                     const float t = 0.25f + 0.25f * static_cast<float>(j);
                     const Vec3 on = pa + (pb - pa) * t + fuhgl::math::normalize(out) * r;
-                    addWoundCarve(s, a, "woundLimb" + std::to_string(j), on, out, 1.05f * r);
+                    addWoundCarve(s, a, "woundLimb" + std::to_string(j), on, out, 1.05f * r, {1.f, 1.f, 1.f}, surfaceProbe);
                 }
-                addBoneChain(s, a, "limbBone", {pa + (pb - pa) * 0.12f, pa + (pb - pa) * 0.88f}, 0.33f * s.nodes[a].radius);
+                if (!anatomical) addBoneChain(s, a, "limbBone", {pa + (pb - pa) * 0.12f, pa + (pb - pa) * 0.88f}, 0.33f * s.nodes[a].radius);
                 ++made;
                 break;
             }
@@ -1539,8 +1584,8 @@ void addBigWounds(Skeleton& s, const ZombieParams& zp) {
                 const Vec3 pa = s.worldPos(hp), pb = s.worldPos(kn);
                 const float r = 0.85f * s.nodes[hp].radius;
                 const Vec3 out{side * 0.6f, 0.f, 1.f};
-                addWoundCarve(s, hp, "woundThigh", pa + (pb - pa) * 0.45f + fuhgl::math::normalize(out) * r, out, 0.8f * r);
-                addBoneChain(s, hp, "femur", {pa + (pb - pa) * 0.3f, pa + (pb - pa) * 0.6f}, 0.3f * s.nodes[hp].radius);
+                addWoundCarve(s, hp, "woundThigh", pa + (pb - pa) * 0.45f + fuhgl::math::normalize(out) * r, out, 0.8f * r, {1.f, 1.f, 1.f}, surfaceProbe);
+                if (!anatomical) addBoneChain(s, hp, "femur", {pa + (pb - pa) * 0.3f, pa + (pb - pa) * 0.6f}, 0.3f * s.nodes[hp].radius);
                 ++made;
                 break;
             }
