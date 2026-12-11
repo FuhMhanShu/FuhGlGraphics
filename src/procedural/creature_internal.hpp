@@ -63,6 +63,13 @@ inline bool anatomicalBone(const Skeleton::Prim& prim) {
     return prim.layer == TissueLayer::Skeletal || prim.layer == TissueLayer::DeepBone;
 }
 
+/// @brief The existing mouth slit becomes an anatomical cut when its
+/// late-carve flag is enabled by zombie face wasting. It is not a counted
+/// large wound and does not add a joint or change morph topology.
+inline bool anatomicalMouthCut(const Skeleton& s, const Skeleton::Prim& prim) {
+    return prim.lateCarve && prim.carve && s.nodes[prim.node].name == "mouthSlit";
+}
+
 /// @brief Shared ragged wound field, so the colored rim follows the cut geometry.
 inline float openWoundDistance(const Skeleton::Prim& prim, const Vec3& p, const Noise& noise) {
     const float frequency = 2.5f / prim.ra;
@@ -416,7 +423,7 @@ struct WoundShader {
         tissuePrims.clear();
         for (int i = 0; i < static_cast<int>(s.prims().size()); ++i) {
             const auto& pr = s.prims()[i];
-            if (pr.wound) woundPrims.push_back(i);
+            if (pr.wound || (a.tissueSkinK > 0.f && anatomicalMouthCut(s, pr))) woundPrims.push_back(i);
             if (a.tissueSkinK > 0.f && !pr.carve &&
                 (anatomicalBone(pr) || pr.layer == TissueLayer::Muscle || pr.layer == TissueLayer::Fat))
                 tissuePrims.push_back(i);
@@ -424,7 +431,7 @@ struct WoundShader {
         if (woundPrims.empty()) return;
         healed = s;
         for (SkeletonNode& nd : healed.nodes)
-            if (nd.wound) { nd.noGeometry = true; }
+            if (nd.wound || (a.tissueSkinK > 0.f && nd.lateCarve && nd.name == "mouthSlit")) { nd.noGeometry = true; }
         healed.finalize();
     }
     bool any() const { return !woundPrims.empty(); }
