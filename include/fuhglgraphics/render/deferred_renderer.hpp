@@ -65,6 +65,7 @@ class LightProbeGrid;
 
 namespace fuhglgraphics::water {
 class WaterSurface;
+struct FlowWaterItem;
 }
 
 namespace fuhglgraphics::gpu {
@@ -243,6 +244,11 @@ public:
     /// plume, max 4 used per frame). Add a render::fireLight() to the scene lights yourself
     /// (scene::FireComponent does both).
     void setFires(const std::vector<FireSource>* fires) { fires_ = fires; }
+    /// @brief Water 2.0: flowing-water items (rivers, rapids, waterfall curtains) of the next
+    /// render() calls, shaded by the "flowWater" pass right after the planar water when
+    /// Effect::Water is on. The vector must stay alive until render() returns; the meshes must
+    /// NOT also be in SceneView::items (they are not written into the G-buffer).
+    void setFlowWater(const std::vector<water::FlowWaterItem>* items) { flowWater_ = items; }
     /// @brief B2: per-item material instances of the next render() calls, parallel to
     /// SceneView::items (nullptr entries / a shorter vector = the item's material as is). An
     /// instance overrides parameters of its `base` (or, when `base` is nullptr, of the item's
@@ -668,6 +674,7 @@ private:
     void drawVolumetric(fuhgl::render::RenderGraph::PassContext& ctx); ///< G21, after particles, before bloom
     void drawLighting(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawWater(fuhgl::render::RenderGraph::PassContext& ctx);
+    void drawFlowWater(fuhgl::render::RenderGraph::PassContext& ctx); ///< Water 2.0, after the planar water
     void drawParticles(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawGlass(fuhgl::render::RenderGraph::PassContext& ctx); ///< G45, after particles/fire/haze
     /// @brief A2: decides per frame which post passes run; bypassed pass-through passes
@@ -733,6 +740,8 @@ private:
     bool hazeEnabled_ = false;       ///< Effect::HeatHaze (off by default)
     const std::vector<GlassItem>* glass_ = nullptr;  ///< G45 glass items (setGlass)
     const std::vector<FireSource>* fires_ = nullptr; ///< G44 fires (setFires)
+    const std::vector<water::FlowWaterItem>* flowWater_ = nullptr; ///< Water 2.0 rivers/waterfalls (setFlowWater)
+    bool flowWaterActive_ = false; ///< resolved per frame
     const std::vector<const MaterialInstance*>* materialInstances_ = nullptr; ///< B2 (setMaterialInstances)
     const std::vector<InstanceBatch*>* instanceBatches_ = nullptr; ///< C1 (setInstanceBatches)
     const gpu::SimFieldTexture* simFields_ = nullptr; ///< 12d live sim field atlas (setSimFields)

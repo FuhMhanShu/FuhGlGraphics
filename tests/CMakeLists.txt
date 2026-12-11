@@ -13,6 +13,7 @@ add_executable(fuhglgraphics_tests
     test_anim.cpp
     test_probes.cpp
     test_water.cpp
+    test_water_flow.cpp
     test_fx_physics.cpp
     test_ssao.cpp
     test_ssr.cpp

@@ -104,6 +104,8 @@ add_library(fuhglgraphics STATIC
     src/editor/document.cpp
     src/water/water_surface.cpp
     src/water/sea_state.cpp
+    src/water/river.cpp
+    src/water/flow_water.cpp
     src/procedural/marching_cubes.cpp
     src/procedural/lsystem.cpp
     src/procedural/wfc.cpp

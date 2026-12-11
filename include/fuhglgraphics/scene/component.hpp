@@ -13,6 +13,7 @@
 #include "../anim/gpu_skinner.hpp"
 #include "../particles/particle_system.hpp"
 #include "../probes/light_probes.hpp"
+#include "../water/flow_water.hpp"
 #include "../water/water_surface.hpp"
 #include "../render/decals.hpp"
 #include "../render/fire.hpp"
@@ -215,6 +216,22 @@ public:
 
     void fill(const Node& node, FrameData& frame) const override; // defined in component.cpp
     const WaterComponent* asWater() const override { return this; }
+};
+
+/// @brief Water 2.0 flowing-water component: a river ribbon / waterfall curtain / canal mesh
+/// whose vertices carry the flow (water::FlowWaterItem layout: color = velocity m/s,
+/// uv.x = foam, uv.y = depth). fill() appends a water::FlowWaterItem to FrameData::flowWater
+/// (pass it with DeferredRenderer::setFlowWater(); shaded with render::Effect::Water). The
+/// mesh is not drawn into the G-buffer and casts no shadow. Advance with update(dt).
+class FlowWaterComponent : public Component {
+public:
+    const fuhgl::render::Mesh* mesh = nullptr;
+    fuhgl::math::Mat4 localOffset{};
+    water::FlowWaterMaterial material;
+    float time = 0.f;
+
+    void update(float dt) { time += dt; }
+    void fill(const Node& node, FrameData& frame) const override; // defined in component.cpp
 };
 
 /// @brief G44 fire component: one render::FireSource whose `position` is local to the node.
