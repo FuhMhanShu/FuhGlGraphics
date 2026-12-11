@@ -6,6 +6,8 @@
 > thematische Referenz ([docs/](../../README.md)). Die G-Nummern unten bleiben gültig; der
 > [Feature-Index](../../project/feature-index.md) ordnet jede einer Themenseite zu.
 
+> **Neu (PA-3):** [Eine Welt wachsen lassen](pa3_gewachsene_welt.md) — Dorf, überwucherte Ruine, Höhle mit Bach und Höhlenfauna aus einem Seed.
+
 **Nach Thema:**
 [Rendering](../../rendering/deferred-renderer.md) — G3, G5, G7, G8, G10, G13, G15, G16, G17, G21, G22, G23, G40, G43–G45 ·
 [Szene, Assets, Animation](../../concepts/scene-system.md) — G4, G6, G9, G14, G18, G19, G41 ·

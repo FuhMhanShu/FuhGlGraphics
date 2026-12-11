@@ -110,4 +110,15 @@ placements. `generateDungeon()` above is unchanged. PA-1c
 [cave levels](cave-levels.md) (`generateCaveLevel()`) add grown caves with
 height differences, puddles and slick stones.
 
+PA-3, the "grown world", adds passes on top of these:
+
+- [weathering](weathering.md) ages any mesh or prop;
+- [overgrowth](overgrowth.md) grows ivy, roots and vines on any geometry;
+- [ruins](ruins.md) leave a dungeon level to time;
+- caves get streams, crystals and glowing fungi ([cave levels](cave-levels.md));
+- [cave fauna](cave-fauna.md) adds bats, spiders, olms and cave fish;
+- [villages](villages.md) grow around a square from the house generator.
+
+The [tutorial](../tutorials/08-grow-a-world.md) combines them.
+
 See also [eras](eras.md) and [world generation](world-generation.md).

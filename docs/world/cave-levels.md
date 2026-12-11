@@ -83,12 +83,83 @@ view; `0` keeps closed ceilings. `voxelSize` trades detail against time
 ![Modern cave](../images/pa1c_modern_level.png)
 ![Antique cave](../images/pa1c_antique_level.png)
 
+## Streams, waterfalls, crystals and fungi (PA-3d)
+
+Generator version 2 adds optional features. With the defaults (`river = false`,
+`crystals = 0`, `mushrooms = 0`), the caves are the same as in version 1,
+apart from the drip and fog data.
+
+![Cave with a stream, crystal grottos and glowing fungi](../images/pa3_cave_river.png)
+
+**Underground stream (`river = true`)**
+
+1. The generator picks a chain of chambers that runs downhill.
+2. A **spring** breaks out of the rock wall of the first chamber, away from the
+   outgoing tunnel. Its waterfall falls into a plunge pool.
+3. A U-shaped channel is carved into the SDF (smooth union) along the chain. It
+   runs through the tunnels with a lateral offset, so a walkway stays free, and
+   meanders inside the chambers.
+4. Where the tunnels drop, the channel falls in **cascades**.
+5. At the end of the chain the stream fills an **end pool**.
+
+The bed never rises downstream, and the water surface lies 0.24 m above the
+bed. Pillars and puddles that would sit in the channel are removed. The floor
+next to the stream is wet.
+
+The water comes in two meshes:
+
+- `flow` holds the stream ribbon and the double-sided waterfall sheet. `v`
+  grows downstream, so a shader can scroll the texture. The ribbon carries
+  foam on steep stretches and at the falls.
+- `water` holds the plunge pool and the end pool. Foam rings sit at the impact
+  point and where the stream enters the end pool.
+
+`CaveLevel::streams` describes each stream: `path`, `width`, `chambers`,
+`springTop`, `springFoot`, `mouth` and `fallHeight`. There are two new
+sockets, `spring` and `river_mouth`.
+
+**Crystal grottos (`crystals`, 0..1)** turn that share of the chambers into
+grottos with clusters of hexagonal prisms in one of several palettes. Each
+grotto gets colored point lights, and the `crystal` material is emissive.
+`crystalChambers` lists the grottos.
+
+**Glowing fungi (`mushrooms`, 0..1)** fill that share of the chambers with
+clusters of 4–11 mushrooms with glowing caps. Large chambers also get giant
+mushrooms of 1.1–2 m. The chambers get cyan or green lights, and the `fungus`
+material is emissive. `fungalChambers` lists them.
+
+**Drips (`drips`, 0..1)** are data for particle effects. Each `CaveDrip` has a
+`source` on the ceiling, an `impact` point, an `interval`, and `intoWater`
+(ripple rings when the drop falls into water).
+
+**Fog (`fog`, 0..1)** is data for volumetric fog. Each `CaveFog` is a low bank
+(`center`, `radius`, `height`, `density`) over pools and along the stream.
+
+`materials` now has eight entries in mesh order: rock, wet_floor,
+slick_stone, formation, water, flow, crystal, fungus. `CaveMaterial` gained
+`emissive`.
+
+The [cave fauna](cave-fauna.md) (PA-3e) populates these caves:
+
+- bats under the ceilings;
+- spiders on the dry floor;
+- olms in the pools;
+- blind fish in the stream.
+
+![A fungal grotto with its fauna, perspective](../images/pa3_cave.png)
+
 ## Preview and tests
 
 `fuhglgraphics_cave_level_screenshot [--mode level|chamber] [--era ...]
-[--seed N] [--chambers N] [--chamber N] [--voxel V] [--closed]`.
+[--seed N] [--chambers N] [--chamber N] [--voxel V] [--closed]
+[--river] [--crystals F] [--mushrooms F] [--fauna F]`.
+`fuhglgraphics_grown_world_screenshot --scene cave` renders a perspective view
+of a stream and fungus chamber with its fauna.
 Unit test `fuhglgraphics_test_cave_level` (connectivity, depths, height
 steps, tunnel floor and head room by ray casts, puddles under the rim,
 props on the floor, lit chambers, determinism, variants, invalid
-parameters); GL smoke tests `fuhglgraphics_gl_smoke_cave_level` and
-`_cave_chamber`.
+parameters; PA-3d: the stream bed falls monotonically and lies below the
+water, the waterfall is higher than 1.5 m, both pools exist, props stay out of
+the stream, crystals and fungi exist with emissive materials, drips and fog
+are valid, and the defaults produce none of them). GL smoke tests:
+`fuhglgraphics_gl_smoke_cave_level`, `_cave_chamber` and `_cave_river`.

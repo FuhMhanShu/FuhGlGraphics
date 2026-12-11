@@ -155,6 +155,21 @@ meshes; `weather_*` / `sim_*` tools need an application that binds them, and nei
 Read: [Automation](editor/automation.md) · [Console cookbook](editor/console-cookbook.md) ·
 [Tutorial 6](tutorials/06-control-with-ai.md)
 
+## 7 · Grow a world
+
+![Village, ruin, cave, cave dwellers](images/pa3_hero.png)
+
+A village grows around its well, the forest takes back a ruin, and a stream
+runs through a cave full of bats, spiders, olms and blind fish. Everything
+comes from seeds:
+
+```sh
+./build/examples/fuhglgraphics_grown_world_screenshot --scene village --view street --out street.png
+./build/examples/fuhglgraphics_grown_world_screenshot --scene cave --out cave.png
+```
+
+Read: [Tutorial 8](tutorials/08-grow-a-world.md) · [Villages](world/villages.md) · [Cave fauna](world/cave-fauna.md)
+
 ## Run the complete showcase
 
 ```sh

@@ -293,6 +293,7 @@ culling). FuhGLCore is fetched automatically.
 | **05** [Simulate the World](docs/tutorials/05-simulate-the-world.md) | Rain, drought and a spreading wildfire. | SIMULATE |
 | **06** [Control with AI](docs/tutorials/06-control-with-ai.md) | An MCP session that edits and generates. | CONTROL |
 | **07** [Build in the Editor](docs/tutorials/07-editor.md) | A scene saved and reopened, plus a generated world. | BUILD |
+| **08** [Grow a World](docs/tutorials/08-grow-a-world.md) | A grown village, an overgrown ruin, a cave with a stream and its fauna. | GENERATE |
 
 ---
 
