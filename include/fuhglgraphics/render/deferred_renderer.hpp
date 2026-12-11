@@ -32,6 +32,7 @@
 #include "../gpu/gpu_resources.hpp"
 #include "../shader/shader_library.hpp"
 #include "render_graph_info.hpp"
+#include "camera_exposure.hpp"
 #include "tonemap.hpp"
 #include "wetness.hpp"
 
@@ -290,6 +291,16 @@ public:
         int samples = 32;      ///< radial blur samples (max 64)
     };
     GodRays godRays;
+
+    /// @brief P1 eye adaptation (auto exposure): the "exposure" feedback pass meters the frame
+    /// after TAA and adapts over time; the tonemap pass multiplies `exposure` (now exposure
+    /// compensation) by key / adapted luminance. Off by default. CPU twins: camera_exposure.hpp.
+    AutoExposure autoExposure;
+    /// @brief P1 lens vignette + film grain of the tonemap pass (both 0 = off, the default).
+    CameraLook cameraLook;
+    /// @brief P1: the adapted log2 average luminance is reset (no history) on the next frame,
+    /// e.g. after a level load or a teleport between very bright and very dark places.
+    void resetAutoExposure() { exposureReset_ = true; }
 
     // --- effects: uniform toggle API + capability gating (F39/F40-style) -------------
     /// @brief Enables/disables one effect. Unsupported effects are refused with a
@@ -683,6 +694,7 @@ private:
     void drawTaa(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawUpscale(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawDof(fuhgl::render::RenderGraph::PassContext& ctx);
+    void drawExposure(fuhgl::render::RenderGraph::PassContext& ctx);  ///< P1 eye adaptation (1x1 feedback)
     void drawTonemap(fuhgl::render::RenderGraph::PassContext& ctx);   ///< G40: writes the "ldr" resource now
     void drawComic(fuhgl::render::RenderGraph::PassContext& ctx);       ///< G40, final chain (Effect::ComicLook)
     void drawPresent(fuhgl::render::RenderGraph::PassContext& ctx);
@@ -749,6 +761,10 @@ private:
     bool hudEnabled_ = false;    ///< Effect::DebugHud (off by default)
     DebugHud hud_;               ///< G10 HUD (created in createInternal)
     float lastFrameMs_ = 0.f;    ///< measured render() duration (HUD)
+    unsigned grainFrame_ = 0;    ///< P1 film grain seed (advances per frame)
+    bool exposureReset_ = true;  ///< P1: no valid adaptation history (first frame, re-enable, rebuild)
+    double lastRenderSec_ = -1.0; ///< P1: steady-clock time of the previous render() (< 0 = none)
+    float frameDt_ = 1.f / 60.f; ///< P1: seconds since the previous render() (clamped)
     GpuProfiler profiler_;       ///< Milestone A frame profiler (survives createInternal)
     RenderGraphInfo graphDecl_;  ///< post-graph declarations recorded by buildPostGraph()
     /// @brief A5: per-frame inputs of the frame passes (reflection/shadows/gbuffer). They are

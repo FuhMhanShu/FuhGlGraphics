@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (P1: camera post — eye adaptation, AgX, vignette, film grain)
+
+- `render/camera_exposure.hpp`: `DeferredRenderer::autoExposure` (eye adaptation) and `DeferredRenderer::cameraLook` (vignette, film grain), with pure CPU twins (`adaptLogLuminance()`, `autoExposureFactor()`, `meteringWeight()`, `vignetteFactor()`). The new 1x1 feedback pass `exposure` (`deferred/exposure.frag`) meters the HDR frame after TAA (center-weighted log2 luminance, 32x32 samples). It adapts frame-rate independently, brightening faster than it darkens. `exposure` then acts as exposure compensation. `resetAutoExposure()` drops the history.
+- `TonemapOperator::Agx` (`"agx"`, value 4): AgX tonemapping (Wrensch fit) with hue-stable rolloff for bright saturated light (fire, sunsets). CPU twin `tonemapAgx()`.
+- Scene `EffectParams`: `autoExposure`, `autoExposureKey/MinEv/MaxEv/SpeedUp/SpeedDown`, `vignette`, `filmGrain` (serialized, settable via `render_set_param`).
+- Tests: `fuhglgraphics_tests` (AgX, adaptation, exposure clamp, vignette), `fuhglgraphics_gl_smoke_tonemap` (AgX frame, a dim scene adapts to the bright one, vignette darkens the corners, grain keeps the mean).
+
 ### Added (PA-1c: grown cave levels)
 
 - `procedural/cave_level.hpp`: `generateCaveLevel()` builds natural cave dungeons from one SDF meshed with marching cubes: irregular chambers (entrance, exit, hall, pool, grotto) and winding tunnels with loops, floor height steps between chambers with smooth tunnel ramps, raised ledges, fused rock pillars, hollows with puddles and pools, slick boulders and pebbles, stalagmites/stalactites, wet/damp/mossy vertex shading. Five meshes with materials (rock, wet floor, slick stone, formation, water), period floor lights and props, sockets, `topologyHash` and `contentHash`. Optional cutaway for a top-down view.

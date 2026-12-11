@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -93,7 +94,7 @@ struct DeferredRenderer::Impl {
         rMotion{fuhgl::Texture::Target::Tex2D}, rMatId{fuhgl::Texture::Target::Tex2D};
     fuhgl::Texture texOutput{fuhgl::Texture::Target::Tex2D};
 
-    fuhgl::render::Material gbufferMat, gbufferSkinMat, lightingMat, ssaoMat, hbaoMat, ssrMat, bloomMat, flareMat, volumetricMat, taaMat, upscaleMat, dofMat, tonemapMat, copyMat, decalMat, giMat, caMat, comicMat;
+    fuhgl::render::Material gbufferMat, gbufferSkinMat, lightingMat, ssaoMat, hbaoMat, ssrMat, bloomMat, flareMat, volumetricMat, taaMat, upscaleMat, dofMat, tonemapMat, exposureMat, copyMat, decalMat, giMat, caMat, comicMat;
     fuhgl::render::Material glassMat, fireMat, hazeMat; // G44/G45
     fuhgl::math::Vec3 bbColor[32]; // G44 blackbody LUT (500 K .. 2600 K), luminance-normalized
     float bbLum[32] = {};          // relative luminance, 1 at 1500 K
@@ -187,7 +188,7 @@ bool DeferredRenderer::createInternal() {
     static const ImplMaterial kPrograms[] = {
         &Impl::gbufferMat, &Impl::gbufferSkinMat, &Impl::lightingMat, &Impl::ssaoMat, &Impl::hbaoMat,
         &Impl::ssrMat, &Impl::bloomMat, &Impl::flareMat, &Impl::volumetricMat, &Impl::taaMat,
-        &Impl::upscaleMat, &Impl::dofMat, &Impl::tonemapMat, &Impl::copyMat, &Impl::decalMat,
+        &Impl::upscaleMat, &Impl::dofMat, &Impl::tonemapMat, &Impl::exposureMat, &Impl::copyMat, &Impl::decalMat,
         &Impl::giMat, &Impl::caMat, &Impl::comicMat, &Impl::glassMat, &Impl::fireMat, &Impl::hazeMat,
         &Impl::reflSkyMat, &Impl::reflMat, &Impl::waterMat};
     constexpr std::size_t kProgramCount = sizeof(kPrograms) / sizeof(kPrograms[0]);
@@ -357,6 +358,7 @@ bool DeferredRenderer::createInternal() {
         {&im.upscaleMat, "upscale", "deferred/upscale.frag"},
         {&im.dofMat, "dof", "deferred/dof.frag"},
         {&im.tonemapMat, "tonemap", "deferred/tonemap.frag"},
+        {&im.exposureMat, "exposure", "deferred/exposure.frag"}, // P1 eye adaptation
         {&im.comicMat, "comic", "deferred/comic.frag"},
         {&im.copyMat, "copy", "deferred/copy.frag"},
         {&im.fireMat, "fire", "fx/fire.frag"},
@@ -685,6 +687,7 @@ bool DeferredRenderer::buildPostGraph() {
     rg.resource("up", width_, height_, fuhgl::gl::GL_RGBA16F);
     rg.resource("ca", width_, height_, fuhgl::gl::GL_RGBA16F);  // G32 chromatic aberration at output res
     rg.resource("dof", width_, height_, fuhgl::gl::GL_RGBA16F); // G10 DoF at output res
+    rg.resource("exposure", 1, 1, fuhgl::gl::GL_RGBA16F); // P1: .r = adapted log2 avg luminance (feedback)
     rg.resource("ldr", width_, height_, fuhgl::gl::GL_RGBA16F);  // G40: tonemapped LDR at output res
     rg.resource("comic", width_, height_, fuhgl::gl::GL_RGBA16F); // G40 comic look at output res
     rg.pass("ssao", {"gNormal", "gDepth"}, {"ssao"}, // G15, runs before lighting
@@ -723,7 +726,9 @@ bool DeferredRenderer::buildPostGraph() {
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawCa(ctx); });
     rg.pass("dof", {"ca", "gDepth"}, {"dof"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawDof(ctx); });
-    rg.pass("tonemap", {"dof", "gDepth"}, {"ldr"}, // G40: writes the "ldr" resource now
+    rg.pass("exposure", {"taa", "exposure"}, {"exposure"}, // P1 eye adaptation, meters after TAA
+                    [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawExposure(ctx); }, /*feedback=*/true);
+    rg.pass("tonemap", {"dof", "gDepth", "exposure"}, {"ldr"}, // G40: writes the "ldr" resource now
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawTonemap(ctx); });
     // G40: custom post passes, chained after the tonemap. The declared "@chain" input is the
     // previous pass's output (ordering edge); at runtime the wrapper re-resolves "@chain" to
@@ -804,6 +809,8 @@ bool DeferredRenderer::buildPostGraph() {
     rule("upscale", [this] { return internalWidth_ != width_ || internalHeight_ != height_; }, true);
     rule("ca", [this] { return effectEnabled(Effect::ChromaticAberration); }, true);
     rule("dof", [this] { return effectEnabled(Effect::Dof); }, true);
+    rule("exposure", [this] { return autoExposure.enabled; }, false); // P1 (tonemap ignores it when off)
+    exposureReset_ = true; // fresh 1x1 target: no adaptation history
     rule("comic", [this] { return effectEnabled(Effect::ComicLook); }, false); // G40 (present picks the chain end)
     for (const PostPass& cp : customPasses_) { // user passes keep their own enabled flag
         const std::string n = cp.name;
@@ -1387,6 +1394,13 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
                               const std::vector<bool>* simTint) {
     if (!scene.camera || width_ <= 0) return;
     const auto t0 = std::chrono::steady_clock::now();
+    { // P1: frame interval for the eye adaptation (wall clock between render() calls)
+        const double nowSec = std::chrono::duration<double>(t0.time_since_epoch()).count();
+        const double dt = lastRenderSec_ >= 0.0 ? nowSec - lastRenderSec_ : 1.0 / 60.0;
+        frameDt_ = static_cast<float>(dt < 0.0 ? 0.0 : (dt > 0.25 ? 0.25 : dt));
+        lastRenderSec_ = nowSec;
+        if (!autoExposure.enabled) exposureReset_ = true; // re-enabling starts without stale history
+    }
     fuhgl::render::SceneView s = scene;
     applyCapabilities();
     profiler_.beginFrame(); // Milestone A: frame scopes + counters
@@ -2473,12 +2487,33 @@ void DeferredRenderer::drawHud() {
     fuhgl::Framebuffer::unbind();
 }
 
+// P1 eye adaptation: HDR after TAA -> 1x1 "exposure" (feedback: previous value as uPrev).
+// Center-weighted log2 luminance average, adapted with speedUp/speedDown per second.
+void DeferredRenderer::drawExposure(fuhgl::render::RenderGraph::PassContext& ctx) {
+    ctx.bindInput(0, chainSource("taa"));
+    ctx.bindInput(1, "exposure");
+    const float dt = autoExposure.deltaTime >= 0.f ? autoExposure.deltaTime : frameDt_;
+    const bool reset = exposureReset_;
+    exposureReset_ = false;
+    drawFs(impl_->exposureMat, [&](fuhgl::Program& p) {
+        p.setUniform(p.uniformLocation("uHdr"), 0);
+        p.setUniform(p.uniformLocation("uPrev"), 1);
+        p.setUniform("uDt", dt);
+        p.setUniform("uSpeedUp", autoExposure.speedUp);
+        p.setUniform("uSpeedDown", autoExposure.speedDown);
+        p.setUniform(p.uniformLocation("uReset"), reset ? 1 : 0);
+        p.setUniform("uMinLog", kExposureMinLog);
+        p.setUniform("uMaxLog", kExposureMaxLog);
+    });
+}
+
 // G40: the tonemap pass now writes the graph resource "ldr" (output res); the graph binds
 // the pass FBO + viewport, so this callback only binds inputs and draws the fullscreen pass.
 // The "present" pass copies the final chain end (usually "ldr") into output().
 void DeferredRenderer::drawTonemap(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(0, chainSource("dof")); // upscaled + G10 DoF
     ctx.bindInput(1, "gDepth"); // for the god-ray occlusion
+    ctx.bindInput(2, "exposure"); // P1 adapted luminance (only read while autoExposure is on)
     // sun screen position for the god rays (behind the camera -> rays off)
     float rayStrength = 0.f;
     fuhgl::math::Vec2 sunScreen{-10.f, -10.f};
@@ -2502,6 +2537,16 @@ void DeferredRenderer::drawTonemap(fuhgl::render::RenderGraph::PassContext& ctx)
         p.setUniform("uRayStrength", rayStrength);
         p.setUniform("uRayDecay", godRays.decay);
         p.setUniform("uRaySamples", godRays.samples);
+        // P1 camera post: eye adaptation, vignette, film grain
+        p.setUniform(p.uniformLocation("uExposureTex"), 2);
+        p.setUniform(p.uniformLocation("uAutoExposure"), autoExposure.enabled ? 1 : 0);
+        p.setUniform("uAeKeyLog", std::log2(std::max(autoExposure.key, 1e-6f)));
+        p.setUniform("uAeMinEv", autoExposure.minEv);
+        p.setUniform("uAeMaxEv", std::max(autoExposure.maxEv, autoExposure.minEv));
+        p.setUniform("uVignette", std::clamp(cameraLook.vignette, 0.f, 1.f));
+        p.setUniform("uAspect", static_cast<float>(width_) / static_cast<float>(std::max(height_, 1)));
+        p.setUniform("uGrain", std::max(cameraLook.grain, 0.f));
+        p.setUniform("uFrame", static_cast<unsigned>(++grainFrame_));
     });
 }
 

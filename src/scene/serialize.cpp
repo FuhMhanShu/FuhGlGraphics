@@ -118,6 +118,14 @@ io::Json effectsToJsonImpl(const Effects& fx) {
     p.obj["wetnessPuddle"] = numJson(q.wetnessPuddle);
     p.obj["wetnessNoiseScale"] = numJson(q.wetnessNoiseScale);
     p.obj["tonemapOperator"] = numJson(q.tonemapOperator);
+    p.obj["autoExposure"] = boolJson(q.autoExposure);
+    p.obj["autoExposureKey"] = numJson(q.autoExposureKey);
+    p.obj["autoExposureMinEv"] = numJson(q.autoExposureMinEv);
+    p.obj["autoExposureMaxEv"] = numJson(q.autoExposureMaxEv);
+    p.obj["autoExposureSpeedUp"] = numJson(q.autoExposureSpeedUp);
+    p.obj["autoExposureSpeedDown"] = numJson(q.autoExposureSpeedDown);
+    p.obj["vignette"] = numJson(q.vignette);
+    p.obj["filmGrain"] = numJson(q.filmGrain);
     p.obj["comicLevels"] = numJson(q.comicLevels);
     p.obj["comicEdgeStrength"] = numJson(q.comicEdgeStrength);
     p.obj["comicEdgeThreshold"] = numJson(q.comicEdgeThreshold);
@@ -151,6 +159,8 @@ bool setParamField(EffectParams& q, const std::string& name, const io::Json& v) 
     P_NUM(wetnessAmount) P_NUM(wetnessPuddle) P_NUM(wetnessNoiseScale)
     P_NUM(comicLevels) P_NUM(comicEdgeStrength) P_NUM(comicEdgeThreshold) P_NUM(comicSaturation)
     P_VEC3(comicInkColor)
+    P_BOOL(autoExposure) P_NUM(autoExposureKey) P_NUM(autoExposureMinEv) P_NUM(autoExposureMaxEv)
+    P_NUM(autoExposureSpeedUp) P_NUM(autoExposureSpeedDown) P_NUM(vignette) P_NUM(filmGrain)
     if (name == "tonemapOperator") {
         if (v.isString()) {
             const std::string op = v.asString();
@@ -158,6 +168,7 @@ bool setParamField(EffectParams& q, const std::string& name, const io::Json& v) 
             else if (op == "reinhard") q.tonemapOperator = 1;
             else if (op == "uncharted2") q.tonemapOperator = 2;
             else if (op == "linear") q.tonemapOperator = 3;
+            else if (op == "agx") q.tonemapOperator = 4;
             else return false;
         } else {
             q.tonemapOperator = v.asInt(q.tonemapOperator);
@@ -592,7 +603,8 @@ std::vector<std::string> effectParamNames() {
             "volumetricStrength", "volumetricSteps", "volumetricPointLights", "wetnessAmount", "wetnessPuddle",
             "wetnessNoiseScale", "tonemapOperator",
             "comicLevels", "comicEdgeStrength", "comicEdgeThreshold", "comicSaturation",
-            "comicInkColor"};
+            "comicInkColor", "autoExposure", "autoExposureKey", "autoExposureMinEv",
+            "autoExposureMaxEv", "autoExposureSpeedUp", "autoExposureSpeedDown", "vignette", "filmGrain"};
 }
 
 std::unique_ptr<fuhgl::render::Mesh> defaultShapeResolver(const io::Json& meshSpec) {

@@ -19,7 +19,7 @@ brightest HDR pixels (lamp cores, sun disk) bloom.
 renderer.tonemapOperator = fuhglgraphics::render::TonemapOperator::Uncharted2;
 renderer.bloomThreshold = 4.0f;  // G17: only pixels above HDR 4 bloom
 // or per scene node (merged in fillFrame, serialized by G19):
-node.effects.params.tonemapOperator = 2; // 0=aces 1=reinhard 2=uncharted2 3=linear
+node.effects.params.tonemapOperator = 2; // 0=aces 1=reinhard 2=uncharted2 3=linear 4=agx
 // CPU twin (e.g. for thumbnails/tests):
 vec3 ldr = fuhglgraphics::render::tonemapApply(op, hdr * exposure);
 ```
@@ -63,3 +63,17 @@ ACES + bloom with `bloomThreshold = 4` — only the lamp cores/sun disk above HD
 - `tests/gl_smoke_tonemap.cpp` (label `gl_context`, skips with 77): HDR scene rendered with all
   four operators — every pair of frames differs measurably, none too dark, no GL error.
 - CI: `docs-screenshots` renders `docs/images/ci/g23_tonemap_{aces,reinhard,uncharted2,linear,bloomthr4}.png`.
+
+## P1: AgX, eye adaptation, vignette, film grain
+
+```cpp
+renderer.tonemapOperator = render::TonemapOperator::Agx; // hue-stable highlights (fire, sunsets)
+renderer.autoExposure.enabled = true;  // eye adaptation; renderer.exposure is now compensation
+renderer.autoExposure.speedUp = 3.f;   // 1/s toward brighter scenes (leaving a cellar)
+renderer.autoExposure.speedDown = 1.f; // 1/s toward darker scenes (entering a cellar)
+renderer.cameraLook.vignette = 0.35f;  // lens corner falloff
+renderer.cameraLook.grain = 0.03f;     // subtle film grain
+```
+
+Scene equivalents: `EffectParams::autoExposure*`, `vignette`, `filmGrain`. CPU twins are in
+`render/camera_exposure.hpp`.

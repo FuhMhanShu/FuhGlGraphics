@@ -91,7 +91,16 @@ struct EffectParams {
     float waterLevelWorld = 0.f;         ///< world y of the water plane (0 = effect off)
     float bridgeWaterlineStrength = 1.f; ///< wet algae band strength on bridge meshes (matId 10) 0..1
     // --- G23 tonemapping operator (Effect::Tonemap) ---
-    int tonemapOperator = 0;      ///< render::TonemapOperator: 0 = ACES, 1 = Reinhard, 2 = Uncharted2, 3 = linear
+    int tonemapOperator = 0;      ///< render::TonemapOperator: 0 = ACES, 1 = Reinhard, 2 = Uncharted2, 3 = linear, 4 = AgX
+    // --- P1 camera post (tonemap pass; renderer options, no Effect enum) ---
+    bool autoExposure = false;       ///< enable the renderer's eye adaptation (`exposure` becomes compensation)
+    float autoExposureKey = 0.18f;   ///< target middle gray
+    float autoExposureMinEv = -4.f;  ///< exposure clamp in EV
+    float autoExposureMaxEv = 6.f;
+    float autoExposureSpeedUp = 3.f;   ///< adaptation rate (1/s) toward brighter scenes
+    float autoExposureSpeedDown = 1.f; ///< adaptation rate (1/s) toward darker scenes
+    float vignette = 0.f;            ///< lens vignette 0..1 (0 = not set: renderer.cameraLook keeps its value)
+    float filmGrain = 0.f;           ///< film grain amplitude (0 = not set: renderer.cameraLook keeps its value)
     // --- god rays / crepuscular rays (tonemap pass radial blur toward the sun) ---
     bool godRays = false;            ///< enable the renderer's godRays (no Effect enum: a renderer option)
     float godRayStrength = 0.8f;     ///< added ray light (a WeatherSystem scales it by sun height + clouds)
