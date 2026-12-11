@@ -132,7 +132,10 @@ float vCloudDensity(vec3 p, int octaves) {
 // returns rgb = in-scattered cloud radiance, a = transmittance of the sky behind
 vec4 volumetricClouds(vec3 ray, vec3 litCol, vec3 shadeCol) {
     if (ray.y <= 0.015 || uCloudCoverage <= 0.001) return vec4(0.0, 0.0, 0.0, 1.0);
-    float t0 = vCloudBase() / ray.y, t1 = vCloudTop() / ray.y;
+    // P3: world-anchored (the layer no longer travels with the camera; cloud shadows match it)
+    float t0 = (vCloudBase() - uCamPos.y) / ray.y, t1 = (vCloudTop() - uCamPos.y) / ray.y;
+    if (t1 <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+    t0 = max(t0, 0.0);
     t1 = min(t1, t0 + 9000.0);
     if (t0 > 60000.0) return vec4(0.0, 0.0, 0.0, 1.0);
     int steps = clamp(uCloudSteps, 8, 64);
@@ -144,7 +147,7 @@ vec4 volumetricClouds(vec3 ray, vec3 litCol, vec3 shadeCol) {
     vec3 L = normalize(uSunDir.y > -0.05 ? uSunDir : vec3(uSunDir.x, 0.05, uSunDir.z));
     for (int i = 0; i < 64; ++i) {
         if (i >= steps || T < 0.03) break;
-        vec3 p = ray * t;
+        vec3 p = uCamPos + ray * t;
         float d = vCloudDensity(p, 4);
         if (d > 0.002) {
             // light march toward the sun: optical depth of the cloud above this sample
@@ -177,6 +180,11 @@ vec3 proceduralSky(vec3 ray) {
                    vec3(0.60, 0.72, 0.90), day) * skyShade;
     float h = clamp(ray.y, 0.0, 1.0);
     vec3 sky = mix(hor, zen, pow(h, 0.5));
+    if (uAtmEnabled == 1) {
+        // P3: physical sky; a faint night floor keeps the night readable, clouds dim it
+        vec3 night = vec3(0.004, 0.006, 0.014) * (1.0 - day);
+        sky = (atmSky(ray) + night) * mix(1.0, skyShade, 0.6);
+    }
     // HDR sun disc + halo (bloom/god rays pick it up)
     float cosA = dot(ray, uSunDir);
     sky += uSunColor * (max(cosA, 0.0) > 0.99955 ? 1.0 : 0.0) * uSunVisibility;
@@ -194,6 +202,10 @@ vec3 proceduralSky(vec3 ray) {
         vec3 shadeCol = mix(vec3(0.30, 0.33, 0.40), vec3(0.12, 0.13, 0.16), uStormIntensity) * (0.6 + 0.4 * day);
         float cloudDay = smoothstep(-0.12, 0.06, sunEl);
         vec3 nightCol = vec3(0.006, 0.008, 0.014) + vec3(0.016, 0.018, 0.026) * uMoonIllum;
+        if (uAtmEnabled == 1) { // P3: clouds lit by the transmitted sun, shaded by the sky ambient
+            litCol = uAtmCloudLit * (0.45 + 0.55 * uSunVisibility);
+            shadeCol = mix(uAtmCloudShade, uAtmCloudShade * 0.45, uStormIntensity);
+        }
         litCol = mix(nightCol * 1.4, litCol * skyShade, cloudDay);
         shadeCol = mix(nightCol, shadeCol * skyShade, cloudDay);
         vec4 vc = volumetricClouds(ray, litCol, shadeCol);
@@ -219,4 +231,24 @@ vec3 proceduralSky(vec3 ray) {
     if (uLightningEnabled == 1 && uLightningFlash > 0.0)
         sky += uFlashTint * uLightningFlash * (uCloudVolumetric == 1 ? 0.12 : 2.5); // volumetric: lit inside the clouds
     return sky;
+}
+// --- P3 cloud shadows (Effect::CloudShadows): optical depth of the volumetric cloud slab
+// along the sun ray from a surface point (2-octave density, a few samples) ---
+uniform int uCloudShadowsEnabled;
+uniform float uCloudShadowStrength;
+uniform int uCloudShadowSamples;
+float cloudShadow(vec3 worldPos, vec3 L) {
+    if (uCloudShadowsEnabled != 1 || uCloudCoverage <= 0.001 || L.y <= 0.02) return 1.0;
+    float t0 = (vCloudBase() - worldPos.y) / L.y, t1 = (vCloudTop() - worldPos.y) / L.y;
+    if (t1 <= 0.0) return 1.0;
+    t0 = max(t0, 0.0);
+    int n = clamp(uCloudShadowSamples, 2, 8);
+    float ds = (t1 - t0) / float(n);
+    float od = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        if (i >= n) break;
+        od += vCloudDensity(worldPos + L * (t0 + (float(i) + 0.5) * ds), 2) * ds;
+    }
+    float T = exp(-od * 0.0042 * 0.9); // same extinction as the cloud self-shadowing
+    return mix(1.0, T, clamp(uCloudShadowStrength, 0.0, 1.0));
 }

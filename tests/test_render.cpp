@@ -13,7 +13,7 @@ using namespace fuhglgraphics::render;
 
 void runRenderTests() {
     // --- effectName / kEffectCount ---
-    CHECK(kEffectCount == 34); // + Weathering (G31), ComicLook (G40)
+    CHECK(kEffectCount == 45); // + Weathering (G31), ComicLook (G40), P1 AutoExposure/Vignette/FilmGrain, P2 TerrainLayers/SurfaceWear, P3 Atmosphere/CloudShadows, P4 VegetationWind/Impostors, P5 OcclusionCulling/ShadowCulling
     CHECK(std::string(effectName(Effect::Taa)) == "TAA");
     CHECK(std::string(effectName(Effect::Upscale)) == "upscaling");
     CHECK(std::string(effectName(Effect::Tonemap)) == "tonemap");
@@ -42,6 +42,9 @@ void runRenderTests() {
     CHECK(std::string(effectName(Effect::Subsurface)) == "subsurface scattering");
     CHECK(std::string(effectName(Effect::Gi)) == "GI");
     CHECK(std::string(effectName(Effect::ComicLook)) == "comic look");
+    CHECK(std::string(effectName(Effect::AutoExposure)) == "auto exposure");
+    CHECK(std::string(effectName(Effect::Vignette)) == "vignette");
+    CHECK(std::string(effectName(Effect::FilmGrain)) == "film grain");
 
     // --- effectFromName: inverse of effectName for every effect ---
     for (int e = 0; e < kEffectCount; ++e) {
@@ -61,8 +64,8 @@ void runRenderTests() {
         CHECK(effectSupported(eff, 4, 5));
         CHECK(!effectSupported(eff, 3, 0)); // below baseline
         CHECK(!effectSupported(eff, 2, 1));
-        if (eff == Effect::GpuSkinning) {
-            // G14: the SSBO palette path needs GL >= 4.3 (CPU fallback below)
+        if (eff == Effect::GpuSkinning || eff == Effect::OcclusionCulling) {
+            // G14: the SSBO palette path needs GL >= 4.3 (CPU fallback below); P5 Hi-Z = compute
             CHECK(effectSupported(eff, 4, 3));
             CHECK(effectSupported(eff, 4, 6));
             CHECK(!effectSupported(eff, 4, 2));

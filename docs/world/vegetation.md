@@ -27,7 +27,7 @@ EcoEnvironment ─▶ 1. deriveGrowthForm (climate→geometry) ─▶ 2. spaceCo
    (temp, humidity,      │                                        self-pruning, wind)
     wind, density)       ▼
                   3. applyPipeModel (Da Vinci R^n = Σ r_i^n)
-                              ─▶ 4. mesh: branch cylinders + leaf kites/needles/thorns
+                              ─▶ 4. mesh: branch cylinders + shaped leaves/needles/thorns
                                     with baked tints + VegetationMaterial (shader contract)
 ```
 
@@ -115,6 +115,18 @@ albedo):
   grows: `mossMask = mossCoverage · wetSideFactor(normal, windDir)` with
   `mossCoverage ≈ 0.9·humidity`.
 
+- **Mesh form (realism pass):** broad and drip-tip leaves are shaped blades (8 vertices per
+  side: elliptic outline, folded along the midrib, midrib drooping toward the tip, normals
+  following the curve), two per twig slot, turned up toward the light; every leaf gets its own
+  brightness and hue shift, undersides are paler. Trunks flare into the roots, thick limbs get
+  up to 12 sides, the bark carries vertical brightness streaks.
+- **Crown shading (`shadeCrown`):** leaves deep inside the crown ellipsoid and on its underside
+  are darkened (baked self-occlusion, branches inside the crown too), and every leaf normal is
+  blended with the outward crown normal, so the crown is lit as one volume.
+- **Winding:** every triangle is counter-clockwise toward its stored normal (branches, leaves,
+  palms, grass); the renderer culls back faces, so the previously inverted meshes showed the
+  inner tube walls and the leaf backs. `testWindingMatchesNormals` guards it.
+
 A custom leaf/bark shader evaluates the same formulas from the vertex attributes
 (`uv.x`, `uv.y`, object-space position); the demo `examples/vegetation_showcase` shows the
 stock path (vertex-color tints + G33 SSS on the leaf mesh).
@@ -136,3 +148,43 @@ dense competition (crown width, pruned lower half, height), pipe-model identity
 seed, mesh validity, leaf/bark tint helpers, succulent = no leaves. Demo:
 `examples/vegetation_showcase` (six environments side by side, G33 SSS backlighting),
 CI renders `docs/images/ci/g37_vegetation_*.png`.
+
+## 7. Rendering: wind and impostors (P4)
+
+Two toggleable effects (both off by default; `setEffectEnabled()`, scene effect list, HUD, MCP)
+make large plant fields affordable and alive. Both work on culled instance batches
+(`Instancing::culled`, `render::InstanceBatch`).
+
+| Effect | What it does | Settings |
+|---|---|---|
+| `VegetationWind` ("vegetation wind") | bends every vertex above the plant's base (the instance origin) along the wind in the G-buffer vertex shader: main bend `bend * h^2 / (1 + h)` × gust waves travelling along the wind × a per-plant sway, plus a fast per-vertex flutter across the wind; the stem keeps its length, the push is capped at 85 % of the height. Motion vectors include the sway (TAA, motion blur). Speed and direction come from the weather system when one is rendered. | `MeshEntry::wind` / `InstanceBatch::wind` (grass ~1.5, shrubs ~0.3, trees ~0.05); `DeferredRenderer::vegetationWind`; scene params `vegetationWind*` (`vegetationWindMaterialMask` also sways plain draw items) |
+| `Impostors` ("impostors") | instances beyond `impostorDistance` are drawn as one camera-facing quad each, textured from an atlas baked once from N side views (`render::Impostor::bake`): albedo + coverage, normal + depth. The two nearest views crossfade, the depth is written per pixel, so shadows, AO and fog see the crown's shape. The batch splits its instances by distance on the GPU (culler distance bands) or the CPU. | `MeshEntry::impostor` + `impostorDistance` / `InstanceBatch::setImpostor()`; scene param `impostorDistanceScale` |
+
+```cpp
+render::Impostor treeImpostor;
+treeImpostor.bake(treeMesh, {12, 256}, &renderer.shaderLibrary()); // 12 views, 256 px tiles
+
+scene::MeshEntry& e = forest.attach<scene::MeshComponent>().addMesh(&treeMesh);
+e.wind = 0.05f;               // trees sway a little
+e.impostor = &treeImpostor;   // beyond 40 m: baked quads
+e.impostorDistance = 40.f;
+grassEntry.wind = 1.5f;       // grass ripples with the gusts
+
+scene.root().effects.enable(render::Effect::VegetationWind);
+scene.root().effects.enable(render::Effect::Impostors);
+```
+
+![P4: 900 trees as meshes (left), beyond 40 m as impostors (middle), every tree as impostor (right)](../images/p4_vegetation_compare.png)
+
+In the screenshot tool (`fuhglgraphics_vegetation_screenshot`, software rasterizer) the frame
+with impostors takes about a tenth of the time of the all-mesh frame.
+
+Limitations: shadows are still cast by the full meshes (the shadow passes draw every
+instance), so impostors save G-buffer work only; shadow-map wind is not animated (the shadow
+kit has its own vertex shader). Impostors assume yaw-only rotation and uniform scale per
+instance, and close up they show the view crossfade. Skinned meshes never sway.
+
+Tests: `fuhglgraphics_tests` (`test_vegetation_wind.cpp`: offset rules, gusts, flutter, view
+selection) and `fuhglgraphics_gl_smoke_vegetation` (grass sways / stays still when off or
+without wind, impostor bake, CPU = GPU split, impostors resemble the far trees, near trees
+unchanged, off equals plain, toggles).

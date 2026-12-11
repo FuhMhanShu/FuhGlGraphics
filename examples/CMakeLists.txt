@@ -91,6 +91,10 @@ target_link_libraries(fuhglgraphics_serialization_screenshot PRIVATE fuhglgraphi
 add_executable(fuhglgraphics_terrain_screenshot terrain_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_terrain_screenshot PRIVATE fuhglgraphics)
 
+# P2: terrain layers + surface wear (plain / layers / layers + wear).
+add_executable(fuhglgraphics_surface_layers_screenshot surface_layers_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_surface_layers_screenshot PRIVATE fuhglgraphics)
+
 # G21 volumetric fog demo: terrain scene rendered with Effect::VolumetricFog off / on / dense
 # (raymarched 3D-noise volume, height falloff + Henyey-Greenstein sun scattering) — headless to PNG.
 add_executable(fuhglgraphics_volumetric_screenshot volumetric_screenshot/main.cpp)
@@ -257,6 +261,14 @@ target_link_libraries(fuhglgraphics_dungeon_level_screenshot PRIVATE fuhglgraphi
 # PA-1c natural cave level preview (whole cave / one chamber).
 add_executable(fuhglgraphics_cave_level_screenshot cave_level_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_cave_level_screenshot PRIVATE fuhglgraphics)
+
+# P3: physical atmosphere + cloud shadows screenshot tool (docs/images/p3_atmosphere_*.png)
+add_executable(fuhglgraphics_atmosphere_screenshot atmosphere_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_atmosphere_screenshot PRIVATE fuhglgraphics)
+
+# P4: vegetation wind + impostors screenshot tool (docs/images/p4_vegetation_*.png)
+add_executable(fuhglgraphics_vegetation_screenshot vegetation_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_vegetation_screenshot PRIVATE fuhglgraphics)
 
 add_executable(fuhglgraphics_grown_world_screenshot grown_world_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_grown_world_screenshot PRIVATE fuhglgraphics)

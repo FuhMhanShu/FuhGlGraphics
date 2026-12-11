@@ -1,5 +1,6 @@
 #include "fuhglgraphics/render/deferred_renderer.hpp"
 #include "fuhglgraphics/render/sky.hpp"
+#include "fuhglgraphics/render/gpu_culling.hpp"
 #include "fuhglgraphics/gpu/gpu_resources.hpp"
 #include "fuhglgraphics/gpu/sim_fields.hpp"
 #include "fuhglgraphics/shader/shader_library.hpp"
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -70,9 +72,11 @@ void registerDeferredShaderSources(fuhglgraphics::shader::ShaderLibrary& lib) {
                   "#include \"lighting/ssao.glsl\"\n"
                   "#include \"lighting/wetness.glsl\"\n"
                   "#include \"lighting/weathering.glsl\"\n"
+                  "#include \"lighting/surface_layers.glsl\"\n"
                   "#include \"lighting/bridge_waterline.glsl\"\n"
+                  "#include \"lighting/atmosphere.glsl\"\n"
+                  "#include \"lighting/sky.glsl\"\n" // before pbr: cloud shadows in the light loop
                   "#include \"lighting/pbr.glsl\"\n"
-                  "#include \"lighting/sky.glsl\"\n"
                   "#include \"lighting/main.glsl\"\n");
     // SSR: the wetness block goes right after #version (it was inserted after line 1)
     lib.addSource("deferred/ssr.frag", "#version 330 core\n"
@@ -94,7 +98,10 @@ struct DeferredRenderer::Impl {
         rMotion{fuhgl::Texture::Target::Tex2D}, rMatId{fuhgl::Texture::Target::Tex2D};
     fuhgl::Texture texOutput{fuhgl::Texture::Target::Tex2D};
 
-    fuhgl::render::Material gbufferMat, gbufferSkinMat, lightingMat, ssaoMat, hbaoMat, ssrMat, bloomMat, flareMat, volumetricMat, taaMat, upscaleMat, dofMat, tonemapMat, copyMat, decalMat, giMat, caMat, comicMat;
+    fuhgl::render::Material impostorMat; // P4
+    bool impostorProgramReady = false;
+    HiZPyramid hiz; // P5 occlusion culling (built lazily for the internal size)
+    fuhgl::render::Material gbufferMat, gbufferSkinMat, lightingMat, ssaoMat, hbaoMat, ssrMat, bloomMat, flareMat, volumetricMat, taaMat, upscaleMat, dofMat, tonemapMat, exposureMat, copyMat, decalMat, giMat, caMat, comicMat;
     fuhgl::render::Material glassMat, fireMat, hazeMat; // G44/G45
     fuhgl::math::Vec3 bbColor[32]; // G44 blackbody LUT (500 K .. 2600 K), luminance-normalized
     float bbLum[32] = {};          // relative luminance, 1 at 1500 K
@@ -189,17 +196,18 @@ bool DeferredRenderer::createInternal() {
     static const ImplMaterial kPrograms[] = {
         &Impl::gbufferMat, &Impl::gbufferSkinMat, &Impl::lightingMat, &Impl::ssaoMat, &Impl::hbaoMat,
         &Impl::ssrMat, &Impl::bloomMat, &Impl::flareMat, &Impl::volumetricMat, &Impl::taaMat,
-        &Impl::upscaleMat, &Impl::dofMat, &Impl::tonemapMat, &Impl::copyMat, &Impl::decalMat,
+        &Impl::upscaleMat, &Impl::dofMat, &Impl::tonemapMat, &Impl::exposureMat, &Impl::copyMat, &Impl::decalMat,
         &Impl::giMat, &Impl::caMat, &Impl::comicMat, &Impl::glassMat, &Impl::fireMat, &Impl::hazeMat,
-        &Impl::reflSkyMat, &Impl::reflMat, &Impl::waterMat, &Impl::flowWaterMat};
+        &Impl::reflSkyMat, &Impl::reflMat, &Impl::waterMat, &Impl::impostorMat, &Impl::flowWaterMat};
     constexpr std::size_t kProgramCount = sizeof(kPrograms) / sizeof(kPrograms[0]);
     std::vector<fuhgl::render::Material> keptPrograms;
-    bool keptSkin = false;
+    bool keptSkin = false, keptImpostor = false;
     if (impl_ && impl_->programsBuilt && impl_->programLib == shaderLib_ &&
         impl_->programGeneration == shaderLib_->generation()) {
         keptPrograms.reserve(kProgramCount);
         for (ImplMaterial m : kPrograms) keptPrograms.push_back(std::move((*impl_).*m));
         keptSkin = impl_->skinProgramReady;
+        keptImpostor = impl_->impostorProgramReady;
     }
     impl_.reset();
     impl_ = std::make_unique<Impl>();
@@ -319,6 +327,7 @@ bool DeferredRenderer::createInternal() {
     if (reuse) {
         for (std::size_t k = 0; k < kProgramCount; ++k) im.*kPrograms[k] = std::move(keptPrograms[k]);
         im.skinProgramReady = keptSkin;
+        im.impostorProgramReady = keptImpostor;
     }
     auto build = [&](fuhgl::render::Material& mat, const char* name, const char* vs, const char* fs,
                      bool required = true) {
@@ -339,6 +348,9 @@ bool DeferredRenderer::createInternal() {
     if (glMajor_ > 4 || (glMajor_ == 4 && glMinor_ >= 3))
         im.skinProgramReady = build(im.gbufferSkinMat, "gbuffer skin", "deferred/gbuffer_skin.vert",
                                     "deferred/gbuffer.frag", false);
+    // P4 impostor quads (G-buffer pass); optional — without it impostor batches draw meshes
+    im.impostorProgramReady = build(im.impostorMat, "impostor", "deferred/impostor.vert", "deferred/impostor.frag", false);
+    if (im.impostorProgramReady) im.impostorMat.program().bindUniformBlock("MaterialBlock", kMaterialBlockBinding);
     // G8 decal pass (projects into gAlbedo/gNormal between geometry and lighting)
     if (!build(im.decalMat, "decal", "deferred/decal.vert", "deferred/decal.frag")) return false;
     } // !reuse
@@ -359,6 +371,7 @@ bool DeferredRenderer::createInternal() {
         {&im.upscaleMat, "upscale", "deferred/upscale.frag"},
         {&im.dofMat, "dof", "deferred/dof.frag"},
         {&im.tonemapMat, "tonemap", "deferred/tonemap.frag"},
+        {&im.exposureMat, "exposure", "deferred/exposure.frag"}, // P1 eye adaptation
         {&im.comicMat, "comic", "deferred/comic.frag"},
         {&im.copyMat, "copy", "deferred/copy.frag"},
         {&im.fireMat, "fire", "fx/fire.frag"},
@@ -689,6 +702,7 @@ bool DeferredRenderer::buildPostGraph() {
     rg.resource("up", width_, height_, fuhgl::gl::GL_RGBA16F);
     rg.resource("ca", width_, height_, fuhgl::gl::GL_RGBA16F);  // G32 chromatic aberration at output res
     rg.resource("dof", width_, height_, fuhgl::gl::GL_RGBA16F); // G10 DoF at output res
+    rg.resource("exposure", 1, 1, fuhgl::gl::GL_RGBA16F); // P1: .r = adapted log2 avg luminance (feedback)
     rg.resource("ldr", width_, height_, fuhgl::gl::GL_RGBA16F);  // G40: tonemapped LDR at output res
     rg.resource("comic", width_, height_, fuhgl::gl::GL_RGBA16F); // G40 comic look at output res
     rg.pass("ssao", {"gNormal", "gDepth"}, {"ssao"}, // G15, runs before lighting
@@ -729,7 +743,9 @@ bool DeferredRenderer::buildPostGraph() {
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawCa(ctx); });
     rg.pass("dof", {"ca", "gDepth"}, {"dof"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawDof(ctx); });
-    rg.pass("tonemap", {"dof", "gDepth"}, {"ldr"}, // G40: writes the "ldr" resource now
+    rg.pass("exposure", {"taa", "exposure"}, {"exposure"}, // P1 eye adaptation, meters after TAA
+                    [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawExposure(ctx); }, /*feedback=*/true);
+    rg.pass("tonemap", {"dof", "gDepth", "exposure"}, {"ldr"}, // G40: writes the "ldr" resource now
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawTonemap(ctx); });
     // G40: custom post passes, chained after the tonemap. The declared "@chain" input is the
     // previous pass's output (ordering edge); at runtime the wrapper re-resolves "@chain" to
@@ -811,6 +827,8 @@ bool DeferredRenderer::buildPostGraph() {
     rule("upscale", [this] { return internalWidth_ != width_ || internalHeight_ != height_; }, true);
     rule("ca", [this] { return effectEnabled(Effect::ChromaticAberration); }, true);
     rule("dof", [this] { return effectEnabled(Effect::Dof); }, true);
+    rule("exposure", [this] { return effectEnabled(Effect::AutoExposure); }, false); // P1 (tonemap ignores it when off)
+    exposureReset_ = true; // fresh 1x1 target: no adaptation history
     rule("comic", [this] { return effectEnabled(Effect::ComicLook); }, false); // G40 (present picks the chain end)
     for (const PostPass& cp : customPasses_) { // user passes keep their own enabled flag
         const std::string n = cp.name;
@@ -901,7 +919,20 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     mats.upload();
     profiler_.counters().materialSlots = static_cast<std::uint32_t>(mats.slotCount());
     struct ItemLocs {
-        fuhgl::gl::GLint model, instanced, materialId, sss, simTint;
+        fuhgl::gl::GLint model, instanced, materialId, sss, simTint, wind;
+    };
+    // P4 vegetation wind: per-frame state (weather-driven when a weather system is rendered)
+    const bool windOn = effectEnabled(Effect::VegetationWind);
+    float windSpeed = vegetationWind.speed, windAngle = vegetationWind.direction;
+    if (vegetationWind.followWeather && curWeather_) {
+        windSpeed = curWeather_->params().windSpeed;
+        windAngle = curWeather_->params().windDirection;
+    }
+    const fuhgl::math::Vec2 windDir = vegetationWindDir(windAngle);
+    const float windAmount = windOn ? vegetationWindAmount(windSpeed, vegetationWind.strength) : 0.f;
+    auto itemWind = [&](std::uint32_t materialId) {
+        return windOn && materialId < 32u && ((vegetationWind.materialMask >> materialId) & 1u) ? vegetationWind.itemBend
+                                                                                                 : 0.f;
     };
     // 12d: the live sim field atlas is bound once per G-buffer program (unit 2 is free in this
     // pass: the material textures sit on units 3/4/5, shadow units are lighting-pass-only)
@@ -923,11 +954,16 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         p.setUniform(p.uniformLocation("uMatTex"), fuhgl::render::kTextureUnitAlbedo);
         p.setUniform(p.uniformLocation("uNormalTex"), fuhgl::render::kTextureUnitNormalMap);
         p.setUniform(p.uniformLocation("uHeightTex"), fuhgl::render::kTextureUnitHeightMap);
+        p.setUniform("uVegWind", fuhgl::math::Vec4(windDir.x, windDir.y, windAmount, windTime));
+        p.setUniform("uVegWindPrevT", windPrevTime_);
+        p.setUniform("uVegWindShape", fuhgl::math::Vec4(vegetationWind.gustScale, vegetationWind.gustSpeed,
+                                                        vegetationWind.gustAmount, vegetationWind.flutter));
+        p.setUniform("uVegWindBend", 0.f);
         return ItemLocs{p.uniformLocation("uModel"), p.uniformLocation("uInstanced"), p.uniformLocation("uMaterialId"),
-                        p.uniformLocation("uSss"), p.uniformLocation("uSimTint")};
+                        p.uniformLocation("uSss"), p.uniformLocation("uSimTint"), p.uniformLocation("uVegWindBend")};
     };
     const bool skinAvailable = im.skinProgramReady && effectEnabled(Effect::GpuSkinning);
-    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1};
+    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1, -1};
     ItemLocs plainLocs = locsOf(prog); // leaves the plain program current
     // Material permutations: per feature mask (1 albedo tex, 2 normal map, 4 height map, 8 sim tint)
     // a compile-time variant of the G-buffer program; set up once per frame on first use.
@@ -995,7 +1031,9 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
                                std::size_t i, int instanced) {
         p.setUniform(l.model, item.model);
         p.setUniform(l.instanced, instanced);
-        p.setUniform(l.materialId, materialIds && i < materialIds->size() ? (*materialIds)[i] : 0u);
+        const std::uint32_t mid = materialIds && i < materialIds->size() ? (*materialIds)[i] : 0u;
+        p.setUniform(l.materialId, mid);
+        p.setUniform(l.wind, itemWind(mid)); // P4
         // G33: per-item subsurface factor -> oPbr.a (parallel array, 0 when absent / no preset)
         const bool preset = item.material && item.material->builtinShader;
         p.setUniform(l.sss, preset && subsurface && i < subsurface->size() ? (*subsurface)[i] : 0.f);
@@ -1058,8 +1096,23 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     // --- C1: instance batches — culled per frame, one (indirect) instanced draw each ---
     if (instanceBatches_ && !instanceBatches_->empty()) {
         // cull first: the GPU path dispatches a compute program (changes the current program)
+        const bool impostorsOn = effectEnabled(Effect::Impostors) && im.impostorProgramReady;
+        // P5: Hi-Z pyramid of the occluders drawn so far (regular items) for the GPU-path batches
+        const HiZPyramid* occlusion = nullptr;
+        if (occlusionCullingEnabled_ && msaa_ == 0) {
+            bool anyGpu = false;
+            for (const InstanceBatch* batch : *instanceBatches_)
+                anyGpu = anyGpu || (batch && batch->instanceCount() > 0 && batch->path() == InstanceBatch::Path::Gpu);
+            if (anyGpu && im.hiz.create(internalWidth_, internalHeight_, shaderLib_)) {
+                im.hiz.build(im.texDepth);
+                occlusion = &im.hiz;
+            }
+        }
         for (InstanceBatch* batch : *instanceBatches_)
-            if (batch && batch->instanceCount() > 0) batch->cull(viewProj, scene.camera->eye());
+            if (batch && batch->instanceCount() > 0) {
+                batch->setImpostorsActive(impostorsOn, impostors.distanceScale); // P4
+                batch->cull(viewProj, scene.camera->eye(), occlusion);
+            }
         prog.use();
         curProg = &prog;
         const fuhgl::math::Mat4 identity{};
@@ -1078,6 +1131,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             const bool preset = batch->material && batch->material->builtinShader;
             bp.setUniform(bl->sss, preset ? batch->subsurface : 0.f);
             bp.setUniform(bl->simTint, 0); // 12d: batches opt out (vegetation handles burns on the CPU)
+            bp.setUniform(bl->wind, windOn && batch->wind > 0.f ? batch->wind : itemWind(batch->materialId)); // P4
             mats.bind(batchSlot[b]);
             if (preset) {
                 bindTex(0, fuhgl::render::kTextureUnitAlbedo, batch->material->albedoTexture);
@@ -1090,6 +1144,41 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             ++c.instanceBatches;
             c.instances += static_cast<std::uint32_t>(batch->instanceCount()); // submitted (pre-cull)
         }
+        // P4: far instances of impostor batches as baked camera-facing quads
+        bool impBound = false;
+        for (std::size_t b = 0; impostorsOn && b < instanceBatches_->size(); ++b) {
+            InstanceBatch* batch = (*instanceBatches_)[b];
+            if (!batch || batch->instanceCount() <= 0 || !batch->impostorsActive()) continue;
+            const Impostor* ip = batch->impostor();
+            fuhgl::Program& p = im.impostorMat.program();
+            if (!impBound) {
+                p.use();
+                curProg = &p;
+                p.setUniform("uViewProj", viewProj);
+                p.setUniform("uPrevViewProj", prevViewProj);
+                p.setUniform("uCamPos", scene.camera->eye());
+                p.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
+                                                              static_cast<float>(internalHeight_)));
+                p.setUniform(p.uniformLocation("uSrgbAlbedo"), lighting.srgbAlbedo ? 1 : 0);
+                p.setUniform(p.uniformLocation("uImpAlbedo"), fuhgl::render::kTextureUnitAlbedo);
+                p.setUniform(p.uniformLocation("uImpNormal"), fuhgl::render::kTextureUnitNormalMap);
+                fuhgl::gl::disable(fuhgl::gl::Cap::CullFace);
+                impBound = true;
+            }
+            p.setUniform("uImpSphere", ip->sphere());
+            p.setUniform(p.uniformLocation("uImpViews"), ip->views());
+            p.setUniform(p.uniformLocation("uMaterialId"), batch->materialId);
+            const bool preset = batch->material && batch->material->builtinShader;
+            p.setUniform("uSss", preset ? batch->subsurface : 0.f);
+            mats.bind(batchSlot[b]);
+            ip->albedo().bind(fuhgl::gl::GL_TEXTURE0 + fuhgl::render::kTextureUnitAlbedo);
+            ip->normal().bind(fuhgl::gl::GL_TEXTURE0 + fuhgl::render::kTextureUnitNormalMap);
+            boundTex[0] = boundTex[1] = ~0u;
+            batch->drawImpostors();
+            FrameCounters& c = profiler_.counters();
+            ++c.drawCalls;
+        }
+        if (impBound) fuhgl::gl::enable(fuhgl::gl::Cap::CullFace);
     }
 
     // --- MSAA resolve: one blit per color attachment + one depth blit ---
@@ -1400,6 +1489,15 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
                               const std::vector<bool>* simTint) {
     if (!scene.camera || width_ <= 0) return;
     const auto t0 = std::chrono::steady_clock::now();
+    { // P1: frame interval for the eye adaptation (wall clock between render() calls)
+        const double nowSec = std::chrono::duration<double>(t0.time_since_epoch()).count();
+        const double dt = lastRenderSec_ >= 0.0 ? nowSec - lastRenderSec_ : 1.0 / 60.0;
+        frameDt_ = static_cast<float>(dt < 0.0 ? 0.0 : (dt > 0.25 ? 0.25 : dt));
+        lastRenderSec_ = nowSec;
+        windPrevTime_ = windTime; // P4 wind clock (motion vectors use last frame's time)
+        windTime += frameDt_;
+        if (!effectEnabled(Effect::AutoExposure)) exposureReset_ = true; // re-enabling starts without stale history
+    }
     fuhgl::render::SceneView s = scene;
     applyCapabilities();
     profiler_.beginFrame(); // Milestone A: frame scopes + counters
@@ -1419,6 +1517,36 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
                 // tint x intensity (the old color * 60 on top of the intensity blew the frame white)
                 boltPos, fuhgl::math::Vec3{0.75f, 0.82f, 1.0f}, flash * 220.f, 220.f));
         }
+    }
+    // P3 atmosphere: directional lights take the colour of the transmitted sun (relative to the
+    // zenith), the flat ambient becomes the sky irradiance, the clouds get matching colours
+    if (effectEnabled(Effect::Atmosphere)) {
+        const AtmosphereSettings& as = atmosphere;
+        const float camY = s.camera->eye().y;
+        fuhgl::math::Vec3 sunDir = s.sunDirection;
+        if (!curWeather_)
+            for (const fuhgl::render::Light& l : s.lights)
+                if (l.type == fuhgl::render::LightType::Directional) {
+                    sunDir = -fuhgl::math::normalize(l.direction);
+                    break;
+                }
+        if (as.tintSunLight)
+            for (fuhgl::render::Light& l : s.lights)
+                if (l.type == fuhgl::render::LightType::Directional) {
+                    const fuhgl::math::Vec3 tint = atmLightTint(-fuhgl::math::normalize(l.direction), camY, as);
+                    l.color = {l.color.x * tint.x, l.color.y * tint.y, l.color.z * tint.z};
+                }
+        const fuhgl::math::Vec3 skyAmb = atmSkyAmbient(sunDir, camY, as);
+        if (as.ambientFromSky) {
+            // at night the sky ambient fades out; keep a share of the scene's (moonlit) ambient
+            const float t = std::clamp((sunDir.y + 0.1f) / 0.2f, 0.f, 1.f);
+            const float day = t * t * (3.f - 2.f * t);
+            s.ambient = skyAmb + s.ambient * (1.f - day);
+        }
+        const fuhgl::math::Vec3 tCloud = atmTransmittance(atmAltitudeKm(1800.f, as), sunDir.y, as);
+        const float k = as.sunIntensity * 0.42f;
+        atmCloudLit_ = {tCloud.x * k, tCloud.y * k, tCloud.z * k};
+        atmCloudShade_ = skyAmb * 2.2f;
     }
     curParticles_ = particleSystems;
     curProbes_ = lightProbes;
@@ -1463,11 +1591,42 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
             if (castShadow && !castShadow->empty() && (i >= castShadow->size() || !(*castShadow)[i])) continue;
             items.push_back(s.items[i]);
         }
-        // C1: instance batches cast with all their instances (the mesh's own instance data)
-        if (haveBatches)
-            for (const InstanceBatch* b : *instanceBatches_)
-                if (b && b->castShadow && b->instanceCount() > 0 && b->mesh())
-                    items.push_back(fuhgl::render::DrawItem{b->mesh(), b->material, fuhgl::math::Mat4{}, nullptr});
+        // C1: instance batches cast with all their instances (the mesh's own instance data).
+        // P5 Effect::ShadowCulling: only the instances whose shadow can reach the view — for the
+        // directional shadow (CSM / single map); point and spot shadows and the planar water
+        // reflection (mirrored view) keep every caster.
+        if (haveBatches) {
+            const fuhgl::render::Light* sun = nullptr;
+            bool otherShadow = curWater_ != nullptr;
+            if (csmEnabled_ && impl_->csm.cascadeCount() > 0) {
+                for (const fuhgl::render::Light& l : s.lights)
+                    if (l.type == fuhgl::render::LightType::Directional) {
+                        sun = &l;
+                        break;
+                    }
+            } else if (shadows_ && impl_->shadowMap.size() > 0) {
+                for (const fuhgl::render::Light& l : s.lights)
+                    if (l.type == fuhgl::render::LightType::Directional || l.type == fuhgl::render::LightType::Spot) {
+                        if (l.type == fuhgl::render::LightType::Directional) sun = &l;
+                        else otherShadow = true;
+                        break;
+                    }
+            }
+            if (pointShadows_ && pointShadowMap_.size() > 0)
+                for (const fuhgl::render::Light& l : s.lights)
+                    otherShadow = otherShadow || l.type == fuhgl::render::LightType::Point;
+            const bool cullCasters = shadowCullingEnabled_ && sun && !otherShadow &&
+                                     fuhgl::math::length(sun->direction) > 1e-6f;
+            const fuhgl::math::Mat4 camVP = s.camera->projection(s.aspect) * s.camera->view();
+            for (InstanceBatch* b : *instanceBatches_) {
+                if (!b || !b->castShadow || b->instanceCount() <= 0 || !b->mesh()) continue;
+                if (cullCasters) b->cullShadowCasters(camVP, fuhgl::math::normalize(sun->direction));
+                else b->resetShadowCasters();
+                if (b->shadowCasterCount() <= 0) continue;
+                profiler_.counters().shadowBatchInstances += static_cast<std::uint32_t>(b->shadowCasterCount());
+                items.push_back(fuhgl::render::DrawItem{b->mesh(), b->material, fuhgl::math::Mat4{}, nullptr});
+            }
+        }
         shadowScene.items = std::move(items);
         shadowView = &shadowScene;
     }
@@ -2125,6 +2284,69 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         p.setUniform("uWeatherSoil", weatherSoilColor);
         p.setUniform("uWeatherMoss", weatherMossColor);
         p.setUniform("uWeatherBrick", weatherBrickColor);
+        // P3 atmosphere + cloud shadows
+        {
+            const AtmosphereSettings& as = atmosphere;
+            p.setUniform(p.uniformLocation("uAtmEnabled"), effectEnabled(Effect::Atmosphere) ? 1 : 0);
+            p.setUniform("uAtmParams", fuhgl::math::Vec4{std::max(as.rayleigh, 0.f), std::max(as.haze, 0.f),
+                                                         std::max(as.ozone, 0.f), std::clamp(as.mieG, 0.f, 0.95f)});
+            p.setUniform("uAtmMs", std::max(as.multiScatter, 0.f));
+            p.setUniform("uAtmSunScale", as.sunIntensity * as.skyExposure);
+            p.setUniform("uAtmCamH", atmAltitudeKm(curScene_ && curScene_->camera ? curScene_->camera->eye().y : 0.f, as));
+            p.setUniform("uAtmAerialScale", std::max(as.aerialScale, 0.f));
+            p.setUniform("uAtmAerialStrength", as.aerialStrength);
+            p.setUniform(p.uniformLocation("uAtmSkySteps"), as.skySteps);
+            p.setUniform(p.uniformLocation("uAtmAerialSteps"), as.aerialSteps);
+            p.setUniform("uAtmCloudLit", atmCloudLit_);
+            p.setUniform("uAtmCloudShade", atmCloudShade_);
+            p.setUniform(p.uniformLocation("uCloudShadowsEnabled"),
+                         (effectEnabled(Effect::CloudShadows) && effectEnabled(Effect::Sky) && volumetricClouds) ? 1 : 0);
+            p.setUniform("uCloudShadowStrength", cloudShadows.strength);
+            p.setUniform(p.uniformLocation("uCloudShadowSamples"), cloudShadows.samples);
+        }
+        // P2 terrain layers + surface wear (colors authored sRGB -> linear like the G-buffer albedo)
+        {
+            auto lin = [](fuhgl::math::Vec3 c) {
+                return fuhgl::math::Vec3{std::pow(std::max(c.x, 0.f), 2.2f), std::pow(std::max(c.y, 0.f), 2.2f),
+                                         std::pow(std::max(c.z, 0.f), 2.2f)};
+            };
+            const TerrainLayerSettings& tl = terrainLayers;
+            p.setUniform(p.uniformLocation("uTerrainLayersEnabled"), effectEnabled(Effect::TerrainLayers) ? 1 : 0);
+            p.setUniform("uTlMatId", static_cast<float>(tl.materialId));
+            p.setUniform("uTlGrass", lin(tl.grassColor));
+            p.setUniform("uTlDirt", lin(tl.dirtColor));
+            p.setUniform("uTlRock", lin(tl.rockColor));
+            p.setUniform("uTlMud", lin(tl.mudColor));
+            p.setUniform("uTlRough", tl.roughness);
+            p.setUniform("uTlScale", std::max(tl.scale, 1e-3f));
+            p.setUniform("uTlRockSlope", fuhgl::math::Vec2(tl.rockSlopeStart, std::max(tl.rockSlopeEnd, tl.rockSlopeStart + 1e-3f)));
+            p.setUniform("uTlMudLevel", tl.mudLevel);
+            p.setUniform("uTlMudBand", tl.mudBand);
+            p.setUniform("uTlDirtAmount", tl.dirtAmount);
+            p.setUniform("uTlBlendDepth", tl.blendDepth);
+            p.setUniform("uTlDetail", tl.detail);
+            p.setUniform("uTlBaseTint", tl.baseTint);
+            p.setUniform("uTlFadeDist", std::max(tl.detailFadeDistance, 1e-3f));
+            const SurfaceWearSettings& sw = surfaceWear;
+            p.setUniform(p.uniformLocation("uSurfaceWearEnabled"), effectEnabled(Effect::SurfaceWear) ? 1 : 0);
+            p.setUniform("uSwMask", static_cast<unsigned>(sw.materialMask));
+            p.setUniform("uSwEdge", sw.edge);
+            p.setUniform("uSwGrime", sw.grime);
+            p.setUniform("uSwMoss", sw.moss);
+            p.setUniform("uSwDust", sw.dust);
+            p.setUniform("uSwRadius", std::max(sw.radius, 1e-4f));
+            p.setUniform("uSwGrimeColor", lin(sw.grimeColor));
+            p.setUniform("uSwMossColor", lin(sw.mossColor));
+            p.setUniform("uSwDustColor", lin(sw.dustColor));
+            p.setUniform("uSwTexel", fuhgl::math::Vec2(1.f / static_cast<float>(internalWidth_),
+                                                       1.f / static_cast<float>(internalHeight_)));
+            float pixelAngle = 0.001f;
+            if (curScene_ && curScene_->camera) {
+                const float p11 = curScene_->camera->projection(curScene_->aspect)(1, 1);
+                if (p11 > 1e-6f) pixelAngle = 2.f / (p11 * static_cast<float>(internalHeight_));
+            }
+            p.setUniform("uSwPixelAngle", pixelAngle);
+        }
         // G38 bridge waterline (wet algae band just above the water on bridge matId 10)
         p.setUniform("uWaterLevelWorld", waterLevelWorld);
         p.setUniform("uBridgeWaterline",
@@ -2566,12 +2788,33 @@ void DeferredRenderer::drawHud() {
     fuhgl::Framebuffer::unbind();
 }
 
+// P1 eye adaptation: HDR after TAA -> 1x1 "exposure" (feedback: previous value as uPrev).
+// Center-weighted log2 luminance average, adapted with speedUp/speedDown per second.
+void DeferredRenderer::drawExposure(fuhgl::render::RenderGraph::PassContext& ctx) {
+    ctx.bindInput(0, chainSource("taa"));
+    ctx.bindInput(1, "exposure");
+    const float dt = autoExposure.deltaTime >= 0.f ? autoExposure.deltaTime : frameDt_;
+    const bool reset = exposureReset_;
+    exposureReset_ = false;
+    drawFs(impl_->exposureMat, [&](fuhgl::Program& p) {
+        p.setUniform(p.uniformLocation("uHdr"), 0);
+        p.setUniform(p.uniformLocation("uPrev"), 1);
+        p.setUniform("uDt", dt);
+        p.setUniform("uSpeedUp", autoExposure.speedUp);
+        p.setUniform("uSpeedDown", autoExposure.speedDown);
+        p.setUniform(p.uniformLocation("uReset"), reset ? 1 : 0);
+        p.setUniform("uMinLog", kExposureMinLog);
+        p.setUniform("uMaxLog", kExposureMaxLog);
+    });
+}
+
 // G40: the tonemap pass now writes the graph resource "ldr" (output res); the graph binds
 // the pass FBO + viewport, so this callback only binds inputs and draws the fullscreen pass.
 // The "present" pass copies the final chain end (usually "ldr") into output().
 void DeferredRenderer::drawTonemap(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(0, chainSource("dof")); // upscaled + G10 DoF
     ctx.bindInput(1, "gDepth"); // for the god-ray occlusion
+    ctx.bindInput(2, "exposure"); // P1 adapted luminance (only read while autoExposure is on)
     // sun screen position for the god rays (behind the camera -> rays off)
     float rayStrength = 0.f;
     fuhgl::math::Vec2 sunScreen{-10.f, -10.f};
@@ -2595,6 +2838,16 @@ void DeferredRenderer::drawTonemap(fuhgl::render::RenderGraph::PassContext& ctx)
         p.setUniform("uRayStrength", rayStrength);
         p.setUniform("uRayDecay", godRays.decay);
         p.setUniform("uRaySamples", godRays.samples);
+        // P1 camera post: eye adaptation, vignette, film grain
+        p.setUniform(p.uniformLocation("uExposureTex"), 2);
+        p.setUniform(p.uniformLocation("uAutoExposure"), effectEnabled(Effect::AutoExposure) ? 1 : 0);
+        p.setUniform("uAeKeyLog", std::log2(std::max(autoExposure.key, 1e-6f)));
+        p.setUniform("uAeMinEv", autoExposure.minEv);
+        p.setUniform("uAeMaxEv", std::max(autoExposure.maxEv, autoExposure.minEv));
+        p.setUniform("uVignette", effectEnabled(Effect::Vignette) ? std::clamp(cameraLook.vignette, 0.f, 1.f) : 0.f);
+        p.setUniform("uAspect", static_cast<float>(width_) / static_cast<float>(std::max(height_, 1)));
+        p.setUniform("uGrain", effectEnabled(Effect::FilmGrain) ? std::max(cameraLook.grain, 0.f) : 0.f);
+        p.setUniform("uFrame", static_cast<unsigned>(++grainFrame_));
     });
 }
 
@@ -2807,7 +3060,7 @@ void DeferredRenderer::setWaterReflectionScale(float scale) {
 // --- effects (F39/F40-style gating) ---------------------------------------------------
 void DeferredRenderer::gate(Effect e, bool& flag) {
     if (flag && !effectSupported(e)) {
-        const unsigned bit = 1u << static_cast<int>(e);
+        const std::uint64_t bit = std::uint64_t{1} << static_cast<int>(e);
         if (!(warnedMask_ & bit)) {
             warnUnsupported("fuhglgraphics::DeferredRenderer", e, glMajor_, glMinor_);
             warnedMask_ |= bit;
@@ -2847,6 +3100,17 @@ void DeferredRenderer::applyCapabilities() {
     gate(Effect::Sky, skyEnabled_);
     gate(Effect::Lightning, lightningEnabled_);
     gate(Effect::ComicLook, comicEnabled_);
+    gate(Effect::AutoExposure, autoExposureEnabled_);
+    gate(Effect::Vignette, vignetteEnabled_);
+    gate(Effect::FilmGrain, filmGrainEnabled_);
+    gate(Effect::TerrainLayers, terrainLayersEnabled_);
+    gate(Effect::SurfaceWear, surfaceWearEnabled_);
+    gate(Effect::Atmosphere, atmosphereEnabled_);
+    gate(Effect::CloudShadows, cloudShadowsEnabled_);
+    gate(Effect::VegetationWind, vegetationWindEnabled_);
+    gate(Effect::Impostors, impostorsEnabled_);
+    gate(Effect::OcclusionCulling, occlusionCullingEnabled_);
+    gate(Effect::ShadowCulling, shadowCullingEnabled_);
 }
 
 void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
@@ -2887,6 +3151,17 @@ void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
         case Effect::Glass: glassEnabled_ = on; break;
         case Effect::Fire: fireEnabled_ = on; break;
         case Effect::HeatHaze: hazeEnabled_ = on; break;
+        case Effect::AutoExposure: autoExposureEnabled_ = on; break;
+        case Effect::Vignette: vignetteEnabled_ = on; break;
+        case Effect::FilmGrain: filmGrainEnabled_ = on; break;
+        case Effect::TerrainLayers: terrainLayersEnabled_ = on; break;
+        case Effect::SurfaceWear: surfaceWearEnabled_ = on; break;
+        case Effect::Atmosphere: atmosphereEnabled_ = on; break;
+        case Effect::CloudShadows: cloudShadowsEnabled_ = on; break;
+        case Effect::VegetationWind: vegetationWindEnabled_ = on; break;
+        case Effect::Impostors: impostorsEnabled_ = on; break;
+        case Effect::OcclusionCulling: occlusionCullingEnabled_ = on; break;
+        case Effect::ShadowCulling: shadowCullingEnabled_ = on; break;
         case Effect::Msaa:
             // MSAA is a create() parameter (multisampled G-buffer), not runtime-toggleable
             if (on != (msaa_ > 0))
@@ -2895,7 +3170,7 @@ void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
     }
     if (on && e != Effect::Msaa && !effectSupported(e) && !((warnedMask_ >> static_cast<int>(e)) & 1u)) {
         warnUnsupported("fuhglgraphics::DeferredRenderer", e, glMajor_, glMinor_);
-        warnedMask_ |= 1u << static_cast<int>(e);
+        warnedMask_ |= std::uint64_t{1} << static_cast<int>(e);
     }
     applyCapabilities();
 }
@@ -2937,6 +3212,17 @@ bool DeferredRenderer::effectEnabled(Effect e) const {
         case Effect::Glass: return glassEnabled_;
         case Effect::Fire: return fireEnabled_;
         case Effect::HeatHaze: return hazeEnabled_;
+        case Effect::AutoExposure: return autoExposureEnabled_;
+        case Effect::Vignette: return vignetteEnabled_;
+        case Effect::FilmGrain: return filmGrainEnabled_;
+        case Effect::TerrainLayers: return terrainLayersEnabled_;
+        case Effect::SurfaceWear: return surfaceWearEnabled_;
+        case Effect::Atmosphere: return atmosphereEnabled_;
+        case Effect::CloudShadows: return cloudShadowsEnabled_;
+        case Effect::VegetationWind: return vegetationWindEnabled_;
+        case Effect::Impostors: return impostorsEnabled_;
+        case Effect::OcclusionCulling: return occlusionCullingEnabled_;
+        case Effect::ShadowCulling: return shadowCullingEnabled_;
     }
     return false;
 }
@@ -2951,6 +3237,11 @@ void DeferredRenderer::setAllEffects(bool on) {
     caEnabled_ = sssEnabled_ = giEnabled_ = on;
     skyEnabled_ = lightningEnabled_ = on;
     comicEnabled_ = on;
+    autoExposureEnabled_ = vignetteEnabled_ = filmGrainEnabled_ = on;
+    terrainLayersEnabled_ = surfaceWearEnabled_ = on;
+    atmosphereEnabled_ = cloudShadowsEnabled_ = on;
+    vegetationWindEnabled_ = impostorsEnabled_ = on;
+    occlusionCullingEnabled_ = shadowCullingEnabled_ = on;
     applyCapabilities();
 }
 

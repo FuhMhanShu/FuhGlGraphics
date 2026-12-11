@@ -1197,8 +1197,8 @@ pipeline (worldgen + the stage generators + the simulation + weather, 16 files) 
 `dmath::` exclusively; the whole CMake tree compiles with `-ffp-contract=off` and the two
 deterministic headers also carry `#pragma fp_contract(off)` for MSVC, which *does* contract
 under its default `/fp:precise`. A **golden world hash** is pinned in
-`testWorldgenDeterminism.testGoldenWorldHash` (quantized `9777cdc95ce294fa` + exact
-`226d377ce411262f` for the fixed landscape params): on any machine where the worlds would
+`testWorldgenDeterminism.testGoldenWorldHash` (quantized `ba2a615f535c61b2` + exact
+`ea7adcb6dbcc6967` for the fixed landscape params): on any machine where the worlds would
 diverge this test fails, prints its own hash plus the exact hash after every stage, and that
 first differing entry names the stage to look at. Measured: worldgen 65x65 landscape
 65.9 -> 62.3 ms/run (the libm dispatch cost disappears; transcendentals are not the

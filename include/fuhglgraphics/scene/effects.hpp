@@ -91,7 +91,46 @@ struct EffectParams {
     float waterLevelWorld = 0.f;         ///< world y of the water plane (0 = effect off)
     float bridgeWaterlineStrength = 1.f; ///< wet algae band strength on bridge meshes (matId 10) 0..1
     // --- G23 tonemapping operator (Effect::Tonemap) ---
-    int tonemapOperator = 0;      ///< render::TonemapOperator: 0 = ACES, 1 = Reinhard, 2 = Uncharted2, 3 = linear
+    int tonemapOperator = 0;      ///< render::TonemapOperator: 0 = ACES, 1 = Reinhard, 2 = Uncharted2, 3 = linear, 4 = AgX
+    // --- P1 camera post (Effect::AutoExposure / Effect::Vignette / Effect::FilmGrain) ---
+    float autoExposureKey = 0.18f;     ///< target middle gray
+    float autoExposureMinEv = -4.f;    ///< exposure clamp in EV
+    float autoExposureMaxEv = 6.f;
+    float autoExposureSpeedUp = 3.f;   ///< adaptation rate (1/s) toward brighter scenes
+    float autoExposureSpeedDown = 1.f; ///< adaptation rate (1/s) toward darker scenes
+    float vignette = 0.35f;            ///< lens vignette strength 0..1
+    float filmGrain = 0.03f;           ///< film grain amplitude
+    // --- P2 terrain layers (Effect::TerrainLayers) ---
+    int terrainLayerMaterialId = 1;    ///< G-buffer material ID of the terrain
+    float terrainLayerScale = 1.f;     ///< world size of the layer patterns
+    float terrainLayerRockSlope = 0.3f; ///< slope (1 - N.y) where rock starts (fully rock +0.2)
+    float terrainLayerMudLevel = 0.f;  ///< world y below which flat ground turns to mud
+    float terrainLayerDirt = 0.6f;     ///< share of bare dirt patches 0..1
+    float terrainLayerDetail = 1.f;    ///< detail normal strength
+    // --- P2 surface wear (Effect::SurfaceWear) ---
+    int wearMaterialMask = -1;         ///< bit i = material ID i is worn (-1 = all IDs 0..31)
+    float wearEdge = 0.8f;             ///< edge wear 0..1
+    float wearGrime = 0.6f;            ///< cavity grime 0..1
+    float wearMoss = 0.25f;            ///< moss on upward faces 0..1
+    float wearDust = 0.15f;            ///< dust film on upward faces 0..1
+    float wearRadius = 0.05f;          ///< world width of the worn edge / grime band
+    // --- P3 atmosphere (Effect::Atmosphere) + cloud shadows (Effect::CloudShadows) ---
+    float atmosphereHaze = 1.f;          ///< Mie aerosol multiplier (2..4 = summer haze)
+    float atmosphereRayleigh = 1.f;      ///< air density multiplier
+    float atmosphereSunIntensity = 3.f;  ///< sun illuminance of the sky (match the sun light)
+    float atmosphereSkyExposure = 2.5f;  ///< sky radiance scale
+    float atmosphereAerialScale = 4.f;   ///< air metres per world metre (aerial perspective)
+    float atmosphereAerialStrength = 1.f; ///< 0 = no aerial perspective
+    float atmosphereGroundAltitude = 300.f; ///< metres above sea level of world y = 0
+    float cloudShadowStrength = 0.85f;   ///< darkness under a fully covered spot
+    // P4 vegetation (Effect::VegetationWind / Effect::Impostors)
+    float vegetationWindStrength = 1.f;   ///< multiplier on the wind bend
+    float vegetationWindSpeed = 4.f;      ///< m/s without a weather system (else the weather's wind)
+    float vegetationWindDirection = 0.f;  ///< radians, direction the wind blows toward (0 = +Z)
+    float vegetationWindGust = 0.6f;      ///< share of the bend that comes and goes with gusts
+    float vegetationWindFlutter = 0.3f;   ///< fast leaf / blade flutter
+    int vegetationWindMaterialMask = 0;   ///< draw items (not batches) with these material ids sway
+    float impostorDistanceScale = 1.f;    ///< multiplies every batch's impostor distance
     // --- god rays / crepuscular rays (tonemap pass radial blur toward the sun) ---
     bool godRays = false;            ///< enable the renderer's godRays (no Effect enum: a renderer option)
     float godRayStrength = 0.8f;     ///< added ray light (a WeatherSystem scales it by sun height + clouds)

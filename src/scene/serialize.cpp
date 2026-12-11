@@ -118,6 +118,40 @@ io::Json effectsToJsonImpl(const Effects& fx) {
     p.obj["wetnessPuddle"] = numJson(q.wetnessPuddle);
     p.obj["wetnessNoiseScale"] = numJson(q.wetnessNoiseScale);
     p.obj["tonemapOperator"] = numJson(q.tonemapOperator);
+    p.obj["autoExposureKey"] = numJson(q.autoExposureKey);
+    p.obj["autoExposureMinEv"] = numJson(q.autoExposureMinEv);
+    p.obj["autoExposureMaxEv"] = numJson(q.autoExposureMaxEv);
+    p.obj["autoExposureSpeedUp"] = numJson(q.autoExposureSpeedUp);
+    p.obj["autoExposureSpeedDown"] = numJson(q.autoExposureSpeedDown);
+    p.obj["vignette"] = numJson(q.vignette);
+    p.obj["filmGrain"] = numJson(q.filmGrain);
+    p.obj["terrainLayerMaterialId"] = numJson(q.terrainLayerMaterialId);
+    p.obj["wearMaterialMask"] = numJson(q.wearMaterialMask);
+    p.obj["terrainLayerScale"] = numJson(q.terrainLayerScale);
+    p.obj["terrainLayerRockSlope"] = numJson(q.terrainLayerRockSlope);
+    p.obj["terrainLayerMudLevel"] = numJson(q.terrainLayerMudLevel);
+    p.obj["terrainLayerDirt"] = numJson(q.terrainLayerDirt);
+    p.obj["terrainLayerDetail"] = numJson(q.terrainLayerDetail);
+    p.obj["wearEdge"] = numJson(q.wearEdge);
+    p.obj["wearGrime"] = numJson(q.wearGrime);
+    p.obj["wearMoss"] = numJson(q.wearMoss);
+    p.obj["wearDust"] = numJson(q.wearDust);
+    p.obj["wearRadius"] = numJson(q.wearRadius);
+    p.obj["atmosphereHaze"] = numJson(q.atmosphereHaze);
+    p.obj["atmosphereRayleigh"] = numJson(q.atmosphereRayleigh);
+    p.obj["atmosphereSunIntensity"] = numJson(q.atmosphereSunIntensity);
+    p.obj["atmosphereSkyExposure"] = numJson(q.atmosphereSkyExposure);
+    p.obj["atmosphereAerialScale"] = numJson(q.atmosphereAerialScale);
+    p.obj["atmosphereAerialStrength"] = numJson(q.atmosphereAerialStrength);
+    p.obj["atmosphereGroundAltitude"] = numJson(q.atmosphereGroundAltitude);
+    p.obj["cloudShadowStrength"] = numJson(q.cloudShadowStrength);
+    p.obj["vegetationWindStrength"] = numJson(q.vegetationWindStrength);
+    p.obj["vegetationWindSpeed"] = numJson(q.vegetationWindSpeed);
+    p.obj["vegetationWindDirection"] = numJson(q.vegetationWindDirection);
+    p.obj["vegetationWindGust"] = numJson(q.vegetationWindGust);
+    p.obj["vegetationWindFlutter"] = numJson(q.vegetationWindFlutter);
+    p.obj["vegetationWindMaterialMask"] = numJson(q.vegetationWindMaterialMask);
+    p.obj["impostorDistanceScale"] = numJson(q.impostorDistanceScale);
     p.obj["comicLevels"] = numJson(q.comicLevels);
     p.obj["comicEdgeStrength"] = numJson(q.comicEdgeStrength);
     p.obj["comicEdgeThreshold"] = numJson(q.comicEdgeThreshold);
@@ -151,6 +185,13 @@ bool setParamField(EffectParams& q, const std::string& name, const io::Json& v) 
     P_NUM(wetnessAmount) P_NUM(wetnessPuddle) P_NUM(wetnessNoiseScale)
     P_NUM(comicLevels) P_NUM(comicEdgeStrength) P_NUM(comicEdgeThreshold) P_NUM(comicSaturation)
     P_VEC3(comicInkColor)
+    P_NUM(autoExposureKey) P_NUM(autoExposureMinEv) P_NUM(autoExposureMaxEv)
+    P_NUM(autoExposureSpeedUp) P_NUM(autoExposureSpeedDown) P_NUM(vignette) P_NUM(filmGrain)
+    P_INT(terrainLayerMaterialId) P_INT(wearMaterialMask)
+    P_NUM(terrainLayerScale) P_NUM(terrainLayerRockSlope) P_NUM(terrainLayerMudLevel) P_NUM(terrainLayerDirt) P_NUM(terrainLayerDetail) P_NUM(wearEdge) P_NUM(wearGrime) P_NUM(wearMoss) P_NUM(wearDust) P_NUM(wearRadius)
+    P_NUM(atmosphereHaze) P_NUM(atmosphereRayleigh) P_NUM(atmosphereSunIntensity) P_NUM(atmosphereSkyExposure) P_NUM(atmosphereAerialScale) P_NUM(atmosphereAerialStrength) P_NUM(atmosphereGroundAltitude) P_NUM(cloudShadowStrength)
+    P_NUM(vegetationWindStrength) P_NUM(vegetationWindSpeed) P_NUM(vegetationWindDirection) P_NUM(vegetationWindGust)
+    P_NUM(vegetationWindFlutter) P_INT(vegetationWindMaterialMask) P_NUM(impostorDistanceScale)
     if (name == "tonemapOperator") {
         if (v.isString()) {
             const std::string op = v.asString();
@@ -158,6 +199,7 @@ bool setParamField(EffectParams& q, const std::string& name, const io::Json& v) 
             else if (op == "reinhard") q.tonemapOperator = 1;
             else if (op == "uncharted2") q.tonemapOperator = 2;
             else if (op == "linear") q.tonemapOperator = 3;
+            else if (op == "agx") q.tonemapOperator = 4;
             else return false;
         } else {
             q.tonemapOperator = v.asInt(q.tonemapOperator);
@@ -323,6 +365,8 @@ io::Json nodeToJson(const Node& n, const MeshSpecFn& specOf) {
                 ej.obj["roughness"] = numJson(e.roughness);
                 ej.obj["ao"] = numJson(e.ao);
                 ej.obj["subsurface"] = numJson(e.subsurface); // G33
+                ej.obj["wind"] = numJson(e.wind);             // P4
+                ej.obj["impostorDistance"] = numJson(e.impostorDistance);
                 ej.obj["parallaxScale"] = numJson(e.parallaxScale); // heightMap texture itself is not serializable (like albedoTexture)
                 ej.obj["parallaxLayers"] = numJson(e.parallaxLayers);
                 entries.arr.push_back(ej);
@@ -455,6 +499,8 @@ bool nodeFromJson(Node& n, const io::Json& j, const MeshResolver& resolveMesh,
                         e.roughness = static_cast<float>(ej.at("roughness").asNumber(e.roughness));
                         e.ao = static_cast<float>(ej.at("ao").asNumber(e.ao));
                         e.subsurface = static_cast<float>(ej.at("subsurface").asNumber(e.subsurface)); // G33
+                        e.wind = static_cast<float>(ej.at("wind").asNumber(e.wind)); // P4
+                        e.impostorDistance = static_cast<float>(ej.at("impostorDistance").asNumber(e.impostorDistance));
                         e.parallaxScale = static_cast<float>(ej.at("parallaxScale").asNumber(e.parallaxScale));
                         e.parallaxLayers = ej.at("parallaxLayers").asInt(e.parallaxLayers);
                         mc.meshes.push_back(e);
@@ -592,7 +638,12 @@ std::vector<std::string> effectParamNames() {
             "volumetricStrength", "volumetricSteps", "volumetricPointLights", "wetnessAmount", "wetnessPuddle",
             "wetnessNoiseScale", "tonemapOperator",
             "comicLevels", "comicEdgeStrength", "comicEdgeThreshold", "comicSaturation",
-            "comicInkColor"};
+            "comicInkColor", "autoExposureKey", "autoExposureMinEv",
+            "autoExposureMaxEv", "autoExposureSpeedUp", "autoExposureSpeedDown", "vignette", "filmGrain",
+            "terrainLayerMaterialId", "wearMaterialMask", "terrainLayerScale", "terrainLayerRockSlope", "terrainLayerMudLevel", "terrainLayerDirt", "terrainLayerDetail", "wearEdge", "wearGrime", "wearMoss", "wearDust", "wearRadius",
+            "atmosphereHaze", "atmosphereRayleigh", "atmosphereSunIntensity", "atmosphereSkyExposure", "atmosphereAerialScale", "atmosphereAerialStrength", "atmosphereGroundAltitude", "cloudShadowStrength",
+            "vegetationWindStrength", "vegetationWindSpeed", "vegetationWindDirection", "vegetationWindGust",
+            "vegetationWindFlutter", "vegetationWindMaterialMask", "impostorDistanceScale"};
 }
 
 std::unique_ptr<fuhgl::render::Mesh> defaultShapeResolver(const io::Json& meshSpec) {

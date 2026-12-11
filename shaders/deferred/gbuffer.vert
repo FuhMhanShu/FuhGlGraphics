@@ -7,13 +7,22 @@ layout(location = 4) in mat4 aInstanceModel; // instancing (unused when uInstanc
 uniform mat4 uModel;
 uniform mat4 uViewProj; // includes the TAA subpixel jitter when enabled
 uniform int uInstanced;
+#include "vegetation_wind.glsl"
 out vec3 vWorldPos;
+out vec3 vWindDelta; // P4: wind offset this frame minus last frame (motion vectors)
 out vec3 vNormal;
 out vec3 vColor;
 out vec2 vUV;
 void main() {
     mat4 model = (uInstanced == 1) ? (uModel * aInstanceModel) : uModel;
     vec4 wp = model * vec4(aPos, 1.0);
+    vWindDelta = vec3(0.0);
+    if (uVegWindBend > 0.0) {
+        vec3 a = vegWindOffset(wp.xyz, model[3].xyz, uVegWindBend, uVegWind.w);
+        vec3 b = vegWindOffset(wp.xyz, model[3].xyz, uVegWindBend, uVegWindPrevT);
+        wp.xyz += a;
+        vWindDelta = a - b;
+    }
     vWorldPos = wp.xyz;
     vNormal = mat3(model) * aNormal;
     vColor = aColor;

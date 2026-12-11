@@ -74,7 +74,7 @@ fuhgl::render::MeshData makeGrassTuft(GrassKind kind, unsigned seed, int blades)
     const Palette pal = paletteFor(kind);
     Rng rng(seed ^ 0x6A55u);
     const Vec3 up{0.f, 1.f, 0.f};
-    const int segs = 3;
+    const int segs = 4;
     for (int b = 0; b < std::max(1, blades); ++b) {
         const float a = 2.f * fuhgl::math::kPi * (b + rng.nextf() * 0.7f) / blades;
         const Vec3 out{dmath::cos(a), 0.f, dmath::sin(a)};
@@ -84,26 +84,41 @@ fuhgl::render::MeshData makeGrassTuft(GrassKind kind, unsigned seed, int blades)
         const Vec3 base = out * rng.range(0.0f, 0.12f); // a clump, not a single point
         const float w = pal.width * rng.range(0.75f, 1.25f);
         const float tone = rng.range(0.85f, 1.1f);
-        // blade face normal (perpendicular to the blade plane) bent towards +y: soft, grass-like
-        // lighting instead of hard flat shading
-        const Vec3 nFace = fuhgl::math::normalize(out * 0.45f + up);
+        // some blades are older / drying: their upper half turns toward straw
+        const float dry = rng.nextf() < 0.14f ? rng.range(0.35f, 0.8f) : 0.f;
+        const Vec3 straw{0.62f, 0.55f, 0.30f};
+        const float hue = rng.range(-0.05f, 0.05f); // slight yellow / blue-green shift per blade
         for (int side2 = 0; side2 < 2; ++side2) { // double-sided (back faces are culled)
-            const Vec3 n = side2 == 0 ? nFace : fuhgl::math::normalize(-out * 0.45f + up);
             const std::uint32_t b0 = static_cast<std::uint32_t>(md.vertexCount());
             for (int s = 0; s <= segs; ++s) {
                 const float t = static_cast<float>(s) / segs;
+                // normal of the curved blade at t (cross(tangent, side)), bent a little toward +y
+                // for soft lighting; a tip that curves over faces down on its front side
+                const Vec3 tangent = out * (2.f * lean * t) + up * (h * (1.f - 0.36f * t * (lean / h)));
+                Vec3 geo = fuhgl::math::normalize(fuhgl::math::cross(tangent, side));
+                if (side2 == 1) geo = -geo;
+                Vec3 n = fuhgl::math::normalize(geo + up * 0.35f);
+                const float along = fuhgl::math::dot(n, geo);
+                if (along < 0.2f) n = fuhgl::math::normalize(n + geo * (0.25f - along));
                 const Vec3 c = base + out * (lean * t * t) + up * (h * (t - 0.18f * t * t * (lean / h)));
                 const float hw = w * (1.f - t) * 0.5f + 0.002f;
-                const Vec3 col = (pal.root + (pal.tip - pal.root) * t) * tone;
+                // darker at the root (the clump shades itself), lighter + drier toward the tip
+                Vec3 col = (pal.root * 0.7f + (pal.tip - pal.root * 0.7f) * std::sqrt(t)) * tone;
+                col = col + (straw * tone - col) * (dry * t * t);
+                // the sward shades itself: deep between the blades little sky and sun reach
+                const float occl = 0.38f + 0.62f * t;
+                col = {col.x * (1.f + hue) * occl, col.y * occl, col.z * (1.f - hue) * occl};
                 pushV(md, c - side * hw, n, col, 0.f, t);
                 pushV(md, c + side * hw, n, col, 1.f, t);
             }
             for (int s = 0; s < segs; ++s) {
                 const std::uint32_t i0 = b0 + 2 * s;
+                // CCW toward the side's normal (front: +out, back: -out), so back-face culling
+                // keeps the copy that faces the camera
                 if (side2 == 0) {
-                    md.indices.insert(md.indices.end(), {i0, i0 + 1, i0 + 3, i0, i0 + 3, i0 + 2});
-                } else {
                     md.indices.insert(md.indices.end(), {i0, i0 + 3, i0 + 1, i0, i0 + 2, i0 + 3});
+                } else {
+                    md.indices.insert(md.indices.end(), {i0, i0 + 1, i0 + 3, i0, i0 + 3, i0 + 2});
                 }
             }
         }

@@ -233,7 +233,7 @@ struct VegetationParams {
 /// uv.y = wet-side factor; colors are the baked tints) + the material for the shader side.
 struct VegetationMesh {
     fuhgl::render::MeshData branches;  ///< wood (cylinders, pipe-model radii)
-    fuhgl::render::MeshData leaves;    ///< leaves / needles / thorns (kite quads, may be empty)
+    fuhgl::render::MeshData leaves;    ///< leaves / needles / thorns (shaped double-sided blades / kites, may be empty)
     VegetationMaterial material;
     GrowthForm form;
     float height = 0.f;                ///< measured height in world units

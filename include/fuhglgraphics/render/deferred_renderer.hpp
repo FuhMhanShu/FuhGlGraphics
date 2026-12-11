@@ -32,6 +32,11 @@
 #include "../gpu/gpu_resources.hpp"
 #include "../shader/shader_library.hpp"
 #include "render_graph_info.hpp"
+#include "camera_exposure.hpp"
+#include "atmosphere.hpp"
+#include "impostor.hpp"
+#include "vegetation_wind.hpp"
+#include "surface_layers.hpp"
 #include "tonemap.hpp"
 #include "wetness.hpp"
 
@@ -297,6 +302,17 @@ public:
     };
     GodRays godRays;
 
+    /// @brief P1 eye adaptation settings (Effect::AutoExposure, off by default): the "exposure"
+    /// feedback pass meters the frame after TAA and adapts over time; the tonemap pass multiplies
+    /// `exposure` (now exposure compensation) by key / adapted luminance. CPU twins: camera_exposure.hpp.
+    AutoExposure autoExposure;
+    /// @brief P1 lens vignette + film grain strengths of the tonemap pass (Effect::Vignette /
+    /// Effect::FilmGrain, both off by default).
+    CameraLook cameraLook;
+    /// @brief P1: the adapted log2 average luminance is reset (no history) on the next frame,
+    /// e.g. after a level load or a teleport between very bright and very dark places.
+    void resetAutoExposure() { exposureReset_ = true; }
+
     // --- effects: uniform toggle API + capability gating (F39/F40-style) -------------
     /// @brief Enables/disables one effect. Unsupported effects are refused with a
     /// warning and stay off (graceful degradation). Effect::Msaa is a create()
@@ -516,6 +532,29 @@ public:
     fuhgl::math::Vec3 weatherMossColor{0.24f, 0.33f, 0.16f}; ///< moss/lichen color
     fuhgl::math::Vec3 weatherBrickColor{0.45f, 0.22f, 0.16f}; ///< masonry under chipped plaster
 
+    /// @brief P2 terrain material layers (Effect::TerrainLayers, off by default): pixels of
+    /// `terrainLayers.materialId` become grass / dirt / rock / mud by slope, height and moisture
+    /// (sim field when wetnessFromSimField is on), with height blend and detail normal.
+    TerrainLayerSettings terrainLayers;
+    /// @brief P2 material weathering (Effect::SurfaceWear, off by default): edge wear, cavity
+    /// grime, moss and dust on the materials of `surfaceWear.materialMask`.
+    SurfaceWearSettings surfaceWear;
+    /// @brief P3 physical atmosphere (Effect::Atmosphere, off by default): sky, aerial
+    /// perspective, directional-light tint and sky ambient. CPU twins: render/atmosphere.hpp.
+    AtmosphereSettings atmosphere;
+    /// @brief P3 cloud shadows (Effect::CloudShadows, off by default): needs the volumetric
+    /// cloud layer of Effect::Sky (volumetricClouds) and a cloud coverage (weather).
+    CloudShadowSettings cloudShadows;
+    /// @brief P4 vegetation wind (Effect::VegetationWind, off by default): bends batches with
+    /// InstanceBatch::wind > 0 and draw items of `vegetationWind.materialMask`. CPU twin:
+    /// render/vegetation_wind.hpp.
+    VegetationWindSettings vegetationWind;
+    /// @brief P4 impostors (Effect::Impostors, off by default): batches with an impostor
+    /// (InstanceBatch::setImpostor) draw far instances as baked quads.
+    ImpostorSettings impostors;
+    /// @brief P4: wind clock in seconds (advanced by the frame time; set it for reproducible frames).
+    float windTime = 0.f;
+
     /// @brief G38 bridge waterline (rides on Effect::Weathering): in the lighting pass, bridge
     /// meshes (G-buffer material ID 10) get a dark, wet (low roughness), algae/moss-covered band
     /// in the ~1.1 m just above `waterLevelWorld` (world y of the water plane; <= 0 disables).
@@ -690,6 +729,7 @@ private:
     void drawTaa(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawUpscale(fuhgl::render::RenderGraph::PassContext& ctx);
     void drawDof(fuhgl::render::RenderGraph::PassContext& ctx);
+    void drawExposure(fuhgl::render::RenderGraph::PassContext& ctx);  ///< P1 eye adaptation (1x1 feedback)
     void drawTonemap(fuhgl::render::RenderGraph::PassContext& ctx);   ///< G40: writes the "ldr" resource now
     void drawComic(fuhgl::render::RenderGraph::PassContext& ctx);       ///< G40, final chain (Effect::ComicLook)
     void drawPresent(fuhgl::render::RenderGraph::PassContext& ctx);
@@ -738,6 +778,20 @@ private:
     bool glassEnabled_ = false;      ///< Effect::Glass (off by default)
     bool fireEnabled_ = false;       ///< Effect::Fire (off by default)
     bool hazeEnabled_ = false;       ///< Effect::HeatHaze (off by default)
+    bool autoExposureEnabled_ = false; ///< Effect::AutoExposure (off by default)
+    bool vignetteEnabled_ = false;   ///< Effect::Vignette (off by default)
+    bool filmGrainEnabled_ = false;  ///< Effect::FilmGrain (off by default)
+    bool terrainLayersEnabled_ = false; ///< Effect::TerrainLayers (off by default)
+    bool surfaceWearEnabled_ = false;   ///< Effect::SurfaceWear (off by default)
+    bool atmosphereEnabled_ = false;    ///< Effect::Atmosphere (off by default)
+    bool cloudShadowsEnabled_ = false;  ///< Effect::CloudShadows (off by default)
+    bool vegetationWindEnabled_ = false; ///< Effect::VegetationWind (off by default)
+    bool impostorsEnabled_ = false;      ///< Effect::Impostors (off by default)
+    bool occlusionCullingEnabled_ = false; ///< Effect::OcclusionCulling (off by default)
+    bool shadowCullingEnabled_ = false;  ///< Effect::ShadowCulling (off by default)
+    float windPrevTime_ = 0.f;           ///< P4: wind clock of the previous frame (motion vectors)
+    fuhgl::math::Vec3 atmCloudLit_{1.f, 1.f, 1.f};   ///< P3: per-frame cloud colours (CPU, render())
+    fuhgl::math::Vec3 atmCloudShade_{0.3f, 0.33f, 0.4f};
     const std::vector<GlassItem>* glass_ = nullptr;  ///< G45 glass items (setGlass)
     const std::vector<FireSource>* fires_ = nullptr; ///< G44 fires (setFires)
     const std::vector<water::FlowWaterItem>* flowWater_ = nullptr; ///< Water 2.0 rivers/waterfalls (setFlowWater)
@@ -758,6 +812,10 @@ private:
     bool hudEnabled_ = false;    ///< Effect::DebugHud (off by default)
     DebugHud hud_;               ///< G10 HUD (created in createInternal)
     float lastFrameMs_ = 0.f;    ///< measured render() duration (HUD)
+    unsigned grainFrame_ = 0;    ///< P1 film grain seed (advances per frame)
+    bool exposureReset_ = true;  ///< P1: no valid adaptation history (first frame, re-enable, rebuild)
+    double lastRenderSec_ = -1.0; ///< P1: steady-clock time of the previous render() (< 0 = none)
+    float frameDt_ = 1.f / 60.f; ///< P1: seconds since the previous render() (clamped)
     GpuProfiler profiler_;       ///< Milestone A frame profiler (survives createInternal)
     RenderGraphInfo graphDecl_;  ///< post-graph declarations recorded by buildPostGraph()
     /// @brief A5: per-frame inputs of the frame passes (reflection/shadows/gbuffer). They are
@@ -807,7 +865,7 @@ private:
 
     const fuhgl::Texture* skyCube_ = nullptr;
     int glMajor_ = 0, glMinor_ = 0;
-    unsigned warnedMask_ = 0; ///< effects already warned about (bit = Effect index)
+    std::uint64_t warnedMask_ = 0; ///< effects already warned about (bit = Effect index; > 32 effects)
 };
 
 } // namespace fuhglgraphics::render
