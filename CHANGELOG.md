@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (PA-1c: grown cave levels)
+
+- `procedural/cave_level.hpp`: `generateCaveLevel()` builds natural cave dungeons from one SDF meshed with marching cubes: irregular chambers (entrance, exit, hall, pool, grotto) and winding tunnels with loops, floor height steps between chambers with smooth tunnel ramps, raised ledges, fused rock pillars, hollows with puddles and pools, slick boulders and pebbles, stalagmites/stalactites, wet/damp/mossy vertex shading. Five meshes with materials (rock, wet floor, slick stone, formation, water), period floor lights and props, sockets, `topologyHash` and `contentHash`. Optional cutaway for a top-down view.
+- `fuhglgraphics_test_cave_level` (unit), GL smoke tests `_cave_level` and `_cave_chamber`, preview `fuhglgraphics_cave_level_screenshot`; docs `docs/world/cave-levels.md`, images `docs/images/pa1c_*.png`.
+
 ### Added (PA-1b: furnished period dungeon levels)
 
 - `procedural/dungeon_level.hpp`: `generateDungeonLevel()` builds furnished levels for the medieval, antique and modern periods. Rooms take 1×1, 2×1 or 2×2 grid cells and have typed roles (entrance, exit, hall, chamber, storage, vault, workshop, with BFS depth). Era architecture uses tiles aligned to the world grid, masonry courses, stucco with dado and frescoes, or plaster/concrete, plus door frames, pilasters and buttresses, cornices and hall columns. The entrance has a stair flight, the exit a stairwell. Passages get period door props sized into the wall openings. Period props are placed per room recipe (walls, corners, tables with seats, table tops, wall mounts, hanging lights) with 3D occupancy. Output: lights, sockets (entrance, exit, room centers, spawn points, portals), `topologyHash` and `contentHash`. `generatePlacedProp()` regenerates a placement's prop. `generateDungeon()` is unchanged.

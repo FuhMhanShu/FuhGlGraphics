@@ -106,6 +106,8 @@ PA-2c [period props](period-props.md) add 25 antique and 25 modern kinds.
 PA-1b [dungeon levels](dungeon-levels.md) (`generateDungeonLevel()`) build
 furnished, period-styled levels from them: rooms of several sizes and roles,
 masonry/stucco/plaster architecture, stairs, doors in the passages and prop
-placements. `generateDungeon()` above is unchanged.
+placements. `generateDungeon()` above is unchanged. PA-1c
+[cave levels](cave-levels.md) (`generateCaveLevel()`) add grown caves with
+height differences, puddles and slick stones.
 
 See also [eras](eras.md) and [world generation](world-generation.md).

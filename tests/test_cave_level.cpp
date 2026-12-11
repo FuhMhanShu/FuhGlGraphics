@@ -1,0 +1,305 @@
+// PA-1c: grown cave levels (generateCaveLevel).
+#include "test_framework.hpp"
+#include <fuhglgraphics/procedural/cave_level.hpp>
+#include <fuhglgraphics/scene/picking.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <queue>
+#include <set>
+#include <string>
+
+using namespace fuhglgraphics::procedural;
+using fuhgl::math::Vec3;
+using fuhgl::render::MeshData;
+
+namespace {
+namespace scene = fuhglgraphics::scene;
+constexpr Era kEras[] = {Era::Medieval, Era::Antique, Era::Modern};
+
+Vec3 position(const MeshData& m, unsigned i) {
+    const auto o = static_cast<std::size_t>(i) * MeshData::kFloatsPerVertex;
+    return {m.vertices[o], m.vertices[o + 1], m.vertices[o + 2]};
+}
+bool validMesh(const MeshData& m, const AssetBounds& b) {
+    if (m.vertices.size() % MeshData::kFloatsPerVertex || m.indices.size() % 3) return false;
+    for (float v : m.vertices) if (!std::isfinite(v)) return false;
+    for (auto i : m.indices) if (i >= m.vertexCount()) return false;
+    const float e = 1e-3f;
+    for (unsigned i = 0; i < m.vertexCount(); ++i) {
+        const Vec3 v = position(m, i);
+        if (v.x < b.minimum.x - e || v.x > b.maximum.x + e || v.y < b.minimum.y - e || v.y > b.maximum.y + e ||
+            v.z < b.minimum.z - e || v.z > b.maximum.z + e) return false;
+    }
+    return true;
+}
+/// Nearest hit distance along the ray (or a large value).
+float cast(const MeshData& m, Vec3 start, Vec3 dir) {
+    const scene::Ray ray{start, dir};
+    float best = 1e9f;
+    for (std::size_t i = 0; i < m.indices.size(); i += 3) {
+        const Vec3 a = position(m, m.indices[i]), b = position(m, m.indices[i + 1]), c = position(m, m.indices[i + 2]);
+        // Cheap reject: the ray only runs along an axis or a short segment in these tests.
+        const float lo = std::min({a.x, b.x, c.x}), hi = std::max({a.x, b.x, c.x});
+        const float lz = std::min({a.z, b.z, c.z}), hz = std::max({a.z, b.z, c.z});
+        if (dir.x == 0 && dir.z == 0 && (start.x < lo || start.x > hi || start.z < lz || start.z > hz)) continue;
+        float t, u, v;
+        if (scene::rayIntersectTriangle(ray, a, b, c, t, u, v) && t >= 0) best = std::min(best, t);
+    }
+    return best;
+}
+float castCave(const CaveLevel& d, Vec3 start, Vec3 dir) {
+    return std::min(cast(d.rock, start, dir), cast(d.floor, start, dir));
+}
+const AssetSocket* socket(const CaveLevel& d, const std::string& name) {
+    for (const auto& s : d.sockets) if (s.name == name) return &s;
+    return nullptr;
+}
+bool generate(const CaveLevelParams& p, CaveLevel& d) {
+    std::string error;
+    const bool ok = generateCaveLevel(p, d, &error);
+    if (!ok) std::printf("  generateCaveLevel failed: %s\n", error.c_str());
+    return ok;
+}
+
+void names() {
+    std::set<std::string> seen;
+    for (int t = 0; t < kCaveChamberTypeCount; ++t) {
+        const char* n = caveChamberTypeName(static_cast<CaveChamberType>(t));
+        CHECK(n != nullptr);
+        if (n) seen.insert(n);
+    }
+    CHECK((seen.size()) == (static_cast<std::size_t>(kCaveChamberTypeCount)));
+}
+
+void structure(const CaveLevelParams& p, const CaveLevel& d) {
+    CHECK((d.chambers.size()) == (static_cast<std::size_t>(p.chamberCount)));
+    CHECK(d.tunnels.size() >= d.chambers.size() - 1);
+    CHECK(d.entrance != d.exit);
+    CHECK(d.chambers[d.entrance].type == CaveChamberType::Entrance);
+    CHECK(d.chambers[d.exit].type == CaveChamberType::Exit);
+    // Connected graph; depth is the BFS distance; the exit is the deepest chamber.
+    std::vector<int> dist(d.chambers.size(), -1);
+    std::queue<unsigned> q;
+    dist[d.entrance] = 0;
+    q.push(d.entrance);
+    while (!q.empty()) {
+        const unsigned c = q.front();
+        q.pop();
+        for (unsigned t : d.chambers[c].tunnels) {
+            const auto& T = d.tunnels[t];
+            CHECK(T.chamberA == c || T.chamberB == c);
+            const unsigned o = T.chamberA == c ? T.chamberB : T.chamberA;
+            if (dist[o] < 0) { dist[o] = dist[c] + 1; q.push(o); }
+        }
+    }
+    int deepest = 0;
+    for (const auto& c : d.chambers) {
+        CHECK(dist[c.id] >= 0);
+        CHECK((c.depth) == (dist[c.id]));
+        deepest = std::max(deepest, c.depth);
+        CHECK(c.radius >= p.minRadius - 1e-4f && c.radius <= p.maxRadius + 1e-4f);
+    }
+    CHECK((d.chambers[d.exit].depth) == (deepest));
+    for (const auto& T : d.tunnels) {
+        CHECK(T.chamberA != T.chamberB);
+        CHECK(T.path.size() >= 2);
+        CHECK(T.width > 1.5f);
+        CHECK(T.grade <= .5f);
+        const float step = std::fabs(d.chambers[T.chamberA].floorHeight - d.chambers[T.chamberB].floorHeight);
+        CHECK(step <= p.heightVariation + 1e-4f);
+    }
+}
+
+/// Floor under every tunnel path point, and head room above it.
+void passable(const CaveLevel& d, float cutaway) {
+    for (const auto& T : d.tunnels) {
+        for (std::size_t i = 1; i + 1 < T.path.size(); ++i) {
+            const Vec3 at = T.path[i];
+            const float down = castCave(d, at + Vec3{0, 1.2f, 0}, {0, -1, 0});
+            CHECK(down > .6f && down < 2.4f);
+            const float up = castCave(d, at + Vec3{0, .8f, 0}, {0, 1, 0});
+            CHECK(up > (cutaway > 0 ? std::min(1.f, cutaway - 1.f) : 1.f));
+        }
+    }
+}
+
+void puddles(const CaveLevel& d) {
+    for (const auto& pd : d.puddles) {
+        CHECK(pd.chamber < d.chambers.size());
+        CHECK(pd.depth > .03f && pd.depth < 1.5f);
+        CHECK(pd.radius > .5f);
+        // Ground lies below the water surface at the center.
+        const float down = castCave(d, pd.center + Vec3{0, .02f, 0}, {0, -1, 0});
+        CHECK(down > .02f && down < pd.depth + .4f);
+    }
+}
+
+void props(const CaveLevel& d) {
+    for (std::size_t i = 0; i < d.props.size(); ++i) {
+        const auto& a = d.props[i];
+        CHECK(a.room >= 0 && a.room < static_cast<int>(d.chambers.size()));
+        const float down = castCave(d, a.position + Vec3{0, .5f, 0}, {0, -1, 0});
+        CHECK(down > .25f && down < .9f);
+        for (const auto& pd : d.puddles)
+            CHECK(std::hypot(a.position.x - pd.center.x, a.position.z - pd.center.z) > pd.radius * .8f);
+        for (std::size_t j = i + 1; j < d.props.size(); ++j) {
+            const auto& b = d.props[j];
+            CHECK(std::hypot(a.position.x - b.position.x, a.position.z - b.position.z) > .3f);
+        }
+    }
+    // Every chamber is lit.
+    for (const auto& c : d.chambers) {
+        bool lit = false;
+        for (const auto& l : d.lights)
+            lit = lit || std::hypot(l.position.x - c.center.x, l.position.z - c.center.z) < c.radius * 1.6f;
+        CHECK(lit);
+    }
+}
+
+void outputs(const CaveLevel& d) {
+    CHECK((d.materials.size()) == (static_cast<std::size_t>(5)));
+    const MeshData* meshes[] = {&d.rock, &d.floor, &d.stones, &d.formations, &d.water};
+    for (const MeshData* m : meshes) CHECK(validMesh(*m, d.bounds));
+    CHECK(d.rock.indices.size() > 3000);
+    CHECK(d.floor.indices.size() > 3000);
+    CHECK(d.stones.indices.size() > 0);
+    CHECK((d.water.indices.empty()) == (d.puddles.empty()));
+    // Wet surfaces are glossier than the dry rock.
+    CHECK(d.materials[1].roughness < d.materials[0].roughness);
+    CHECK(d.materials[2].roughness < d.materials[1].roughness);
+    CHECK(d.materials[4].roughness < d.materials[2].roughness);
+    CHECK(socket(d, "entrance") != nullptr);
+    CHECK(socket(d, "exit") != nullptr);
+    for (const auto& c : d.chambers) CHECK(socket(d, "chamber/" + std::to_string(c.id) + "/center") != nullptr);
+    for (const auto& t : d.tunnels) CHECK(socket(d, "tunnel/" + std::to_string(t.id)) != nullptr);
+}
+
+void level() {
+    for (Era era : kEras) {
+        for (unsigned seed : {7u, 21u}) {
+            CaveLevelParams p;
+            p.era = era;
+            p.seed = seed;
+            CaveLevel d;
+            CHECK(generate(p, d));
+            structure(p, d);
+            outputs(d);
+            passable(d, p.cutawayHeight);
+            puddles(d);
+            props(d);
+            CHECK(!d.props.empty());
+            CHECK(!d.puddles.empty());
+            // Height differences between the chambers.
+            float lo = 1e9f, hi = -1e9f;
+            for (const auto& c : d.chambers) { lo = std::min(lo, c.floorHeight); hi = std::max(hi, c.floorHeight); }
+            CHECK(hi - lo >= 1.f);
+        }
+    }
+}
+
+void determinism() {
+    CaveLevelParams p;
+    CaveLevel a, b, c;
+    CHECK(generate(p, a));
+    CHECK(generate(p, b));
+    CHECK((a.topologyHash) == (b.topologyHash));
+    CHECK((a.contentHash) == (b.contentHash));
+    CHECK((a.rock.vertices.size()) == (b.rock.vertices.size()));
+    p.seed = 8;
+    CHECK(generate(p, c));
+    CHECK(a.topologyHash != c.topologyHash);
+    CHECK(a.contentHash != c.contentHash);
+    // The era changes only the furnishing, not the rock.
+    CaveLevelParams q;
+    q.era = Era::Modern;
+    CaveLevel m;
+    CHECK(generate(q, m));
+    CHECK((a.topologyHash) == (m.topologyHash));
+    CHECK(a.contentHash != m.contentHash);
+}
+
+void variants() {
+    {   // Flat cave: no height variation.
+        CaveLevelParams p;
+        p.heightVariation = 0;
+        p.terraceChance = 0;
+        CaveLevel d;
+        CHECK(generate(p, d));
+        for (const auto& c : d.chambers) CHECK(std::fabs(c.floorHeight - d.chambers[0].floorHeight) < 1e-4f);
+        for (const auto& t : d.tunnels) CHECK(t.grade < 1e-3f);
+    }
+    {   // Dry and bare.
+        CaveLevelParams p;
+        p.wetness = 0;
+        p.stoneDensity = 0;
+        p.formations = false;
+        p.furnish = false;
+        CaveLevel d;
+        CHECK(generate(p, d));
+        CHECK(d.puddles.empty());
+        CHECK(d.water.indices.empty());
+        CHECK(d.formations.indices.empty());
+        CHECK(d.props.empty());
+        CHECK(d.lights.empty());
+    }
+    {   // Closed ceilings: a roof above the tunnels, stalactites allowed.
+        CaveLevelParams p;
+        p.cutawayHeight = 0;
+        p.chamberCount = 4;
+        CaveLevel d;
+        CHECK(generate(p, d));
+        passable(d, 0);
+        for (const auto& t : d.tunnels) {
+            const float up = castCave(d, t.path[t.path.size() / 2] + Vec3{0, .8f, 0}, {0, 1, 0});
+            CHECK(up < 6.f);
+        }
+    }
+    {   // Small and large.
+        CaveLevelParams p;
+        p.chamberCount = 2;
+        p.loops = 0;
+        CaveLevel d;
+        CHECK(generate(p, d));
+        structure(p, d);
+        p.chamberCount = 14;
+        p.loops = 4;
+        p.voxelSize = .45f;
+        CHECK(generate(p, d));
+        structure(p, d);
+    }
+}
+
+void invalid() {
+    std::string error;
+    CaveLevel d;
+    auto rejects = [&](CaveLevelParams p) {
+        error.clear();
+        const bool ok = generateCaveLevel(p, d, &error);
+        CHECK(!ok);
+        CHECK(!error.empty());
+    };
+    CaveLevelParams p;
+    p.chamberCount = 1; rejects(p);
+    p = {}; p.chamberCount = 33; rejects(p);
+    p = {}; p.minRadius = 2; rejects(p);
+    p = {}; p.maxRadius = p.minRadius - 1; rejects(p);
+    p = {}; p.spacing = 10; p.maxRadius = 9; rejects(p);
+    p = {}; p.voxelSize = .1f; rejects(p);
+    p = {}; p.cutawayHeight = 1; rejects(p);
+    p = {}; p.wetness = 1.5f; rejects(p);
+    p = {}; p.heightVariation = -1; rejects(p);
+    p = {}; p.shellThickness = 5; rejects(p);
+}
+}  // namespace
+
+int main() {
+    names();
+    determinism();
+    level();
+    variants();
+    invalid();
+    std::printf("cave_level: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
+    return fuhglgraphicstest::failures() ? 1 : 0;
+}

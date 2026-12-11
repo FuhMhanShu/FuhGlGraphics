@@ -126,6 +126,7 @@ add_library(fuhglgraphics STATIC
     src/procedural/worldgen.cpp
     src/procedural/game_assets.cpp
     src/procedural/dungeon_level.cpp
+    src/procedural/cave_level.cpp
     src/procedural/medieval_props.cpp
     src/procedural/prop_builder.cpp
     src/procedural/antique_props.cpp
