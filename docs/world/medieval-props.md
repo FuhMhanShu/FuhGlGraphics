@@ -45,6 +45,32 @@ The asset ID is `medieval/<family>/<kind>`, e.g. `medieval/container/chest`.
 Hand tools lie on the ground along +X. The wall torch is wall-mounted: the
 wall plane is z = 0. The chandelier hangs from its `hang` socket.
 
+## Detail
+
+LOD 0 is modeled in detail rather than from bare boxes and cylinders:
+
+- **Edges**: boxes get chamfered edges and corners; mattresses and pillows get
+  soft, wide bevels.
+- **Vertex shading**: wood grain and stone/iron mottling per material, plus
+  contact darkening near the floor (no textures needed).
+- **Turned wood**: lathe-turned legs, posts, spindles, handles and finials with
+  beads and coves.
+- **Ironwork**: strap hinges with curled scroll ends, studs, nails, rivets,
+  ring pulls, lock plates with keyholes, corner irons, hoops and bands.
+- **Stone**: ashlar courses, voussoirs with a protruding keystone, hood
+  moulding, plinths, impost stones and corbels.
+- **Per kind**, e.g. a rush-woven chair seat, a striped blanket, barrel staves
+  with gaps and a bung/tap, a bearded axe with a bright edge, curved pitchfork
+  tines, an anvil on a banded tree stump, glowing brazier coals, melted candles
+  with wax drips, a diamond-lattice lantern, and a chandelier with S-scrolls
+  and chains.
+
+LOD 1 and LOD 2 keep the silhouette but drop these details (LOD 0: about 500
+to 10,000 triangles per kind).
+
+![Furniture](../images/pa2b_medieval_furniture.png)
+![Doors](../images/pa2b_medieval_doors.png)
+![Containers](../images/pa2b_medieval_containers.png)
 ![Tools](../images/pa2b_medieval_tools.png)
 ![Lighting with light hints](../images/pa2b_medieval_lighting.png)
 
@@ -102,11 +128,14 @@ Persist `kMedievalPropGeneratorVersion` together with the parameters.
 
 ```sh
 fuhglgraphics_medieval_props_screenshot --mode lineup --out lineup.png
-fuhglgraphics_medieval_props_screenshot --mode lineup --family tool --out tools.png
+fuhglgraphics_medieval_props_screenshot --mode lineup --family tool --stack --out tools.png
 fuhglgraphics_medieval_props_screenshot --mode lods --out lods.png
 fuhglgraphics_medieval_props_screenshot --mode open --out open.png
 fuhglgraphics_medieval_props_screenshot --mode variants --kind chest --out chests.png
 ```
+
+`--family <name>` shows a single family; `--stack` places that row front to
+back (tallest item at the back) instead of side by side.
 
 `fuhglgraphics_test_medieval_props` (label `unit`) checks every kind with
 several seeds: valid indexed meshes, unit normals, winding consistent with the

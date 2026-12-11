@@ -96,6 +96,7 @@ bool generate(pg::MedievalPropKind kind, unsigned seed, pg::MedievalPropData& ou
 
 int main(int argc, char** argv) {
     std::string mode = "lineup", output, family = "all";
+    bool stack = false; // lineup: stack a row along z (long, thin tools)
     pg::MedievalPropKind kind = pg::MedievalPropKind::Barrel;
     unsigned seed = 7;
     int width = 1600, height = 1000;
@@ -110,13 +111,14 @@ int main(int argc, char** argv) {
         if (arg == "--mode" && i + 1 < argc) mode = argv[++i];
         else if (arg == "--out" && i + 1 < argc) output = argv[++i];
         else if (arg == "--family" && i + 1 < argc) family = argv[++i];
+        else if (arg == "--stack") stack = true;
         else if (arg == "--kind" && i + 1 < argc) { if (!pg::medievalPropKindFromName(argv[++i], kind)) return 2; }
         else if (arg == "--seed") { if (!number(seed)) return 2; }
         else if (arg == "--width") { if (!number(width) || width < 64 || width > 4096) return 2; }
         else if (arg == "--height") { if (!number(height) || height < 64 || height > 4096) return 2; }
         else {
             std::fprintf(stderr, "Usage: medieval_props_screenshot [--mode lineup|lods|open|variants] "
-                                 "[--family all|furniture|door|tool|container|lighting] [--kind name] [--seed N] "
+                                 "[--family all|furniture|door|tool|container|lighting] [--stack] [--kind name] [--seed N] "
                                  "[--width W] [--height H] [--out file.png]\n");
             return 2;
         }
@@ -160,6 +162,19 @@ int main(int argc, char** argv) {
             for (const auto& d : row) {
                 depth = std::max(depth, d.bounds.maximum.z - d.bounds.minimum.z);
                 total += d.bounds.maximum.x - d.bounds.minimum.x + .6f;
+            }
+            if (stack) {
+                float zz = z;
+                for (auto it = row.rbegin(); it != row.rend(); ++it) { // tallest (last) at the back
+                    const auto& d = *it;
+                    const float w = d.bounds.maximum.x - d.bounds.minimum.x, dz = d.bounds.maximum.z - d.bounds.minimum.z;
+                    scene.plinth({0, 0, zz + dz * .5f}, {w * .5f + .08f, .02f, dz * .5f + .06f});
+                    scene.prop(d, {-(d.bounds.minimum.x + d.bounds.maximum.x) * .5f, 0, zz - d.bounds.minimum.z});
+                    zz += dz + .16f;
+                    ++props;
+                }
+                z = zz + .9f;
+                continue;
             }
             float x = -total * .5f;
             for (const auto& d : row) {
