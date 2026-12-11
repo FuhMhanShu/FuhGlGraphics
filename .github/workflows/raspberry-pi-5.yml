@@ -68,7 +68,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: FuhMhanShu/FuhGameEngine
-          ref: 2a1c2ec5169a6df6679ed4b469a309624ca31b05
+          ref: 774028c323ab2765f4955c88a63b89f3a7160d88
           path: engine-smoke
           persist-credentials: false
 
@@ -94,3 +94,17 @@ jobs:
           FUHGL_BACKEND: surfaceless
           EGL_PLATFORM: surfaceless
         run: timeout 90 ./build-pi5/engine/fuhgame_walk_world --seed 42 --once
+
+      # Exercise streamed collision and CPU-skinned avatar independently so a
+      # regression can be attributed to the appropriate rendering path.
+      - name: Verify streamed collision on the Pi GPU
+        env:
+          FUHGL_BACKEND: surfaceless
+          EGL_PLATFORM: surfaceless
+        run: timeout 180 ./build-pi5/engine/fuhgame_walk_world --seed 42 --streamed --once
+
+      - name: Verify the streamed procedural human on the Pi GPU
+        env:
+          FUHGL_BACKEND: surfaceless
+          EGL_PLATFORM: surfaceless
+        run: timeout 180 ./build-pi5/engine/fuhgame_walk_world --seed 42 --streamed --human --once
