@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (PA-1b: furnished period dungeon levels)
+
+- `procedural/dungeon_level.hpp`: `generateDungeonLevel()` builds furnished levels for the medieval, antique and modern periods. Rooms take 1×1, 2×1 or 2×2 grid cells and have typed roles (entrance, exit, hall, chamber, storage, vault, workshop, with BFS depth). Era architecture uses tiles aligned to the world grid, masonry courses, stucco with dado and frescoes, or plaster/concrete, plus door frames, pilasters and buttresses, cornices and hall columns. The entrance has a stair flight, the exit a stairwell. Passages get period door props sized into the wall openings. Period props are placed per room recipe (walls, corners, tables with seats, table tops, wall mounts, hanging lights) with 3D occupancy. Output: lights, sockets (entrance, exit, room centers, spawn points, portals), `topologyHash` and `contentHash`. `generatePlacedProp()` regenerates a placement's prop. `generateDungeon()` is unchanged.
+- `fuhglgraphics_test_dungeon_level` (unit), GL smoke tests `_dungeon_level` and `_dungeon_room`, preview `fuhglgraphics_dungeon_level_screenshot`; docs `docs/world/dungeon-levels.md`, images `docs/images/pa1b_*.png`.
+
 ### Added (PA-2c: standalone antique and modern props)
 
 - `procedural/period_props.hpp`: `generateAntiqueProp()` and `generateModernProp()`, 25 kinds each in the PA-2b families (antique: klismos, sella curulis, kline, tripod table, throne, armarium, panel/temple door, hatch, lattice gate, sickle, dolabra, hoe, trident, quern, amphora, pithos, hydria, arca, basket, oil lamp, candelabrum, laterna, tripod brazier, polycandelon; modern: desk, office chair, sofa, bed, bookcase, bar stool, flush/glass/sliding door, floor hatch, claw hammer, wrench, screwdriver, cordless drill, step ladder, wheelie bin, oil drum, jerrycan, cardboard box, toolbox, desk/floor/pendant lamp, wall sconce, work light). Ids `antique/...` / `modern/...`.
