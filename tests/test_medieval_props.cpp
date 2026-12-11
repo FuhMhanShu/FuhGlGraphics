@@ -115,6 +115,7 @@ void everyKind() {
                 CHECK(!slot.name.empty() && slot.metallic >= 0 && slot.metallic <= 1 && slot.roughness > 0 &&
                       slot.roughness <= 1 && finiteVec(slot.baseColor));
                 CHECK(slot.material != PropMaterial::Flame || isLighting(kind));
+                CHECK(propMaterialAllowed(Era::Medieval, slot.material));
             }
             // Meshes: valid, consistent winding, inside the bounds, LOD chain shrinking.
             for (const auto& part : d.parts) {

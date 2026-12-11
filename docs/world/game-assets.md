@@ -101,6 +101,7 @@ consumer (e.g. FuhGameEngine); FuhGLCore remains a rendering foundation.
 Hardware performance on Raspberry Pi still requires runner measurements.
 
 The PA-2b [medieval props](medieval-props.md) add 25 standalone medieval
-kinds with material slots, LODs, hinged/sliding parts and light hints.
+kinds with material slots, LODs, hinged/sliding parts and light hints;
+PA-2c [period props](period-props.md) add 25 antique and 25 modern kinds.
 
 See also [eras](eras.md) and [world generation](world-generation.md).

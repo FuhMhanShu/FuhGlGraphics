@@ -7,14 +7,10 @@
 /// generator, no scene/ECS/prefab/editor types. Consumers (e.g. an asset/generator
 /// catalog) upload the per-slot MeshData and attach their own behavior.
 ///
-/// Conventions: meters, Y up, +Z is the front of the object, base pivot at y = 0
-/// (wall-mounted props: the wall plane is z = 0). Every part's mesh is in that
-/// part's local space (pivot at the origin); in the rest pose the part sits at
-/// `pivot`. Vertex colors carry the final base color (material color, wood tone,
-/// per-plank variation and wear), so a renderer can use a white albedo and only
-/// apply the slot's metallic / roughness / emissive values.
+/// Shared types and conventions: prop_asset.hpp. Antique and modern
+/// counterparts: period_props.hpp.
 
-#include "game_assets.hpp"
+#include "prop_asset.hpp"
 
 #include <fuhgl/math.hpp>
 #include <fuhgl/render/mesh.hpp>
@@ -28,7 +24,7 @@ namespace fuhglgraphics::procedural {
 /// Bump when any generated geometry or metadata changes for the same parameters.
 inline constexpr unsigned kMedievalPropGeneratorVersion = 1;
 
-enum class MedievalPropFamily { Furniture, Door, Tool, Container, Lighting };
+using MedievalPropFamily = PropFamily;
 
 /// Stable order; values are serializable. Append new kinds at the end only.
 enum class MedievalPropKind {
@@ -53,15 +49,6 @@ bool medievalPropKindFromName(const char* name, MedievalPropKind& out);
 const char* medievalPropFamilyName(MedievalPropFamily family);
 MedievalPropFamily medievalPropFamilyOf(MedievalPropKind kind);
 
-/// Surface materials admissible for the medieval profile (no glass, steel,
-/// plastic or concrete: lantern windows are thin horn).
-enum class PropMaterial { Wood = 0, Iron, Bronze, Stone, Cloth, Leather, Wax, Straw, Horn, Rope, Flame };
-inline constexpr int kPropMaterialCount = 11;
-const char* propMaterialName(PropMaterial material);
-
-/// Wood species variant of the Wood slot.
-enum class WoodTone { Oak = 0, Pine, Walnut };
-
 struct MedievalPropParams {
     MedievalPropKind kind = MedievalPropKind::Chest;
     unsigned seed = 1;
@@ -74,72 +61,10 @@ struct MedievalPropParams {
     bool lit = true;          ///< lighting props: include the emissive flame geometry
 };
 
-/// PBR description of one material slot (renderer-agnostic data).
-struct PropMaterialSlot {
-    PropMaterial material = PropMaterial::Wood;
-    std::string name;         ///< stable slot key, e.g. "wood", "iron"
-    fuhgl::math::Vec3 baseColor{1, 1, 1}; ///< representative color (vertex colors vary around it)
-    float metallic = 0, roughness = .8f;
-    fuhgl::math::Vec3 emissive{};
-};
-
-/// One LOD of one part: meshes indexed like MedievalPropData::materials
-/// (an empty MeshData means the slot is unused by this part/LOD).
-struct PropPartLod {
-    std::vector<fuhgl::render::MeshData> slots;
-};
-
-enum class PropJoint { Fixed, Hinge, Slide };
-
-/// Rigid part of a prop. Doors, trapdoors and chest lids are separate hinged
-/// parts; a portcullis grille slides. The consumer animates the transform
-/// translate(pivot) * rotate(axis, angle) (Hinge, radians) or
-/// translate(pivot + axis * offset) (Slide, meters), limits in that unit.
-struct PropPart {
-    std::string name;         ///< "body", "frame", "leaf", "lid", "grille"
-    PropJoint joint = PropJoint::Fixed;
-    fuhgl::math::Vec3 pivot{};
-    fuhgl::math::Vec3 axis{0, 1, 0};
-    float minLimit = 0, maxLimit = 0;
-    std::vector<PropPartLod> lods; ///< size == lodCount
-};
-
-struct PropLodInfo {
-    float screenFraction = 0; ///< switch below this projected-height fraction (LodMesh::defaultDistances)
-    unsigned triangles = 0;
-};
-
-/// Simple collision hint (geometry only, no physics). Box: halfExtents; Cylinder:
-/// Y-axis, radius = halfExtents.x, half height = halfExtents.y.
-struct PropCollider {
-    enum class Shape { Box, Cylinder } shape = Shape::Box;
-    std::string part;         ///< owning part name (collider moves with it)
-    fuhgl::math::Vec3 center{}, halfExtents{};
-};
-
-/// Light suggestion for lighting props. Nothing is created automatically.
-struct PropLightHint {
-    fuhgl::math::Vec3 position{};
-    fuhgl::math::Vec3 color{1.f, .62f, .28f};
-    float intensity = 1.f;
-    float radius = 4.f;
-    bool flicker = true;
-};
-
-struct MedievalPropData {
-    std::string id;           ///< stable key "medieval/<family>/<kind>"
+/// Medieval prop: PropAsset (era Medieval, id "medieval/<family>/<kind>") plus its kind.
+struct MedievalPropData : PropAsset {
+    MedievalPropData() { era = Era::Medieval; generatorVersion = kMedievalPropGeneratorVersion; }
     MedievalPropKind kind = MedievalPropKind::Chest;
-    MedievalPropFamily family = MedievalPropFamily::Container;
-    unsigned generatorVersion = kMedievalPropGeneratorVersion;
-    std::vector<PropMaterialSlot> materials; ///< only used slots, in PropMaterial order
-    std::vector<PropPart> parts;             ///< parts[0] is the root ("body"/"frame")
-    std::vector<PropLodInfo> lods;
-    AssetBounds bounds;                      ///< rest pose, LOD 0, prop space
-    fuhgl::math::Vec3 pivot{};               ///< always the origin (base center)
-    std::vector<AssetSocket> sockets;        ///< prop space, rest pose
-    std::vector<PropCollider> colliders;     ///< prop space, rest pose
-    std::vector<PropLightHint> lights;
-    std::uint64_t contentHash = 0;           ///< FNV-1a of version, id, LOD 0 meshes and metadata
 };
 
 /// Generates one prop. Invalid parameters return false and leave `out`
@@ -148,9 +73,7 @@ struct MedievalPropData {
 bool generateMedievalProp(const MedievalPropParams& params, MedievalPropData& out,
                           std::string* error = nullptr);
 
-/// Merges all parts of one LOD in the rest pose into one prop-space mesh.
-/// `slot` < 0 merges every material slot, otherwise only that slot index.
-/// Returns false for an invalid LOD or slot index.
+/// Same as bakeProp().
 bool bakeMedievalProp(const MedievalPropData& prop, int lod, fuhgl::render::MeshData& out, int slot = -1);
 
 } // namespace fuhglgraphics::procedural

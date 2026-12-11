@@ -151,8 +151,8 @@ render with the GL 3.1 forward renderer and check depth readback.
 Shapes are stylized and inspired by the period, not archaeological
 reconstructions. There are no textures yet (vertex colors + PBR scalars), no
 skinned or soft parts, no physics, no interaction logic and no catalog
-registration; those belong to the consumer and to PA-3. Antique and Modern
-equivalents of these families are not part of this increment. The existing
-`generateEraProp` API is unchanged.
+registration; those belong to the consumer and to PA-3. Antique and modern
+equivalents are in [period props](period-props.md) (PA-2c); the shared output
+types are in `prop_asset.hpp`. The existing `generateEraProp` API is unchanged.
 
 See also [game assets](game-assets.md) and [eras](eras.md).

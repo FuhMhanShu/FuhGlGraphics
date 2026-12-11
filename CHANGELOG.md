@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (PA-2c: standalone antique and modern props)
+
+- `procedural/period_props.hpp`: `generateAntiqueProp()` and `generateModernProp()`, 25 kinds each in the PA-2b families (antique: klismos, sella curulis, kline, tripod table, throne, armarium, panel/temple door, hatch, lattice gate, sickle, dolabra, hoe, trident, quern, amphora, pithos, hydria, arca, basket, oil lamp, candelabrum, laterna, tripod brazier, polycandelon; modern: desk, office chair, sofa, bed, bookcase, bar stool, flush/glass/sliding door, floor hatch, claw hammer, wrench, screwdriver, cordless drill, step ladder, wheelie bin, oil drum, jerrycan, cardboard box, toolbox, desk/floor/pendant lamp, wall sconce, work light). Ids `antique/...` / `modern/...`.
+- `procedural/prop_asset.hpp`: shared output types (`PropAsset`, `PropFamily`, `bakeProp()`, `propMaterialAllowed()`); `PropMaterial` appended Marble, Terracotta, Gold, Glass, Steel, Aluminum, Plastic, Rubber, Ceramic, Cardboard, Lamp. `MedievalPropData` derives from `PropAsset`; medieval output and content hashes unchanged.
+- `fuhglgraphics_test_period_props` (unit), GL smoke tests `_antique_lineup`, `_modern_lineup`, `_modern_open`; the props preview takes `--era`; docs `docs/world/period-props.md`, images `docs/images/pa2c_*.png`.
+
 ### Added (PA-2b: standalone medieval props)
 
 - `procedural/medieval_props.hpp`: `generateMedievalProp()` builds 25 CPU-only medieval kinds in five families (furniture: trestle table, bench, stool, chair, bed, shelf; doors: plank door, arched stone door, trapdoor, portcullis; tools: hammer, axe, pitchfork, shovel, anvil; containers: barrel, chest, crate, bucket, sack; lighting: candlestick, lantern, wall torch, brazier, chandelier). Output: stable ID `medieval/<family>/<kind>`, PBR material slots (only admissible medieval materials), up to 3 LODs with triangle counts and switch fractions, hinged/sliding parts (door leaves, lids, portcullis grille), sockets, collider hints, light hints and a content hash. Parameters: seed, scale, variation, wear, wood tone, radial detail, LOD count, lit. `bakeMedievalProp()` merges a LOD in the rest pose. No engine, ECS, prefab, editor or existing API changed.

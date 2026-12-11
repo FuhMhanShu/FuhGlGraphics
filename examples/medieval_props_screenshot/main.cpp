@@ -1,11 +1,13 @@
-// PA-2b preview: standalone medieval props rendered with the GL 3.1 forward renderer.
-// Run without --out for CI (depth readback only); --out writes a PNG.
+// PA-2b/PA-2c preview: standalone period props (medieval, antique, modern) rendered
+// with the GL 3.1 forward renderer. Run without --out for CI (depth readback only);
+// --out writes a PNG. --era medieval|antique|modern selects the set (default medieval).
 //
 //   --mode lineup   all kinds, one row per family (--family filters a row)
 //   --mode lods     selected props at LOD 0 / 1 / 2
 //   --mode open     articulated parts (door leaves, lids, portcullis) opened
 //   --mode variants one kind (--kind) across seeds, wood tones and wear
 #include <fuhglgraphics/procedural/medieval_props.hpp>
+#include <fuhglgraphics/procedural/period_props.hpp>
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/render.hpp>
 #include "../screenshot/png_writer.hpp"
@@ -56,7 +58,7 @@ struct Scene {
         draws.push_back({&meshes.back(), mat, model});
     }
     /// Draws every part/slot of one LOD; `open` in [0,1] of each joint's range.
-    void prop(const pg::MedievalPropData& d, Vec3 at, int lod = 0, float open = 0.f) {
+    void prop(const pg::PropAsset& d, Vec3 at, int lod = 0, float open = 0.f) {
         for (const auto& part : d.parts) {
             Mat4 local = translate(part.pivot);
             const float amount = part.minLimit + (part.maxLimit - part.minLimit) * open;
@@ -81,23 +83,54 @@ struct Scene {
     }
 };
 
-bool generate(pg::MedievalPropKind kind, unsigned seed, pg::MedievalPropData& out,
-              pg::WoodTone wood = pg::WoodTone::Oak, float wear = .25f) {
-    pg::MedievalPropParams p;
-    p.kind = kind; p.seed = seed; p.wood = wood; p.wear = wear;
-    std::string error;
-    if (!pg::generateMedievalProp(p, out, &error)) {
-        std::fprintf(stderr, "%s: %s\n", pg::medievalPropKindName(kind), error.c_str());
-        return false;
-    }
+int kindCount(pg::Era era) {
+    return era == pg::Era::Antique ? pg::kAntiquePropKindCount : era == pg::Era::Modern ? pg::kModernPropKindCount : pg::kMedievalPropKindCount;
+}
+const char* kindName(pg::Era era, int k) {
+    if (era == pg::Era::Antique) return pg::antiquePropKindName(static_cast<pg::AntiquePropKind>(k));
+    if (era == pg::Era::Modern) return pg::modernPropKindName(static_cast<pg::ModernPropKind>(k));
+    return pg::medievalPropKindName(static_cast<pg::MedievalPropKind>(k));
+}
+pg::PropFamily familyOf(pg::Era era, int k) {
+    if (era == pg::Era::Antique) return pg::antiquePropFamilyOf(static_cast<pg::AntiquePropKind>(k));
+    if (era == pg::Era::Modern) return pg::modernPropFamilyOf(static_cast<pg::ModernPropKind>(k));
+    return pg::medievalPropFamilyOf(static_cast<pg::MedievalPropKind>(k));
+}
+int kindFromName(pg::Era era, const std::string& name) {
+    for (int k = 0; k < kindCount(era); ++k) if (name == kindName(era, k)) return k;
+    return -1;
+}
+template <class Params, class Data, class Kind, class Fn>
+bool run(Fn&& fn, int kind, unsigned seed, pg::PropAsset& out, pg::WoodTone wood, float wear, std::string& error) {
+    Params p;
+    p.kind = static_cast<Kind>(kind); p.seed = seed; p.wood = wood; p.wear = wear;
+    Data d;
+    if (!fn(p, d, &error)) return false;
+    out = d;
     return true;
+}
+bool generate(pg::Era era, int kind, unsigned seed, pg::PropAsset& out, pg::WoodTone wood = pg::WoodTone::Oak, float wear = .25f) {
+    std::string error;
+    bool ok = false;
+    if (era == pg::Era::Antique)
+        ok = run<pg::AntiquePropParams, pg::AntiquePropData, pg::AntiquePropKind>(
+            [](const auto& p, auto& d, std::string* e) { return pg::generateAntiqueProp(p, d, e); }, kind, seed, out, wood, wear, error);
+    else if (era == pg::Era::Modern)
+        ok = run<pg::ModernPropParams, pg::ModernPropData, pg::ModernPropKind>(
+            [](const auto& p, auto& d, std::string* e) { return pg::generateModernProp(p, d, e); }, kind, seed, out, wood, wear, error);
+    else
+        ok = run<pg::MedievalPropParams, pg::MedievalPropData, pg::MedievalPropKind>(
+            [](const auto& p, auto& d, std::string* e) { return pg::generateMedievalProp(p, d, e); }, kind, seed, out, wood, wear, error);
+    if (!ok) std::fprintf(stderr, "%s: %s\n", kindName(era, kind), error.c_str());
+    return ok;
 }
 } // namespace
 
 int main(int argc, char** argv) {
     std::string mode = "lineup", output, family = "all";
     bool stack = false; // lineup: stack a row along z (long, thin tools)
-    pg::MedievalPropKind kind = pg::MedievalPropKind::Barrel;
+    pg::Era era = pg::Era::Medieval;
+    std::string kindArg;
     unsigned seed = 7;
     int width = 1600, height = 1000;
     for (int i = 1; i < argc; ++i) {
@@ -112,18 +145,26 @@ int main(int argc, char** argv) {
         else if (arg == "--out" && i + 1 < argc) output = argv[++i];
         else if (arg == "--family" && i + 1 < argc) family = argv[++i];
         else if (arg == "--stack") stack = true;
-        else if (arg == "--kind" && i + 1 < argc) { if (!pg::medievalPropKindFromName(argv[++i], kind)) return 2; }
+        else if (arg == "--kind" && i + 1 < argc) kindArg = argv[++i];
+        else if (arg == "--era" && i + 1 < argc) { if (!pg::eraFromName(argv[++i], era)) return 2; }
         else if (arg == "--seed") { if (!number(seed)) return 2; }
         else if (arg == "--width") { if (!number(width) || width < 64 || width > 4096) return 2; }
         else if (arg == "--height") { if (!number(height) || height < 64 || height > 4096) return 2; }
         else {
-            std::fprintf(stderr, "Usage: medieval_props_screenshot [--mode lineup|lods|open|variants] "
+            std::fprintf(stderr, "Usage: medieval_props_screenshot [--era medieval|antique|modern] [--mode lineup|lods|open|variants] "
                                  "[--family all|furniture|door|tool|container|lighting] [--stack] [--kind name] [--seed N] "
                                  "[--width W] [--height H] [--out file.png]\n");
             return 2;
         }
     }
     if (mode != "lineup" && mode != "lods" && mode != "open" && mode != "variants") return 2;
+    int kind = kindFromName(era, kindArg.empty() ? (era == pg::Era::Antique ? "amphora" : era == pg::Era::Modern ? "office_chair" : "barrel") : kindArg);
+    if (kind < 0) return 2;
+    auto kindsNamed = [&](std::initializer_list<const char*> names) {
+        std::vector<int> out;
+        for (const char* n : names) out.push_back(kindFromName(era, n));
+        return out;
+    };
 #ifndef _WIN32
     if (!std::getenv("FUHGL_BACKEND")) setenv("FUHGL_BACKEND", "surfaceless", 0);
 #else
@@ -145,18 +186,16 @@ int main(int argc, char** argv) {
     std::size_t props = 0;
     if (mode == "lineup") {
         // Back to front: tall doors behind, small tools in front.
-        const pg::MedievalPropFamily families[] = {pg::MedievalPropFamily::Door, pg::MedievalPropFamily::Furniture,
-                                                   pg::MedievalPropFamily::Container, pg::MedievalPropFamily::Lighting,
-                                                   pg::MedievalPropFamily::Tool};
+        const pg::PropFamily families[] = {pg::PropFamily::Door, pg::PropFamily::Furniture, pg::PropFamily::Container,
+                                           pg::PropFamily::Lighting, pg::PropFamily::Tool};
         float z = 0;
         for (auto fam : families) {
-            if (family != "all" && family != pg::medievalPropFamilyName(fam)) continue;
-            std::vector<pg::MedievalPropData> row;
-            for (int k = 0; k < pg::kMedievalPropKindCount; ++k) {
-                const auto kk = static_cast<pg::MedievalPropKind>(k);
-                if (pg::medievalPropFamilyOf(kk) != fam) continue;
+            if (family != "all" && family != pg::propFamilyName(fam)) continue;
+            std::vector<pg::PropAsset> row;
+            for (int k = 0; k < kindCount(era); ++k) {
+                if (familyOf(era, k) != fam) continue;
                 row.emplace_back();
-                if (!generate(kk, seed + static_cast<unsigned>(k), row.back())) return 1;
+                if (!generate(era, k, seed + static_cast<unsigned>(k), row.back())) return 1;
             }
             float depth = 0, total = 0;
             for (const auto& d : row) {
@@ -188,31 +227,31 @@ int main(int argc, char** argv) {
             z += depth + .9f;
         }
     } else if (mode == "lods") {
-        const pg::MedievalPropKind kinds[] = {pg::MedievalPropKind::Chest, pg::MedievalPropKind::Barrel,
-                                              pg::MedievalPropKind::ArchedDoor, pg::MedievalPropKind::Lantern,
-                                              pg::MedievalPropKind::Chair};
+        const auto kinds = era == pg::Era::Antique ? kindsNamed({"arca", "amphora", "panel_door", "laterna", "klismos"})
+                         : era == pg::Era::Modern  ? kindsNamed({"toolbox", "oil_drum", "glass_door", "desk_lamp", "office_chair"})
+                                                   : kindsNamed({"chest", "barrel", "arched_door", "lantern", "chair"});
         float x = 0;
-        for (auto kk : kinds) {
-            pg::MedievalPropData d;
-            if (!generate(kk, seed, d)) return 1;
+        for (int kk : kinds) {
+            pg::PropAsset d;
+            if (!generate(era, kk, seed, d)) return 1;
             const float w = d.bounds.maximum.x - d.bounds.minimum.x;
             for (int lod = 0; lod < 3; ++lod) {
                 const Vec3 at{x - d.bounds.minimum.x, 0, lod * 1.6f};
                 scene.prop(d, at, lod);
-                std::printf("%s LOD%d: %u triangles\n", pg::medievalPropKindName(kk), lod, d.lods[static_cast<std::size_t>(lod)].triangles);
+                std::printf("%s LOD%d: %u triangles\n", kindName(era, kk), lod, d.lods[static_cast<std::size_t>(lod)].triangles);
             }
             x += w + .7f;
             ++props;
         }
         scene.plinth({x * .5f - .35f, 0, 1.6f}, {x * .5f + .2f, .05f, 2.3f});
     } else if (mode == "open") {
-        const pg::MedievalPropKind kinds[] = {pg::MedievalPropKind::PlankDoor, pg::MedievalPropKind::ArchedDoor,
-                                              pg::MedievalPropKind::Portcullis, pg::MedievalPropKind::Chest,
-                                              pg::MedievalPropKind::Trapdoor};
+        const auto kinds = era == pg::Era::Antique ? kindsNamed({"panel_door", "temple_door", "lattice_gate", "arca", "hatch"})
+                         : era == pg::Era::Modern  ? kindsNamed({"flush_door", "glass_door", "sliding_door", "wheelie_bin", "toolbox", "floor_hatch"})
+                                                   : kindsNamed({"plank_door", "arched_door", "portcullis", "chest", "trapdoor"});
         float x = 0;
-        for (auto kk : kinds) {
-            pg::MedievalPropData d;
-            if (!generate(kk, seed, d)) return 1;
+        for (int kk : kinds) {
+            pg::PropAsset d;
+            if (!generate(era, kk, seed, d)) return 1;
             const float w = d.bounds.maximum.x - d.bounds.minimum.x;
             scene.prop(d, {x - d.bounds.minimum.x, 0, 0}, 0, .55f);
             x += w + .8f;
@@ -221,14 +260,14 @@ int main(int argc, char** argv) {
         scene.plinth({x * .5f - .4f, 0, 0}, {x * .5f + .2f, .05f, 1.4f});
     } else {
         const pg::WoodTone tones[] = {pg::WoodTone::Oak, pg::WoodTone::Pine, pg::WoodTone::Walnut};
-        pg::MedievalPropData probe;
-        if (!generate(kind, seed, probe)) return 1;
+        pg::PropAsset probe;
+        if (!generate(era, kind, seed, probe)) return 1;
         const float step = std::max(probe.bounds.maximum.x - probe.bounds.minimum.x,
                                     probe.bounds.maximum.z - probe.bounds.minimum.z) * 1.45f + .2f;
         for (int row = 0; row < 3; ++row) for (int col = 0; col < 4; ++col) {
-            pg::MedievalPropData d;
+            pg::PropAsset d;
             const float wear = row == 2 ? col / 3.f : .25f;
-            if (!generate(kind, seed + static_cast<unsigned>(row * 4 + col), d, tones[row == 1 ? col % 3 : 0], wear)) return 1;
+            if (!generate(era, kind, seed + static_cast<unsigned>(row * 4 + col), d, tones[row == 1 ? col % 3 : 0], wear)) return 1;
             scene.prop(d, {col * step, 0, row * step});
             ++props;
         }
@@ -250,7 +289,7 @@ int main(int argc, char** argv) {
     std::vector<float> depth(static_cast<std::size_t>(width) * height, 1.f);
     fuhgl::gl::readPixels(0, 0, width, height, fuhgl::gl::GL_DEPTH_COMPONENT, fuhgl::gl::GL_FLOAT, depth.data());
     const auto visible = std::count_if(depth.begin(), depth.end(), [](float v) { return v >= 0.f && v < .999f; });
-    std::printf("Medieval props %s: %zu props, %zu draws, %zu visible depth pixels\n", mode.c_str(), props,
+    std::printf("%s props %s: %zu props, %zu draws, %zu visible depth pixels\n", pg::eraName(era), mode.c_str(), props,
                 scene.draws.size(), static_cast<std::size_t>(visible));
     if (visible < width * height / 100) return 1;
     if (!output.empty()) {
