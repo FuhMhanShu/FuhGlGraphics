@@ -98,6 +98,15 @@ void Effects::applyTo(render::DeferredRenderer& renderer) const {
     renderer.surfaceWear.moss = params.wearMoss;
     renderer.surfaceWear.dust = params.wearDust;
     renderer.surfaceWear.radius = params.wearRadius;
+    // P3 atmosphere + cloud shadows (on/off: Effect::Atmosphere / Effect::CloudShadows)
+    renderer.atmosphere.haze = params.atmosphereHaze;
+    renderer.atmosphere.rayleigh = params.atmosphereRayleigh;
+    renderer.atmosphere.sunIntensity = params.atmosphereSunIntensity;
+    renderer.atmosphere.skyExposure = params.atmosphereSkyExposure;
+    renderer.atmosphere.aerialScale = params.atmosphereAerialScale;
+    renderer.atmosphere.aerialStrength = params.atmosphereAerialStrength;
+    renderer.atmosphere.groundAltitude = params.atmosphereGroundAltitude;
+    renderer.cloudShadows.strength = params.cloudShadowStrength;
     // god rays (crepuscular rays): only when the scene asks for them, so apps that configure
     // renderer.godRays directly keep their settings
     if (params.godRays) {

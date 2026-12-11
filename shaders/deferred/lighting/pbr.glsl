@@ -262,6 +262,7 @@ vec3 lightContribution(int i, vec3 L, float atten, vec3 lcol, vec3 albedo, float
                                  uContactShadowSteps, jitter);
         sh *= mix(1.0, cs, uContactShadowStrength);
     }
+    if (uCloudShadowsEnabled == 1 && dot(L, uSunDir) > 0.999) sh *= cloudShadow(worldPos, L); // P3
     vec3 direct = pbrDirect(albedo, metallic, roughness, N, V, L, lcol * atten) * sh;
     if (sss > 0.0) {
         // G33 thin-object SSS: wrapped diffuse (light bleeding around the terminator) +

@@ -114,6 +114,15 @@ struct EffectParams {
     float wearMoss = 0.25f;            ///< moss on upward faces 0..1
     float wearDust = 0.15f;            ///< dust film on upward faces 0..1
     float wearRadius = 0.05f;          ///< world width of the worn edge / grime band
+    // --- P3 atmosphere (Effect::Atmosphere) + cloud shadows (Effect::CloudShadows) ---
+    float atmosphereHaze = 1.f;          ///< Mie aerosol multiplier (2..4 = summer haze)
+    float atmosphereRayleigh = 1.f;      ///< air density multiplier
+    float atmosphereSunIntensity = 3.f;  ///< sun illuminance of the sky (match the sun light)
+    float atmosphereSkyExposure = 2.5f;  ///< sky radiance scale
+    float atmosphereAerialScale = 4.f;   ///< air metres per world metre (aerial perspective)
+    float atmosphereAerialStrength = 1.f; ///< 0 = no aerial perspective
+    float atmosphereGroundAltitude = 300.f; ///< metres above sea level of world y = 0
+    float cloudShadowStrength = 0.85f;   ///< darkness under a fully covered spot
     // --- god rays / crepuscular rays (tonemap pass radial blur toward the sun) ---
     bool godRays = false;            ///< enable the renderer's godRays (no Effect enum: a renderer option)
     float godRayStrength = 0.8f;     ///< added ray light (a WeatherSystem scales it by sun height + clouds)

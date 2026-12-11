@@ -10,6 +10,10 @@ void main() {
         vec3 sky;
         if (uSkyEnabled == 1) {
             sky = proceduralSky(ray);
+        } else if (uAtmEnabled == 1) {
+            // P3: physical sky without the weather sky (no clouds / moon / stars)
+            // (uSunColor comes from the sun light, already tinted by the atmosphere)
+            sky = atmSky(ray) + uSunColor * smoothstep(uSunCos, 1.0, dot(ray, uSunDir));
         } else {
             sky = (uUseSkyCube == 1) ? texture(uSkyCube, ray).rgb
                                       : mix(uSkyBottom, uSkyTop, clamp(vUV.y, 0.0, 1.0));
@@ -44,6 +48,7 @@ void main() {
     // G33: per-item subsurface factor rides in gPbr.a
     float sss = (uSssEnabled == 1) ? pbr.a : 0.0;
     vec3 lit = shade(albedo, pbr.r, pbr.g, pbr.b * ssao, sss, N, worldPos, V) + emissive;
+    if (uAtmEnabled == 1) lit = atmAerial(lit, worldPos); // P3 aerial perspective
     if (uFogDensity > 0.0) {
         float d = length(worldPos - uCamPos);
         lit = mix(lit, uFogColor, 1.0 - exp(-uFogDensity * d));

@@ -72,8 +72,9 @@ void registerDeferredShaderSources(fuhglgraphics::shader::ShaderLibrary& lib) {
                   "#include \"lighting/weathering.glsl\"\n"
                   "#include \"lighting/surface_layers.glsl\"\n"
                   "#include \"lighting/bridge_waterline.glsl\"\n"
+                  "#include \"lighting/atmosphere.glsl\"\n"
+                  "#include \"lighting/sky.glsl\"\n" // before pbr: cloud shadows in the light loop
                   "#include \"lighting/pbr.glsl\"\n"
-                  "#include \"lighting/sky.glsl\"\n"
                   "#include \"lighting/main.glsl\"\n");
     // SSR: the wetness block goes right after #version (it was inserted after line 1)
     lib.addSource("deferred/ssr.frag", "#version 330 core\n"
@@ -1422,6 +1423,36 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
                 boltPos, fuhgl::math::Vec3{0.75f, 0.82f, 1.0f}, flash * 220.f, 220.f));
         }
     }
+    // P3 atmosphere: directional lights take the colour of the transmitted sun (relative to the
+    // zenith), the flat ambient becomes the sky irradiance, the clouds get matching colours
+    if (effectEnabled(Effect::Atmosphere)) {
+        const AtmosphereSettings& as = atmosphere;
+        const float camY = s.camera->eye().y;
+        fuhgl::math::Vec3 sunDir = s.sunDirection;
+        if (!curWeather_)
+            for (const fuhgl::render::Light& l : s.lights)
+                if (l.type == fuhgl::render::LightType::Directional) {
+                    sunDir = -fuhgl::math::normalize(l.direction);
+                    break;
+                }
+        if (as.tintSunLight)
+            for (fuhgl::render::Light& l : s.lights)
+                if (l.type == fuhgl::render::LightType::Directional) {
+                    const fuhgl::math::Vec3 tint = atmLightTint(-fuhgl::math::normalize(l.direction), camY, as);
+                    l.color = {l.color.x * tint.x, l.color.y * tint.y, l.color.z * tint.z};
+                }
+        const fuhgl::math::Vec3 skyAmb = atmSkyAmbient(sunDir, camY, as);
+        if (as.ambientFromSky) {
+            // at night the sky ambient fades out; keep a share of the scene's (moonlit) ambient
+            const float t = std::clamp((sunDir.y + 0.1f) / 0.2f, 0.f, 1.f);
+            const float day = t * t * (3.f - 2.f * t);
+            s.ambient = skyAmb + s.ambient * (1.f - day);
+        }
+        const fuhgl::math::Vec3 tCloud = atmTransmittance(atmAltitudeKm(1800.f, as), sunDir.y, as);
+        const float k = as.sunIntensity * 0.42f;
+        atmCloudLit_ = {tCloud.x * k, tCloud.y * k, tCloud.z * k};
+        atmCloudShade_ = skyAmb * 2.2f;
+    }
     curParticles_ = particleSystems;
     curProbes_ = lightProbes;
     curDecals_ = decals;
@@ -2047,6 +2078,26 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         p.setUniform("uWeatherSoil", weatherSoilColor);
         p.setUniform("uWeatherMoss", weatherMossColor);
         p.setUniform("uWeatherBrick", weatherBrickColor);
+        // P3 atmosphere + cloud shadows
+        {
+            const AtmosphereSettings& as = atmosphere;
+            p.setUniform(p.uniformLocation("uAtmEnabled"), effectEnabled(Effect::Atmosphere) ? 1 : 0);
+            p.setUniform("uAtmParams", fuhgl::math::Vec4{std::max(as.rayleigh, 0.f), std::max(as.haze, 0.f),
+                                                         std::max(as.ozone, 0.f), std::clamp(as.mieG, 0.f, 0.95f)});
+            p.setUniform("uAtmMs", std::max(as.multiScatter, 0.f));
+            p.setUniform("uAtmSunScale", as.sunIntensity * as.skyExposure);
+            p.setUniform("uAtmCamH", atmAltitudeKm(curScene_ && curScene_->camera ? curScene_->camera->eye().y : 0.f, as));
+            p.setUniform("uAtmAerialScale", std::max(as.aerialScale, 0.f));
+            p.setUniform("uAtmAerialStrength", as.aerialStrength);
+            p.setUniform(p.uniformLocation("uAtmSkySteps"), as.skySteps);
+            p.setUniform(p.uniformLocation("uAtmAerialSteps"), as.aerialSteps);
+            p.setUniform("uAtmCloudLit", atmCloudLit_);
+            p.setUniform("uAtmCloudShade", atmCloudShade_);
+            p.setUniform(p.uniformLocation("uCloudShadowsEnabled"),
+                         (effectEnabled(Effect::CloudShadows) && effectEnabled(Effect::Sky) && volumetricClouds) ? 1 : 0);
+            p.setUniform("uCloudShadowStrength", cloudShadows.strength);
+            p.setUniform(p.uniformLocation("uCloudShadowSamples"), cloudShadows.samples);
+        }
         // P2 terrain layers + surface wear (colors authored sRGB -> linear like the G-buffer albedo)
         {
             auto lin = [](fuhgl::math::Vec3 c) {
@@ -2848,6 +2899,8 @@ void DeferredRenderer::applyCapabilities() {
     gate(Effect::FilmGrain, filmGrainEnabled_);
     gate(Effect::TerrainLayers, terrainLayersEnabled_);
     gate(Effect::SurfaceWear, surfaceWearEnabled_);
+    gate(Effect::Atmosphere, atmosphereEnabled_);
+    gate(Effect::CloudShadows, cloudShadowsEnabled_);
 }
 
 void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
@@ -2893,6 +2946,8 @@ void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
         case Effect::FilmGrain: filmGrainEnabled_ = on; break;
         case Effect::TerrainLayers: terrainLayersEnabled_ = on; break;
         case Effect::SurfaceWear: surfaceWearEnabled_ = on; break;
+        case Effect::Atmosphere: atmosphereEnabled_ = on; break;
+        case Effect::CloudShadows: cloudShadowsEnabled_ = on; break;
         case Effect::Msaa:
             // MSAA is a create() parameter (multisampled G-buffer), not runtime-toggleable
             if (on != (msaa_ > 0))
@@ -2948,6 +3003,8 @@ bool DeferredRenderer::effectEnabled(Effect e) const {
         case Effect::FilmGrain: return filmGrainEnabled_;
         case Effect::TerrainLayers: return terrainLayersEnabled_;
         case Effect::SurfaceWear: return surfaceWearEnabled_;
+        case Effect::Atmosphere: return atmosphereEnabled_;
+        case Effect::CloudShadows: return cloudShadowsEnabled_;
     }
     return false;
 }
@@ -2964,6 +3021,7 @@ void DeferredRenderer::setAllEffects(bool on) {
     comicEnabled_ = on;
     autoExposureEnabled_ = vignetteEnabled_ = filmGrainEnabled_ = on;
     terrainLayersEnabled_ = surfaceWearEnabled_ = on;
+    atmosphereEnabled_ = cloudShadowsEnabled_ = on;
     applyCapabilities();
 }
 

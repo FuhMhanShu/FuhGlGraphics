@@ -28,6 +28,7 @@ int main() {
     runWetnessTests();
     runTonemapTests();
     runSurfaceLayersTests();
+    runAtmosphereTests();
     runParallaxTests();
     runHbaoTests();
     runProceduralNoiseTests();

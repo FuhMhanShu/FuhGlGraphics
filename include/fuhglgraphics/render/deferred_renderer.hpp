@@ -33,6 +33,7 @@
 #include "../shader/shader_library.hpp"
 #include "render_graph_info.hpp"
 #include "camera_exposure.hpp"
+#include "atmosphere.hpp"
 #include "surface_layers.hpp"
 #include "tonemap.hpp"
 #include "wetness.hpp"
@@ -530,6 +531,12 @@ public:
     /// @brief P2 material weathering (Effect::SurfaceWear, off by default): edge wear, cavity
     /// grime, moss and dust on the materials of `surfaceWear.materialMask`.
     SurfaceWearSettings surfaceWear;
+    /// @brief P3 physical atmosphere (Effect::Atmosphere, off by default): sky, aerial
+    /// perspective, directional-light tint and sky ambient. CPU twins: render/atmosphere.hpp.
+    AtmosphereSettings atmosphere;
+    /// @brief P3 cloud shadows (Effect::CloudShadows, off by default): needs the volumetric
+    /// cloud layer of Effect::Sky (volumetricClouds) and a cloud coverage (weather).
+    CloudShadowSettings cloudShadows;
 
     /// @brief G38 bridge waterline (rides on Effect::Weathering): in the lighting pass, bridge
     /// meshes (G-buffer material ID 10) get a dark, wet (low roughness), algae/moss-covered band
@@ -758,6 +765,10 @@ private:
     bool filmGrainEnabled_ = false;  ///< Effect::FilmGrain (off by default)
     bool terrainLayersEnabled_ = false; ///< Effect::TerrainLayers (off by default)
     bool surfaceWearEnabled_ = false;   ///< Effect::SurfaceWear (off by default)
+    bool atmosphereEnabled_ = false;    ///< Effect::Atmosphere (off by default)
+    bool cloudShadowsEnabled_ = false;  ///< Effect::CloudShadows (off by default)
+    fuhgl::math::Vec3 atmCloudLit_{1.f, 1.f, 1.f};   ///< P3: per-frame cloud colours (CPU, render())
+    fuhgl::math::Vec3 atmCloudShade_{0.3f, 0.33f, 0.4f};
     const std::vector<GlassItem>* glass_ = nullptr;  ///< G45 glass items (setGlass)
     const std::vector<FireSource>* fires_ = nullptr; ///< G44 fires (setFires)
     const std::vector<const MaterialInstance*>* materialInstances_ = nullptr; ///< B2 (setMaterialInstances)

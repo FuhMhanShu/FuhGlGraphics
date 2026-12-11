@@ -56,10 +56,12 @@ enum class Effect {
     FilmGrain,      ///< P1 film grain: mid-tone weighted noise in display space (DeferredRenderer::cameraLook.grain)
     TerrainLayers,  ///< P2 terrain material layers: grass/dirt/rock/mud by slope, height, moisture + height blend + detail normal (lighting pass, DeferredRenderer::terrainLayers)
     SurfaceWear,    ///< P2 material weathering: edge wear, cavity grime, moss, dust on a material-ID mask (lighting pass, DeferredRenderer::surfaceWear)
+    Atmosphere,     ///< P3 physical atmosphere: Rayleigh/Mie/ozone sky, aerial perspective, sun-light tint, sky ambient (lighting pass, DeferredRenderer::atmosphere)
+    CloudShadows,   ///< P3 cloud shadows: the volumetric cloud layer of Effect::Sky attenuates the sun light (lighting pass, DeferredRenderer::cloudShadows)
 };
 
 /// @brief Number of Effect values.
-constexpr int kEffectCount = 39;
+constexpr int kEffectCount = 41;
 
 /// @brief Human-readable name of an Effect (for logs/warnings).
 inline const char* effectName(Effect e) {
@@ -103,6 +105,8 @@ inline const char* effectName(Effect e) {
         case Effect::FilmGrain: return "film grain";
         case Effect::TerrainLayers: return "terrain layers";
         case Effect::SurfaceWear: return "surface wear";
+        case Effect::Atmosphere: return "atmosphere";
+        case Effect::CloudShadows: return "cloud shadows";
     }
     return "unknown";
 }

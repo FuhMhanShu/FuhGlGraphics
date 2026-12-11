@@ -7,6 +7,14 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (P3: physical atmosphere and cloud shadows)
+
+- `Effect::Atmosphere` ("atmosphere"): a physically based sky (Rayleigh, Mie and ozone single scattering with an analytic Chapman transmittance and approximate multiple scattering) for background pixels. It adds aerial perspective on lit geometry (distant terrain fades into blue haze; `aerialScale` air metres per world metre, default 4). Directional lights are tinted by the transmitted sunlight, so a low sun is warm and dim. The scene ambient comes from the sky hemisphere, and the volumetric clouds take their lit and shade colours from the atmosphere.
+- `Effect::CloudShadows` ("cloud shadows"): the sun light marches the volumetric cloud slab toward the sun, so clouds cast moving shadows on the ground. It needs `Effect::Sky` with volumetric clouds (a weather system).
+- Both off by default; `kEffectCount` 39 → 41. Settings and CPU twins (`atmTransmittance()`, `atmIntegrate()`, `atmSkyRadiance()`, `atmLightTint()`, `atmSkyAmbient()`) are in `render/atmosphere.hpp`, the shader is `deferred/lighting/atmosphere.glsl`. Scene params `atmosphere*` and `cloudShadowStrength` are serialized.
+- Changed: the volumetric clouds are now anchored in the world (camera position and height count), not to the view ray alone.
+- Tests: `fuhglgraphics_tests` (Chapman vs numeric, transmittance, phases, blue noon / red sunset sky, light tint, ambient) and the new `fuhglgraphics_gl_smoke_atmosphere` (blue sky, aerial perspective near vs far, warm low sun, cloud shadows darken the ground, switched-off effects leave the frame unchanged, toggles). Screenshot tool `fuhglgraphics_atmosphere_screenshot`, image `docs/images/p3_atmosphere_compare.png`.
+
 ### Added (P2: terrain layers and material wear)
 
 - `Effect::TerrainLayers` ("terrain layers"): in the lighting pass the terrain material ID (`DeferredRenderer::terrainLayers.materialId`, default 1 like `TerrainComponent`) becomes a blend of grass, dirt, rock and mud. The masks come from slope, height above `mudLevel`, moisture (sim field when `wetnessFromSimField` is on, else noise) and noise patches. Layers meet along their relief (height blend). A detail normal from the blended relief fades out with distance. Rock is triplanar.

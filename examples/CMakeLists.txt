@@ -261,3 +261,7 @@ target_link_libraries(fuhglgraphics_dungeon_level_screenshot PRIVATE fuhglgraphi
 # PA-1c natural cave level preview (whole cave / one chamber).
 add_executable(fuhglgraphics_cave_level_screenshot cave_level_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_cave_level_screenshot PRIVATE fuhglgraphics)
+
+# P3: physical atmosphere + cloud shadows screenshot tool (docs/images/p3_atmosphere_*.png)
+add_executable(fuhglgraphics_atmosphere_screenshot atmosphere_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_atmosphere_screenshot PRIVATE fuhglgraphics)
