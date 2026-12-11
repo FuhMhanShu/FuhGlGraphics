@@ -100,4 +100,14 @@ LOD/instancing. Physics, navigation, gameplay and persistence belong in the
 consumer (e.g. FuhGameEngine); FuhGLCore remains a rendering foundation.
 Hardware performance on Raspberry Pi still requires runner measurements.
 
+The PA-2b [medieval props](medieval-props.md) add 25 standalone medieval
+kinds with material slots, LODs, hinged/sliding parts and light hints;
+PA-2c [period props](period-props.md) add 25 antique and 25 modern kinds.
+PA-1b [dungeon levels](dungeon-levels.md) (`generateDungeonLevel()`) build
+furnished, period-styled levels from them: rooms of several sizes and roles,
+masonry/stucco/plaster architecture, stairs, doors in the passages and prop
+placements. `generateDungeon()` above is unchanged. PA-1c
+[cave levels](cave-levels.md) (`generateCaveLevel()`) add grown caves with
+height differences, puddles and slick stones.
+
 See also [eras](eras.md) and [world generation](world-generation.md).

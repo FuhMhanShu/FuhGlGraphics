@@ -60,6 +60,10 @@ Shadows and temporal effects (TAA, upscaling) have no own G-tutorial: [shadows](
 | G39 | Ambient life, clutter | [ambient-life](../world/ambient-life.md) | [en](../en/tutorials/g39_ambient_life.md) |
 | G42 | World streaming | [streaming](../world/streaming.md) | — |
 | PA-1/PA-2 | Modular dungeons and independent era objects | [game-assets](../world/game-assets.md) | — |
+| PA-2b | Standalone medieval props: furniture, doors, tools, containers, lighting (material slots, LODs, hinged/sliding parts, sockets, collider and light hints) | [medieval-props](../world/medieval-props.md) | [lineup](../images/pa2b_medieval_lineup.png) |
+| PA-2c | Standalone antique and modern props (25 kinds each, same families and outputs as PA-2b; period material profiles, electric lamps) | [period-props](../world/period-props.md) | [antique](../images/pa2c_antique_lineup.png), [modern](../images/pa2c_modern_lineup.png) |
+| PA-1b | Furnished period dungeon levels: 1×1–2×2 rooms with roles (entrance, exit, hall, chamber, storage, vault, workshop), era architecture (flagstones/masonry, marble/stucco/frescoes, tiles/plaster/concrete), stairs, door props in passages, placed period props and lights | [dungeon-levels](../world/dungeon-levels.md) | [medieval](../images/pa1b_medieval_level.png), [antique room](../images/pa1b_antique_room.png), [modern](../images/pa1b_modern_level.png) |
+| PA-1c | Grown cave levels: SDF chambers and winding tunnels, floor height steps and ledges, puddles and pools, slick stones, dripstone formations, wet shading, period lights and props | [cave-levels](../world/cave-levels.md) | [medieval](../images/pa1c_medieval_level.png), [pool](../images/pa1c_pool_chamber.png), [hall](../images/pa1c_hall_chamber.png) |
 | — | Eras, landmarks | [eras](../world/eras.md) | — |
 | 12e | Coupled simulation | [simulation](../concepts/simulation.md) | — |
 

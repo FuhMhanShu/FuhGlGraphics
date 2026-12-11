@@ -245,3 +245,15 @@ target_link_libraries(fuhglgraphics_character_screenshot PRIVATE fuhglgraphics)
 # PA-1/PA-2 scene preview, compatible with the GL 3.1 forward path.
 add_executable(fuhglgraphics_game_assets_screenshot game_assets_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_game_assets_screenshot PRIVATE fuhglgraphics)
+
+# PA-2b standalone medieval props preview (lineup, LODs, open parts, variants).
+add_executable(fuhglgraphics_medieval_props_screenshot medieval_props_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_medieval_props_screenshot PRIVATE fuhglgraphics)
+
+# PA-1b furnished period dungeon level preview (whole level / one room).
+add_executable(fuhglgraphics_dungeon_level_screenshot dungeon_level_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_dungeon_level_screenshot PRIVATE fuhglgraphics)
+
+# PA-1c natural cave level preview (whole cave / one chamber).
+add_executable(fuhglgraphics_cave_level_screenshot cave_level_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_cave_level_screenshot PRIVATE fuhglgraphics)
