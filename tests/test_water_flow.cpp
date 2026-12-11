@@ -158,10 +158,10 @@ void runWaterFlowTests() {
         CHECK_NEAR(surf, mid.pos.y, 0.05f);
         CHECK(speed > 0.f);
         CHECK(!carver.waterAt(200.f, 0.f, &surf));
-        // banks: beside the channel the terrain is lowered toward the water line
+        // banks: beside the channel (0.8 width = 1.6 half-widths) the terrain is lowered to the bank top
         const Vec2 perp{-mid.dir.y, mid.dir.x};
         const float bx = mid.pos.x + perp.x * mid.width * 0.8f, bz = mid.pos.z + perp.y * mid.width * 0.8f;
-        CHECK(carver.carve(bx, bz, valley(bx, bz)) < mid.pos.y + 0.2f);
+        CHECK(carver.carve(bx, bz, valley(bx, bz)) < mid.pos.y + 0.65f); // bank: <= 0.6 m above the water
         if (!r.falls.empty()) {
             const water::Waterfall& wf = r.falls.front();
             const float pool = carver.carve(wf.base.x, wf.base.z, valley(wf.base.x, wf.base.z));

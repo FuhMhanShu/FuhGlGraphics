@@ -78,15 +78,16 @@ struct Valley {
     fuhgl::math::Noise n1{5u}, n2{11u};
     float center(float z) const { return 9.f * std::sin(z * 0.022f) + 4.f * std::sin(z * 0.061f + 1.f); }
     float height(float x, float z) const {
-        // valley floor: gentle reaches between two cliffs (z = -42: 13 m, z = -105: 8 m)
+        // valley floor: gentle reaches between two cliffs (z = -42: 17 m, z = -105: 8 m)
         float floor = 3.f + 0.075f * std::max(30.f - z, 0.f);
-        floor += 13.f * sstep(-40.f, -44.5f, z) + 8.f * sstep(-103.f, -106.5f, z);
+        const float wob = 2.2f * std::sin(x * 0.17f + 0.6f) + 1.3f * std::sin(x * 0.41f); // the cliff line bends
+        floor += 17.f * sstep(-40.f, -44.5f, z + wob) + 8.f * sstep(-103.f, -106.5f, z + 0.7f * wob);
         // the cliff edge is not a straight line: rock spurs
         floor += 1.2f * n1.fbm3(x * 0.08f, 0.f, z * 0.08f, 3);
         // walls: steep, rocky, higher further up
         const float d = std::fabs(x - center(z));
-        const float wall = std::max(d - 11.f, 0.f);
-        float h = floor + 0.55f * std::pow(wall, 1.25f) + 14.f * sstep(20.f, 60.f, d) * (0.6f + 0.4f * n2.fbm3(x * 0.02f, 1.f, z * 0.02f, 3) + 0.4f);
+        const float wall = std::max(d - 16.f, 0.f);
+        float h = floor + 0.4f * std::pow(wall, 1.22f) + 14.f * sstep(30.f, 70.f, d) * (0.6f + 0.4f * n2.fbm3(x * 0.02f, 1.f, z * 0.02f, 3) + 0.4f);
         h += 2.5f * n2.fbm3(x * 0.05f, 2.f, z * 0.05f, 4) * sstep(8.f, 20.f, d);
         // lake basin
         const float dl = std::hypot((x - kLakeX) / 1.25f, z - kLakeZ);
@@ -115,7 +116,10 @@ fuhgl::render::MeshData buildTerrain(const std::function<float(float, float)>& H
             const float k1 = cn.fbm3(x * 0.06f, 0.f, z * 0.06f, 3), k2 = cn.fbm3(x * 0.3f, 1.f, z * 0.3f, 2);
             Vec3 c = mix3({0.16f, 0.26f, 0.08f}, {0.27f, 0.32f, 0.11f}, sstep(-0.2f, 0.3f, k1)) * (0.85f + 0.3f * k2);
             const float rock = 1.f - sstep(0.55f, 0.8f, n.y);
-            c = mix3(c, mix3({0.27f, 0.26f, 0.25f}, {0.38f, 0.36f, 0.33f}, sstep(-0.3f, 0.3f, k2)), rock);
+            const float strata = 0.5f + 0.5f * std::sin(h * 2.1f + 1.5f * k1); // bedded rock
+            Vec3 rc = mix3({0.25f, 0.24f, 0.23f}, {0.40f, 0.37f, 0.33f}, sstep(-0.3f, 0.3f, k2));
+            rc = rc * (0.8f + 0.3f * strata);
+            c = mix3(c, rc, rock);
             // wet, dark river banks and gravel bars; the lake bed
             float surf = 0.f;
             const bool inRiver = carver.waterAt(x, z, &surf);
@@ -207,11 +211,11 @@ int main(int argc, char** argv) {
     fuhgl::Window window;
     if (!window.create("fuhglgraphics_river_screenshot", 64, 64)) {
         std::fprintf(stderr, "river: no GL context (headless without EGL?)\n");
-        return 2;
+        return 77; // ctest: skipped
     }
     if (!fuhgl::gl::version().atLeast(3, 3)) {
         std::fprintf(stderr, "river: context below GL 3.3\n");
-        return 2;
+        return 77; // ctest: skipped
     }
     const auto t0 = std::chrono::steady_clock::now();
 
@@ -222,8 +226,8 @@ int main(int argc, char** argv) {
     rp.source = {V.center(-175.f), -175.f};
     rp.initialDir = {0.f, 1.f};
     rp.step = 1.2f;
-    rp.sourceDischarge = 4.f;
-    rp.dischargeGrowth = 0.05f;
+    rp.sourceDischarge = 10.f;
+    rp.dischargeGrowth = 0.08f;
     rp.sinkLevel = 0.05f;
     rp.fallMinHeight = 3.f;
     rp.fallMaxRun = 6.f;
@@ -267,7 +271,7 @@ int main(int argc, char** argv) {
         auto& wc = wn.attach<scene::WaterComponent>();
         if (wc.surface.create(160, 110.f)) {
             wc.surface.waves = {{{1.f, 0.3f}, 0.04f, 6.f, 1.2f, 0.4f, 0.f}, {{0.4f, 1.f}, 0.025f, 3.f, 0.9f, 0.3f, 1.1f}};
-            wc.surface.foamStrength = 0.5f;
+            wc.surface.foamStrength = 0.15f;
             wc.surface.shoreFoamWidth = 0.4f;
             wc.surface.deepColor = {0.01f, 0.04f, 0.05f};
             wc.surface.shallowColor = {0.08f, 0.20f, 0.19f};
@@ -289,10 +293,10 @@ int main(int argc, char** argv) {
             em.config.spread = 0.9f;
             em.config.rate = 26.f + 2.f * wf.height;
             em.config.lifetime = 3.5f;
-            em.config.size = 0.6f;
-            em.config.grow = 1.1f;
+            em.config.size = 0.5f;
+            em.config.grow = 0.8f;
             em.config.color = {0.86f, 0.9f, 0.94f};
-            em.config.alpha = 0.10f;
+            em.config.alpha = 0.045f;
             em.config.gravity = 0.15f;
             em.config.wind = {0.3f, 0.f, 0.4f};
             em.config.drag = 0.8f;
@@ -351,7 +355,7 @@ int main(int argc, char** argv) {
         if (h < 1.5f) continue;
         float s = 0.f;
         bool wet = false;
-        for (float o : {0.f, 4.f, -4.f}) wet = wet || carver.waterAt(x + o, z, &s) || carver.waterAt(x, z + o, &s);
+        for (float o : {0.f, 4.f, -4.f, 7.f, -7.f}) wet = wet || carver.waterAt(x + o, z, &s) || carver.waterAt(x, z + o, &s);
         if (wet) continue;
         const float e = 1.2f;
         const float slope = std::hypot(H(x + e, z) - H(x - e, z), H(x, z + e) - H(x, z - e)) / (2.f * e);
@@ -418,7 +422,7 @@ int main(int argc, char** argv) {
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), trees);
 
     // --- light, sky, effects -------------------------------------------------------------
-    const Vec3 sunDir = fuhgl::math::normalize(Vec3{0.55f, 0.42f, -0.72f});
+    const Vec3 sunDir = fuhgl::math::normalize(Vec3{0.62f, 0.48f, 0.42f}); // front-right: the cliffs are lit
     scene.root().createChild("sun").attach<scene::LightComponent>().light =
         fuhgl::render::Light::directional(-sunDir, {1.f, 0.88f, 0.72f}, 3.2f);
     fuhgl::Texture sky = makeSky(256, sunDir);
@@ -442,7 +446,7 @@ int main(int argc, char** argv) {
     prm.ssaoIntensity = 1.1f;
     prm.bloomThreshold = 1.4f;
     prm.bloomStrength = 0.4f;
-    prm.volumetricDensity = 0.0012f;
+    prm.volumetricDensity = 0.0005f;
     prm.volumetricHeightFalloff = 14.f;
     prm.volumetricAnisotropy = 0.5f;
     prm.volumetricStrength = 0.5f;
@@ -483,18 +487,19 @@ int main(int argc, char** argv) {
         const float cx = kLakeX + 22.f, cz = kLakeZ + 24.f;
         shots.push_back({"wide", {cx, H(cx, cz) + 7.f, cz}, {V.center(-60.f), 12.f, -70.f}, 50.f});
         if (big) {
-            // falls: on the pool bank, looking up at the main waterfall
-            const Vec2 perp{-big->dir.y, big->dir.x};
-            const float fx2 = big->base.x + big->dir.x * 16.f + perp.x * 7.f, fz2 = big->base.z + big->dir.y * 16.f + perp.y * 7.f;
-            shots.push_back({"falls", {fx2, std::max(H(fx2, fz2), big->base.y) + 2.2f, fz2},
-                             {big->lip.x, big->base.y + big->height * 0.45f, big->lip.z}, 58.f});
+            // falls: hovering over the river below the pool, looking up at the main waterfall
+            const float fx2 = big->base.x + big->dir.x * 24.f, fz2 = big->base.z + big->dir.y * 24.f;
+            float ws = big->base.y;
+            carver.waterAt(fx2, fz2, &ws);
+            shots.push_back({"falls", {fx2, ws + 3.f, fz2},
+                             {big->lip.x, big->base.y + big->height * 0.5f, big->lip.z}, 56.f});
         }
         // rapids: low over the water right below the main fall, looking downstream
         if (big) {
             const std::size_t i0 = std::min(river.path.size() - 1, static_cast<std::size_t>(big->pathIndex) + 30);
             const wt::RiverPoint& p = river.path[i0];
             const std::size_t i1 = std::min(river.path.size() - 1, i0 + 35);
-            shots.push_back({"rapids", {p.pos.x - p.dir.y * 3.f, p.pos.y + 1.6f, p.pos.z + p.dir.x * 3.f},
+            shots.push_back({"rapids", {p.pos.x - p.dir.y * 3.f, p.pos.y + 2.2f, p.pos.z + p.dir.x * 3.f},
                              {river.path[i1].pos.x, river.path[i1].pos.y, river.path[i1].pos.z}, 62.f});
         }
     }
@@ -520,7 +525,7 @@ int main(int argc, char** argv) {
             frame.effects.applyTo(renderer);
             frame.view.env = &env;
             frame.view.fogColor = {0.66f, 0.74f, 0.84f};
-            frame.view.fogDensity = 0.0015f;
+            frame.view.fogDensity = 0.0008f;
             renderer.setFlowWater(&frame.flowWater);
             renderer.setInstanceBatches(&frame.instanceBatches);
             renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems, frame.lightProbes,

@@ -71,6 +71,8 @@ Shadows and temporal effects (TAA, upscaling) have no own G-tutorial: [shadows](
 | PA-3e | Cave fauna built joints first: bat (wing membranes, flying/roosting), spider, olm, cave fish; placement in caves | [cave-fauna](../world/cave-fauna.md) | [lineup](../images/pa3_fauna.png), [close-ups](../images/pa3_fauna_closeups.png) |
 | PA-3f | Grown villages: square and well, winding roads and lanes, houses by age (HouseGenerator, eras), leveled terrain, paddocks, trees, props, aged houses with ivy | [villages](../world/villages.md) | [overview](../images/pa3_village.png), [street](../images/pa3_village_street.png), [eras](../images/pa3_village_eras.png) |
 | PA-3 | Tutorial: grow a world (village → ruin → cave → fauna) | [08-grow-a-world](../tutorials/08-grow-a-world.md), [de](../de/tutorials/pa3_gewachsene_welt.md) | [hero](../images/pa3_hero.png) |
+| W2 | Water 2.0: rivers traced down any terrain (meander, Manning hydraulics, rapids), waterfalls with ballistic curtains and plunge pools, a terrain carver, and a flow-water pass (flow-mapped ripples, SSR, Beer-Lambert refraction, white water); lake reflection fix | [rivers](../world/rivers.md), [water](../rendering/water.md) | [valley](../images/water2/river_wide.png), [falls](../images/water2/river_falls.png), [rapids](../images/water2/river_rapids.png) |
+| — | Showcase: apocalypse in a mountain valley (sun, clouds, god rays, lake, vegetation, burning village, zombie horde) | [showcase](../showcase.md#the-end-of-the-valley) | [image](../images/showcase/apocalypse.png) |
 | — | Eras, landmarks | [eras](../world/eras.md) | — |
 | 12e | Coupled simulation | [simulation](../concepts/simulation.md) | — |
 

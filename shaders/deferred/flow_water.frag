@@ -163,8 +163,19 @@ void main() {
     float foam = fa > 0.001 ? smoothstep(th - 0.18, th + 0.08, cells + 0.15 * fa) : 0.0;
     vec3 skyAmb = (uSkyTop + uSkyBottom) * 0.5 * uSkyScale + uAmbient;
     vec3 foamRad = uFoamColor * (uSunColor * 0.07 * max(dot(N0, uSunDir), 0.25) + skyAmb * 0.7) * uFoamLight;
-    col = mix(col, foamRad, foam * 0.95);
-    if (sheet) col = mix(col, foamRad * 0.85, 0.35 * clamp(vFoam, 0.0, 1.0)); // aerated, milky sheet
+    if (!sheet) {
+        col = mix(col, foamRad, foam * 0.95);
+    } else {
+        // a falling sheet: long streaks along the fall (glassy at the lip, white and torn
+        // toward the pool), gaps showing the darkened rock behind the water
+        vec2 A0 = vec2(S0.x * 0.22, S0.y * 3.2), A1 = vec2(S1.x * 0.22, S1.y * 3.2 + 7.7);
+        float st = w0 * vnoise(A0) + w1 * vnoise(A1);
+        st = st * 0.7 + 0.3 * (w0 * vnoise(A0 * vec2(1.7, 2.9) + 3.1) + w1 * vnoise(A1 * vec2(1.7, 2.9) - 1.9));
+        float aer = clamp(vFoam, 0.0, 1.0);
+        float white = smoothstep(0.7 - 0.4 * aer, 0.9 - 0.22 * aer, st + 0.12 * cells);
+        vec3 glass = mix(col, refr * 0.55 + body * 0.25 * uFoamLight, 0.35);
+        col = mix(glass, foamRad * (0.72 + 0.42 * st), white);
+    }
 
     // fog, then the soft bank edge
     if (uFogDensity > 0.0) col = mix(col, uFogColor, 1.0 - exp(-uFogDensity * dWater));

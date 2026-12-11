@@ -27,6 +27,10 @@ moves. It also sets the mood of a coast or lake world.
   and the Douglas sea code. Returns `SeaStateStats` (`significantHeight`, `peakPeriod`,
   `whitecapCoverage`, `douglas`).
 - **Scene**: `scene::WaterComponent` owns the surface; `fillFrame()` puts it into `FrameData::water`.
+- **Planar reflection alpha** (Water 2.0): the reflection target stores alpha 0 for sky and 1 for
+  reflected geometry. `water.frag` mixes the cubemap sky with the reflected geometry by that alpha, so
+  the sky is no longer counted twice. `reflection.frag` lights the mirrored geometry with a
+  hemispheric sky term, so shore trees stay green in the lake.
 
 ## Usage
 
@@ -55,13 +59,15 @@ cost. The grid resolution (`create(resolution, size)`) sets vertex cost.
 
 ## Limitations
 
-One water surface per frame, and it is a flat plane displaced by waves — there is no flow
-simulation (rivers, waterfalls) in the water module. The code has no underwater pass and no
-object interaction (wakes, splashes); buoyancy is possible via `sampleHeight()`.
+One wave surface per frame. It is a flat plane displaced by waves. Running water
+(rivers, rapids, waterfalls) is a separate system: see
+[rivers and waterfalls](../world/rivers.md) (Water 2.0, `water/river.hpp` and the
+flow-water pass). The code has no underwater pass and no object interaction (wakes,
+splashes). Buoyancy is possible via `sampleHeight()`.
 
 ## Related systems
 
-[Reflections](reflections.md) · [Weather](../world/weather.md) · [Materials](../concepts/materials.md)
+[Rivers and waterfalls](../world/rivers.md) · [Reflections](reflections.md) · [Weather](../world/weather.md) · [Materials](../concepts/materials.md)
 
 ## Source / Implementation
 

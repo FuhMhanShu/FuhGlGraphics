@@ -7,6 +7,14 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Water 2.0: rivers and waterfalls)
+
+- `water/river.hpp`: `traceRiver()` traces a river down any height function. The course descends with inertia, a 9-candidate lookahead and seeded meander, and its water surface never rises. The river ends in a sink (lake), at the bounds or at the sample cap. Hydraulics: discharge grows along the course, depth follows hydraulic geometry, speed follows Manning (`manningSpeed()`), width comes from continuity, and white water starts at `rapidsSlope`. Waterfalls need a drop of `fallMinHeight` within `fallMaxRun` with one sheer step. A fall has a ballistic throw (`waterfallThrow()`), an impact speed, a plunge pool with decaying foam, and spray points. Meshes: flowing ribbons cut at the lips, and ballistic curtains. Vertex color is the world velocity, uv is foam and depth. `RiverCarver` carves the bed, banks, levees and plunge pools and answers `waterAt()`.
+- `water/flow_water.hpp`: `FlowWaterMaterial`, `FlowWaterItem`, `flowPhase()` and `flowVertex()`. Additive API: `scene::FlowWaterComponent`, `FrameData::flowWater`, and `DeferredRenderer::setFlowWater()` with the render-graph pass `flowWater` (after the lake, before the particles). Shaders `deferred/flow_water.vert` and `.frag`: flow-mapped ripples stretched into streaks, SSR with sky fallback, Beer-Lambert refraction over the real water thickness, foam cells, contact foam, soft banks, and streaked waterfall sheets.
+- Lake fix: the planar reflection stores sky as alpha 0 and geometry as alpha 1. `water.frag` mixes sky and reflection by that alpha (the sky was counted twice), and `reflection.frag` adds hemispheric sky light.
+- Preview `fuhglgraphics_river_screenshot` (`--shot wide|falls|rapids|all`) and showcase `fuhglgraphics_apocalypse_showcase` (mountain lake valley, sun and god rays, clouds, vegetation and grass, burning village, smoke and embers, 90 zombies; `--calm` gives the valley before the end). GL smoke tests `fuhglgraphics_gl_smoke_river` and `_apocalypse`. Unit tests in `tests/test_water_flow.cpp`.
+- Docs: `docs/world/rivers.md`, an updated `docs/rendering/water.md` and a showcase section. Images in `docs/images/water2/` and `docs/images/showcase/apocalypse*.png`.
+
 ### Added (PA-3: the grown world)
 
 - **PA-3a** `procedural/weathering.hpp`: `weatherMesh()` and `weatherProp()` age any vertex-colored mesh or prop. Effects: convex edge wear, grime in crevices and at wall feet, moss and lichen on sheltered top faces, damp streaks, rust (metal only), silvering wood and soot above `SootSource`s. Rules per `WeatherSurface` (`weatherSurfaceOf(PropMaterial)`). Curvature is measured on the welded surface. Optional `refine` splits large faces without changing the shape. Emissive slots stay clean.

@@ -147,8 +147,19 @@ River traceRiver(const HeightFn& height, const RiverParams& p) {
                 break;
             }
         if (k == 0) continue;
+        // a fall needs a sheer step (steeper than ~42 deg); a steep slope is rapids. The lip
+        // is the last sample before that step, not the start of the lookahead window.
+        std::size_t s = i;
+        while (s < k && r.path[s].pos.y - r.path[s + 1].pos.y <= 0.9f * step) ++s;
+        if (s >= k) continue;
         // the curtain continues while the next samples keep dropping steeply (one cliff)
+        k = s + 1;
         while (k + 1 < n && r.path[k].pos.y - r.path[k + 1].pos.y > 0.6f * step) ++k;
+        if (r.path[s].pos.y - r.path[k].pos.y < p.fallMinHeight) {
+            i = k - 1;
+            continue;
+        }
+        i = s;
         Waterfall wf;
         wf.pathIndex = static_cast<int>(i);
         wf.lip = r.path[i].pos;
@@ -203,7 +214,7 @@ River traceRiver(const HeightFn& height, const RiverParams& p) {
         const float decay = 5.f + 0.9f * wf.height;
         for (RiverPoint& q : r.path)
             if (q.distance > baseDist - 1.f)
-                q.foam = std::max(q.foam, std::exp(-(q.distance - baseDist) / decay) * std::min(1.f, 0.4f + wf.height * 0.08f));
+                q.foam = std::max(q.foam, std::exp(-std::max(q.distance - baseDist, 0.f) / decay) * std::min(1.f, 0.4f + wf.height * 0.08f));
         for (int s = -1; s <= 1; ++s)
             r.sprayPoints.push_back({wf.base.x - wf.dir.y * wf.width * 0.3f * s, wf.base.y + 0.3f,
                                      wf.base.z + wf.dir.x * wf.width * 0.3f * s});

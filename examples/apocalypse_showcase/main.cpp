@@ -380,11 +380,11 @@ int main(int argc, char** argv) {
     fuhgl::Window window;
     if (!window.create("fuhglgraphics_apocalypse_showcase", 64, 64)) {
         std::fprintf(stderr, "apocalypse: no GL context (headless without EGL?)\n");
-        return 2;
+        return 77; // ctest: skipped
     }
     if (!fuhgl::gl::version().atLeast(3, 3)) {
         std::fprintf(stderr, "apocalypse: context below GL 3.3\n");
-        return 2;
+        return 77; // ctest: skipped
     }
     const auto t0 = std::chrono::steady_clock::now();
     auto ms = [&] {
