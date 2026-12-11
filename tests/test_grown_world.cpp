@@ -1,5 +1,6 @@
-// PA-3: grown world (weathering, overgrowth, ruins).
+// PA-3: grown world (weathering, overgrowth, ruins, cave fauna).
 #include "test_framework.hpp"
+#include <fuhglgraphics/procedural/cave_fauna.hpp>
 #include <fuhglgraphics/procedural/medieval_props.hpp>
 #include <fuhglgraphics/procedural/overgrowth.hpp>
 #include <fuhglgraphics/procedural/ruin_level.hpp>
@@ -247,12 +248,144 @@ void ruins() {
     q = p; q.terrainMargin = 1;
     CHECK(!generateRuinLevel(q, c));
 }
+
+void fauna() {
+    // Every kind and pose: a closed, finite, colored mesh with its origin where it touches the world.
+    const struct { CaveCreatureKind kind; CaveCreaturePose pose; } cases[] = {
+        {CaveCreatureKind::Bat, CaveCreaturePose::Flying},   {CaveCreatureKind::Bat, CaveCreaturePose::Roosting},
+        {CaveCreatureKind::Spider, CaveCreaturePose::Default}, {CaveCreatureKind::Olm, CaveCreaturePose::Default},
+        {CaveCreatureKind::CaveFish, CaveCreaturePose::Default}};
+    for (const auto& cs : cases) {
+        CaveCreatureParams p;
+        p.kind = cs.kind;
+        p.pose = cs.pose;
+        p.seed = 5;
+        p.resolution = 64;
+        CaveCreature c;
+        std::string err;
+        CHECK(generateCaveCreature(p, c, &err));
+        CHECK(err.empty());
+        CHECK(c.mesh.indices.size() > 300);
+        CHECK(validMesh(c.mesh));
+        CHECK(c.skeleton.finalized());
+        CHECK(c.contentHash != 0);
+        const Vec3 size = c.boundsMax - c.boundsMin;
+        const float longest = std::max(size.x, std::max(size.y, size.z));
+        switch (cs.kind) {
+        case CaveCreatureKind::Bat:
+            if (cs.pose == CaveCreaturePose::Flying) {
+                CHECK(size.x > .25f && size.x < .5f); // wing span
+                CHECK(c.skeleton.membranes.size() == 3);
+            } else {
+                CHECK(c.boundsMax.y < .03f && c.boundsMax.y > -.03f); // hangs from its feet at the origin
+                CHECK(size.y > size.x);                               // wings folded, head down
+            }
+            break;
+        case CaveCreatureKind::Spider:
+            CHECK(std::fabs(c.boundsMin.y) < .01f);  // stands on y = 0
+            CHECK(longest > .1f && longest < .25f);
+            break;
+        case CaveCreatureKind::Olm:
+            CHECK(size.z > .2f && size.z < .36f);
+            CHECK(c.boundsMin.y > -.02f);
+            break;
+        case CaveCreatureKind::CaveFish:
+            CHECK(size.z > .08f && size.z < .18f);
+            break;
+        }
+        // Colors: the olm has red gills, the bat dark membranes.
+        float maxRed = 0, minLum = 1;
+        for (std::size_t i = 0; i < c.mesh.vertexCount(); ++i) {
+            const Vec3 col = color(c.mesh, i);
+            maxRed = std::max(maxRed, col.x - .5f * (col.y + col.z));
+            minLum = std::min(minLum, (col.x + col.y + col.z) / 3.f);
+        }
+        if (cs.kind == CaveCreatureKind::Olm) CHECK(maxRed > .35f);
+        if (cs.kind == CaveCreatureKind::Bat) CHECK(minLum < .1f);
+        // Determinism, seed variation, scale.
+        CaveCreature again;
+        CHECK(generateCaveCreature(p, again));
+        CHECK(again.contentHash == c.contentHash);
+        p.seed = 6;
+        CHECK(generateCaveCreature(p, again));
+        CHECK(again.contentHash != c.contentHash);
+        p.seed = 5;
+        p.scale = 2;
+        CHECK(generateCaveCreature(p, again));
+        CHECK_NEAR(again.boundsMax.x - again.boundsMin.x, 2.f * size.x, .1f * size.x + .01f);
+    }
+    // Invalid parameters.
+    CaveCreatureParams bad;
+    CaveCreature c;
+    bad.scale = 0;
+    CHECK(!generateCaveCreature(bad, c));
+    bad = {};
+    bad.resolution = 8;
+    CHECK(!generateCaveCreature(bad, c));
+    bad = {};
+    bad.kind = static_cast<CaveCreatureKind>(9);
+    CHECK(!generateCaveCreature(bad, c));
+
+    // Placement in a closed cave with a stream: roosting bats under the ceiling,
+    // spiders on dry floor, fish in the water, all clear of props.
+    CaveLevelParams lp;
+    lp.seed = 21;
+    lp.chamberCount = 6;
+    lp.cutawayHeight = 0;
+    lp.river = true;
+    lp.voxelSize = .4f;
+    CaveLevel level;
+    CHECK(generateCaveLevel(lp, level));
+    CaveFaunaParams fp;
+    fp.density = 1;
+    fp.fish = 2;
+    std::vector<CaveCreaturePlacement> pl;
+    std::string err;
+    CHECK(populateCave(level, fp, pl, &err));
+    int count[kCaveCreatureKindCount] = {};
+    for (const auto& c2 : pl) {
+        ++count[static_cast<int>(c2.kind)];
+        CHECK(std::isfinite(c2.position.x) && std::isfinite(c2.position.y) && std::isfinite(c2.position.z));
+        CHECK(c2.chamber < level.chambers.size());
+        for (const auto& pr : level.props) {
+            const float dx = pr.position.x - c2.position.x, dz = pr.position.z - c2.position.z;
+            if (std::fabs(pr.position.y - c2.position.y) < 2.5f) CHECK(dx * dx + dz * dz >= .25f);
+        }
+        if (c2.kind == CaveCreatureKind::Bat && c2.pose == CaveCreaturePose::Roosting)
+            CHECK(c2.position.y > level.chambers[c2.chamber].center.y + .8f);
+        if (c2.kind == CaveCreatureKind::CaveFish) {
+            float best = 1e9f;
+            for (const auto& st : level.streams)
+                for (const auto& q : st.path) best = std::min(best, fuhgl::math::length(q - c2.position));
+            CHECK(best < 1.5f);
+        }
+    }
+    CHECK(count[static_cast<int>(CaveCreatureKind::Bat)] > 0);
+    CHECK(count[static_cast<int>(CaveCreatureKind::Spider)] > 0);
+    CHECK(count[static_cast<int>(CaveCreatureKind::CaveFish)] > 0);
+    std::vector<CaveCreaturePlacement> pl2;
+    CHECK(populateCave(level, fp, pl2));
+    CHECK(pl2.size() == pl.size());
+    for (std::size_t i = 0; i < std::min(pl.size(), pl2.size()); ++i) CHECK(pl2[i].seed == pl[i].seed && pl2[i].position.x == pl[i].position.x);
+    fp.density = 0;
+    CHECK(populateCave(level, fp, pl2));
+    CHECK(pl2.empty());
+    fp.density = 2;
+    CHECK(!populateCave(level, fp, pl2));
+    // One placed creature generates.
+    if (!pl.empty()) {
+        CaveCreature placed;
+        CHECK(generatePlacedCreature(pl.front(), 48, placed));
+        CHECK(!placed.mesh.indices.empty());
+    }
+}
 }  // namespace
 
 int main() {
     weathering();
     overgrowth();
     ruins();
+    fauna();
     std::printf("grown_world: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
     return fuhglgraphicstest::failures() ? 1 : 0;
 }

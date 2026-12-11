@@ -4,8 +4,11 @@
 //   --scene weathering   medieval props, clean (back row) and weathered (front row)
 //   --scene overgrowth   ivy, roots and vines on a small dungeon level
 //   --scene ruin         an overgrown ruin (decayed dungeon level with trees)
+//   --scene fauna        cave dwellers: flying + roosting bat, spider, olm, cave fish
+//   --creature KIND      fauna scene: close-up of bat, spider, olm or cave_fish
 //   --era, --decay D, --season S
 //   --seed N, --width W, --height H, --out file.png
+#include <fuhglgraphics/procedural/cave_fauna.hpp>
 #include <fuhglgraphics/procedural/dungeon_level.hpp>
 #include <fuhglgraphics/procedural/medieval_props.hpp>
 #include <fuhglgraphics/procedural/overgrowth.hpp>
@@ -90,6 +93,7 @@ struct Options {
     unsigned seed = 7;
     pg::Era era = pg::Era::Medieval;
     float decay = .6f, season = 0;
+    std::string creature; ///< fauna scene: close-up of one kind ("" = all)
 };
 
 // ------------------------------------------------------------------ scenes
@@ -186,7 +190,6 @@ bool sceneRuin(Scene& sc, const Options& o) {
     std::printf("ruin: %zu rooms, %zu trees, %zu props, %zu strands, %zu leaves, walls %.2f..%.2f m, %.0f ms\n", ruin.level.rooms.size(),
                 ruin.trees.size(), ruin.level.props.size(), ruin.plants.strands.size(), ruin.plants.leafCount, ruin.minWallHeight,
                 ruin.maxWallHeight, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-    if (std::getenv("TERRAINONLY")) { sc.mesh(ruin.terrain, Mat4{}, sc.material(0, .95f)); sc.autoPitch = 1.55f; sc.autoYaw = .75f; sc.autoDistance = .62f; return true; }
     sc.mesh(ruin.level.floors, Mat4{}, sc.material(0, .85f));
     sc.mesh(ruin.level.walls, Mat4{}, sc.material(0, .9f));
     sc.mesh(ruin.level.trim, Mat4{}, sc.material(0, .8f));
@@ -201,13 +204,70 @@ bool sceneRuin(Scene& sc, const Options& o) {
     if (!drawProps(sc, ruin.level.props, &wp)) return false;
     for (const auto& l : ruin.level.lights) sc.lights.push_back({l.position, l.color, l.intensity * .6f, l.radius});
     sc.sunDir = {-.5f, -.9f, -.35f};
-    sc.autoYaw = .75f; sc.autoPitch = std::getenv("TOPDOWN") ? 1.55f : .55f; sc.autoDistance = .62f;
+    sc.autoYaw = .75f; sc.autoPitch = .55f; sc.autoDistance = .62f;
     sc.clear = {.62f, .74f, .88f}; sc.fogColor = sc.clear; sc.fogDensity = .006f;
+    return true;
+}
+
+/// Draws one cave creature with its placement transform.
+void drawCreature(Scene& sc, const pg::CaveCreature& c, const Mat4& model) {
+    sc.mesh(c.mesh, model, sc.material(0, c.roughness));
+}
+
+bool sceneFauna(Scene& sc, const Options& o) {
+    struct Item { pg::CaveCreatureKind kind; pg::CaveCreaturePose pose; float scale; Vec3 at; float yaw; };
+    const Item items[] = {
+        {pg::CaveCreatureKind::Bat, pg::CaveCreaturePose::Flying, 3.f, {-.15f, .75f, -.2f}, 2.6f},
+        {pg::CaveCreatureKind::Bat, pg::CaveCreaturePose::Roosting, 3.f, {.95f, 1.45f, -.1f}, .3f},
+        {pg::CaveCreatureKind::Spider, pg::CaveCreaturePose::Default, 3.f, {-.95f, 0, .15f}, .9f},
+        {pg::CaveCreatureKind::Olm, pg::CaveCreaturePose::Default, 3.f, {.1f, 0, .7f}, 1.75f},
+        {pg::CaveCreatureKind::CaveFish, pg::CaveCreaturePose::Default, 3.f, {1.05f, .2f, .75f}, -1.2f},
+    };
+    const auto t0 = std::chrono::steady_clock::now();
+    for (const Item& it : items) {
+        if (!o.creature.empty() && (o.creature != pg::caveCreatureKindName(it.kind) ||
+                                    (it.kind == pg::CaveCreatureKind::Bat && it.pose == pg::CaveCreaturePose::Roosting)))
+            continue;
+        pg::CaveCreatureParams cp;
+        cp.kind = it.kind;
+        cp.pose = it.pose;
+        cp.seed = o.seed;
+        cp.scale = it.scale;
+        cp.phase = it.kind == pg::CaveCreatureKind::Bat ? 0.f : .3f;
+        cp.resolution = 160;
+        pg::CaveCreature c;
+        std::string error;
+        if (!pg::generateCaveCreature(cp, c, &error)) { std::fprintf(stderr, "%s\n", error.c_str()); return false; }
+        std::printf("%s: %zu triangles\n", pg::caveCreatureKindName(it.kind), c.mesh.indices.size() / 3);
+        drawCreature(sc, c, translate(it.at) * rotate(it.yaw, Vec3{0, 1, 0}));
+    }
+    std::printf("fauna: %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    // Rock ledge for the roosting bat and a dark floor.
+    MeshData ground;
+    auto v = [&](MeshData& m, Vec3 p, Vec3 n, Vec3 c) { m.vertices.insert(m.vertices.end(), {p.x, p.y, p.z, n.x, n.y, n.z, c.x, c.y, c.z, 0, 0}); };
+    const Vec3 rc{.3f, .28f, .26f};
+    v(ground, {-3, 0, -2.5f}, {0, 1, 0}, rc); v(ground, {3, 0, -2.5f}, {0, 1, 0}, rc);
+    v(ground, {3, 0, 2.5f}, {0, 1, 0}, rc); v(ground, {-3, 0, 2.5f}, {0, 1, 0}, rc);
+    ground.indices = {0, 2, 1, 0, 3, 2};
+    sc.mesh(ground, Mat4{}, sc.material(0, .9f), false);
+    MeshData ledge;
+    v(ledge, {.4f, 1.46f, -.6f}, {0, -1, 0}, rc); v(ledge, {1.5f, 1.46f, -.6f}, {0, -1, 0}, rc);
+    v(ledge, {1.5f, 1.46f, .3f}, {0, -1, 0}, rc); v(ledge, {.4f, 1.46f, .3f}, {0, -1, 0}, rc);
+    ledge.indices = {0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2};
+    sc.mesh(ledge, Mat4{}, sc.material(0, .9f), false);
+    sc.lights.push_back({{-.6f, 1.6f, 1.6f}, {1.f, .78f, .5f}, 2.2f, 6.f});
+    sc.lights.push_back({{1.4f, .6f, 1.5f}, {.5f, .75f, 1.f}, 1.6f, 5.f});
+    sc.sunIntensity = .9f;
+    sc.ambient = {.2f, .2f, .24f};
+    sc.clear = sc.fogColor = {.06f, .07f, .09f};
+    sc.autoYaw = .12f; sc.autoPitch = .42f; sc.autoDistance = .78f; sc.fovDeg = 35.f;
+    if (!o.creature.empty()) { sc.autoPitch = .55f; sc.autoDistance = 1.f; }
     return true;
 }
 
 const std::map<std::string, std::function<bool(Scene&, const Options&)>>& scenes() {
     static const std::map<std::string, std::function<bool(Scene&, const Options&)>> s = {
+        {"fauna", sceneFauna},
         {"weathering", sceneWeathering},
         {"overgrowth", sceneOvergrowth},
         {"ruin", sceneRuin},
@@ -230,6 +290,7 @@ int main(int argc, char** argv) {
         };
         if (arg == "--scene" && i + 1 < argc) sceneName = argv[++i];
         else if (arg == "--out" && i + 1 < argc) output = argv[++i];
+        else if (arg == "--creature" && i + 1 < argc) opt.creature = argv[++i];
         else if (arg == "--seed") { if (!number(opt.seed)) return 2; }
         else if (arg == "--era" && i + 1 < argc) { if (!pg::eraFromName(argv[++i], opt.era)) return 2; }
         else if (arg == "--decay") { if (!number(opt.decay)) return 2; }
@@ -299,7 +360,6 @@ int main(int argc, char** argv) {
     std::vector<float> depth(static_cast<std::size_t>(width) * height, 1.f);
     fuhgl::gl::readPixels(0, 0, width, height, fuhgl::gl::GL_DEPTH_COMPONENT, fuhgl::gl::GL_FLOAT, depth.data());
     const auto visible = std::count_if(depth.begin(), depth.end(), [](float v) { return v >= 0.f && v < .999f; });
-    std::printf("bounds %.1f %.1f %.1f .. %.1f %.1f %.1f\n", sc.lo.x, sc.lo.y, sc.lo.z, sc.hi.x, sc.hi.y, sc.hi.z);
     std::printf("grown world %s: %zu draws, %zu triangles, %zu lights, %.0f ms, %zu visible depth pixels\n", sceneName.c_str(),
                 sc.draws.size(), sc.triangles, sc.lights.size(), ms, static_cast<std::size_t>(visible));
     if (!output.empty()) {

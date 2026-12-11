@@ -5,6 +5,8 @@
 //   --mode chamber   one chamber up close (--chamber N, default: the largest)
 //   --era medieval|antique|modern, --seed N, --chambers N, --voxel S, --closed
 //   --river, --crystals F, --mushrooms F (PA-3d)
+//   --fauna F        bats, spiders, olms and cave fish (PA-3e; density 0..1, drawn 2.5x for readability)
+#include <fuhglgraphics/procedural/cave_fauna.hpp>
 #include <fuhglgraphics/procedural/cave_level.hpp>
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/render.hpp>
@@ -67,6 +69,7 @@ int main(int argc, char** argv) {
     std::string mode = "level", output;
     pg::CaveLevelParams params;
     int chamber = -1, width = 1600, height = 1000;
+    float fauna = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
         auto number = [&](auto& value) {
@@ -84,13 +87,14 @@ int main(int argc, char** argv) {
         else if (arg == "--voxel") { if (!number(params.voxelSize)) return 2; }
         else if (arg == "--closed") params.cutawayHeight = 0.f;
         else if (arg == "--river") params.river = true;
+        else if (arg == "--fauna") { if (!number(fauna) || fauna < 0 || fauna > 1) return 2; }
         else if (arg == "--crystals") { if (!number(params.crystals)) return 2; }
         else if (arg == "--mushrooms") { if (!number(params.mushrooms)) return 2; }
         else if (arg == "--width") { if (!number(width) || width < 64 || width > 4096) return 2; }
         else if (arg == "--height") { if (!number(height) || height < 64 || height > 4096) return 2; }
         else {
             std::fprintf(stderr, "Usage: cave_level_screenshot [--mode level|chamber] [--era medieval|antique|modern] [--seed N] "
-                                 "[--chambers N] [--chamber N] [--voxel S] [--closed] [--river] [--crystals F] [--mushrooms F] [--width W] [--height H] [--out file.png]\n");
+                                 "[--chambers N] [--chamber N] [--voxel S] [--closed] [--river] [--crystals F] [--mushrooms F] [--fauna F] [--width W] [--height H] [--out file.png]\n");
             return 2;
         }
     }
@@ -151,6 +155,23 @@ int main(int argc, char** argv) {
                 scene.mesh(slots[s], model * translate(part.pivot), scene.material(m.metallic, m.roughness, m.emissive * .45f), false);
             }
         }
+    }
+    std::size_t creatures = 0;
+    if (fauna > 0) {
+        pg::CaveFaunaParams fp;
+        fp.seed = params.seed;
+        fp.density = fauna;
+        fp.scale = 2.5f;
+        std::vector<pg::CaveCreaturePlacement> placements;
+        if (!pg::populateCave(cave, fp, placements, &error)) { std::fprintf(stderr, "populateCave: %s\n", error.c_str()); return 1; }
+        for (const auto& pl : placements) {
+            pg::CaveCreature creature;
+            if (!pg::generatePlacedCreature(pl, 72, creature, &error)) return 1;
+            const Mat4 model = translate(pl.position) * rotate(pl.yaw, Vec3{0, 1, 0});
+            scene.mesh(creature.mesh, model, scene.material(0, creature.roughness), false);
+            ++creatures;
+        }
+        std::printf("fauna: %zu creatures\n", creatures);
     }
     const Vec3 focus = mode == "chamber" ? (scene.clipLo + scene.clipHi) * .5f : Vec3{};
     std::vector<pg::DungeonLevelLight> sorted = cave.lights;
