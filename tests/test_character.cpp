@@ -183,6 +183,17 @@ void testRetargeting(const ch::CharacterAsset& a, const pg::HumanTraits& traits,
     float e = 0.f;
     for (std::size_t i = 0; i < j.size(); ++i) e = std::fmax(e, fuhgl::math::length(j[i] - a.skeleton.bindPos[i]));
     CHECK(e < 1e-4f);
+    // The internal jaw pivot is surrounded by densely sampled facial skin.
+    // Its regression must not rely on extreme, cancelling float weights.
+    const int jaw = a.skeleton.find("jawHinge");
+    CHECK(jaw >= 0);
+    if (jaw >= 0) {
+        double weightMagnitude = 0.0;
+        for (std::uint32_t k = a.regressor.offset[jaw]; k < a.regressor.offset[jaw + 1]; ++k)
+            weightMagnitude += std::fabs(a.regressor.weight[k]);
+        CHECK(weightMagnitude <= 64.0);
+        CHECK(fuhgl::math::length(j[jaw] - a.skeleton.bindPos[jaw]) < 1e-5f);
+    }
 
     // linear shortcut == regressor applied to the morphed mesh
     std::vector<float> w(a.morphTargets.size(), 0.f);

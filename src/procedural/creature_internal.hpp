@@ -442,7 +442,7 @@ struct WoundShader {
             const auto& pr = skel->prims()[i];
             // Avoid evaluating noise for vertices far from the wound.
             const float base = ellipsoidSdf(p, pr.a, pr.ra, pr.ell);
-            const float wd = an.tissueSkinK > 0.f && base < pr.ra
+            const float wd = an.tissueSkinK > 0.f && an.woundDepth > 0.f && base < pr.ra
                 ? anatomicalWoundCuts(pr, p, noise, 0.f).skin : base;
             if (wd < nearest) { nearest = wd; radius = pr.ra; }
         }
@@ -452,7 +452,7 @@ struct WoundShader {
     /// @brief Skin flaps are part of the cut surface, not deeper tissues.
     /// 'intact' is the healed field (including its fine surface detail).
     bool flapAt(const Vec3& p, float intact) const {
-        if (tissuePrims.empty()) return false;
+        if (tissuePrims.empty() || an.woundDepth <= 0.f) return false;
         const float decay = clamp01(an.woundDepth / (0.22f * std::fmax(0.02f, skel->nodes[0].radius)));
         float skin = 1e9f, flap = 1e9f, radius = 0.f;
         for (int i : woundPrims) {
@@ -477,7 +477,10 @@ struct WoundShader {
         for (int i : woundPrims) {
             const auto& wound = skel->prims()[i];
             if (ellipsoidSdf(p, wound.a, wound.ra, wound.ell) > wound.ra) continue;
-            const auto cuts = anatomicalWoundCuts(wound, p, noise, decay);
+            const float base = ellipsoidSdf(p, wound.a, wound.ra, wound.ell);
+            const auto cuts = decay <= 0.f && anatomicalMouthCut(*skel, wound)
+                ? WoundCuts{base, base, base, base, base}
+                : anatomicalWoundCuts(wound, p, noise, decay);
             fatCut = std::fmin(fatCut, cuts.fat);
             muscleCut = std::fmin(muscleCut, cuts.muscle);
             tendonCut = std::fmin(tendonCut, cuts.tendon);
@@ -529,6 +532,13 @@ struct WoundShader {
         if (best > 0.6f * ra) return false;
         const float intact = anatomySdf(healed, an, p);
         const float depth = std::fmax(0.f, -intact);
+        if (an.woundDepth <= 0.f && !tissuePrims.empty()) {
+            // A posed living mouth is an oral cavity, not decayed tissue.
+            const float inside = fuhgl::math::smoothstep(0.f, 0.12f * ra, depth) *
+                                 (1.f - fuhgl::math::smoothstep(0.f, 0.10f * ra, best));
+            col = fuhgl::math::lerp(col, Vec3{0.12f, 0.038f, 0.047f}, inside);
+            return inside > 0.f;
+        }
         if (flapAt(p, intact)) {
             // The outside of a curled sheet retains skin colour, while
             // the deep side reveals a darker, damaged edge.
@@ -583,13 +593,17 @@ struct WoundShader {
 };
 
 /// @brief Exposed bone / teeth color with blood staining.
-inline Vec3 boneColor(const Skeleton& s, int node, const Vec3& p, float fine) {
+inline Vec3 boneColor(const Skeleton& s, int node, const Vec3& p, float fine, bool decayed = true) {
     const auto& bone = s.nodes[static_cast<std::size_t>(node)];
     const bool realBone = bone.layer == TissueLayer::Skeletal || bone.layer == TissueLayer::DeepBone;
     // Anatomical bone is covered in residual tissue, not polished white.
     Vec3 c = realBone ? Vec3{0.63f, 0.55f, 0.40f} : Vec3{0.86f, 0.81f, 0.66f};
     const std::string& nm = bone.name;
-    if (nm.rfind("teeth", 0) == 0) { // tooth gaps
+    const bool individualTooth = nm.rfind("teethUpper", 0) == 0 || nm.rfind("teethLower", 0) == 0;
+    if (individualTooth) {
+        c = decayed ? Vec3{0.68f, 0.59f, 0.39f} : Vec3{0.88f, 0.85f, 0.73f};
+        if (!decayed) return c * (0.95f + 0.06f * fine);
+    } else if (nm.rfind("teeth", 0) == 0) { // legacy tooth gaps
         const float g = std::fabs(std::sin((p.x * 3.f + p.z) * 260.f));
         c = c * (0.55f + 0.45f * fuhgl::math::smoothstep(0.1f, 0.35f, g));
     }

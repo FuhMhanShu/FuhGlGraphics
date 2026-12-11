@@ -44,7 +44,7 @@ struct CharacterBakeOptions {
     bool expressions = true;         ///< jaw open, smile L/R, frown, brow raise, blink L/R (humans)
     bool nude = false;               ///< humans: no clothing/shoes, skin everywhere (reference sheets)
     int clipFrames = 24;             ///< keys per gait cycle
-    int regressorClusterSize = 48;   ///< vertices per joint in the joint regressor
+    int regressorClusterSize = 48;   ///< initial vertices per joint in the joint regressor
     bool correctives = true;         ///< bake pose-space correctives + drivers (LODs with LodPsd)
     /// @brief Strand budget per LOD for human hair (0 = scalp layer only); empty = no strands
     std::vector<int> hairStrands{4200, 2000, 800, 0, 0};
@@ -83,7 +83,8 @@ void computeVertexNormals(const MeshStreams& topology, const float* px, const fl
                           FloatStream& nx, FloatStream& ny, FloatStream& nz);
 
 /// @brief Builds the sparse linear joint regressor on `mesh` (K nearest vertices per joint,
-/// Gaussian x skin-weight prior, weighted minimum-norm correction: sum a = 1 and
+/// expands poorly conditioned neighbourhoods; Gaussian x skin-weight prior,
+/// weighted minimum-norm correction: sum a = 1 and
 /// sum a V = J_bind exactly).
 JointRegressor buildJointRegressor(const MeshStreams& mesh, const SkeletonData& skel, int clusterSize);
 

@@ -95,6 +95,11 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed);
 /// is the rigging A-pose: arms `kHumanArmPoseRad` from vertical.
 Skeleton buildHumanSkeleton(const HumanBlueprint& bp);
 
+/// @brief Copy and pose the anatomical lower jaw about its condyle hinge.
+/// Opening angle in radians, clamped to [0, 0.45]; upper jaw remains fixed.
+/// The returned skeleton is finalized; non-anatomical skeletons are unchanged.
+Skeleton poseHumanJaw(const Skeleton& rest, float angleRadians);
+
 /// @brief Bind-pose angle of the human arms from vertical (40 deg, measurement sheet).
 constexpr float kHumanArmPoseRad = 0.698f;
 /// @brief Arm angle from vertical of the human clip posture (relaxed arms for idle/walk).

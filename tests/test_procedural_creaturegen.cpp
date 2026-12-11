@@ -937,6 +937,69 @@ void testHumanIdentityAndDecay() {
 }
 
 
+/// @brief Individual dental geometry and lower jaw hierarchy.
+void testDentalAnatomy() {
+    using namespace fuhglgraphics::procedural;
+    using namespace fuhglgraphics::procedural::detail;
+    HumanTraits traits;
+    traits.ageYears = 32.f;
+    const auto bp = deriveHumanBlueprint(traits, 51u);
+    const auto rest = buildHumanSkeleton(bp);
+    const int jaw = nodeIndex(rest, "jawHinge"), head = nodeIndex(rest, "head");
+    const int upper = nodeIndex(rest, "teethUpperR0"), lower = nodeIndex(rest, "teethLowerR0");
+    const int lip = nodeIndex(rest, "lipLower"), chin = nodeIndex(rest, "chin");
+    CHECK(jaw >= 0 && head >= 0 && upper >= 0 && lower >= 0 && lip >= 0 && chin >= 0);
+    if (jaw < 0 || head < 0 || upper < 0 || lower < 0 || lip < 0 || chin < 0) return;
+    CHECK(rest.nodes[jaw].parent == head && rest.nodes[jaw].noGeometry);
+    CHECK(rest.nodes[upper].parent == head && rest.nodes[lower].parent == jaw);
+    CHECK(rest.nodes[lower].skinJoint == jaw);
+    int upperCount = 0, lowerCount = 0;
+    for (const auto& pr : rest.prims()) {
+        const auto& name = rest.nodes[pr.node].name;
+        if (name.rfind("teethUpper", 0) == 0) ++upperCount;
+        else if (name.rfind("teethLower", 0) == 0) ++lowerCount;
+        else continue;
+        CHECK(!pr.capsule && anatomicalBone(pr));
+        CHECK(pr.blend < 0.1f);
+    }
+    CHECK(upperCount == 16 && lowerCount == 16);
+    const auto open = poseHumanJaw(rest, 0.35f);
+    const auto closed = poseHumanJaw(rest, 0.f);
+    CHECK(open.jointCount() == rest.jointCount());
+    CHECK_NEAR(fuhgl::math::length(open.worldPos(upper) - rest.worldPos(upper)), 0.f, 1e-6f);
+    CHECK_NEAR(fuhgl::math::length(closed.worldPos(lower) - rest.worldPos(lower)), 0.f, 1e-6f);
+    CHECK(open.worldPos(lower).y < rest.worldPos(lower).y - 0.005f);
+    CHECK(open.worldPos(lip).y < rest.worldPos(lip).y);
+    CHECK(open.worldPos(chin).y < rest.worldPos(chin).y);
+    CHECK_NEAR(fuhgl::math::length(open.worldPos(lower) - open.worldPos(jaw)),
+               fuhgl::math::length(rest.worldPos(lower) - rest.worldPos(jaw)), 1e-6f);
+    const Anatomy an = deriveHumanAnatomy(bp);
+    WoundShader shader;
+    shader.init(open, an);
+    CHECK(shader.any());
+    const AnatomyField field(open, an), healed(shader.healed, an);
+    const int slit = nodeIndex(open, "mouthSlit");
+    bool actualOpening = false;
+    const Vec3 center = open.worldPos(slit);
+    const float r = open.nodes[slit].radius;
+    for (int x = -4; x <= 4; ++x)
+        for (int y = -4; y <= 4; ++y)
+            for (int z = -4; z <= 4; ++z) {
+                const Vec3 point = center + Vec3{float(x), float(y), float(z)} * (r / 4.f);
+                if (healed(point) < -0.001f && field(point) > 0.001f) actualOpening = true;
+            }
+    CHECK(actualOpening);
+    ZombieParams zp;
+    zp.decay = 1.f;
+    zp.bigWounds = 0;
+    zp.missingParts = false;
+    Skeleton zombie = rest;
+    zombifySkeleton(zombie, zp);
+    const Vec3 rootDelta = zombie.worldPos(head) - rest.worldPos(head);
+    CHECK_NEAR(fuhgl::math::length(zombie.worldPos(upper) - rest.worldPos(upper) - rootDelta), 0.f, 1e-6f);
+    CHECK(zombie.worldPos(lower).y < rest.worldPos(lower).y + rootDelta.y);
+}
+
 /// @brief Human facial decay must not change the rig or the original skull.
 void testZombieFaceDecay() {
     using namespace fuhglgraphics::procedural;
@@ -947,7 +1010,7 @@ void testZombieFaceDecay() {
     const auto bp = deriveHumanBlueprint(traits, 51u);
     const auto living = buildHumanSkeleton(bp);
     const int left = nodeIndex(living, "cheekL"), right = nodeIndex(living, "cheekR");
-    const int slit = nodeIndex(living, "mouthSlit"), teeth = nodeIndex(living, "teeth_o");
+    const int slit = nodeIndex(living, "mouthSlit"), teeth = nodeIndex(living, "teethUpperR0");
     CHECK(left >= 0 && right >= 0 && slit >= 0 && teeth >= 0);
     if (left < 0 || right < 0 || slit < 0 || teeth < 0) return;
     bool seenLeft = false, seenRight = false;
@@ -1636,6 +1699,7 @@ void runProceduralCreaturegenTests() {
     testHumans();
     testZombie();
     testHumanIdentityAndDecay();
+    testDentalAnatomy();
     testZombieFaceDecay();
     testHumanModes();
     testRig();
