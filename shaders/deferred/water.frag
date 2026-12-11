@@ -110,14 +110,17 @@ void main() {
     // surface reflection: planar reflection (mirrored camera shares the projection, so the
     // screen uv maps 1:1, only distorted by the wave normal) ...
     vec2 reflUV = clamp(uv + N.xz * uDistortion, vec2(0.001), vec2(0.999));
-    vec3 refl = texture(uReflTex, reflUV).rgb * uReflectionStrength;
+    vec4 planar = texture(uReflTex, reflUV);
     // ... plus a sharp sky mirror sampled by the reflected ray (the planar target is
     // half-res and distorted, the cubemap gives the crisp sky/sun reflection on top)
     // the static (daytime) sky is scaled like the IBL (weather: night / clouds -> darker)
     vec3 skyRefl = ((uUseSkyCube == 1) ? texture(uSkyCube, R).rgb
                                        : mix(uSkyBottom, uSkyTop, clamp(R.y, 0.0, 1.0))) * uSkyScale;
     skyRefl += uSunColor * smoothstep(uSunCos, 1.0, dot(R, uSunDir));
-    refl += skyRefl * clamp(fres, 0.0, 1.0);
+    // Water 2.0: the planar target holds the mirrored geometry (alpha 1) over the sky (alpha 0);
+    // where it shows open sky the sharp cubemap along the wave-bent ray takes over (before,
+    // the sky was added on top of the planar sky: a washed-out, grey lake)
+    vec3 refl = mix(skyRefl, planar.rgb, clamp(planar.a, 0.0, 1.0)) * uReflectionStrength;
     // refraction: scene HDR distorted by the normal, absorbed with depth, tinted by the body color
     vec2 refrUV = clamp(uv + N.xz * uRefractionDistortion, vec2(0.001), vec2(0.999));
     vec3 refr = texture(uSceneHdr, refrUV).rgb;

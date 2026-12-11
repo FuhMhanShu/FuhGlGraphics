@@ -13,6 +13,7 @@ add_executable(fuhglgraphics_tests
     test_anim.cpp
     test_probes.cpp
     test_water.cpp
+    test_water_flow.cpp
     test_fx_physics.cpp
     test_ssao.cpp
     test_ssr.cpp
@@ -460,6 +461,12 @@ target_link_libraries(fuhglgraphics_test_cave_level PRIVATE fuhglgraphics)
 add_dependencies(fuhglgraphics_tests fuhglgraphics_test_cave_level)
 add_test(NAME fuhglgraphics_test_cave_level COMMAND fuhglgraphics_test_cave_level)
 set_tests_properties(fuhglgraphics_test_cave_level PROPERTIES LABELS "unit")
+
+add_executable(fuhglgraphics_test_grown_world test_grown_world.cpp)
+target_link_libraries(fuhglgraphics_test_grown_world PRIVATE fuhglgraphics)
+add_dependencies(fuhglgraphics_tests fuhglgraphics_test_grown_world)
+add_test(NAME fuhglgraphics_test_grown_world COMMAND fuhglgraphics_test_grown_world)
+set_tests_properties(fuhglgraphics_test_grown_world PROPERTIES LABELS "unit")
 add_executable(fuhglgraphics_gl_smoke_medieval_props ../examples/medieval_props_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_medieval_props PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_medieval_lineup COMMAND fuhglgraphics_gl_smoke_medieval_props --mode lineup --width 800 --height 500)
@@ -486,3 +493,20 @@ target_link_libraries(fuhglgraphics_gl_smoke_cave_level PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_cave_level COMMAND fuhglgraphics_gl_smoke_cave_level --width 800 --height 500)
 add_test(NAME fuhglgraphics_gl_smoke_cave_chamber COMMAND fuhglgraphics_gl_smoke_cave_level --era modern --mode chamber --closed --width 800 --height 500)
 set_tests_properties(fuhglgraphics_gl_smoke_cave_level fuhglgraphics_gl_smoke_cave_chamber PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+add_test(NAME fuhglgraphics_gl_smoke_cave_river COMMAND fuhglgraphics_gl_smoke_cave_level --river --crystals .5 --mushrooms .5 --fauna .5 --width 800 --height 500)
+set_tests_properties(fuhglgraphics_gl_smoke_cave_river PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+# PA-3 grown world previews (weathering, overgrowth, ruin, village, cave, fauna).
+add_executable(fuhglgraphics_gl_smoke_grown_world ../examples/grown_world_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_grown_world PRIVATE fuhglgraphics)
+foreach(scene weathering overgrowth ruin village cave fauna)
+    add_test(NAME fuhglgraphics_gl_smoke_grown_${scene} COMMAND fuhglgraphics_gl_smoke_grown_world --scene ${scene} --width 800 --height 500)
+    set_tests_properties(fuhglgraphics_gl_smoke_grown_${scene} PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+endforeach()
+# Water 2.0 (rivers, waterfalls, flow water) and the apocalypse showcase.
+add_executable(fuhglgraphics_gl_smoke_river ../examples/river_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_river PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_river COMMAND fuhglgraphics_gl_smoke_river --prefix smoke_river --shot falls --width 640 --height 360 --frames 2 --res 0.3)
+add_executable(fuhglgraphics_gl_smoke_apocalypse ../examples/apocalypse_showcase/main.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_apocalypse PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_apocalypse COMMAND fuhglgraphics_gl_smoke_apocalypse --out smoke_apocalypse.png --width 640 --height 360 --frames 2 --res 0.3 --zombies 20)
+set_tests_properties(fuhglgraphics_gl_smoke_river fuhglgraphics_gl_smoke_apocalypse PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)

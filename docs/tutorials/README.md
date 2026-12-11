@@ -1,6 +1,6 @@
 # Journey tutorials
 
-Seven steps from an empty window to an AI-controlled world (step 7 is the editor tutorial: it needs no code). Each tutorial builds on the previous one, uses
+Eight steps from an empty window to an AI-controlled world (step 7 is the editor tutorial: it needs no code; step 8 grows a world of villages, ruins, caves and cave dwellers). Each tutorial builds on the previous one, uses
 only real API (the code is compiled against the library) and ends with what you should see.
 
 | # | Tutorial | You build | Pillar |
@@ -12,6 +12,7 @@ only real API (the code is compiled against the library) and ends with what you 
 | 5 | [Simulate the world](05-simulate-the-world.md) | rain, drought and a spreading wildfire | SIMULATE |
 | 6 | [Control the engine with AI](06-control-with-ai.md) | an MCP session that edits and generates | CONTROL |
 | 7 | [Build a scene in the editor](07-editor.md) | a lit scene, saved and reopened, plus a generated world — all in the GUI | BUILD |
+| 8 | [Grow a world](08-grow-a-world.md) | a grown village, an overgrown ruin, a cave with a stream and its fauna | GENERATE |
 
 Prerequisite: [installation](../getting-started/installation.md). Steps 4–6 need no GL context for
 their code (steps 1–3 and the screenshots do).
@@ -30,5 +31,6 @@ on one feature each and are numbered by the historical G-numbers. Use them after
 | 5 Simulate | [Simulation concept](../concepts/simulation.md), [G38 weather](../en/tutorials/g38_weather.md) |
 | 6 AI | [G12 editor + MCP](../en/tutorials/g12_asset_creator.md), [Automation](../editor/automation.md) |
 | 7 Editor | [Editor user guide](../editor/user-guide.md), [Console cookbook](../editor/console-cookbook.md) |
+| 8 Grow | [Weathering](../world/weathering.md), [overgrowth](../world/overgrowth.md), [ruins](../world/ruins.md), [cave levels](../world/cave-levels.md), [cave fauna](../world/cave-fauna.md), [villages](../world/villages.md), [G30 creatures](../en/tutorials/g30_creature.md) |
 
 The complete mapping is the [feature index](../project/feature-index.md).

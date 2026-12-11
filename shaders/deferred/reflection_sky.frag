@@ -17,5 +17,5 @@ void main() {
     vec3 sky = ((uUseSkyCube == 1) ? texture(uSkyCube, ray).rgb
                                    : mix(uSkyBottom, uSkyTop, clamp(vUV.y, 0.0, 1.0))) * uSkyScale;
     sky += uSunColor * smoothstep(uSunCos, 1.0, dot(ray, uSunDir));
-    FragColor = vec4(sky, 1.0);
+    FragColor = vec4(sky, 0.0); // alpha 0 = open sky (the water shader mirrors the sharp cubemap there)
 }

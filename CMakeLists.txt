@@ -104,6 +104,8 @@ add_library(fuhglgraphics STATIC
     src/editor/document.cpp
     src/water/water_surface.cpp
     src/water/sea_state.cpp
+    src/water/river.cpp
+    src/water/flow_water.cpp
     src/procedural/marching_cubes.cpp
     src/procedural/lsystem.cpp
     src/procedural/wfc.cpp
@@ -127,6 +129,12 @@ add_library(fuhglgraphics STATIC
     src/procedural/game_assets.cpp
     src/procedural/dungeon_level.cpp
     src/procedural/cave_level.cpp
+    src/procedural/grown_detail.cpp
+    src/procedural/weathering.cpp
+    src/procedural/overgrowth.cpp
+    src/procedural/ruin_level.cpp
+    src/procedural/cave_fauna.cpp
+    src/procedural/village.cpp
     src/procedural/medieval_props.cpp
     src/procedural/prop_builder.cpp
     src/procedural/antique_props.cpp

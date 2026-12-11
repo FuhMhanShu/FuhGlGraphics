@@ -27,6 +27,7 @@ const char* kindOf(const Component& c) {
     if (dynamic_cast<const DecalComponent*>(&c)) return "decal";
     if (dynamic_cast<const FireComponent*>(&c)) return "fire";
     if (dynamic_cast<const GlassComponent*>(&c)) return "glass";
+    if (dynamic_cast<const FlowWaterComponent*>(&c)) return "flowwater";
     if (dynamic_cast<const WeatherComponent*>(&c)) return "weather";
     return "component";
 }

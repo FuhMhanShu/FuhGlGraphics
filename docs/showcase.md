@@ -155,6 +155,59 @@ meshes; `weather_*` / `sim_*` tools need an application that binds them, and nei
 Read: [Automation](editor/automation.md) · [Console cookbook](editor/console-cookbook.md) ·
 [Tutorial 6](tutorials/06-control-with-ai.md)
 
+## 7 · Grow a world
+
+![Village, ruin, cave, cave dwellers](images/pa3_hero.png)
+
+A village grows around its well, the forest takes back a ruin, and a stream
+runs through a cave full of bats, spiders, olms and blind fish. Everything
+comes from seeds:
+
+```sh
+./build/examples/fuhglgraphics_grown_world_screenshot --scene village --view street --out street.png
+./build/examples/fuhglgraphics_grown_world_screenshot --scene cave --out cave.png
+```
+
+Read: [Tutorial 8](tutorials/08-grow-a-world.md) · [Villages](world/villages.md) · [Cave fauna](world/cave-fauna.md)
+
+## 8 · Rivers and waterfalls
+
+![A river with two waterfalls running into a lake](images/water2/river_wide.png)
+
+| Main waterfall | Rapids |
+| --- | --- |
+| ![](images/water2/river_falls.png) | ![](images/water2/river_rapids.png) |
+
+The river finds its own way down the valley. Its hydraulics follow Manning's
+formula, so it runs faster and foams on steep reaches. At the cliffs it falls in
+ballistic curtains into plunge pools. The flow-water pass moves the ripples
+downstream and reflects the banks.
+
+```sh
+./build/examples/fuhglgraphics_river_screenshot --prefix river --shot all
+```
+
+Read: [Rivers and waterfalls](world/rivers.md) · [Water](rendering/water.md)
+
+## The end of the valley
+
+![Apocalypse: a zombie horde overruns a burning village in a mountain valley](images/showcase/apocalypse.png)
+
+The scene combines these systems in one frame:
+- the sun in a mountain notch with volumetric light and god rays;
+- a cumulus sky;
+- a lake;
+- seven plant species and 60 000 grass tufts;
+- a burning medieval village with smoke and embers;
+- 90 procedural zombies (humangen → zombify → walk pose) streaming across the
+  meadow.
+
+`--calm` shows the same valley before the end.
+
+```sh
+./build/examples/fuhglgraphics_apocalypse_showcase --out apocalypse.png --width 1920 --height 1080
+```
+
 ## Run the complete showcase
 
 ```sh
