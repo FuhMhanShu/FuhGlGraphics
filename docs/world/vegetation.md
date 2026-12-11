@@ -27,7 +27,7 @@ EcoEnvironment ─▶ 1. deriveGrowthForm (climate→geometry) ─▶ 2. spaceCo
    (temp, humidity,      │                                        self-pruning, wind)
     wind, density)       ▼
                   3. applyPipeModel (Da Vinci R^n = Σ r_i^n)
-                              ─▶ 4. mesh: branch cylinders + leaf kites/needles/thorns
+                              ─▶ 4. mesh: branch cylinders + shaped leaves/needles/thorns
                                     with baked tints + VegetationMaterial (shader contract)
 ```
 
@@ -115,6 +115,18 @@ albedo):
   grows: `mossMask = mossCoverage · wetSideFactor(normal, windDir)` with
   `mossCoverage ≈ 0.9·humidity`.
 
+- **Mesh form (realism pass):** broad and drip-tip leaves are shaped blades (8 vertices per
+  side: elliptic outline, folded along the midrib, midrib drooping toward the tip, normals
+  following the curve), two per twig slot, turned up toward the light; every leaf gets its own
+  brightness and hue shift, undersides are paler. Trunks flare into the roots, thick limbs get
+  up to 12 sides, the bark carries vertical brightness streaks.
+- **Crown shading (`shadeCrown`):** leaves deep inside the crown ellipsoid and on its underside
+  are darkened (baked self-occlusion, branches inside the crown too), and every leaf normal is
+  blended with the outward crown normal, so the crown is lit as one volume.
+- **Winding:** every triangle is counter-clockwise toward its stored normal (branches, leaves,
+  palms, grass); the renderer culls back faces, so the previously inverted meshes showed the
+  inner tube walls and the leaf backs. `testWindingMatchesNormals` guards it.
+
 A custom leaf/bark shader evaluates the same formulas from the vertex attributes
 (`uv.x`, `uv.y`, object-space position); the demo `examples/vegetation_showcase` shows the
 stock path (vertex-color tints + G33 SSS on the leaf mesh).
@@ -165,13 +177,12 @@ scene.root().effects.enable(render::Effect::Impostors);
 ![P4: 900 trees as meshes (left), beyond 40 m as impostors (middle), every tree as impostor (right)](../images/p4_vegetation_compare.png)
 
 In the screenshot tool (`fuhglgraphics_vegetation_screenshot`, software rasterizer) the frame
-with impostors takes about a quarter of the time of the all-mesh frame.
+with impostors takes about a tenth of the time of the all-mesh frame.
 
 Limitations: shadows are still cast by the full meshes (the shadow passes draw every
 instance), so impostors save G-buffer work only; shadow-map wind is not animated (the shadow
 kit has its own vertex shader). Impostors assume yaw-only rotation and uniform scale per
-instance, and close up they show the view crossfade. Normals use the mesh's own normals as the
-G-buffer sees them. Skinned meshes never sway.
+instance, and close up they show the view crossfade. Skinned meshes never sway.
 
 Tests: `fuhglgraphics_tests` (`test_vegetation_wind.cpp`: offset rules, gusts, flutter, view
 selection) and `fuhglgraphics_gl_smoke_vegetation` (grass sways / stays still when off or

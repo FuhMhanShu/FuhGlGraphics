@@ -355,18 +355,72 @@ void testShrubsAndPalms() {
     checkMeshValid(pm.branches);
 }
 
+// share of triangles whose CCW winding agrees with the (mean) vertex normal: the renderer culls
+// back faces, so an inverted mesh shows its far side (inner tube walls, leaf backs)
+float windingAgreement(const fuhgl::render::MeshData& m) {
+    int ok = 0, n = 0;
+    for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        const float* a = &m.vertices[m.indices[t] * 11];
+        const float* b = &m.vertices[m.indices[t + 1] * 11];
+        const float* c = &m.vertices[m.indices[t + 2] * 11];
+        const Vec3 e1{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        const Vec3 g = fuhgl::math::cross(e1, e2);
+        if (fuhgl::math::lengthSq(g) < 1e-14f) continue;
+        const Vec3 vn{a[3] + b[3] + c[3], a[4] + b[4] + c[4], a[5] + b[5] + c[5]};
+        ++n;
+        if (fuhgl::math::dot(g, vn) > 0.f) ++ok;
+    }
+    return n ? static_cast<float>(ok) / static_cast<float>(n) : 1.f;
+}
+
 void testDoubleSidedFoliage() {
-    // every leaf quad exists twice with opposite normals (back faces are culled by the renderer)
+    // every leaf triangle exists twice: same corners, opposite winding (back faces are culled by
+    // the renderer, a single-sided leaf would vanish from behind)
     VegetationGenerator gen;
     const VegetationMesh m = gen.generate(VegetationGenerator::randomParams(ecoOf(0.55f, 0.5f, 9u), 9u));
-    CHECK(m.leaves.vertexCount() % 8 == 0);
-    for (std::size_t q = 0; q + 8 <= m.leaves.vertexCount(); q += 8) {
-        const float* a = &m.leaves.vertices[q * 11];
-        const float* b = &m.leaves.vertices[(q + 4) * 11];
-        CHECK_NEAR(a[3], -b[3], 1e-5f);
-        CHECK_NEAR(a[4], -b[4], 1e-5f);
-        CHECK_NEAR(a[0], b[0], 1e-6f);
+    CHECK(m.leaves.indices.size() % 6 == 0);
+    int paired = 0, total = 0;
+    const std::size_t tris = m.leaves.indices.size() / 3;
+    for (std::size_t t = 0; t < tris && total < 400; ++t) {
+        const std::uint32_t* f = &m.leaves.indices[t * 3];
+        const float* p0 = &m.leaves.vertices[f[0] * 11];
+        ++total;
+        // the back copy follows the front copy of the same leaf: search a small window ahead
+        for (std::size_t u = t + 1; u < std::min(tris, t + 40); ++u) {
+            const std::uint32_t* g = &m.leaves.indices[u * 3];
+            const float* q0 = &m.leaves.vertices[g[0] * 11];
+            const float* q1 = &m.leaves.vertices[g[1] * 11];
+            const float* q2 = &m.leaves.vertices[g[2] * 11];
+            const float* p1 = &m.leaves.vertices[f[1] * 11];
+            const float* p2 = &m.leaves.vertices[f[2] * 11];
+            auto same = [](const float* x, const float* y) {
+                return std::fabs(x[0] - y[0]) < 1e-6f && std::fabs(x[1] - y[1]) < 1e-6f && std::fabs(x[2] - y[2]) < 1e-6f;
+            };
+            if (same(p0, q0) && same(p1, q2) && same(p2, q1)) {
+                ++paired;
+                break;
+            }
+        }
+        t += 0; // fronts and backs both count; a back finds no later twin
     }
+    CHECK(paired * 2 >= total - 2); // half of the triangles (the fronts) find their reversed twin
+}
+
+void testWindingMatchesNormals() {
+    // branches (all plant forms), leaves, palms and grass: CCW winding = the stored normal side
+    VegetationGenerator gen;
+    for (unsigned seed : {3u, 9u, 21u}) {
+        for (const EcoEnvironment& e : {ecoOf(0.55f, 0.5f, seed), ecoOf(0.05f, 0.5f, seed), ecoOf(0.85f, 0.1f, seed),
+                                        ecoOf(0.9f, 0.9f, seed)}) {
+            const VegetationMesh m = gen.generate(VegetationGenerator::randomParams(e, seed));
+            CHECK(windingAgreement(m.branches) > 0.99f);
+            if (!m.leaves.indices.empty()) {
+                CHECK(windingAgreement(m.leaves) > 0.99f);
+            }
+        }
+    }
+    for (GrassKind k : {GrassKind::Meadow, GrassKind::Lush, GrassKind::Dry, GrassKind::Alpine})
+        CHECK(windingAgreement(makeGrassTuft(k, 4u)) > 0.99f);
 }
 
 void testGrass() {
@@ -434,5 +488,6 @@ void runProceduralVegetationTests() {
     testSpeciesVariety();
     testShrubsAndPalms();
     testDoubleSidedFoliage();
+    testWindingMatchesNormals();
     testGrass();
 }

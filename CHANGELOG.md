@@ -7,6 +7,18 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (vegetation meshes)
+
+- Inverted winding in the procedural vegetation: branch tubes, leaf kites, thorns and grass blades were clockwise toward their normals. The renderer culls back faces, so trees showed their inner tube walls and the backs of their leaves, lit from the wrong side. Everything is now counter-clockwise toward its normal (new test `testWindingMatchesNormals`). Grass normals follow the curved blade.
+
+### Changed (more realistic vegetation)
+
+- Broad and drip-tip leaves are shaped blades (elliptic outline, midrib fold, drooping curved midrib, curvature-correct normals), two per twig slot and turned toward the light, with per-leaf brightness and hue variation and paler undersides.
+- Crown shading: baked self-occlusion inside the crown (leaves and branches), and leaf normals blended with the outward crown normal (the crown is lit as one volume).
+- Trunks flare into the roots, thick limbs get up to 12 sides, the bark has vertical streaks.
+- Grass: 4 segments, darker toward the root (sward self-occlusion), drying blades with straw tips, hue variation per blade.
+- The worldgen golden hash is re-pinned (quantized `ba2a615f535c61b2`, exact `ea7adcb6dbcc6967`). Only the vegetation stage changed; the instance counts are the same.
+
 ### Added (P4: vegetation wind and impostors)
 
 - `Effect::VegetationWind` ("vegetation wind"): vertex wind in the G-buffer pass for culled batches with `InstanceBatch::wind > 0` (`MeshEntry::wind`) and for draw items of `vegetationWind.materialMask`. It combines a height-weighted bend with gust waves along the wind, a per-plant sway and a per-vertex flutter, and keeps the stem length. Motion vectors include the sway (`vWindDelta`). Speed and direction follow the weather system when one is rendered. CPU twin `vegetationWindOffset()` in `render/vegetation_wind.hpp`, shader `deferred/vegetation_wind.glsl`; wind clock `DeferredRenderer::windTime`.

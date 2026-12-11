@@ -2,7 +2,7 @@
 // vegetation.hpp and docs/world/vegetation.md. Pipeline (all pure CPU, deterministic
 // per seed): EcoEnvironment -> deriveGrowthForm() (climate-to-geometry rules) ->
 // spaceColonization() (light attractors, kill distance, wind vector, self-pruning) ->
-// applyPipeModel() (Da Vinci rule R^n = sum r_i^n) -> branch cylinders + leaf kites/needles/
+// applyPipeModel() (Da Vinci rule R^n = sum r_i^n) -> branch cylinders + shaped leaves/needles/
 // thorns with baked tints (leaf age + autumn ramp, bark cracks via stretched simplex, moss on
 // the wet side) and per-vertex growth attributes in uv.x/uv.y for the shader side.
 
@@ -78,14 +78,24 @@ void addCylinder(fuhgl::render::MeshData& md, const Vec3& p0, const Vec3& p1, fl
         const Vec3 n = uu * dmath::cos(a) + vv * dmath::sin(a);
         const float wet = wetSideFactor(n, windDir);
         const float mossMask = clamp01(mossCoverage * wet - 0.15f);
-        const Vec3 c = fuhgl::math::lerp(color, moss, mossMask);
+        // vertical bark streaks: a per-side brightness from a hash of the side + the segment
+        // position (deterministic), so neighbouring segments line up as fissures
+        std::uint32_t hsh = static_cast<std::uint32_t>(i) * 0x9E3779B1u ^
+                            static_cast<std::uint32_t>(static_cast<int>(std::floor(p0.x * 7.f + p0.z * 5.f))) * 0x85EBCA77u;
+        hsh ^= hsh >> 15;
+        hsh *= 0x2C1B3C6Du;
+        hsh ^= hsh >> 12;
+        const float streak = 0.88f + 0.2f * ((hsh & 0xFFFFu) / 65535.f);
+        const Vec3 c = fuhgl::math::lerp(color, moss, mossMask) * streak;
         pushVertex(md, p0 + n * r0, n, c, u, wet);
         pushVertex(md, p1 + n * r1, n, c, u, wet);
     }
+    // counter-clockwise seen from outside (the winding matches the outward normal: the renderer
+    // culls back faces, so an inverted tube showed its far inner wall)
     for (int i = 0; i < sides; ++i) {
         const std::uint32_t a = base + 2 * i, b = base + 2 * ((i + 1) % sides);
-        md.indices.push_back(a); md.indices.push_back(a + 1); md.indices.push_back(b);
-        md.indices.push_back(b); md.indices.push_back(a + 1); md.indices.push_back(b + 1);
+        md.indices.push_back(a); md.indices.push_back(b); md.indices.push_back(a + 1);
+        md.indices.push_back(b); md.indices.push_back(b + 1); md.indices.push_back(a + 1);
     }
 }
 
@@ -99,7 +109,10 @@ void addLeafKite(fuhgl::render::MeshData& md, const Vec3& pos, const Vec3& axisA
     const Vec3 v1 = pos + axisB * (width * size) - axisA * (0.15f * size);
     const Vec3 v2 = pos + axisA * ((1.35f + tipElong) * size) - Vec3{0.f, tipDroop * size, 0.f};
     const Vec3 v3 = pos - axisB * (width * size) - axisA * (0.15f * size);
-    const Vec3 n = fuhgl::math::normalize(fuhgl::math::cross(v2 - v0, v1 - v0));
+    // CCW front face; the kite is not planar (drooping tip), so the shared normal is the mean of
+    // its two triangles
+    const Vec3 n = fuhgl::math::normalize(fuhgl::math::normalize(fuhgl::math::cross(v1 - v0, v2 - v0)) +
+                                          fuhgl::math::normalize(fuhgl::math::cross(v2 - v0, v3 - v0)));
     // double-sided: the renderer culls back faces, a single-sided leaf would vanish from behind
     // (half of every crown missing); the back copy has the flipped normal + winding
     for (int side = 0; side < 2; ++side) {
@@ -119,13 +132,115 @@ void addLeafKite(fuhgl::render::MeshData& md, const Vec3& pos, const Vec3& axisA
     }
 }
 
+/// @brief A shaped broad leaf: an elliptic blade along `axisA` (base at `pos`) with a midrib
+/// (folded: the edges rise by `fold`), a curved midrib drooping toward the tip (`droop`) and
+/// an optional elongated drip tip. 8 vertices per side (base, two midrib points, tip, two
+/// points on each edge), double-sided like addLeafKite (front copy first, then the back copy
+/// with flipped normal + winding). The edges are a touch lighter than the midrib, the back is
+/// paler (leaf undersides). uv = (age, wetSide).
+void addLeaf(fuhgl::render::MeshData& md, const Vec3& pos, const Vec3& axisA, const Vec3& axisB, float size,
+             float width, float tipElong, float droop, float fold, const Vec3& color, float u, float wet) {
+    const Vec3 nPlane = fuhgl::math::normalize(fuhgl::math::cross(axisB, axisA)); // blade normal (CCW below)
+    const float len = (1.2f + tipElong) * size;
+    auto mid = [&](float t) { // midrib point at t in [0,1]: curved, drooping with t^2
+        return pos + axisA * (len * t) - Vec3{0.f, droop * size * t * t, 0.f};
+    };
+    auto edge = [&](float t, float sgn) {
+        const float w = width * size * dmath::sin(fuhgl::math::kPi * t); // elliptic outline
+        return mid(t) + axisB * (sgn * w) + nPlane * (fold * w);
+    };
+    const Vec3 P[8] = {pos - axisA * (0.08f * size), mid(0.38f), mid(0.72f), mid(1.f),
+                       edge(0.33f, -1.f), edge(0.68f, -1.f), edge(0.33f, 1.f), edge(0.68f, 1.f)};
+    // midrib 0-1-2-3, left edge 4-5 (-axisB), right edge 6-7 (+axisB)
+    static const std::uint32_t tris[8][3] = {{0, 6, 1}, {1, 6, 7}, {1, 7, 2}, {2, 7, 3},
+                                             {0, 1, 4}, {1, 5, 4}, {1, 2, 5}, {2, 3, 5}};
+    const Vec3 under = color * 1.12f + Vec3{0.03f, 0.03f, 0.f};
+    for (int side = 0; side < 2; ++side) {
+        const std::uint32_t b0 = static_cast<std::uint32_t>(md.vertexCount());
+        for (int k = 0; k < 8; ++k) {
+            // edge normals tilt away from the midrib (folded blade), the back copy is mirrored
+            // normal of the curved blade at the vertex's midrib position (the drooping midrib
+            // turns the blade), edges tilted toward the midrib by the fold
+            static const float tk[8] = {0.f, 0.38f, 0.72f, 1.f, 0.33f, 0.68f, 0.33f, 0.68f};
+            const Vec3 tangent = axisA * len - Vec3{0.f, 2.f * droop * size * tk[k], 0.f};
+            const Vec3 nMid = fuhgl::math::normalize(fuhgl::math::cross(axisB, tangent));
+            Vec3 nk = nMid;
+            if (k >= 4) nk = fuhgl::math::normalize(nMid - axisB * ((k < 6 ? -1.f : 1.f) * fold * 0.8f));
+            const Vec3 c = (side == 0 ? color : under) * (k >= 4 ? 1.06f : 0.96f);
+            pushVertex(md, P[k], side == 0 ? nk : -nk, c, u, wet);
+        }
+        for (const auto& t : tris) {
+            md.indices.push_back(b0 + t[0]);
+            md.indices.push_back(b0 + (side == 0 ? t[1] : t[2]));
+            md.indices.push_back(b0 + (side == 0 ? t[2] : t[1]));
+        }
+    }
+}
+
+/// @brief Crown shading pass over a finished leaf mesh (+ the branches inside the crown):
+/// - baked self-occlusion: vertices deep inside the crown ellipsoid (and on its underside) are
+///   darker, the sunny outer shell keeps its colour (real crowns are dark inside);
+/// - soft crown normals: every leaf normal is blended with the outward ellipsoid normal, so the
+///   crown is lit as one volume instead of thousands of flat cards (front/back copies keep
+///   their sign along the blade).
+void shadeCrown(VegetationMesh& m) {
+    fuhgl::render::MeshData& L = m.leaves;
+    const std::size_t n = L.vertexCount();
+    if (n == 0) return;
+    Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+    for (std::size_t i = 0; i < n; ++i) {
+        const float* v = &L.vertices[i * 11];
+        lo = {std::min(lo.x, v[0]), std::min(lo.y, v[1]), std::min(lo.z, v[2])};
+        hi = {std::max(hi.x, v[0]), std::max(hi.y, v[1]), std::max(hi.z, v[2])};
+    }
+    const Vec3 c = (lo + hi) * 0.5f;
+    const Vec3 R{std::max((hi.x - lo.x) * 0.5f, 0.05f), std::max((hi.y - lo.y) * 0.5f, 0.05f),
+                 std::max((hi.z - lo.z) * 0.5f, 0.05f)};
+    auto occlusion = [&](const float* v) {
+        const Vec3 q{(v[0] - c.x) / R.x, (v[1] - c.y) / R.y, (v[2] - c.z) / R.z};
+        const float d = std::min(fuhgl::math::length(q), 1.f);
+        const float shell = smoothstep01(0.15f, 0.95f, d);       // 0 deep inside .. 1 outer shell
+        const float top = clamp01(0.5f + 0.5f * q.y);             // sky light from above
+        return 0.42f + 0.58f * shell * (0.65f + 0.35f * top);
+    };
+    for (std::size_t i = 0; i < n; ++i) {
+        float* v = &L.vertices[i * 11];
+        const float ao = occlusion(v);
+        v[6] *= ao;
+        v[7] *= ao;
+        v[8] *= ao;
+        const Vec3 q{(v[0] - c.x) / (R.x * R.x), (v[1] - c.y) / (R.y * R.y), (v[2] - c.z) / (R.z * R.z)};
+        const float ql = fuhgl::math::length(q);
+        if (ql < 1e-6f) continue;
+        const Vec3 outward = q / ql;
+        const Vec3 blade{v[3], v[4], v[5]};
+        // keep the blade's side (dot >= 0.15 with its own normal) so culling and shading agree
+        Vec3 nn = fuhgl::math::normalize(blade * 0.55f + outward * 0.8f);
+        const float along = fuhgl::math::dot(nn, blade);
+        if (along < 0.15f) nn = fuhgl::math::normalize(nn + blade * (0.15f - along + 0.05f));
+        v[3] = nn.x;
+        v[4] = nn.y;
+        v[5] = nn.z;
+    }
+    // branches inside the crown are shaded by the foliage around them
+    fuhgl::render::MeshData& B = m.branches;
+    for (std::size_t i = 0; i < B.vertexCount(); ++i) {
+        float* v = &B.vertices[i * 11];
+        if (v[1] < lo.y) continue;
+        const float ao = 0.35f + 0.65f * occlusion(v);
+        v[6] *= ao;
+        v[7] *= ao;
+        v[8] *= ao;
+    }
+}
+
 /// @brief One thorn: a small spike triangle along `dir`.
 void addThorn(fuhgl::render::MeshData& md, const Vec3& pos, const Vec3& dir, const Vec3& perp,
               float size, const Vec3& color, float u, float wet) {
     const Vec3 b0 = pos - perp * (0.09f * size);
     const Vec3 b1 = pos + perp * (0.09f * size);
     const Vec3 tip = pos + dir * (0.55f * size);
-    const Vec3 n = fuhgl::math::normalize(fuhgl::math::cross(tip - b0, b1 - b0));
+    const Vec3 n = fuhgl::math::normalize(fuhgl::math::cross(b1 - b0, tip - b0)); // CCW front face
     for (int side = 0; side < 2; ++side) { // double-sided (see addLeafKite)
         const Vec3 nn = side == 0 ? n : -n;
         pushVertex(md, b0, nn, color, u, wet);
@@ -617,6 +732,7 @@ VegetationMesh generatePalm(const GrowthForm& form0, const VegetationParams& p) 
         }
     }
     out.height = H;
+    shadeCrown(out);
     return out;
 }
 } // namespace
@@ -684,7 +800,13 @@ VegetationMesh VegetationGenerator::generate(const VegetationParams& p) const {
                                                  nd.pos.z * mat.barkCrackScale);
         const float darken = smoothstep01(0.45f, 0.85f, crack) * (0.25f + 0.75f * radiusFactor);
         col = col * (1.f - 0.55f * darken);
-        addCylinder(out.branches, par.pos, nd.pos, par.radius, nd.radius, 6, col, mat.moss,
+        // root flare: the trunk widens into the roots over the lowest ~6 % of the height
+        constexpr float flare = 1.7f;
+        const float r0 = par.parent < 0 ? par.radius * flare : par.radius;
+        const float r1 = par.parent < 0 ? nd.radius * (1.f + 0.25f * (flare - 1.f)) : nd.radius;
+        // smoother trunks: more sides for thick limbs (5 on twigs .. 12 on the trunk)
+        const int sides = std::max(5, std::min(12, 5 + static_cast<int>(radiusFactor * 9.f)));
+        addCylinder(out.branches, par.pos, nd.pos, r0, r1, sides, col, mat.moss,
                     mat.mossCoverage, radiusFactor, windDir);
     }
 
@@ -707,32 +829,34 @@ VegetationMesh VegetationGenerator::generate(const VegetationParams& p) const {
         if (leafBudget <= 0) break;
         const Vec3 dir = fuhgl::math::normalize(nd.pos - tree.nodes[nd.parent].pos);
         const Vec3 tint0 = leafTint(mat, nd.age, mat.autumn);
-        const Vec3 col{tint0.x * form.leafHue.x, tint0.y * form.leafHue.y, tint0.z * form.leafHue.z};
+        const Vec3 colBase{tint0.x * form.leafHue.x, tint0.y * form.leafHue.y, tint0.z * form.leafHue.z};
         const int cluster = hasLivingChild ? std::max(1, form.leavesPerTwig - 1) : form.leavesPerTwig;
         for (int lk = 0; lk < cluster && leafBudget > 0; ++lk, --leafBudget) {
         const float size = form.leafSize * rng.range(0.85f, 1.15f);
+        // per-leaf variation: brightness + a slight yellow/blue-green hue shift (no two leaves alike)
+        const float bright = rng.range(0.86f, 1.12f), hueShift = rng.range(-0.06f, 0.06f);
+        const Vec3 col{colBase.x * bright * (1.f + hueShift), colBase.y * bright, colBase.z * bright * (1.f - hueShift)};
         const Vec3 lpos = nd.pos + Vec3{rng.nextf() - 0.5f, rng.nextf() - 0.5f, rng.nextf() - 0.5f} * (form.leafSize * 0.6f);
         Vec3 perp = fuhgl::math::cross(dir, {rng.nextf() - 0.5f, rng.nextf() - 0.5f, rng.nextf() - 0.5f});
         if (fuhgl::math::lengthSq(perp) < 1e-6f) perp = fuhgl::math::cross(dir, {0.f, 1.f, 0.f});
         perp = fuhgl::math::normalize(perp);
         const float wet = wetSideFactor(fuhgl::math::normalize(dir + Vec3{0.f, 0.4f, 0.f}), windDir);
         switch (form.leaf) {
-            case LeafMorphology::Broad: {
-                // two crossed horizontal-ish kites
-                const Vec3 outDir = fuhgl::math::normalize(perp + dir * 0.35f);
-                const Vec3 side = fuhgl::math::normalize(fuhgl::math::cross(outDir, {0.f, 1.f, 0.f}));
-                addLeafKite(out.leaves, lpos, outDir, side, size, 0.55f, 0.f, 0.15f, col, nd.age, wet);
-                addLeafKite(out.leaves, lpos, side, outDir, size, 0.55f, 0.f, 0.15f, col, nd.age, wet);
-                break;
-            }
+            case LeafMorphology::Broad:
             case LeafMorphology::DripTip: {
-                // huge thin leaf with a long drooping drip tip (rain runs off)
-                const Vec3 outDir = fuhgl::math::normalize(perp + dir * 0.2f);
-                const Vec3 side = fuhgl::math::normalize(fuhgl::math::cross(outDir, {0.f, 1.f, 0.f}));
-                addLeafKite(out.leaves, lpos, outDir, side, size, 0.62f, form.dripTip * 1.8f,
-                            form.dripTip * 0.9f, col, nd.age, wet);
-                addLeafKite(out.leaves, lpos, side, outDir, size * 0.8f, 0.5f, form.dripTip * 1.4f,
-                            form.dripTip * 0.7f, col, nd.age, wet);
+                // two shaped leaves per cluster slot, spread around the twig and turned up toward
+                // the light (phototropism); the blade plane is nearly horizontal with a random tilt
+                const float drip = form.leaf == LeafMorphology::DripTip ? form.dripTip : 0.f;
+                for (int k = 0; k < 2; ++k) {
+                    Vec3 outDir = fuhgl::math::normalize(rotateAroundAxis(perp, dir, k * 2.3f) + dir * 0.3f +
+                                                         Vec3{0.f, 0.15f, 0.f});
+                    Vec3 side = fuhgl::math::cross(outDir, {0.f, 1.f, 0.f});
+                    if (fuhgl::math::lengthSq(side) < 1e-6f) side = perp;
+                    side = fuhgl::math::normalize(rotateAroundAxis(fuhgl::math::normalize(side), outDir, rng.range(-0.6f, 0.6f)));
+                    const float sz = size * (k == 0 ? 1.f : 0.85f);
+                    addLeaf(out.leaves, lpos, outDir, side, sz, drip > 0.f ? 0.36f : 0.32f, drip * 1.6f,
+                            0.18f + drip * 0.8f, rng.range(0.12f, 0.3f), col, nd.age, wet);
+                }
                 break;
             }
             case LeafMorphology::Needle: {
@@ -751,6 +875,7 @@ VegetationMesh VegetationGenerator::generate(const VegetationParams& p) const {
         }
         }
     }
+    shadeCrown(out);
     return out;
 }
 
