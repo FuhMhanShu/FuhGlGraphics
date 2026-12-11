@@ -15,6 +15,7 @@
 #include "../render/decals.hpp"
 #include "../render/fire.hpp"
 #include "../render/glass.hpp"
+#include "../water/flow_water.hpp"
 #include "effects.hpp"
 #include "node.hpp"
 #include "runtime_view.hpp"
@@ -68,6 +69,7 @@ struct FrameData {
     const weather::WeatherSystem* weather = nullptr;               ///< G38 weather state (first WeatherComponent in the graph wins)
     std::vector<render::FireSource> fires;                         ///< G44 fires (FireComponent) -> DeferredRenderer::setFires
     std::vector<render::GlassItem> glass;                          ///< G45 glass items (GlassComponent) -> DeferredRenderer::setGlass
+    std::vector<water::FlowWaterItem> flowWater;                   ///< Water 2.0 rivers/waterfalls (FlowWaterComponent) -> DeferredRenderer::setFlowWater
     std::vector<render::InstanceBatch*> instanceBatches;           ///< C2 culled instancing (Instancing::culled) -> DeferredRenderer::setInstanceBatches
 };
 

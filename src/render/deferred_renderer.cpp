@@ -13,6 +13,7 @@
 #include <fuhglgraphics/render/ssr.hpp>
 #include <fuhglgraphics/particles/particle_system.hpp>
 #include <fuhglgraphics/probes/light_probes.hpp>
+#include <fuhglgraphics/water/flow_water.hpp>
 #include <fuhglgraphics/water/water_surface.hpp>
 #include <fuhglgraphics/weather/weather.hpp>
 
@@ -122,6 +123,7 @@ struct DeferredRenderer::Impl {
     fuhgl::Texture reflDepth{fuhgl::Texture::Target::Tex2D};
     int reflW = 0, reflH = 0;
     fuhgl::render::Material reflSkyMat, reflMat, waterMat;
+    fuhgl::render::Material flowWaterMat; // Water 2.0 rivers / waterfalls
     fuhgl::UniformBuffer lightsUbo;
     fuhgl::VertexArray fsVao;
     fuhgl::render::RenderGraph post;
@@ -196,7 +198,7 @@ bool DeferredRenderer::createInternal() {
         &Impl::ssrMat, &Impl::bloomMat, &Impl::flareMat, &Impl::volumetricMat, &Impl::taaMat,
         &Impl::upscaleMat, &Impl::dofMat, &Impl::tonemapMat, &Impl::exposureMat, &Impl::copyMat, &Impl::decalMat,
         &Impl::giMat, &Impl::caMat, &Impl::comicMat, &Impl::glassMat, &Impl::fireMat, &Impl::hazeMat,
-        &Impl::reflSkyMat, &Impl::reflMat, &Impl::waterMat, &Impl::impostorMat};
+        &Impl::reflSkyMat, &Impl::reflMat, &Impl::waterMat, &Impl::impostorMat, &Impl::flowWaterMat};
     constexpr std::size_t kProgramCount = sizeof(kPrograms) / sizeof(kPrograms[0]);
     std::vector<fuhgl::render::Material> keptPrograms;
     bool keptSkin = false, keptImpostor = false;
@@ -382,6 +384,7 @@ bool DeferredRenderer::createInternal() {
         // G13 water shaders (reflection geometry + water surface), G45 glass mesh shader
         if (!build(im.reflMat, "reflection", "deferred/reflection.vert", "deferred/reflection.frag") ||
             !build(im.waterMat, "water", "deferred/water.vert", "deferred/water.frag") ||
+            !build(im.flowWaterMat, "flow water", "deferred/flow_water.vert", "deferred/flow_water.frag") ||
             !build(im.glassMat, "glass", "deferred/glass.vert", "deferred/glass.frag"))
             return false;
     }
@@ -687,6 +690,7 @@ bool DeferredRenderer::buildPostGraph() {
     rg.resource("hdrG", iw, ih, fuhgl::gl::GL_RGBA16F); // G34: hdr + screen-space GI
     rg.resource("hdrS", iw, ih, fuhgl::gl::GL_RGBA16F); // G16: hdrG + screen-space reflections
     rg.resource("hdrW", iw, ih, fuhgl::gl::GL_RGBA16F); // hdr + G13 water
+    rg.resource("hdrFw", iw, ih, fuhgl::gl::GL_RGBA16F); // hdrW + Water 2.0 rivers / waterfalls
     rg.resource("hdrP", iw, ih, fuhgl::gl::GL_RGBA16F); // hdrW + G5 particles
     rg.resource("hdrFi", iw, ih, fuhgl::gl::GL_RGBA16F); // G44: hdrP + volumetric fire
     rg.resource("hdrH", iw, ih, fuhgl::gl::GL_RGBA16F);  // G44: + heat haze
@@ -713,7 +717,9 @@ bool DeferredRenderer::buildPostGraph() {
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawSsr(ctx); });
     rg.pass("water", {"hdrS", "gDepth", "refl"}, {"hdrW"}, // G13 water shades the SSR result
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawWater(ctx); });
-    rg.pass("particles", {"hdrW", "gDepth"}, {"hdrP"},
+    rg.pass("flowWater", {"hdrW", "gDepth"}, {"hdrFw"}, // Water 2.0: rivers + waterfalls refract the lake
+                    [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawFlowWater(ctx); });
+    rg.pass("particles", {"hdrFw", "gDepth"}, {"hdrP"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawParticles(ctx); });
     rg.pass("fire", {"hdrP", "gDepth"}, {"hdrFi"}, // G44 volumetric flames after the particles
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawFire(ctx); });
@@ -807,6 +813,7 @@ bool DeferredRenderer::buildPostGraph() {
     rule("gi", [this] { return effectEnabled(Effect::Gi); }, true);
     rule("ssr", [this] { return effectEnabled(Effect::Ssr); }, true);
     rule("water", [this] { return curWater_ != nullptr; }, true);
+    rule("flowWater", [this] { return flowWaterActive_; }, true);
     rule("particles", [this] {
         return effectEnabled(Effect::Particles) && curParticles_ && !curParticles_->empty();
     }, true);
@@ -1302,7 +1309,7 @@ void DeferredRenderer::renderReflection(const fuhgl::render::SceneView& s,
     const fuhgl::gl::GLenum buf[1] = {fuhgl::gl::GL_COLOR_ATTACHMENT0};
     fuhgl::gl::drawBuffers(1, buf);
     fuhgl::gl::viewport(0, 0, im.reflW, im.reflH);
-    const float clear[4] = {s.fogColor.x, s.fogColor.y, s.fogColor.z, 1.f};
+    const float clear[4] = {s.fogColor.x, s.fogColor.y, s.fogColor.z, 0.f}; // alpha 0 = sky
     fuhgl::gl::clearBufferfv(fuhgl::gl::GL_COLOR, 0, clear);
     fuhgl::gl::clear(fuhgl::gl::ClearBit::Depth);
     fuhgl::gl::enable(fuhgl::gl::Cap::DepthTest);
@@ -1351,6 +1358,12 @@ void DeferredRenderer::renderReflection(const fuhgl::render::SceneView& s,
     prog.setUniform("uSunIrradiance", sunIrr);
     prog.setUniform("uFogColor", s.fogColor);
     prog.setUniform("uFogDensity", s.fogDensity);
+    {
+        const ReflSky rsGeo = reflectionSky();
+        prog.setUniform("uSkyTop", rsGeo.top);
+        prog.setUniform("uSkyBottom", rsGeo.bottom);
+        prog.setUniform("uSkyScale", rsGeo.scale);
+    }
     for (const fuhgl::render::DrawItem& item : s.items) {
         if (curWater_ && item.mesh == &curWater_->mesh()) continue; // no water in its own reflection
         const fuhgl::render::Mesh* mesh = fuhgl::render::resolveLodMesh(item, s.camera->eye(), s.lodEnabled);
@@ -1634,6 +1647,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     // upstream resource directly) — a fullscreen copy pass still costs frame time
     // G44/G45: skip the glass/fire/haze passes entirely when nothing uses them this frame
     glassActive_ = effectEnabled(Effect::Glass) && glass_ && !glass_->empty();
+    flowWaterActive_ = effectEnabled(Effect::Water) && flowWater_ && !flowWater_->empty();
     {
         bool anyVisible = false;
         if (fires_)
@@ -1810,6 +1824,85 @@ void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
     w.mesh().draw();
 }
 
+// Water 2.0 flowing-water pass: hdrW -> hdrFw. Copies the lit scene (+ the planar water),
+// then shades every river ribbon / waterfall curtain on top (back to front): flow-mapped
+// ripples, screen-space + sky reflection, refraction absorbed along the real water thickness,
+// foam. Manual depth test against gDepth like the water pass (the post FBO has no depth).
+void DeferredRenderer::drawFlowWater(fuhgl::render::RenderGraph::PassContext& ctx) {
+    ctx.bindInput(0, chainSource("hdrW"));
+    ctx.bindInput(1, "gDepth");
+    Impl& im = *impl_;
+    drawFs(im.copyMat, [&](fuhgl::Program& p) { p.setUniform(p.uniformLocation("uSrc"), 0); });
+    if (!flowWaterActive_ || !curScene_) return;
+    auto& f = fuhgl::gl::functions();
+    const fuhgl::render::SceneView& s = *curScene_;
+    fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + kTextureUnitSkyCube);
+    f.glBindTexture(fuhgl::gl::GL_TEXTURE_CUBE_MAP, skyCube_ ? skyCube_->id() : im.dummyCube.id());
+    fuhgl::gl::disable(fuhgl::gl::Cap::DepthTest);
+    fuhgl::gl::disable(fuhgl::gl::Cap::Blend);
+    fuhgl::gl::disable(fuhgl::gl::Cap::CullFace); // curtains are seen from both sides
+    fuhgl::Program& p = im.flowWaterMat.program();
+    p.use();
+    p.setUniform(p.uniformLocation("uSceneHdr"), 0);
+    p.setUniform(p.uniformLocation("uGDepth"), 1);
+    p.setUniform(p.uniformLocation("uSkyCube"), kTextureUnitSkyCube);
+    const ReflSky rs = reflectionSky();
+    p.setUniform(p.uniformLocation("uUseSkyCube"), rs.useCube ? 1 : 0);
+    p.setUniform("uSkyTop", rs.top);
+    p.setUniform("uSkyBottom", rs.bottom);
+    p.setUniform("uSkyScale", rs.scale);
+    p.setUniform("uSunCos", s.sunCos);
+    p.setUniform("uSunDir", s.sunDirection);
+    p.setUniform("uSunColor", s.sunColor);
+    p.setUniform("uAmbient", s.ambient);
+    p.setUniform("uFogColor", s.fogColor);
+    p.setUniform("uFogDensity", s.fogDensity);
+    {
+        const float sky = curWeather_ ? curWeather_->environmentLightScale() : 1.f;
+        p.setUniform("uFoamLight", std::min(1.f, std::max(sky, curWeather_ ? curWeather_->sunIntensity() / 3.f : 1.f)));
+    }
+    const fuhgl::math::Mat4 vp = s.camera->viewProj(s.aspect);
+    p.setUniform("uViewProj", fuhgl::math::jitterViewProj(vp, s.jitter));
+    p.setUniform("uViewProjPlain", vp);
+    p.setUniform("uInvViewProj", vp.inverse());
+    const fuhgl::math::Vec3 eye = s.camera->eye();
+    p.setUniform("uCamPos", eye);
+    p.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
+                                                   static_cast<float>(internalHeight_)));
+    std::vector<const water::FlowWaterItem*> order;
+    for (const water::FlowWaterItem& it : *flowWater_)
+        if (it.mesh) order.push_back(&it);
+    auto dist2 = [&](const water::FlowWaterItem* it) {
+        const fuhgl::math::Vec3 o{it->model(3, 0), it->model(3, 1), it->model(3, 2)};
+        const fuhgl::math::Vec3 d = o - eye;
+        return fuhgl::math::dot(d, d);
+    };
+    std::stable_sort(order.begin(), order.end(),
+                     [&](const water::FlowWaterItem* a, const water::FlowWaterItem* b) { return dist2(a) > dist2(b); });
+    for (const water::FlowWaterItem* it : order) {
+        const water::FlowWaterMaterial& m = it->material;
+        p.setUniform("uModel", it->model);
+        p.setUniform("uNormalMat", fuhgl::math::Mat3{it->model}.inverse().transpose());
+        p.setUniform("uTime", it->time);
+        p.setUniform("uShallowColor", m.shallowColor);
+        p.setUniform("uDeepColor", m.deepColor);
+        p.setUniform("uExtinction", m.extinction);
+        p.setUniform("uFoamColor", m.foamColor);
+        p.setUniform("uFresnelF0", m.fresnelF0);
+        p.setUniform("uReflectionStrength", m.reflectionStrength);
+        p.setUniform("uRippleScale", m.rippleScale);
+        p.setUniform("uNormalStrength", m.normalStrength);
+        p.setUniform("uFlowCycle", std::max(m.flowCycle, 0.05f));
+        p.setUniform("uSpeedScale", m.speedScale);
+        p.setUniform("uFoamStrength", m.foamStrength);
+        p.setUniform("uEdgeFade", std::max(m.edgeFade, 1e-3f));
+        p.setUniform("uRefractionDistortion", m.refractionDistortion);
+        p.setUniform("uGlintPower", m.glintPower);
+        p.setUniform(p.uniformLocation("uSsrSteps"), std::clamp(m.ssrSteps, 0, 64));
+        it->mesh->draw();
+    }
+}
+
 // G45 glass pass: (hdrH | hdrFi | hdrP) -> hdrGl. Copies the lit scene (+ water, particles,
 // fire, haze), then shades every glass item (back to front) on top: refraction samples the
 // copy, so glass refracts everything behind it. Manual depth test against gDepth like the water pass (the post FBO has no depth).
@@ -1974,7 +2067,7 @@ void DeferredRenderer::drawHaze(fuhgl::render::RenderGraph::PassContext& ctx) {
 }
 
 void DeferredRenderer::drawParticles(fuhgl::render::RenderGraph::PassContext& ctx) {
-    ctx.bindInput(0, chainSource("hdrW")); // lighting + G13 water
+    ctx.bindInput(0, chainSource("hdrFw")); // lighting + G13 water + Water 2.0 rivers
     ctx.bindInput(1, "gDepth");
     Impl& im = *impl_;
     drawFs(im.copyMat, [&](fuhgl::Program& p) { p.setUniform(p.uniformLocation("uSrc"), 0); });

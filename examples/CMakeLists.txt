@@ -269,3 +269,20 @@ target_link_libraries(fuhglgraphics_atmosphere_screenshot PRIVATE fuhglgraphics)
 # P4: vegetation wind + impostors screenshot tool (docs/images/p4_vegetation_*.png)
 add_executable(fuhglgraphics_vegetation_screenshot vegetation_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_vegetation_screenshot PRIVATE fuhglgraphics)
+
+add_executable(fuhglgraphics_grown_world_screenshot grown_world_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_grown_world_screenshot PRIVATE fuhglgraphics)
+
+# Apocalypse showcase: golden-hour mountain lake (ridged peaks with snow, cumulus sky + IBL,
+# god rays, volumetric haze, G13 water mirror, G37 trees + instanced grass) overrun by a
+# G32 zombie horde out of a burning village (G44 fires, soot plumes, embers, fire light),
+# CSM/SSAO/SSR/bloom/heat haze/TAA + a G40 grade pass — one hero shot, headless to PNG.
+add_executable(fuhglgraphics_apocalypse_showcase apocalypse_showcase/main.cpp)
+target_link_libraries(fuhglgraphics_apocalypse_showcase PRIVATE fuhglgraphics)
+
+# Water 2.0 river showcase: water::traceRiver() (steepest descent + meander, Manning speed,
+# continuity widths, waterfall detection with ballistic curtains + plunge pools), RiverCarver
+# (bed/banks/pools cut into the height field), FlowWaterComponent (flow-mapped ripples, SSR +
+# sky reflection, absorption, foam), planar lake, spray/mist particles — headless to PNG.
+add_executable(fuhglgraphics_river_screenshot river_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_river_screenshot PRIVATE fuhglgraphics)

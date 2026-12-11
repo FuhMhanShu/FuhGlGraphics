@@ -9,6 +9,11 @@
 /// pebbles, stalagmites (stalactites with a closed ceiling), period light props
 /// and a few containers. CPU only, no GL, no engine/ECS types.
 ///
+/// PA-3d (optional): an underground stream carved into the floor, fed by a
+/// waterfall at a spring and falling in cascades through the tunnels into an end
+/// pool; crystal grottos and glowing fungi (with colored lights); drip spots and
+/// fog banks as data for particle / volumetric effects.
+///
 /// Conventions: meters, Y up. All meshes are world-space, indexed and
 /// vertex-colored (strata, damp streaks, moss, wet darkening and crevice
 /// occlusion are baked into the colors). Suggested PBR values per mesh are in
@@ -22,7 +27,7 @@
 
 namespace fuhglgraphics::procedural {
 
-inline constexpr unsigned kCaveLevelGeneratorVersion = 1;
+inline constexpr unsigned kCaveLevelGeneratorVersion = 2;
 
 /// Stable order; append only.
 enum class CaveChamberType { Entrance = 0, Exit, Grotto, Hall, Pool };
@@ -47,6 +52,12 @@ struct CaveLevelParams {
     float cutawayHeight = 2.8f;        ///< 0 = closed ceiling, else 2..10 m above the floor (open view)
     float voxelSize = .3f;             ///< .15..1, marching cubes resolution
     float shellThickness = 1.8f;       ///< .8..4, rock thickness around the voids
+    // PA-3d additions (defaults keep the PA-1c look)
+    bool river = false;                ///< underground stream: spring waterfall, channel, cascades, end pool
+    float crystals = 0;                ///< 0..1 share of chambers that become crystal grottos
+    float mushrooms = 0;               ///< 0..1 share of chambers with glowing fungi
+    float drips = .5f;                 ///< 0..1 drip spots (data for particle effects)
+    float fog = .4f;                   ///< 0..1 low fog banks over water (data for volumetric fog)
 };
 
 struct CaveChamber {
@@ -74,8 +85,35 @@ struct CavePuddle {
 };
 
 struct CaveMaterial {
-    std::string name;                  ///< "rock", "wet_floor", "slick_stone", "formation", "water"
+    std::string name;                  ///< "rock", "wet_floor", "slick_stone", "formation", "water", "flow", "crystal", "fungus"
     float metallic = 0, roughness = .9f;
+    fuhgl::math::Vec3 emissive{};      ///< glow added to the lit color (crystals, fungi)
+};
+
+/// Underground stream (river == true). Water runs from a waterfall at the spring
+/// down through tunnels into an end pool; the water level never rises downstream.
+struct CaveStream {
+    std::vector<fuhgl::math::Vec3> path;  ///< water surface center line, upstream -> downstream
+    std::vector<float> width;             ///< water width per path point
+    std::vector<unsigned> chambers;       ///< chambers the stream passes, in order
+    fuhgl::math::Vec3 springTop{};        ///< where the waterfall leaves the rock
+    fuhgl::math::Vec3 springFoot{};       ///< plunge pool surface center
+    fuhgl::math::Vec3 mouth{};            ///< end pool surface center
+    float fallHeight = 0;
+};
+
+/// A drip spot: drops fall from `source` to `impact` every `interval` seconds.
+struct CaveDrip {
+    fuhgl::math::Vec3 source{}, impact{};
+    float interval = 1.5f;
+    bool intoWater = false;               ///< impact on a water surface (ripple rings)
+    unsigned chamber = 0;
+};
+
+/// Low fog bank (e.g. for a volumetric fog pass or particles).
+struct CaveFog {
+    fuhgl::math::Vec3 center{};           ///< base center (on the water / floor)
+    float radius = 2.f, height = .8f, density = .3f;
 };
 
 struct CaveLevel {
@@ -90,8 +128,15 @@ struct CaveLevel {
     fuhgl::render::MeshData stones;    ///< boulders and pebbles, slick
     fuhgl::render::MeshData formations;///< stalagmites / stalactites
     fuhgl::render::MeshData water;     ///< puddle and pool surfaces
-    std::vector<CaveMaterial> materials; ///< same order as the five meshes above
-    std::vector<AssetSocket> sockets;  ///< entrance, exit, chamber/<id>/center, chamber/<id>/spawn_<n>, tunnel/<id>
+    fuhgl::render::MeshData flow;      ///< stream ribbon and waterfall sheet (v = distance downstream, for scrolling)
+    fuhgl::render::MeshData crystals;  ///< crystal clusters (bright vertex colors)
+    fuhgl::render::MeshData fungi;     ///< mushrooms (glowing caps)
+    std::vector<CaveMaterial> materials; ///< same order as the eight meshes above
+    std::vector<CaveStream> streams;
+    std::vector<CaveDrip> drips;
+    std::vector<CaveFog> fog;
+    std::vector<AssetSocket> sockets;  ///< entrance, exit, chamber/<id>/center, chamber/<id>/spawn_<n>, tunnel/<id>, spring, river_mouth
+    std::vector<unsigned> crystalChambers, fungalChambers;
     AssetBounds bounds;                ///< all cave meshes
     std::uint64_t topologyHash = 0;    ///< version + chamber graph + floor levels
     std::uint64_t contentHash = 0;     ///< topology + meshes + placements

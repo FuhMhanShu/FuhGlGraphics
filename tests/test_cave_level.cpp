@@ -159,8 +159,8 @@ void props(const CaveLevel& d) {
 }
 
 void outputs(const CaveLevel& d) {
-    CHECK((d.materials.size()) == (static_cast<std::size_t>(5)));
-    const MeshData* meshes[] = {&d.rock, &d.floor, &d.stones, &d.formations, &d.water};
+    CHECK((d.materials.size()) == (static_cast<std::size_t>(8)));
+    const MeshData* meshes[] = {&d.rock, &d.floor, &d.stones, &d.formations, &d.water, &d.flow, &d.crystals, &d.fungi};
     for (const MeshData* m : meshes) CHECK(validMesh(*m, d.bounds));
     CHECK(d.rock.indices.size() > 3000);
     CHECK(d.floor.indices.size() > 3000);
@@ -271,6 +271,76 @@ void variants() {
     }
 }
 
+/// PA-3d: stream, crystals, fungi, drips and fog.
+void features() {
+    for (unsigned seed : {7u, 21u, 3u}) {
+        CaveLevelParams p;
+        p.seed = seed;
+        p.river = true;
+        p.crystals = .6f;
+        p.mushrooms = .6f;
+        p.drips = 1;
+        p.fog = 1;
+        CaveLevel d;
+        CHECK(generate(p, d));
+        structure(p, d);
+        outputs(d);
+        passable(d, p.cutawayHeight);
+        props(d);
+        CHECK(d.streams.size() == 1);
+        if (d.streams.empty()) continue;
+        const CaveStream& st = d.streams.front();
+        CHECK(st.path.size() > 10);
+        CHECK(st.path.size() == st.width.size());
+        CHECK(st.chambers.size() >= 2);
+        // Water never flows uphill; it runs below the surrounding floor.
+        for (std::size_t i = 1; i < st.path.size(); ++i) CHECK(st.path[i].y <= st.path[i - 1].y + 1e-4f);
+        for (std::size_t i = 0; i < st.path.size(); i += 5) {
+            const Vec3 q = st.path[i];
+            const float down = castCave(d, q + Vec3{0, .05f, 0}, {0, -1, 0});
+            CHECK(down > .05f && down < 1.5f);  // channel bed below the water
+        }
+        CHECK(st.fallHeight > 1.5f);
+        CHECK(st.springTop.y > st.springFoot.y + 1.5f);
+        CHECK(!d.flow.indices.empty());
+        CHECK(socket(d, "spring") != nullptr && socket(d, "river_mouth") != nullptr);
+        // Plunge pool and end pool exist as water surfaces.
+        bool springPool = false, endPool = false;
+        for (const auto& pd : d.puddles) {
+            springPool = springPool || std::hypot(pd.center.x - st.springFoot.x, pd.center.z - st.springFoot.z) < .5f;
+            endPool = endPool || std::hypot(pd.center.x - st.mouth.x, pd.center.z - st.mouth.z) < .5f;
+        }
+        CHECK(springPool && endPool);
+        // Props, stalagmites and spawns stay out of the stream.
+        for (const auto& pl : d.props)
+            for (std::size_t i = 0; i < st.path.size(); ++i)
+                CHECK(std::hypot(pl.position.x - st.path[i].x, pl.position.z - st.path[i].z) > st.width[i] * .5f);
+        CHECK(!d.crystalChambers.empty());
+        CHECK(!d.fungalChambers.empty());
+        CHECK(!d.crystals.indices.empty());
+        CHECK(!d.fungi.indices.empty());
+        CHECK(d.materials[6].emissive.x > 0 && d.materials[7].emissive.x > 0);
+        for (unsigned id : d.crystalChambers)
+            for (unsigned f : d.fungalChambers) CHECK(id != f);
+        CHECK(!d.drips.empty());
+        for (const auto& dp : d.drips) {
+            CHECK(dp.source.y > dp.impact.y + .5f);
+            CHECK(dp.interval > 0);
+            CHECK(dp.chamber < d.chambers.size());
+        }
+        CHECK(!d.fog.empty());
+        for (const auto& fg : d.fog) CHECK(fg.radius > 0 && fg.density > 0 && fg.density <= 1);
+    }
+    // Defaults: no stream, no crystals, no fungi; drips/fog off when 0.
+    CaveLevelParams q;
+    q.drips = 0;
+    q.fog = 0;
+    CaveLevel d;
+    CHECK(generate(q, d));
+    CHECK(d.streams.empty() && d.flow.indices.empty() && d.crystals.indices.empty() && d.fungi.indices.empty());
+    CHECK(d.drips.empty() && d.fog.empty());
+}
+
 void invalid() {
     std::string error;
     CaveLevel d;
@@ -291,6 +361,8 @@ void invalid() {
     p = {}; p.wetness = 1.5f; rejects(p);
     p = {}; p.heightVariation = -1; rejects(p);
     p = {}; p.shellThickness = 5; rejects(p);
+    p = {}; p.crystals = 2; rejects(p);
+    p = {}; p.fog = -1; rejects(p);
 }
 }  // namespace
 
@@ -299,6 +371,7 @@ int main() {
     determinism();
     level();
     variants();
+    features();
     invalid();
     std::printf("cave_level: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
     return fuhglgraphicstest::failures() ? 1 : 0;

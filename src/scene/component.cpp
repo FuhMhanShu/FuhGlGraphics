@@ -140,6 +140,11 @@ void GlassComponent::fill(const Node& node, FrameData& frame) const {
     frame.glass.push_back(render::GlassItem{mesh, node.worldMatrix() * localOffset, material});
 }
 
+void FlowWaterComponent::fill(const Node& node, FrameData& frame) const {
+    if (!mesh) return;
+    frame.flowWater.push_back(water::FlowWaterItem{mesh, node.worldMatrix() * localOffset, material, time});
+}
+
 void WaterComponent::fill(const Node& node, FrameData& frame) const {
     frame.view.items.push_back(fuhgl::render::DrawItem{&surface.mesh(), nullptr, node.worldMatrix()});
     frame.materialIds.push_back(0);

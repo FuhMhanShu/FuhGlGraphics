@@ -17,6 +17,7 @@ int main() {
     runAnimTests();
     runProbesTests();
     runWaterTests();
+    runWaterFlowTests();
     runFxPhysicsTests();
     runSsaoTests();
     runSsrTests();
