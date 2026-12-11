@@ -25,6 +25,7 @@ add_executable(fuhglgraphics_tests
     test_tonemap.cpp
     test_surface_layers.cpp
     test_atmosphere.cpp
+    test_vegetation_wind.cpp
     test_parallax.cpp
     test_hbao.cpp
     test_procedural_noise.cpp
@@ -500,3 +501,9 @@ add_executable(fuhglgraphics_gl_smoke_atmosphere gl_smoke_atmosphere.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_atmosphere PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_atmosphere COMMAND fuhglgraphics_gl_smoke_atmosphere)
 set_tests_properties(fuhglgraphics_gl_smoke_atmosphere PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# P4: vegetation wind + impostors.
+add_executable(fuhglgraphics_gl_smoke_vegetation gl_smoke_vegetation.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_vegetation PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_vegetation COMMAND fuhglgraphics_gl_smoke_vegetation)
+set_tests_properties(fuhglgraphics_gl_smoke_vegetation PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)

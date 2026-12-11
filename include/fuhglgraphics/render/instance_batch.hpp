@@ -20,6 +20,10 @@
 ///   GPU path: one culler per level with adjacent distance bands (FuhGLCore F49, compute);
 ///   without F49 LOD batches use the CPU path. Shadows use level 0 for all instances.
 ///
+/// - P4: `wind` bends the instances in the wind (Effect::VegetationWind); setImpostor() adds a
+///   far distance band drawn as camera-facing impostor quads (Effect::Impostors, see
+///   render/impostor.hpp). While impostors are inactive every instance is drawn as mesh.
+///
 /// Used through DeferredRenderer::setInstanceBatches().
 
 #include <fuhgl/math.hpp>
@@ -35,6 +39,8 @@ class LodMesh;
 } // namespace fuhgl::render
 
 namespace fuhglgraphics::render {
+
+class Impostor;
 
 class InstanceBatch {
 public:
@@ -61,6 +67,22 @@ public:
     std::uint32_t materialId = 0;
     float subsurface = 0.f;
     bool castShadow = true;
+    float wind = 0.f; ///< P4: vegetation wind bend (0 = rigid; grass ~1.5, shrubs ~0.3, trees ~0.05)
+
+    // --- P4 impostors ---------------------------------------------------------------------------
+    /// @brief Draws instances farther than `distance` (world sphere centre to camera) as quads
+    /// of `impostor` (baked, must outlive the batch) while active. nullptr removes the band.
+    void setImpostor(const Impostor* impostor, float distance);
+    const Impostor* impostor() const;
+    float impostorDistance() const;
+    /// @brief Called by the renderer before cull(): whether the impostor band is used this frame
+    /// (`distanceScale` multiplies the distance).
+    void setImpostorsActive(bool on, float distanceScale = 1.f);
+    bool impostorsActive() const;
+    /// @brief Instanced draw of the visible impostor quads (bound program: deferred/impostor.vert).
+    void drawImpostors() const;
+    /// @brief Visible impostors of the last cull() (GPU path: synchronizes).
+    int visibleImpostors();
 
     Path path() const { return path_; }
     int instanceCount() const { return count_; }
@@ -99,6 +121,7 @@ private:
     fuhgl::render::Mesh* mesh_ = nullptr;
     Path path_ = Path::None;
     bool setupLevels(int maxInstances, bool allowGpu);
+    void applyBands();
     int max_ = 0, count_ = 0, visible_ = 0;
     std::uint32_t uploads_ = 0;
     fuhgl::math::Vec4 bounds_{0.f, 0.f, 0.f, 0.f};

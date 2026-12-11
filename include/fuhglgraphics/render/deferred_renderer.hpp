@@ -34,6 +34,8 @@
 #include "render_graph_info.hpp"
 #include "camera_exposure.hpp"
 #include "atmosphere.hpp"
+#include "impostor.hpp"
+#include "vegetation_wind.hpp"
 #include "surface_layers.hpp"
 #include "tonemap.hpp"
 #include "wetness.hpp"
@@ -537,6 +539,15 @@ public:
     /// @brief P3 cloud shadows (Effect::CloudShadows, off by default): needs the volumetric
     /// cloud layer of Effect::Sky (volumetricClouds) and a cloud coverage (weather).
     CloudShadowSettings cloudShadows;
+    /// @brief P4 vegetation wind (Effect::VegetationWind, off by default): bends batches with
+    /// InstanceBatch::wind > 0 and draw items of `vegetationWind.materialMask`. CPU twin:
+    /// render/vegetation_wind.hpp.
+    VegetationWindSettings vegetationWind;
+    /// @brief P4 impostors (Effect::Impostors, off by default): batches with an impostor
+    /// (InstanceBatch::setImpostor) draw far instances as baked quads.
+    ImpostorSettings impostors;
+    /// @brief P4: wind clock in seconds (advanced by the frame time; set it for reproducible frames).
+    float windTime = 0.f;
 
     /// @brief G38 bridge waterline (rides on Effect::Weathering): in the lighting pass, bridge
     /// meshes (G-buffer material ID 10) get a dark, wet (low roughness), algae/moss-covered band
@@ -767,6 +778,9 @@ private:
     bool surfaceWearEnabled_ = false;   ///< Effect::SurfaceWear (off by default)
     bool atmosphereEnabled_ = false;    ///< Effect::Atmosphere (off by default)
     bool cloudShadowsEnabled_ = false;  ///< Effect::CloudShadows (off by default)
+    bool vegetationWindEnabled_ = false; ///< Effect::VegetationWind (off by default)
+    bool impostorsEnabled_ = false;      ///< Effect::Impostors (off by default)
+    float windPrevTime_ = 0.f;           ///< P4: wind clock of the previous frame (motion vectors)
     fuhgl::math::Vec3 atmCloudLit_{1.f, 1.f, 1.f};   ///< P3: per-frame cloud colours (CPU, render())
     fuhgl::math::Vec3 atmCloudShade_{0.3f, 0.33f, 0.4f};
     const std::vector<GlassItem>* glass_ = nullptr;  ///< G45 glass items (setGlass)

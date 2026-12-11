@@ -58,10 +58,12 @@ enum class Effect {
     SurfaceWear,    ///< P2 material weathering: edge wear, cavity grime, moss, dust on a material-ID mask (lighting pass, DeferredRenderer::surfaceWear)
     Atmosphere,     ///< P3 physical atmosphere: Rayleigh/Mie/ozone sky, aerial perspective, sun-light tint, sky ambient (lighting pass, DeferredRenderer::atmosphere)
     CloudShadows,   ///< P3 cloud shadows: the volumetric cloud layer of Effect::Sky attenuates the sun light (lighting pass, DeferredRenderer::cloudShadows)
+    VegetationWind, ///< P4 vegetation wind: vertex bending of batches with InstanceBatch::wind > 0 and of masked materials (G-buffer pass, DeferredRenderer::vegetationWind)
+    Impostors,      ///< P4 impostors: far instances of batches with an impostor drawn as baked camera-facing quads (G-buffer pass, DeferredRenderer::impostors)
 };
 
 /// @brief Number of Effect values.
-constexpr int kEffectCount = 41;
+constexpr int kEffectCount = 43;
 
 /// @brief Human-readable name of an Effect (for logs/warnings).
 inline const char* effectName(Effect e) {
@@ -107,6 +109,8 @@ inline const char* effectName(Effect e) {
         case Effect::SurfaceWear: return "surface wear";
         case Effect::Atmosphere: return "atmosphere";
         case Effect::CloudShadows: return "cloud shadows";
+        case Effect::VegetationWind: return "vegetation wind";
+        case Effect::Impostors: return "impostors";
     }
     return "unknown";
 }

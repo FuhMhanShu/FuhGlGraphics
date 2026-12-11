@@ -265,3 +265,7 @@ target_link_libraries(fuhglgraphics_cave_level_screenshot PRIVATE fuhglgraphics)
 # P3: physical atmosphere + cloud shadows screenshot tool (docs/images/p3_atmosphere_*.png)
 add_executable(fuhglgraphics_atmosphere_screenshot atmosphere_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_atmosphere_screenshot PRIVATE fuhglgraphics)
+
+# P4: vegetation wind + impostors screenshot tool (docs/images/p4_vegetation_*.png)
+add_executable(fuhglgraphics_vegetation_screenshot vegetation_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_vegetation_screenshot PRIVATE fuhglgraphics)

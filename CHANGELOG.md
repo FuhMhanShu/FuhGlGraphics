@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (P4: vegetation wind and impostors)
+
+- `Effect::VegetationWind` ("vegetation wind"): vertex wind in the G-buffer pass for culled batches with `InstanceBatch::wind > 0` (`MeshEntry::wind`) and for draw items of `vegetationWind.materialMask`. It combines a height-weighted bend with gust waves along the wind, a per-plant sway and a per-vertex flutter, and keeps the stem length. Motion vectors include the sway (`vWindDelta`). Speed and direction follow the weather system when one is rendered. CPU twin `vegetationWindOffset()` in `render/vegetation_wind.hpp`, shader `deferred/vegetation_wind.glsl`; wind clock `DeferredRenderer::windTime`.
+- `Effect::Impostors` ("impostors"): `render::Impostor` bakes a mesh into an N-view atlas (albedo + coverage, normal + depth, premultiplied, mipmapped). `InstanceBatch::setImpostor()` (`MeshEntry::impostor` / `impostorDistance`) draws far instances as camera-facing quads with a view crossfade, mip-compensated alpha test and per-pixel depth (shadows, AO and fog see the crown). Split by camera distance on the GPU (culler distance bands) or on the CPU; with the effect off, all instances are meshes.
+- Both off by default; `kEffectCount` 41 → 43. Scene params `vegetationWind*` and `impostorDistanceScale`, and `MeshEntry` `wind` / `impostorDistance`, are serialized.
+- Tests: `fuhglgraphics_tests` (`test_vegetation_wind.cpp`) and the new `fuhglgraphics_gl_smoke_vegetation`. Screenshot tool `fuhglgraphics_vegetation_screenshot`, image `docs/images/p4_vegetation_compare.png`.
+
 ### Added (P3: physical atmosphere and cloud shadows)
 
 - `Effect::Atmosphere` ("atmosphere"): a physically based sky (Rayleigh, Mie and ozone single scattering with an analytic Chapman transmittance and approximate multiple scattering) for background pixels. It adds aerial perspective on lit geometry (distant terrain fades into blue haze; `aerialScale` air metres per world metre, default 4). Directional lights are tinted by the transmitted sunlight, so a low sun is warm and dim. The scene ambient comes from the sky hemisphere, and the volumetric clouds take their lit and shade colours from the atmosphere.

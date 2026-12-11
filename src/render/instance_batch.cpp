@@ -1,4 +1,5 @@
 #include "fuhglgraphics/render/instance_batch.hpp"
+#include "fuhglgraphics/render/impostor.hpp"
 
 #include <fuhgl/gl/buffer.hpp>
 #include <fuhgl/gl/info.hpp>
@@ -23,6 +24,7 @@ struct InstanceBatch::Impl {
     struct Level {
         fuhgl::render::Mesh* mesh = nullptr;
         float minDist = 0.f, maxDist = kInf;
+        float baseMin = 0.f, baseMax = kInf;         // band without impostors
         fuhgl::render::GpuCuller culler;             // GPU path
         fuhgl::VertexArray vao;                      // CPU path: mesh attribs 0..3 + instances 4..7
         fuhgl::Buffer instances{fuhgl::Buffer::Target::Array};
@@ -33,7 +35,47 @@ struct InstanceBatch::Impl {
     fuhgl::math::Vec4 sphere{0.f, 0.f, 0.f, 1.f};    // object-space sphere shared by all levels
     std::vector<fuhgl::math::Mat4> world;            // all transforms
     std::vector<int> visibleIdx;
+    // P4 impostor band
+    std::unique_ptr<Level> imp;
+    const Impostor* impostor = nullptr;
+    float impDist = 0.f, impScale = 1.f;
+    bool impActive = false;
 };
+
+namespace {
+// CPU path: a VAO over the level mesh buffers + a divisor-1 mat4 buffer
+bool setupCpuLevel(fuhgl::render::Mesh& mesh, fuhgl::VertexArray& vao, fuhgl::Buffer& instances, int maxInstances) {
+    constexpr fuhgl::gl::GLsizei stride = fuhgl::render::MeshData::kVertexBytes;
+    if (!vao.create() || !instances.create(fuhgl::Buffer::Target::Array)) return false;
+    vao.bind();
+    mesh.vertexBuffer().bind();
+    vao.setAttrib(0, 3, fuhgl::gl::GL_FLOAT, false, stride, 0);
+    vao.setAttrib(1, 3, fuhgl::gl::GL_FLOAT, false, stride, 3 * sizeof(float));
+    vao.setAttrib(2, 3, fuhgl::gl::GL_FLOAT, false, stride, 6 * sizeof(float));
+    vao.setAttrib(3, 2, fuhgl::gl::GL_FLOAT, false, stride, 9 * sizeof(float));
+    if (mesh.indexCount() > 0) vao.setElementBuffer(mesh.indexBuffer());
+    instances.bind();
+    instances.setData(static_cast<fuhgl::gl::GLsizeiptr>(sizeof(fuhgl::math::Mat4)) * maxInstances, nullptr,
+                      fuhgl::Buffer::Usage::StreamDraw);
+    for (fuhgl::gl::GLuint i = 0; i < 4; ++i) {
+        vao.setAttrib(4 + i, 4, fuhgl::gl::GL_FLOAT, false, sizeof(fuhgl::math::Mat4),
+                      static_cast<fuhgl::gl::GLintptr>(i * 4 * sizeof(float)));
+        vao.setDivisor(4 + i, 1);
+    }
+    fuhgl::VertexArray::unbind();
+    return true;
+}
+
+void drawCpuLevel(const fuhgl::render::Mesh& mesh, const fuhgl::VertexArray& vao, int n) {
+    if (n <= 0) return;
+    vao.bind();
+    if (mesh.indexCount() > 0)
+        fuhgl::gl::drawElementsInstanced(fuhgl::gl::Primitive::Triangles, mesh.indexCount(), mesh.indexType(), nullptr, n);
+    else
+        fuhgl::gl::drawArraysInstanced(fuhgl::gl::Primitive::Triangles, 0, mesh.vertexCount(), n);
+    fuhgl::VertexArray::unbind();
+}
+} // namespace
 
 InstanceBatch::InstanceBatch() : impl_(std::make_unique<Impl>()) {}
 InstanceBatch::~InstanceBatch() = default;
@@ -69,26 +111,8 @@ bool InstanceBatch::setupLevels(int maxInstances, bool allowGpu) {
         }
     }
     // CPU path: per level an own VAO over the level mesh buffers + a divisor-1 mat4 buffer
-    constexpr fuhgl::gl::GLsizei stride = fuhgl::render::MeshData::kVertexBytes;
-    for (Impl::Level& l : impl_->levels) {
-        if (!l.vao.create() || !l.instances.create(fuhgl::Buffer::Target::Array)) return false;
-        l.vao.bind();
-        l.mesh->vertexBuffer().bind();
-        l.vao.setAttrib(0, 3, fuhgl::gl::GL_FLOAT, false, stride, 0);
-        l.vao.setAttrib(1, 3, fuhgl::gl::GL_FLOAT, false, stride, 3 * sizeof(float));
-        l.vao.setAttrib(2, 3, fuhgl::gl::GL_FLOAT, false, stride, 6 * sizeof(float));
-        l.vao.setAttrib(3, 2, fuhgl::gl::GL_FLOAT, false, stride, 9 * sizeof(float));
-        if (l.mesh->indexCount() > 0) l.vao.setElementBuffer(l.mesh->indexBuffer());
-        l.instances.bind();
-        l.instances.setData(static_cast<fuhgl::gl::GLsizeiptr>(sizeof(fuhgl::math::Mat4)) * max_, nullptr,
-                            fuhgl::Buffer::Usage::StreamDraw);
-        for (fuhgl::gl::GLuint i = 0; i < 4; ++i) {
-            l.vao.setAttrib(4 + i, 4, fuhgl::gl::GL_FLOAT, false, sizeof(fuhgl::math::Mat4),
-                            static_cast<fuhgl::gl::GLintptr>(i * 4 * sizeof(float)));
-            l.vao.setDivisor(4 + i, 1);
-        }
-        fuhgl::VertexArray::unbind();
-    }
+    for (Impl::Level& l : impl_->levels)
+        if (!setupCpuLevel(*l.mesh, l.vao, l.instances, max_)) return false;
     path_ = Path::Cpu;
     return true;
 }
@@ -100,6 +124,8 @@ bool InstanceBatch::create(fuhgl::render::Mesh& mesh, int maxInstances, bool all
     impl_->distances.clear();
     impl_->sphere = mesh.boundingSphere();
     mesh_ = &mesh;
+    impl_->imp.reset();
+    impl_->impostor = nullptr;
     return setupLevels(maxInstances, allowGpu);
 }
 
@@ -115,8 +141,12 @@ bool InstanceBatch::create(fuhgl::render::LodMesh& lod, int maxInstances, bool a
         l.mesh = const_cast<fuhgl::render::Mesh*>(&lod.level(i));
         l.minDist = i == 0 ? 0.f : impl_->distances[static_cast<std::size_t>(i - 1)];
         l.maxDist = i + 1 < lod.levelCount() ? impl_->distances[static_cast<std::size_t>(i)] : kInf;
+        l.baseMin = l.minDist;
+        l.baseMax = l.maxDist;
     }
     mesh_ = impl_->levels.front().mesh;
+    impl_->imp.reset();
+    impl_->impostor = nullptr;
     return setupLevels(maxInstances, allowGpu);
 }
 
@@ -127,6 +157,7 @@ void InstanceBatch::setTransforms(const fuhgl::math::Mat4* world, int count) {
     impl_->world.assign(world, world + count_);
     if (path_ == Path::Gpu)
         for (Impl::Level& l : impl_->levels) l.culler.setInstances(world, count_);
+    if (path_ == Path::Gpu && impl_->imp) impl_->imp->culler.setInstances(world, count_);
     // shadows draw every instance through level 0's own instance data
     if (count_ > 0) mesh_->setInstanceData(world, count_);
     else mesh_->clearInstanceData();
@@ -168,6 +199,9 @@ void InstanceBatch::cull(const fuhgl::math::Mat4& viewProj, const fuhgl::math::V
     visible_ = 0;
     if (count_ <= 0) return;
     if (path_ == Path::Gpu) {
+#ifdef FUHGL_GPU_CULLER_F49
+        if (impl_->imp && impl_->impActive) impl_->imp->culler.cull(viewProj, cameraPos);
+#endif
         for (Impl::Level& l : impl_->levels) {
 #ifdef FUHGL_GPU_CULLER_F49
             l.culler.cull(viewProj, cameraPos);
@@ -180,15 +214,25 @@ void InstanceBatch::cull(const fuhgl::math::Mat4& viewProj, const fuhgl::math::V
     if (path_ != Path::Cpu) return;
     cullSpheres(viewProj, impl_->world.data(), count_, impl_->sphere, impl_->visibleIdx);
     for (Impl::Level& l : impl_->levels) l.visible.clear();
+    Impl::Level* imp = impl_->imp && impl_->impActive ? impl_->imp.get() : nullptr;
+    if (impl_->imp) impl_->imp->visible.clear();
+    const float impDist = impl_->impDist * impl_->impScale;
     const bool lod = impl_->levels.size() > 1;
     for (int i : impl_->visibleIdx) {
         const fuhgl::math::Mat4& m = impl_->world[static_cast<std::size_t>(i)];
+        if (imp) {
+            const fuhgl::math::Vec4 ws = fuhgl::math::transformSphere(m, impl_->sphere);
+            if (fuhgl::math::length(fuhgl::math::Vec3{ws.x, ws.y, ws.z} - cameraPos) >= impDist) {
+                imp->visible.push_back(m);
+                continue;
+            }
+        }
         const int level = lod ? std::min(lodLevel(m, impl_->sphere, cameraPos, impl_->distances),
                                          static_cast<int>(impl_->levels.size()) - 1)
                               : 0;
         impl_->levels[static_cast<std::size_t>(level)].visible.push_back(m);
     }
-    for (Impl::Level& l : impl_->levels) {
+    auto upload = [&](Impl::Level& l) {
         const int n = static_cast<int>(l.visible.size());
         visible_ += n;
         if (n > 0) {
@@ -196,7 +240,9 @@ void InstanceBatch::cull(const fuhgl::math::Mat4& viewProj, const fuhgl::math::V
             l.instances.setSubData(0, static_cast<fuhgl::gl::GLsizeiptr>(sizeof(fuhgl::math::Mat4)) * n,
                                    l.visible.data());
         }
-    }
+    };
+    for (Impl::Level& l : impl_->levels) upload(l);
+    if (imp) upload(*imp);
 }
 
 void InstanceBatch::draw() const {
@@ -206,16 +252,88 @@ void InstanceBatch::draw() const {
             l.culler.draw();
             continue;
         }
-        const int n = static_cast<int>(l.visible.size());
-        if (path_ != Path::Cpu || n <= 0) continue;
-        l.vao.bind();
-        if (l.mesh->indexCount() > 0)
-            fuhgl::gl::drawElementsInstanced(fuhgl::gl::Primitive::Triangles, l.mesh->indexCount(), l.mesh->indexType(),
-                                             nullptr, n);
-        else
-            fuhgl::gl::drawArraysInstanced(fuhgl::gl::Primitive::Triangles, 0, l.mesh->vertexCount(), n);
-        fuhgl::VertexArray::unbind();
+        if (path_ == Path::Cpu) drawCpuLevel(*l.mesh, l.vao, static_cast<int>(l.visible.size()));
     }
+}
+
+// --- P4 impostors -------------------------------------------------------------------------------
+
+void InstanceBatch::setImpostor(const Impostor* impostor, float distance) {
+    if (impostor && !impostor->ready()) impostor = nullptr;
+    impl_->impDist = std::max(distance, 0.f);
+    if (impostor == impl_->impostor) {
+        applyBands();
+        return;
+    }
+    impl_->impostor = impostor;
+    impl_->imp.reset();
+    if (impostor && path_ != Path::None) {
+        auto l = std::make_unique<Impl::Level>();
+        l->mesh = &impostor->quad();
+        bool ok = true;
+        if (path_ == Path::Gpu) {
+#ifdef FUHGL_GPU_CULLER_F49
+            ok = l->culler.create(max_);
+            if (ok) {
+                l->culler.setMesh(*l->mesh);
+                l->culler.setBoundingSphere(impl_->sphere);
+                if (count_ > 0) l->culler.setInstances(impl_->world.data(), count_);
+            }
+#else
+            ok = false; // the impostor band needs distance bands (FuhGLCore F49)
+#endif
+        } else {
+            ok = setupCpuLevel(*l->mesh, l->vao, l->instances, max_);
+        }
+        if (ok) impl_->imp = std::move(l);
+        else impl_->impostor = nullptr;
+    }
+    applyBands();
+}
+
+const Impostor* InstanceBatch::impostor() const { return impl_->impostor; }
+float InstanceBatch::impostorDistance() const { return impl_->impDist; }
+bool InstanceBatch::impostorsActive() const { return impl_->impActive && impl_->imp != nullptr; }
+
+void InstanceBatch::setImpostorsActive(bool on, float distanceScale) {
+    on = on && impl_->imp != nullptr;
+    distanceScale = std::max(distanceScale, 0.f);
+    if (on == impl_->impActive && distanceScale == impl_->impScale) return;
+    impl_->impActive = on;
+    impl_->impScale = distanceScale;
+    applyBands();
+}
+
+void InstanceBatch::applyBands() {
+    const bool on = impl_->impActive && impl_->imp != nullptr;
+    const float d = impl_->impDist * impl_->impScale;
+    for (Impl::Level& l : impl_->levels) {
+        l.minDist = on ? std::min(l.baseMin, d) : l.baseMin;
+        l.maxDist = on ? std::min(l.baseMax, d) : l.baseMax;
+#ifdef FUHGL_GPU_CULLER_F49
+        if (path_ == Path::Gpu) l.culler.setDistanceRange(l.minDist, l.maxDist);
+#endif
+    }
+    if (impl_->imp) {
+        impl_->imp->minDist = d;
+        impl_->imp->maxDist = kInf;
+#ifdef FUHGL_GPU_CULLER_F49
+        if (path_ == Path::Gpu) impl_->imp->culler.setDistanceRange(d, kInf);
+#endif
+    }
+}
+
+void InstanceBatch::drawImpostors() const {
+    if (count_ <= 0 || !impl_->imp || !impl_->impActive) return;
+    const Impl::Level& l = *impl_->imp;
+    if (path_ == Path::Gpu) l.culler.draw();
+    else if (path_ == Path::Cpu) drawCpuLevel(*l.mesh, l.vao, static_cast<int>(l.visible.size()));
+}
+
+int InstanceBatch::visibleImpostors() {
+    if (!impl_->imp || !impl_->impActive) return 0;
+    if (path_ == Path::Gpu) return impl_->imp->culler.lastVisibleCount();
+    return static_cast<int>(impl_->imp->visible.size());
 }
 
 int InstanceBatch::visibleCount(int level) {

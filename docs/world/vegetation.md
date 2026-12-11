@@ -136,3 +136,44 @@ dense competition (crown width, pruned lower half, height), pipe-model identity
 seed, mesh validity, leaf/bark tint helpers, succulent = no leaves. Demo:
 `examples/vegetation_showcase` (six environments side by side, G33 SSS backlighting),
 CI renders `docs/images/ci/g37_vegetation_*.png`.
+
+## 7. Rendering: wind and impostors (P4)
+
+Two toggleable effects (both off by default; `setEffectEnabled()`, scene effect list, HUD, MCP)
+make large plant fields affordable and alive. Both work on culled instance batches
+(`Instancing::culled`, `render::InstanceBatch`).
+
+| Effect | What it does | Settings |
+|---|---|---|
+| `VegetationWind` ("vegetation wind") | bends every vertex above the plant's base (the instance origin) along the wind in the G-buffer vertex shader: main bend `bend * h^2 / (1 + h)` × gust waves travelling along the wind × a per-plant sway, plus a fast per-vertex flutter across the wind; the stem keeps its length, the push is capped at 85 % of the height. Motion vectors include the sway (TAA, motion blur). Speed and direction come from the weather system when one is rendered. | `MeshEntry::wind` / `InstanceBatch::wind` (grass ~1.5, shrubs ~0.3, trees ~0.05); `DeferredRenderer::vegetationWind`; scene params `vegetationWind*` (`vegetationWindMaterialMask` also sways plain draw items) |
+| `Impostors` ("impostors") | instances beyond `impostorDistance` are drawn as one camera-facing quad each, textured from an atlas baked once from N side views (`render::Impostor::bake`): albedo + coverage, normal + depth. The two nearest views crossfade, the depth is written per pixel, so shadows, AO and fog see the crown's shape. The batch splits its instances by distance on the GPU (culler distance bands) or the CPU. | `MeshEntry::impostor` + `impostorDistance` / `InstanceBatch::setImpostor()`; scene param `impostorDistanceScale` |
+
+```cpp
+render::Impostor treeImpostor;
+treeImpostor.bake(treeMesh, {12, 256}, &renderer.shaderLibrary()); // 12 views, 256 px tiles
+
+scene::MeshEntry& e = forest.attach<scene::MeshComponent>().addMesh(&treeMesh);
+e.wind = 0.05f;               // trees sway a little
+e.impostor = &treeImpostor;   // beyond 40 m: baked quads
+e.impostorDistance = 40.f;
+grassEntry.wind = 1.5f;       // grass ripples with the gusts
+
+scene.root().effects.enable(render::Effect::VegetationWind);
+scene.root().effects.enable(render::Effect::Impostors);
+```
+
+![P4: 900 trees as meshes (left), beyond 40 m as impostors (middle), every tree as impostor (right)](../images/p4_vegetation_compare.png)
+
+In the screenshot tool (`fuhglgraphics_vegetation_screenshot`, software rasterizer) the frame
+with impostors takes about a quarter of the time of the all-mesh frame.
+
+Limitations: shadows are still cast by the full meshes (the shadow passes draw every
+instance), so impostors save G-buffer work only; shadow-map wind is not animated (the shadow
+kit has its own vertex shader). Impostors assume yaw-only rotation and uniform scale per
+instance, and close up they show the view crossfade. Normals use the mesh's own normals as the
+G-buffer sees them. Skinned meshes never sway.
+
+Tests: `fuhglgraphics_tests` (`test_vegetation_wind.cpp`: offset rules, gusts, flutter, view
+selection) and `fuhglgraphics_gl_smoke_vegetation` (grass sways / stays still when off or
+without wind, impostor bake, CPU = GPU split, impostors resemble the far trees, near trees
+unchanged, off equals plain, toggles).

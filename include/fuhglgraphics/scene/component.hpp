@@ -84,6 +84,9 @@ struct MeshEntry {
     float roughness = 0.5f;
     float ao = 1.f;
     float subsurface = 0.f;                          ///< G33 subsurface scattering factor 0..1 (thin materials: leaves, skin, wax) -> G-buffer pbr.a
+    float wind = 0.f;                                ///< P4: vegetation wind bend of a culled batch (InstanceBatch::wind; 0 = rigid)
+    const render::Impostor* impostor = nullptr;      ///< P4: baked impostor for the far instances of a culled batch (not serialized)
+    float impostorDistance = 60.f;                   ///< P4: camera distance beyond which the impostor is drawn
     bool simTint = false;                            ///< 12d: sample the live simulation field atlas (DeferredRenderer::setSimFields) and apply the drought/burn-scar tint in the G-buffer pass (terrain)
 
     // --- culling: optional explicit local AABB (overrides the mesh bounding sphere) ---

@@ -123,6 +123,14 @@ struct EffectParams {
     float atmosphereAerialStrength = 1.f; ///< 0 = no aerial perspective
     float atmosphereGroundAltitude = 300.f; ///< metres above sea level of world y = 0
     float cloudShadowStrength = 0.85f;   ///< darkness under a fully covered spot
+    // P4 vegetation (Effect::VegetationWind / Effect::Impostors)
+    float vegetationWindStrength = 1.f;   ///< multiplier on the wind bend
+    float vegetationWindSpeed = 4.f;      ///< m/s without a weather system (else the weather's wind)
+    float vegetationWindDirection = 0.f;  ///< radians, direction the wind blows toward (0 = +Z)
+    float vegetationWindGust = 0.6f;      ///< share of the bend that comes and goes with gusts
+    float vegetationWindFlutter = 0.3f;   ///< fast leaf / blade flutter
+    int vegetationWindMaterialMask = 0;   ///< draw items (not batches) with these material ids sway
+    float impostorDistanceScale = 1.f;    ///< multiplies every batch's impostor distance
     // --- god rays / crepuscular rays (tonemap pass radial blur toward the sun) ---
     bool godRays = false;            ///< enable the renderer's godRays (no Effect enum: a renderer option)
     float godRayStrength = 0.8f;     ///< added ray light (a WeatherSystem scales it by sun height + clouds)

@@ -1,5 +1,6 @@
 #version 330 core
 in vec3 vWorldPos;
+in vec3 vWindDelta; // P4: vegetation wind motion (0 for rigid geometry)
 in vec3 vNormal;
 in vec3 vColor;
 in vec2 vUV;
@@ -124,7 +125,7 @@ void main() {
     oPbr = vec4(uMetallic, rough, uAo, uSss); // .a = subsurface factor (G33)
     oEmissive = vec4(uEmissive, 1.0);
     vec2 curUV = gl_FragCoord.xy / uResolution;
-    vec4 prevClip = uPrevViewProj * vec4(vWorldPos, 1.0);
+    vec4 prevClip = uPrevViewProj * vec4(vWorldPos - vWindDelta, 1.0);
     vec2 prevUV = prevClip.xy / max(abs(prevClip.w), 1e-5) * 0.5 + 0.5;
     if (prevClip.w < 0.0) prevUV = curUV; // behind the previous camera: no motion
     oMotion = prevUV - curUV;

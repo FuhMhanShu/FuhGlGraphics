@@ -107,6 +107,13 @@ void Effects::applyTo(render::DeferredRenderer& renderer) const {
     renderer.atmosphere.aerialStrength = params.atmosphereAerialStrength;
     renderer.atmosphere.groundAltitude = params.atmosphereGroundAltitude;
     renderer.cloudShadows.strength = params.cloudShadowStrength;
+    renderer.vegetationWind.strength = params.vegetationWindStrength;
+    renderer.vegetationWind.speed = params.vegetationWindSpeed;
+    renderer.vegetationWind.direction = params.vegetationWindDirection;
+    renderer.vegetationWind.gustAmount = params.vegetationWindGust;
+    renderer.vegetationWind.flutter = params.vegetationWindFlutter;
+    renderer.vegetationWind.materialMask = static_cast<std::uint32_t>(params.vegetationWindMaterialMask);
+    renderer.impostors.distanceScale = params.impostorDistanceScale;
     // god rays (crepuscular rays): only when the scene asks for them, so apps that configure
     // renderer.godRays directly keep their settings
     if (params.godRays) {
