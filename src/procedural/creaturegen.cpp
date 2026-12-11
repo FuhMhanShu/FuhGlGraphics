@@ -418,6 +418,7 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     float wound = 1e9f, muscleCut = 1e9f, fatCut = 1e9f, tendonCut = 1e9f, flapCut = 1e9f;
     float tTendon = 1e9f;
     float overKw = 0.f, overW = 0.f; // distance-weighted overlay blend radius (continuous)
+    float cheekHollow = 1e9f;
     float dLate = 1e9f, lateK = 0.f;  // carves after the overlays (eye fissures)
     // tissue bodies (TissueLayer nodes): bones, muscles, fat pads in their own channels
     float tBone = 1e9f, tMuscle = 1e9f, tFat = 1e9f, tSkin = 1e9f, tBoneHull = 1e9f, tBoneCarve = 1e9f;
@@ -485,14 +486,15 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
             continue;
         }
         if (!skinView) continue; // classic blob prims belong to the skin only
-        if (prim.carve && prim.lateCarve) {
+        const bool mouthCut = tissueBody && anatomicalMouthCut(skel, prim);
+        if (prim.carve && prim.lateCarve && !mouthCut) {
             dLate = std::fmin(dLate, ellipsoidSdf(p, prim.a, prim.ra, prim.ell));
             lateK = std::fmax(lateK, 0.25f * prim.ra * std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z)));
             continue;
         }
         if (prim.carve) { // sockets/slits/wounds: subtracted after the union (below)
             float dc = ellipsoidSdf(p, prim.a, prim.ra, prim.ell);
-            if (prim.wound) {
+            if (prim.wound || mouthCut) {
                 if (tissueBody) {
                     const float decay = clamp01(an.woundDepth / (0.22f * std::fmax(0.02f, skel.nodes[0].radius)));
                     const WoundCuts cuts = anatomicalWoundCuts(prim, p, nz, decay);
@@ -521,6 +523,20 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
             continue;
         }
         if (prim.overlay) { // unlinked surface features (lids, lips, cheeks) on top of the carving
+            if (tissueBody && an.woundDepth > 0.f && prim.part == BodyPart::Head) {
+                const auto& node = skel.nodes[prim.node];
+                if (node.name == "cheekL" || node.name == "cheekR") {
+                    const float decay = clamp01(an.woundDepth / (0.22f * std::fmax(0.02f, skel.nodes[0].radius)));
+                    // The cheek apple is tied to the head; waste the soft pad
+                    // below the zygomatic arch, not the underlying cheekbone.
+                    const float headRadius = skel.nodes[node.parent].radius;
+                    const float side = node.name.back() == 'L' ? -1.f : 1.f;
+                    const Vec3 centre = prim.a + Vec3{side * 0.13f, -0.07f, 0.37f} * headRadius;
+                    const float radius = headRadius * 0.32f * decay;
+                    if (radius > 1e-5f)
+                        cheekHollow = std::fmin(cheekHollow, ellipsoidSdf(p, centre, radius, {1.f, 1.3f, 1.15f}));
+                }
+            }
             // blend radius from the feature's own size: face features are smaller than the
             // body's skin blend radius and would melt into a featureless blob otherwise
             const float rf = prim.ra * std::fmin(prim.ell.x, std::fmin(prim.ell.y, prim.ell.z));
@@ -606,6 +622,11 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
     }
     if (dLate < 1e8f) d = -sminK(-d, dLate, lateK);
     if (dEye < 1e8f) d = sminK(d, dEye, std::fmin(eyeK, 0.1f * an.skinBlendK));
+    if (cheekHollow < 1e8f) {
+        // A hollow cheek is an indentation, never a hole through skull.
+        const float intact = d;
+        d = std::fmax(intact, std::fmin(std::fmax(intact, -cheekHollow), tBone));
+    }
     if (wound < 1e8f) {
         const float intact = d;
         if (tBoneCarve < 1e8f) tBone = -sminK(-tBone, tBoneCarve, 0.3f * an.boneBlendK);
@@ -1484,6 +1505,59 @@ void addBoneChain(Skeleton& s, int parent, const std::string& name, const std::v
     }
 }
 
+/// @brief Waste the existing human facial features without adding joints.
+/// The bone landmarks remain unchanged; side-dependent soft tissue loss and
+/// a gaping mouth are driven by the same seed at every decay stage.
+void decayHumanFace(Skeleton& s, const ZombieParams& zp) {
+    const float decay = clamp01(zp.decay);
+    if (!s.loft || decay <= 0.f) return;
+    const auto find = [&](const std::string& name) {
+        for (int i = 0; i < static_cast<int>(s.nodes.size()); ++i)
+            if (s.nodes[i].name == name) return i;
+        return -1;
+    };
+    const int head = find("head"), slit = find("mouthSlit"), teeth = find("teeth_o");
+    if (head < 0 || slit < 0 || teeth < 0) return;
+    const float radius = s.nodes[head].radius;
+    const char damagedSide = hash01(zp.seed, 91u) < 0.5f ? 'L' : 'R';
+    const float opening = fuhgl::math::smoothstep(0.12f, 0.9f, decay);
+    for (auto& node : s.nodes) {
+        if (node.layer != TissueLayer::Body) continue;
+        const auto& name = node.name;
+        const bool damaged = !name.empty() && name.back() == damagedSide;
+        const float sideLoss = damaged ? 1.f : 0.48f;
+        if (name == "faceMass") {
+            node.ellipsoid.x *= 1.f - 0.055f * decay;
+            node.ellipsoid.z *= 1.f - 0.035f * decay;
+        } else if (name == "cheekL" || name == "cheekR") {
+            node.radius *= 1.f - 0.65f * decay * sideLoss;
+            node.offset.z -= 0.07f * radius * decay * sideLoss;
+            node.offset.y -= 0.03f * radius * decay * sideLoss;
+        } else if (name.rfind("lipUpper", 0) == 0 || name.rfind("lipLower", 0) == 0 ||
+                   name.rfind("lipBow", 0) == 0) {
+            // The damaged corner recedes more, while the lips retreat away
+            // from the existing dental arch rather than inventing new teeth.
+            node.radius *= 1.f - (0.24f + 0.45f * sideLoss) * decay;
+            const bool lower = name.rfind("lipLower", 0) == 0;
+            node.offset.y += (lower ? -0.09f : 0.075f) * radius * opening * sideLoss;
+            node.offset.z -= 0.025f * radius * decay * sideLoss;
+        } else if (name == "fissureL" || name == "fissureR") {
+            node.ellipsoid.y *= 1.f - 0.30f * decay * sideLoss;
+        }
+    }
+    auto& mouth = s.nodes[slit];
+    if (opening > 0.f) {
+        // The tooth row is anchored directly to the head. Extend the slit
+        // inward to this landmark, preserving the original bone in the CSG.
+        mouth.offset.y = lerpF(mouth.offset.y, s.nodes[teeth].offset.y, 0.55f * opening);
+        mouth.offset.x += (damagedSide == 'L' ? -1.f : 1.f) * 0.10f * radius * opening;
+        mouth.offset.z = lerpF(mouth.offset.z, s.nodes[teeth].offset.z + 0.20f * radius, opening);
+        mouth.ellipsoid.y = lerpF(mouth.ellipsoid.y, 0.65f, opening);
+        mouth.ellipsoid.z = lerpF(mouth.ellipsoid.z, 1.85f, opening);
+        mouth.lateCarve = true;
+    }
+}
+
 /// @brief Large zombie wounds (skeleton must be finalized; adds nodes, caller re-finalizes):
 /// torn chest/flank with ribs, neck bite, torn cheek with teeth (humans), limb stripped to the
 /// bone, thigh chunk. Seeded choice and count.
@@ -1724,6 +1798,7 @@ void zombifySkeleton(Skeleton& skel, const ZombieParams& zp) {
         }
         skel.loft = std::move(decayedLoft);
     }
+    decayHumanFace(skel, zp);
     raiseZombieArms(skel, zp);
     // missing / broken parts (seeded, likelier with more decay)
     if (zp.missingParts && d > 0.f) {

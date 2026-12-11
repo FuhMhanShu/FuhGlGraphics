@@ -937,6 +937,76 @@ void testHumanIdentityAndDecay() {
 }
 
 
+/// @brief Human facial decay must not change the rig or the original skull.
+void testZombieFaceDecay() {
+    using namespace fuhglgraphics::procedural;
+    using namespace fuhglgraphics::procedural::detail;
+    HumanTraits traits;
+    traits.sex = Sex::Male;
+    traits.ageYears = 40.f;
+    const auto bp = deriveHumanBlueprint(traits, 51u);
+    const auto living = buildHumanSkeleton(bp);
+    const int left = nodeIndex(living, "cheekL"), right = nodeIndex(living, "cheekR");
+    const int slit = nodeIndex(living, "mouthSlit"), teeth = nodeIndex(living, "teeth_o");
+    CHECK(left >= 0 && right >= 0 && slit >= 0 && teeth >= 0);
+    if (left < 0 || right < 0 || slit < 0 || teeth < 0) return;
+    bool seenLeft = false, seenRight = false;
+    for (unsigned seed = 1u; seed <= 12u; ++seed) {
+        ZombieParams params;
+        params.seed = seed;
+        params.bigWounds = 0;
+        params.missingParts = false;
+        params.armRaise = 0.f;
+        params.decay = 0.05f;
+        Skeleton early = living, late = living, repeat = living;
+        zombifySkeleton(early, params);
+        params.decay = 1.f;
+        zombifySkeleton(late, params);
+        zombifySkeleton(repeat, params);
+        CHECK(late.nodes.size() == living.nodes.size());
+        CHECK(late.jointCount() == living.jointCount());
+        CHECK(late.nodes[slit].lateCarve && !early.nodes[slit].lateCarve);
+        CHECK(!late.nodes[slit].wound); // not part of the large-wound budget
+        CHECK(late.nodes[slit].ellipsoid.y > early.nodes[slit].ellipsoid.y);
+        CHECK(late.nodes[left].radius < early.nodes[left].radius);
+        CHECK(late.nodes[right].radius < early.nodes[right].radius);
+        CHECK_NEAR(late.nodes[left].radius, repeat.nodes[left].radius, 1e-7f);
+        CHECK_NEAR(late.nodes[teeth].radius, living.nodes[teeth].radius, 1e-7f);
+        CHECK_NEAR(fuhgl::math::length(late.nodes[teeth].offset - living.nodes[teeth].offset), 0.f, 1e-7f);
+        const float leftRatio = late.nodes[left].radius / living.nodes[left].radius;
+        const float rightRatio = late.nodes[right].radius / living.nodes[right].radius;
+        CHECK(std::fabs(leftRatio - rightRatio) > 0.1f);
+        seenLeft |= leftRatio < rightRatio;
+        seenRight |= rightRatio < leftRatio;
+    }
+    CHECK(seenLeft && seenRight);
+    // Actual CSG: the remodeled slit reaches the dental arch and the
+    // original teeth stay solid, independently of the large wound budget.
+    ZombieParams params;
+    params.seed = 51u;
+    params.decay = 1.f;
+    params.bigWounds = 0;
+    params.missingParts = false;
+    Skeleton decayed = living;
+    zombifySkeleton(decayed, params);
+    const Anatomy an = zombifyAnatomy(deriveHumanAnatomy(bp), decayed, params);
+    WoundShader shader;
+    shader.init(decayed, an);
+    CHECK(shader.any());
+    const AnatomyField field(decayed, an), healed(shader.healed, an);
+    bool opening = false;
+    const Vec3 center = decayed.worldPos(slit);
+    const float r = decayed.nodes[slit].radius;
+    for (int x = -4; x <= 4; ++x)
+        for (int y = -4; y <= 4; ++y)
+            for (int z = -6; z <= 6; ++z) {
+                const Vec3 point = center + Vec3{float(x), float(y), float(z)} * (r / 4.f);
+                if (healed(point) < -0.001f && field(point) > 0.001f) opening = true;
+            }
+    CHECK(opening);
+    CHECK(field(decayed.worldPos(teeth)) < 0.f);
+}
+
 void testHumanModes() {
     using namespace fuhglgraphics::procedural;
     HumanTraits t;
@@ -1566,6 +1636,7 @@ void runProceduralCreaturegenTests() {
     testHumans();
     testZombie();
     testHumanIdentityAndDecay();
+    testZombieFaceDecay();
     testHumanModes();
     testRig();
     testAnatomicalWoundProfiles();
