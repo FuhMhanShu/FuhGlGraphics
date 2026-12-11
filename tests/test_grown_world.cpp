@@ -1,0 +1,258 @@
+// PA-3: grown world (weathering, overgrowth, ruins).
+#include "test_framework.hpp"
+#include <fuhglgraphics/procedural/medieval_props.hpp>
+#include <fuhglgraphics/procedural/overgrowth.hpp>
+#include <fuhglgraphics/procedural/ruin_level.hpp>
+#include <fuhglgraphics/procedural/weathering.hpp>
+
+#include <cmath>
+#include <cstdio>
+#include <set>
+#include <string>
+
+using namespace fuhglgraphics::procedural;
+using fuhgl::math::Vec3;
+using fuhgl::render::MeshData;
+
+namespace {
+Vec3 position(const MeshData& m, std::size_t i) {
+    const auto o = i * MeshData::kFloatsPerVertex;
+    return {m.vertices[o], m.vertices[o + 1], m.vertices[o + 2]};
+}
+Vec3 color(const MeshData& m, std::size_t i) {
+    const auto o = i * MeshData::kFloatsPerVertex + 6;
+    return {m.vertices[o], m.vertices[o + 1], m.vertices[o + 2]};
+}
+bool validMesh(const MeshData& m) {
+    if (m.vertices.size() % MeshData::kFloatsPerVertex || m.indices.size() % 3) return false;
+    for (float v : m.vertices) if (!std::isfinite(v)) return false;
+    for (auto i : m.indices) if (i >= m.vertexCount()) return false;
+    for (std::size_t i = 0; i < m.vertexCount(); ++i) {
+        const Vec3 c = color(m, i);
+        if (c.x < 0 || c.x > 1 || c.y < 0 || c.y > 1 || c.z < 0 || c.z > 1) return false;
+    }
+    return true;
+}
+/// A wall: refined vertical quad grid 4 m wide, 3 m high at z = 0, plus a floor.
+void wallScene(MeshData& wall, MeshData& floor) {
+    auto grid = [](MeshData& m, Vec3 o, Vec3 u, Vec3 v, int nu, int nv, Vec3 n, Vec3 c) {
+        const auto base = static_cast<unsigned>(m.vertexCount());
+        for (int j = 0; j <= nv; ++j)
+            for (int i = 0; i <= nu; ++i) {
+                const Vec3 p = o + u * (static_cast<float>(i) / nu) + v * (static_cast<float>(j) / nv);
+                m.vertices.insert(m.vertices.end(), {p.x, p.y, p.z, n.x, n.y, n.z, c.x, c.y, c.z, 0, 0});
+            }
+        for (int j = 0; j < nv; ++j)
+            for (int i = 0; i < nu; ++i) {
+                const unsigned a = base + static_cast<unsigned>(j * (nu + 1) + i), b = a + 1, d = a + static_cast<unsigned>(nu + 1), e = d + 1;
+                m.indices.insert(m.indices.end(), {a, b, e, a, e, d});
+            }
+    };
+    const Vec3 stone{.55f, .52f, .48f};
+    grid(wall, {-2, 0, 0}, {4, 0, 0}, {0, 3, 0}, 20, 15, {0, 0, 1}, stone);           // front face (+z)
+    grid(wall, {2, 0, -.4f}, {-4, 0, 0}, {0, 3, 0}, 20, 15, {0, 0, -1}, stone);       // back face
+    grid(wall, {-2, 3, 0}, {4, 0, 0}, {0, 0, -.4f}, 20, 2, {0, 1, 0}, stone);          // top
+    grid(floor, {-4, 0, 3}, {8, 0, 0}, {0, 0, -6}, 16, 12, {0, 1, 0}, stone * .8f);   // floor
+}
+
+void weathering() {
+    std::set<std::string> names;
+    for (int s = 0; s < kWeatherSurfaceCount; ++s) names.insert(weatherSurfaceName(static_cast<WeatherSurface>(s)));
+    CHECK(names.size() == static_cast<std::size_t>(kWeatherSurfaceCount));
+    CHECK(weatherSurfaceOf(PropMaterial::Iron) == WeatherSurface::Metal);
+    CHECK(weatherSurfaceOf(PropMaterial::Wood) == WeatherSurface::Wood);
+    CHECK(weatherSurfaceOf(PropMaterial::Stone) == WeatherSurface::Stone);
+
+    MeshData wall, floor;
+    wallScene(wall, floor);
+    const MeshData clean = wall;
+    WeatheringParams p;
+    p.age = 1;
+    p.soot.push_back({{0, .5f, .4f}, 2.f});
+    WeatheringStats st;
+    CHECK(weatherMesh(wall, p, WeatherSurface::Stone, {}, &st));
+    CHECK(validMesh(wall));
+    // Topology and geometry untouched without refine.
+    CHECK(wall.indices == clean.indices);
+    bool samePos = true, changed = false;
+    for (std::size_t i = 0; i < wall.vertexCount(); ++i) {
+        const Vec3 a = position(wall, i), b = position(clean, i);
+        samePos = samePos && a.x == b.x && a.y == b.y && a.z == b.z;
+        const Vec3 ca = color(wall, i), cb = color(clean, i);
+        changed = changed || ca.x != cb.x || ca.y != cb.y || ca.z != cb.z;
+    }
+    CHECK(samePos);
+    CHECK(changed);
+    CHECK(st.vertices == wall.vertexCount());
+    CHECK(st.worn > 0);     // top edges
+    CHECK(st.mossy > 0);    // top face
+    CHECK(st.sooty > 0);    // above the fire
+    CHECK(st.damp > 0);
+    CHECK(st.grimy > 0);    // foot of the wall
+    CHECK(st.rusty == 0);   // stone does not rust
+    // Soot darkens the wall straight above the fire.
+    float darkAbove = 0, darkAside = 0;
+    for (std::size_t i = 0; i < wall.vertexCount(); ++i) {
+        const Vec3 q = position(wall, i);
+        if (q.z < -.01f || q.y < 1.f || q.y > 1.6f) continue;
+        const float l = color(wall, i).x + color(wall, i).y + color(wall, i).z;
+        if (std::fabs(q.x) < .2f) darkAbove = std::max(darkAbove, 3.f - l);
+        if (std::fabs(q.x) > 1.6f) darkAside = std::max(darkAside, 3.f - l);
+    }
+    CHECK(darkAbove > darkAside);
+    // Deterministic; age 0 is a no-op; metal rusts.
+    MeshData again = clean;
+    CHECK(weatherMesh(again, p, WeatherSurface::Stone));
+    CHECK(again.vertices == wall.vertices);
+    MeshData none = clean;
+    WeatheringParams zero;
+    zero.age = 0;
+    CHECK(weatherMesh(none, zero, WeatherSurface::Stone));
+    CHECK(none.vertices == clean.vertices);
+    MeshData metal = clean;
+    CHECK(weatherMesh(metal, p, WeatherSurface::Metal, {}, &st));
+    CHECK(st.rusty > 0 && st.mossy == 0);
+    // Refine splits big faces (same bounds).
+    MeshData coarse = floor;
+    WeatheringParams r = p;
+    r.refine = .2f;
+    CHECK(weatherMesh(coarse, r, WeatherSurface::Stone));
+    CHECK(coarse.indices.size() > floor.indices.size());
+    CHECK(validMesh(coarse));
+    // Invalid parameters change nothing.
+    MeshData bad = clean;
+    WeatheringParams b = p;
+    b.age = 2;
+    CHECK(!weatherMesh(bad, b));
+    b = p; b.refine = .001f;
+    CHECK(!weatherMesh(bad, b));
+    CHECK(bad.vertices == clean.vertices);
+
+    // Props: emissive slots stay clean, hash changes, wood greys.
+    MedievalPropParams mp;
+    mp.kind = MedievalPropKind::Brazier;
+    mp.wear = 0;
+    MedievalPropData brazier, old;
+    CHECK(generateMedievalProp(mp, brazier));
+    CHECK(generateMedievalProp(mp, old));
+    CHECK(weatherProp(old, p, {}, &st));
+    CHECK(old.contentHash != brazier.contentHash);
+    for (std::size_t s = 0; s < old.materials.size(); ++s) {
+        if (old.materials[s].material != PropMaterial::Flame) continue;
+        CHECK(old.parts[0].lods[0].slots[s].vertices == brazier.parts[0].lods[0].slots[s].vertices);
+    }
+}
+
+void overgrowth() {
+    MeshData wall, floor;
+    wallScene(wall, floor);
+    OvergrowthParams p;
+    p.ivyStrands = 12;
+    p.rootStrands = 4;
+    p.hangingVines = 6;
+    OvergrowthMesh a, b;
+    CHECK(growOvergrowth({&wall, &floor}, p, a));
+    CHECK(growOvergrowth({&wall, &floor}, p, b));
+    CHECK(a.contentHash == b.contentHash);
+    CHECK(validMesh(a.stems) && validMesh(a.leaves) && validMesh(a.roots));
+    CHECK(!a.stems.indices.empty());
+    CHECK(a.leafCount > 50);
+    CHECK(a.leaves.indices.size() >= a.leafCount * 2 * 3);
+    int ivy = 0, roots = 0, vines = 0;
+    float ivyTop = 0;
+    for (const auto& s : a.strands) {
+        CHECK(s.path.size() >= 3);
+        CHECK(s.parent < static_cast<int>(a.strands.size()));
+        if (s.kind == OvergrowthStrand::Kind::Ivy) {
+            ++ivy;
+            for (const Vec3& q : s.path) ivyTop = std::max(ivyTop, q.y);
+            // Ivy hugs the wall/floor: every point is near a host surface (wall slab or floor).
+            for (const Vec3& q : s.path) {
+                const bool onWall = q.x > -2.1f && q.x < 2.1f && q.z > -.5f && q.z < .1f && q.y < 3.1f;
+                const bool onFloor = q.y < .1f;
+                CHECK(onWall || onFloor);
+            }
+        }
+        if (s.kind == OvergrowthStrand::Kind::Root) ++roots;
+        if (s.kind == OvergrowthStrand::Kind::Vine) {
+            ++vines;
+            CHECK(s.path.back().y < s.path.front().y);  // hangs down
+        }
+    }
+    CHECK(ivy >= 12);
+    CHECK(ivyTop > 1.5f);   // climbs
+    CHECK(roots >= 1);
+    CHECK(vines >= 1);
+    // Seeds, season, invalid input.
+    OvergrowthParams q = p;
+    q.ivySeeds = {{0, .2f, .1f}};
+    q.ivyStrands = 0;
+    q.season = 1;
+    OvergrowthMesh c;
+    CHECK(growOvergrowth({&wall, &floor}, q, c));
+    CHECK(c.contentHash != a.contentHash);
+    OvergrowthParams bad = p;
+    bad.leafSize = 2;
+    CHECK(!growOvergrowth({&wall}, bad, c));
+    MeshData empty;
+    CHECK(!growOvergrowth({&empty}, p, c));
+}
+
+void ruins() {
+    RuinLevelParams p;
+    p.level.seed = 5;
+    p.level.gridWidth = 4; p.level.gridDepth = 3; p.level.roomCount = 6;
+    RuinLevel a, b;
+    std::string error;
+    CHECK(generateRuinLevel(p, a, &error));
+    CHECK(generateRuinLevel(p, b));
+    CHECK(a.contentHash == b.contentHash);
+    for (const MeshData* m : {&a.level.floors, &a.level.walls, &a.level.trim, &a.rubble, &a.ground, &a.terrain, &a.treeBark,
+                              &a.treeLeaves, &a.plants.stems, &a.plants.leaves, &a.plants.roots})
+        CHECK(validMesh(*m));
+    // Walls broke down but stand at least .35 m.
+    CHECK(a.maxWallHeight <= p.level.wallHeight + .3f);
+    CHECK(a.minWallHeight >= .3f);
+    CHECK(a.minWallHeight < p.level.wallHeight * .8f);
+    CHECK(!a.rubble.indices.empty());
+    CHECK(!a.terrain.indices.empty());
+    CHECK(!a.plants.leaves.indices.empty());
+    CHECK(!a.trees.empty());
+    CHECK(!a.treeBark.indices.empty());
+    // Props decayed; indices stay consistent.
+    DungeonLevel intact;
+    DungeonLevelParams lp = p.level;
+    CHECK(generateDungeonLevel(lp, intact));
+    CHECK(a.level.props.size() < intact.props.size());
+    for (const auto& pr : a.level.props) CHECK(pr.support < static_cast<int>(a.level.props.size()));
+    for (const auto& po : a.level.portals) {
+        CHECK(po.door < static_cast<int>(a.level.props.size()));
+        if (po.door >= 0) CHECK(a.level.props[static_cast<std::size_t>(po.door)].family == PropFamily::Door);
+    }
+    for (const auto& t : a.trees)
+        for (const auto& pr : a.level.props) CHECK(std::hypot(pr.position.x - t.position.x, pr.position.z - t.position.z) >= 1.5f);
+    // No decay: walls stay at full height; no overgrowth: no plants.
+    RuinLevelParams q = p;
+    q.decay = 0; q.overgrowth = 0; q.trees = 0; q.weathering = 0; q.terrainMargin = 0;
+    RuinLevel c;
+    CHECK(generateRuinLevel(q, c));
+    CHECK(c.maxWallHeight >= p.level.wallHeight - .01f);
+    CHECK(c.plants.strands.empty());
+    CHECK(c.trees.empty());
+    CHECK(c.terrain.indices.empty());
+    CHECK(c.level.props.size() == intact.props.size());
+    // Invalid.
+    q = p; q.decay = -1;
+    CHECK(!generateRuinLevel(q, c));
+    q = p; q.terrainMargin = 1;
+    CHECK(!generateRuinLevel(q, c));
+}
+}  // namespace
+
+int main() {
+    weathering();
+    overgrowth();
+    ruins();
+    std::printf("grown_world: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
+    return fuhglgraphicstest::failures() ? 1 : 0;
+}

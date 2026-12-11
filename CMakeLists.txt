@@ -127,6 +127,10 @@ add_library(fuhglgraphics STATIC
     src/procedural/game_assets.cpp
     src/procedural/dungeon_level.cpp
     src/procedural/cave_level.cpp
+    src/procedural/grown_detail.cpp
+    src/procedural/weathering.cpp
+    src/procedural/overgrowth.cpp
+    src/procedural/ruin_level.cpp
     src/procedural/medieval_props.cpp
     src/procedural/prop_builder.cpp
     src/procedural/antique_props.cpp

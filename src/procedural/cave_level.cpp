@@ -9,6 +9,7 @@
 // -> per-vertex rock shading and floor/wall split -> puddles, stones,
 // formations and props on the measured floor surface -> sockets and hashes.
 #include "fuhglgraphics/procedural/cave_level.hpp"
+#include "grown_detail.hpp"
 #include "fuhglgraphics/procedural/marching_cubes.hpp"
 #include "fuhglgraphics/procedural/medieval_props.hpp"
 #include "fuhglgraphics/procedural/period_props.hpp"
@@ -23,40 +24,7 @@
 
 namespace fuhglgraphics::procedural {
 namespace {
-using fuhgl::math::Vec3;
-using fuhgl::render::MeshData;
-namespace dm = fuhglgraphics::math::dmath;
-constexpr float kPi = dm::kPi, kTwoPi = dm::kTwoPi;
-
-bool fail(std::string* e, const char* m) { if (e) *e = m; return false; }
-bool inRange(float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; }
-float clampf(float v, float lo, float hi) { return std::max(lo, std::min(hi, v)); }
-float smooth01(float e0, float e1, float x) {
-    const float t = clampf((x - e0) / (e1 - e0), 0.f, 1.f);
-    return t * t * (3.f - 2.f * t);
-}
-float smin(float a, float b, float k) {
-    const float h = clampf(.5f + .5f * (b - a) / k, 0.f, 1.f);
-    return b + (a - b) * h - k * h * (1.f - h);
-}
-float smax(float a, float b, float k) { return -smin(-a, -b, k); }
-Vec3 mix3(Vec3 a, Vec3 b, float t) { return a + (b - a) * t; }
-Vec3 mul(Vec3 a, Vec3 b) { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
-
-struct Rng {
-    std::uint64_t s;
-    explicit Rng(std::uint64_t seed) : s(seed * 0x9E3779B97F4A7C15ULL + 0x2545F4914F6CDD1DULL) {}
-    float unit() {
-        s += 0x9E3779B97F4A7C15ULL;
-        std::uint64_t z = s;
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-        z ^= z >> 31;
-        return static_cast<float>(z >> 40) * (1.f / 16777216.f);
-    }
-    float range(float a, float b) { return a + (b - a) * unit(); }
-    std::size_t index(std::size_t n) { return std::min(n - 1, static_cast<std::size_t>(unit() * static_cast<float>(n))); }
-};
+using namespace grown;
 
 // ------------------------------------------------------------------ cave description
 struct Dip { float x, z, r, depth; };
@@ -221,60 +189,6 @@ public:
 };
 
 // ------------------------------------------------------------------ small meshes
-struct MeshOut {
-    MeshData* m;
-    unsigned vertex(Vec3 pos, Vec3 n, Vec3 c, float u = 0, float v = 0) {
-        const auto id = static_cast<unsigned>(m->vertexCount());
-        m->vertices.insert(m->vertices.end(), {pos.x, pos.y, pos.z, n.x, n.y, n.z, c.x, c.y, c.z, u, v});
-        return id;
-    }
-};
-/// Unit icosphere (subdivided), shared vertices.
-void icosphere(int subdiv, std::vector<Vec3>& verts, std::vector<unsigned>& tris) {
-    const float t = (1.f + std::sqrt(5.f)) * .5f;
-    verts = {{-1, t, 0}, {1, t, 0}, {-1, -t, 0}, {1, -t, 0}, {0, -1, t}, {0, 1, t},
-             {0, -1, -t}, {0, 1, -t}, {t, 0, -1}, {t, 0, 1}, {-t, 0, -1}, {-t, 0, 1}};
-    for (auto& v : verts) v = fuhgl::math::normalize(v);
-    tris = {0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
-            3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1};
-    for (int s = 0; s < subdiv; ++s) {
-        std::vector<unsigned> next;
-        std::vector<std::pair<std::uint64_t, unsigned>> cache;
-        auto mid = [&](unsigned a, unsigned b) {
-            const std::uint64_t key = (static_cast<std::uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
-            for (const auto& e : cache) if (e.first == key) return e.second;
-            verts.push_back(fuhgl::math::normalize(verts[a] + verts[b]));
-            const auto id = static_cast<unsigned>(verts.size() - 1);
-            cache.push_back({key, id});
-            return id;
-        };
-        for (std::size_t i = 0; i < tris.size(); i += 3) {
-            const unsigned a = tris[i], b = tris[i + 1], c = tris[i + 2];
-            const unsigned ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
-            next.insert(next.end(), {a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca});
-        }
-        tris.swap(next);
-    }
-}
-/// Appends positions/triangles with area-weighted vertex normals and a color function.
-template <class ColorFn>
-void appendSmooth(MeshData& out, const std::vector<Vec3>& pos, const std::vector<unsigned>& tris, ColorFn&& color) {
-    std::vector<Vec3> nrm(pos.size(), Vec3{});
-    for (std::size_t i = 0; i < tris.size(); i += 3) {
-        const Vec3 a = pos[tris[i]], b = pos[tris[i + 1]], c = pos[tris[i + 2]];
-        const Vec3 n = fuhgl::math::cross(b - a, c - a);
-        for (int k = 0; k < 3; ++k) nrm[tris[i + static_cast<std::size_t>(k)]] = nrm[tris[i + static_cast<std::size_t>(k)]] + n;
-    }
-    MeshOut o{&out};
-    const auto base = static_cast<unsigned>(out.vertexCount());
-    for (std::size_t i = 0; i < pos.size(); ++i) {
-        const float len = fuhgl::math::length(nrm[i]);
-        const Vec3 n = len > 1e-12f ? nrm[i] / len : Vec3{0, 1, 0};
-        o.vertex(pos[i], n, color(pos[i], n));
-    }
-    for (auto i : tris) out.indices.push_back(base + i);
-}
-
 // ------------------------------------------------------------------ props
 struct Disc { float x, z, r; };
 std::vector<int> kindsFor(Era era, int role) {
@@ -312,17 +226,6 @@ DungeonPropPlacement placementOf(Era era, int kind, unsigned seed) {
 Vec3 rotYaw(Vec3 v, float yaw) {
     const float c = dm::cos(yaw), s = dm::sin(yaw);
     return {v.x * c + v.z * s, v.y, -v.x * s + v.z * c};
-}
-
-std::uint64_t fnv(std::uint64_t h, const void* data, std::size_t n) {
-    const auto* b = static_cast<const unsigned char*>(data);
-    for (std::size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; }
-    return h;
-}
-std::uint64_t fnvF(std::uint64_t h, float f) { return fnv(h, &f, sizeof f); }
-std::uint64_t fnvU(std::uint64_t h, std::uint32_t u) {
-    for (int s = 0; s < 32; s += 8) { h ^= (u >> s) & 0xffu; h *= 1099511628211ull; }
-    return h;
 }
 
 bool validParams(const CaveLevelParams& p) {

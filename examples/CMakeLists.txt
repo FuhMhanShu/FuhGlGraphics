@@ -257,3 +257,6 @@ target_link_libraries(fuhglgraphics_dungeon_level_screenshot PRIVATE fuhglgraphi
 # PA-1c natural cave level preview (whole cave / one chamber).
 add_executable(fuhglgraphics_cave_level_screenshot cave_level_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_cave_level_screenshot PRIVATE fuhglgraphics)
+
+add_executable(fuhglgraphics_grown_world_screenshot grown_world_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_grown_world_screenshot PRIVATE fuhglgraphics)
