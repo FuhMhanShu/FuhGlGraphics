@@ -38,6 +38,10 @@ public:
 
     /// @brief The decoded image (valid after a successful `decode()`).
     const ImageData& image() const { return image_; }
+    /// @brief Full-precision samples of a 16-bit grayscale PNG (color type 0, bit depth 16):
+    /// width*height values, top-down rows. Empty for every other format. Heightmaps (DEM
+    /// exports) need these; `image()` only keeps the high byte.
+    const std::vector<std::uint16_t>& gray16() const { return gray16_; }
     /// @brief Human-readable reason of the last failure (empty on success).
     const std::string& error() const { return error_; }
 
@@ -73,6 +77,7 @@ private:
     bool fail(const std::string& reason);
 
     ImageData image_;
+    std::vector<std::uint16_t> gray16_;          ///< 16-bit gray samples (see gray16())
     std::string error_;
 
     Header header_;

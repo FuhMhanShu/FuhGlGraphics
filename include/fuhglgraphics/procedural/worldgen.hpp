@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,6 +45,7 @@ enum class RoadSurface { Asphalt = 0, Cobble = 1, Paving = 2, Dirt = 3 };
 /// @brief Parameters of generateWorld(). `mode` switches between Landscape and City;
 /// all other members are plain knobs with sensible defaults.
 struct GeneratedWorld;
+struct ImportedHeightmap;
 
 /// @brief Phase 11: the stages of the world-generation pipeline, in execution order. Every
 /// stage reads and writes the shared GeneratedWorld; later stages consume what earlier ones
@@ -149,6 +151,16 @@ struct WorldGenParams {
     const std::atomic<bool>* cancel = nullptr;
     /// Phase 11: hooks called after each stage (runtime-only, not serialized).
     std::vector<WorldStageHook> stageHooks;
+    /// Geo import (heightmap_import.hpp): real elevation data instead of the noise relief of
+    /// the Terrain stage (Landscape / World mode). The heightmap is center-cropped to a square
+    /// and resampled to terrainGrid; worldSize spans the crop. Null = procedural terrain (the
+    /// default; worlds and hashes unchanged). Runtime-only, not serialized. Start from
+    /// importedTerrainParams() to also switch off erosion / terracing / carved rivers.
+    std::shared_ptr<const ImportedHeightmap> importedTerrain;
+    /// Height exaggeration of the imported relief (1 = real proportions when metersPerPixel is known).
+    float importedVerticalExaggeration = 1.f;
+    /// Water surface of the imported terrain in meters (sea level 0); water only where the terrain is lower.
+    float importedWaterMeters = 0.f;
     int rockCount = 40;           ///< scattered rocks on steep/rocky splatmask areas (0 = off)
     int grassBlades = 4000;       ///< hint for the app: instanced grass blades over the terrain (scene-side)
     float treeMinDist = 6.f;      ///< min distance between scatter points (poisson disk)

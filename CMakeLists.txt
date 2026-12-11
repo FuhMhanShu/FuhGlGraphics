@@ -126,6 +126,7 @@ add_library(fuhglgraphics STATIC
     src/character/character_ssss.cpp
     src/procedural/hairgen.cpp
     src/procedural/worldgen.cpp
+    src/procedural/heightmap_import.cpp
     src/procedural/game_assets.cpp
     src/procedural/dungeon_level.cpp
     src/procedural/cave_level.cpp

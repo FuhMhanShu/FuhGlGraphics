@@ -7,6 +7,14 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (geo import, step 1: real terrain)
+
+- `procedural/heightmap_import.hpp`: `loadHeightmapFile()` and `decodeHeightmap()` read measured elevation data in meters: 16-bit and 8-bit gray PNG, Terrarium and Terrain-RGB tiles, and raw float32. An optional sidecar JSON gives the encoding, height range and `metersPerPixel`. No-data samples are filled. `fitImportedTerrain()` crops the data to a square, resamples it and normalizes it.
+- `WorldGenParams::importedTerrain`, `importedVerticalExaggeration` and `importedWaterMeters`: the Terrain stage uses the measured relief, with real height proportions and the water level from meters. `importedTerrainParams()` turns off erosion, terracing and carved rivers. Without an import, worlds and hashes are unchanged.
+- `io::PngDecoder::gray16()`: the full 16-bit samples of gray PNGs.
+- `tools/geo_prep/fetch_terrarium.py`: downloads open terrain tiles (AWS Open Data) for a bounding box and writes the heightmap and its sidecar (Python standard library only).
+- `fuhglgraphics_worldgen_screenshot --heightmap file [--vertical-exaggeration] [--water-meters]` with the overview shot `<prefix>_terrain.png`. Unit tests in `tests/test_heightmap_import.cpp`. Docs: `docs/world/geo-import.md`, image `docs/images/geo/zugspitze_terrain.png`.
+
 ### Added (Water 2.0: rivers and waterfalls)
 
 - `water/river.hpp`: `traceRiver()` traces a river down any height function. The course descends with inertia, a 9-candidate lookahead and seeded meander, and its water surface never rises. The river ends in a sink (lake), at the bounds or at the sample cap. Hydraulics: discharge grows along the course, depth follows hydraulic geometry, speed follows Manning (`manningSpeed()`), width comes from continuity, and white water starts at `rapidsSlope`. Waterfalls need a drop of `fallMinHeight` within `fallMaxRun` with one sheer step. A fall has a ballistic throw (`waterfallThrow()`), an impact speed, a plunge pool with decaying foam, and spray points. Meshes: flowing ribbons cut at the lips, and ballistic curtains. Vertex color is the world velocity, uv is foam and depth. `RiverCarver` carves the bed, banks, levees and plunge pools and answers `waterAt()`.

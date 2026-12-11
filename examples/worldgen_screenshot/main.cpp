@@ -24,6 +24,9 @@
 //          [--frames 16] [--seed 777] [--mode both|landscape|city|pipeline|village|world|tropical|wildfire|stages|firestory] [--era modern|medieval|antique] [--style town]
 //          [--fx all|none|hbao,ssr,bloom,volumetric,wetness] (village extra-effect selection)
 //          [--surface asphalt|cobble|paving|dirt] [--wet]
+//          [--heightmap dem.png [--vertical-exaggeration 1] [--water-meters 0]] (landscape on real
+//          elevation data, see heightmap_import.hpp + tools/geo_prep/fetch_terrarium.py; adds
+//          <prefix>_terrain.png, an overview of the whole imported relief)
 //   writes <prefix>_landscape.png, <prefix>_roads.png (street-level at the main hamlet),
 //   <prefix>_clutter.png + <prefix>_shore.png (G39 ground-level close-ups: building/road-rim
 //   clutter at the hamlet, reeds/pebbles at the nearest waterline),
@@ -56,6 +59,7 @@
 #include <fuhglgraphics/procedural/plant.hpp>
 #include <fuhglgraphics/procedural/landmarks.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
+#include <fuhglgraphics/procedural/heightmap_import.hpp>
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/render.hpp>
@@ -104,6 +108,9 @@ struct Args {
     bool wet = false; // wet roads: dark + reflective
     bool liveSim = false; // --live-sim: wildfire terrain tint sampled live from the sim field atlas (12d), not baked
     std::string only; // --mode daycycle / rain: render only this shot (e.g. "night", "street")
+    std::string heightmap; // --heightmap file: landscape mode on real elevation data (heightmap_import.hpp)
+    float verticalExaggeration = 1.f; // --vertical-exaggeration (imported relief)
+    float waterMeters = 0.f;          // --water-meters (imported terrain: water surface in meters)
 };
 
 Args parseArgs(int argc, char** argv) {
@@ -127,6 +134,11 @@ Args parseArgs(int argc, char** argv) {
                 std::fprintf(stderr, "worldgen_screenshot: unknown --era '%s' (modern|medieval|antique)\n", argv[i]);
         }
         else if (std::strcmp(argv[i], "--only") == 0 && i + 1 < argc) a.only = argv[++i];
+        else if (std::strcmp(argv[i], "--heightmap") == 0 && i + 1 < argc) a.heightmap = argv[++i];
+        else if (std::strcmp(argv[i], "--vertical-exaggeration") == 0 && i + 1 < argc)
+            a.verticalExaggeration = static_cast<float>(std::atof(argv[++i]));
+        else if (std::strcmp(argv[i], "--water-meters") == 0 && i + 1 < argc)
+            a.waterMeters = static_cast<float>(std::atof(argv[++i]));
     }
     return a;
 }
@@ -1055,6 +1067,36 @@ int main(int argc, char** argv) {
         p.housesPerSettlement = 8; // ... connected by the organic A* road network
         p.vegetationVariants = args.vegetationVariants;
         p.cityHouseVariants = args.cityHouseVariants;
+        if (!args.heightmap.empty()) {
+            // geo import: the measured relief replaces the noise terrain; settlements, roads,
+            // vegetation and life stay procedural on top of it
+            auto hm = std::make_shared<procedural::ImportedHeightmap>();
+            std::string err;
+            if (!procedural::loadHeightmapFile(args.heightmap, {}, *hm, &err)) {
+                std::fprintf(stderr, "worldgen_screenshot: %s\n", err.c_str());
+                return 1;
+            }
+            std::fprintf(stderr, "worldgen_screenshot: heightmap %s %dx%d, %.1f .. %.1f m, %.2f m/px%s%s\n",
+                         args.heightmap.c_str(), hm->width, hm->height, hm->minMeters, hm->maxMeters,
+                         hm->metersPerPixel, hm->attribution.empty() ? "" : "\n  data: ",
+                         hm->attribution.c_str());
+            procedural::WorldGenParams ip = procedural::importedTerrainParams(hm, args.seed);
+            ip.era = p.era;
+            ip.worldSize = p.worldSize;
+            ip.terrainGrid = 193;
+            ip.importedVerticalExaggeration = args.verticalExaggeration;
+            ip.importedWaterMeters = args.waterMeters;
+            ip.treeCount = p.treeCount;
+            ip.bushCount = p.bushCount;
+            ip.rockCount = p.rockCount;
+            ip.grassBlades = p.grassBlades;
+            ip.treeMinDist = p.treeMinDist;
+            ip.settlementCount = p.settlementCount;
+            ip.housesPerSettlement = p.housesPerSettlement;
+            ip.vegetationVariants = p.vegetationVariants;
+            ip.cityHouseVariants = p.cityHouseVariants;
+            p = ip;
+        }
         procedural::WorldGenReport report;
         procedural::GeneratedWorld world = procedural::generateWorld(p, &report);
         {
@@ -1431,6 +1473,21 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", path.c_str());
+
+        if (!args.heightmap.empty()) {
+            // geo import: the whole measured relief from a high vantage in the south (the fixed
+            // landscape camera above is placed for the procedural world) -> <prefix>_terrain.png
+            const float half = 0.5f * world.sizeX;
+            cam.position = {0.f, world.heightScale * 1.35f + half * 0.35f, half * 1.25f};
+            aimAt(cam, {0.f, world.heightScale * 0.35f, -half * 0.1f});
+            const std::string tpath = args.prefix + "_terrain.png";
+            if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, tpath,
+                             water ? &water->surface : nullptr, &env)) {
+                std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", tpath.c_str());
+                return 1;
+            }
+            std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", tpath.c_str());
+        }
 
         // oblique close-up of the hamlet and its road hub -> <prefix>_roads.png
         // (road ribbons with ruts, houses, milestones/lanterns, bridges over water)

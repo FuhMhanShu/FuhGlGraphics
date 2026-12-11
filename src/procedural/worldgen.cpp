@@ -8,6 +8,7 @@
 // (Mesh::setMeshData + node transforms).
 
 #include <fuhglgraphics/procedural/worldgen.hpp>
+#include <fuhglgraphics/procedural/heightmap_import.hpp>
 #include <fuhglgraphics/procedural/landmarks.hpp>
 
 #include <fuhglgraphics/procedural/plant.hpp>
@@ -569,7 +570,8 @@ struct StageRunner {
     }
 };
 
-void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& stages) {
+void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& stages,
+                       const std::vector<float>* imported = nullptr) {
     Noise noise(p.seed);
     const int g = std::max(2, p.terrainGrid);
     w.gridW = g;
@@ -589,6 +591,10 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
     // band just above the water line, plains a third of the way up — otherwise (fixed knots
     // 0 / 0.03 / 0.38) the whole coast + most plains end up below waterLevel and the world
     // turns into an archipelago (~70 % water at waterLevel 0.3).
+    if (imported && imported->size() == w.heightmap.size()) {
+        // geo import: the measured relief replaces the noise layers (no edge falloff, no basin)
+        w.heightmap = *imported;
+    } else {
     Spline1D contSpline;
     const float wl = std::min(0.9f, std::max(0.f, p.waterLevel));
     if (wl > 0.f)
@@ -645,6 +651,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             if (p.waterLevel > 0.f && h < p.waterLevel) h *= p.lakeCarve; // lake bed
             w.heightmap[static_cast<std::size_t>(i) + g * j] = h;
         }
+    }
 
     if (!stages.stage(WorldStage::Terrain)) return;
 
@@ -2458,12 +2465,26 @@ GeneratedWorld generateWorld(const WorldGenParams& paramsIn, WorldGenReport* rep
     w.mode = params.mode;
     w.seed = params.seed;
     if (report) *report = WorldGenReport{};
+    // geo import: fit the measured heightmap to the grid; its height range and water level
+    // become the terrain height / water level every later stage reads
+    ImportedTerrainFit fit;
+    const bool useImport = params.mode != WorldGenParams::Mode::City && params.importedTerrain &&
+                           params.importedTerrain->valid();
+    if (useImport) {
+        fit = fitImportedTerrain(*params.importedTerrain, params.terrainGrid, params.worldSize,
+                                 params.importedVerticalExaggeration, params.importedWaterMeters,
+                                 params.terrainHeight);
+        params.terrainGrid = fit.grid;
+        params.terrainHeight = fit.heightScale;
+        params.waterLevel = fit.waterLevel;
+        params.lakeRadius = 0.f;
+    }
     StageRunner stages{params, w, report};
     if (params.mode == WorldGenParams::Mode::City) {
         generateCity(params, w);
         stages.stage(WorldStage::City);
     } else {
-        generateLandscape(params, w, stages);
+        generateLandscape(params, w, stages, useImport ? &fit.normalized : nullptr);
     }
     return w;
 }
