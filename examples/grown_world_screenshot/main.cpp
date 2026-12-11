@@ -5,7 +5,9 @@
 //   --scene overgrowth   ivy, roots and vines on a small dungeon level
 //   --scene ruin         an overgrown ruin (decayed dungeon level with trees)
 //   --scene village      a grown village (square, well, winding roads, houses by age)
+//   --scene cave         a cave with stream, crystals, glowing fungi and its fauna (perspective)
 //   --scene fauna        cave dwellers: flying + roosting bat, spider, olm, cave fish
+//   --view street        village scene: eye level on a road, looking at the square
 //   --creature KIND      fauna scene: close-up of bat, spider, olm or cave_fish
 //   --era, --decay D, --season S
 //   --seed N, --width W, --height H, --out file.png
@@ -96,6 +98,7 @@ struct Options {
     pg::Era era = pg::Era::Medieval;
     float decay = .6f, season = 0;
     std::string creature; ///< fauna scene: close-up of one kind ("" = all)
+    std::string view;     ///< village scene: "" = overview, "street" = eye level on a road
 };
 
 // ------------------------------------------------------------------ scenes
@@ -253,6 +256,75 @@ bool sceneVillage(Scene& sc, const Options& o) {
     sc.ambient = {.36f, .38f, .42f};
     sc.clear = {.62f, .74f, .88f}; sc.fogColor = sc.clear; sc.fogDensity = .004f;
     sc.autoYaw = .7f; sc.autoPitch = .62f; sc.autoDistance = .62f; sc.fovDeg = 40.f;
+    if (o.view == "street" && !v.roads.empty()) {
+        // walk in along the first road toward the well
+        const auto& path = v.roads.front().path;
+        const Vec3 at = path[std::min<std::size_t>(path.size() - 1, 9)];
+        sc.haveEye = true;
+        sc.eye = at + Vec3{0, 1.7f, 0};
+        sc.target = v.squareCenter + Vec3{0, 1.6f, 0};
+        sc.fovDeg = 55.f;
+    }
+    return true;
+}
+
+bool sceneCave(Scene& sc, const Options& o) {
+    pg::CaveLevelParams cp;
+    cp.seed = o.seed == 7 ? 21 : o.seed;
+    cp.era = o.era;
+    cp.river = true;
+    cp.crystals = .45f;
+    cp.mushrooms = .6f;
+    cp.chamberCount = 7;
+    pg::CaveLevel cave;
+    std::string error;
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!pg::generateCaveLevel(cp, cave, &error)) { std::fprintf(stderr, "%s\n", error.c_str()); return false; }
+    const MeshData* parts[] = {&cave.rock, &cave.floor, &cave.stones, &cave.formations, &cave.water, &cave.flow, &cave.crystals, &cave.fungi};
+    for (int i = 0; i < 8; ++i) {
+        const auto& m = cave.materials[static_cast<std::size_t>(i)];
+        sc.mesh(*parts[i], Mat4{}, sc.material(m.metallic, m.roughness, m.emissive), false);
+    }
+    if (!drawProps(sc, cave.props, nullptr)) return false;
+    for (const auto& l : cave.lights) sc.lights.push_back({l.position, l.color, l.intensity * 1.6f, l.radius * 1.8f});
+    pg::CaveFaunaParams fp;
+    fp.seed = cp.seed;
+    fp.density = 1;
+    fp.scale = 2.5f;
+    fp.fish = 2;
+    std::vector<pg::CaveCreaturePlacement> fauna;
+    if (!pg::populateCave(cave, fp, fauna, &error)) { std::fprintf(stderr, "%s\n", error.c_str()); return false; }
+    // the stream chamber with the most creatures is the shot
+    unsigned best = cave.streams.empty() ? 0u : cave.streams.front().chambers.front();
+    int bestCount = -1;
+    for (const auto& c : cave.chambers) {
+        int n = 0;
+        for (const auto& f : fauna) n += f.chamber == c.id;
+        bool onStream = false;
+        for (const auto& st : cave.streams) for (unsigned id : st.chambers) onStream = onStream || id == c.id;
+        if (onStream) n += 4;
+        for (unsigned id : cave.fungalChambers) n += id == c.id ? 6 : 0;
+        for (unsigned id : cave.crystalChambers) n += id == c.id ? 5 : 0;
+        if (n > bestCount) { bestCount = n; best = c.id; }
+    }
+    for (const auto& f : fauna) {
+        pg::CaveCreature creature;
+        if (!pg::generatePlacedCreature(f, 96, creature, &error)) return false;
+        sc.mesh(creature.mesh, translate(f.position) * rotate(f.yaw, Vec3{0, 1, 0}), sc.material(0, creature.roughness), false);
+    }
+    std::printf("cave: %zu chambers, %zu creatures, %.0f ms\n", cave.chambers.size(), fauna.size(),
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    const auto& c = cave.chambers[best];
+    sc.lo = c.center - Vec3{c.radius, 1, c.radius};
+    sc.hi = c.center + Vec3{c.radius, 3, c.radius};
+    sc.haveEye = true;
+    sc.target = c.center + Vec3{0, .4f, 0};
+    sc.eye = c.center + Vec3{-c.radius * .45f, c.radius * .95f + 2.6f, c.radius * .8f};
+    sc.fovDeg = 50.f;
+    sc.sunIntensity = .8f;
+    sc.ambient = {.3f, .31f, .35f};
+    sc.clear = sc.fogColor = {.03f, .035f, .045f};
+    sc.fogDensity = .006f;
     return true;
 }
 
@@ -316,6 +388,7 @@ const std::map<std::string, std::function<bool(Scene&, const Options&)>>& scenes
     static const std::map<std::string, std::function<bool(Scene&, const Options&)>> s = {
         {"fauna", sceneFauna},
         {"village", sceneVillage},
+        {"cave", sceneCave},
         {"weathering", sceneWeathering},
         {"overgrowth", sceneOvergrowth},
         {"ruin", sceneRuin},
@@ -339,6 +412,7 @@ int main(int argc, char** argv) {
         if (arg == "--scene" && i + 1 < argc) sceneName = argv[++i];
         else if (arg == "--out" && i + 1 < argc) output = argv[++i];
         else if (arg == "--creature" && i + 1 < argc) opt.creature = argv[++i];
+        else if (arg == "--view" && i + 1 < argc) opt.view = argv[++i];
         else if (arg == "--seed") { if (!number(opt.seed)) return 2; }
         else if (arg == "--era" && i + 1 < argc) { if (!pg::eraFromName(argv[++i], opt.era)) return 2; }
         else if (arg == "--decay") { if (!number(opt.decay)) return 2; }

@@ -736,7 +736,7 @@ bool generateVillage(const VillageParams& p, Village& out, std::string* error) {
     }
     // ---- grass tufts on the meadow (not on roads, the square or under houses)
     if (half > 0) {
-        const int want = std::min(2600, static_cast<int>(half * half * .35f));
+        const int want = std::min(6000, static_cast<int>(half * half * .5f));
         for (int k = 0; k < want; ++k) {
             const float x = rng.range(-half, half), z = rng.range(-half, half);
             if (!freeSpot(x, z, .6f)) continue;
