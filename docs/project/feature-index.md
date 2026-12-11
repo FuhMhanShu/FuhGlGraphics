@@ -60,6 +60,7 @@ Shadows and temporal effects (TAA, upscaling) have no own G-tutorial: [shadows](
 | G39 | Ambient life, clutter | [ambient-life](../world/ambient-life.md) | [en](../en/tutorials/g39_ambient_life.md) |
 | G42 | World streaming | [streaming](../world/streaming.md) | — |
 | PA-1/PA-2 | Modular dungeons and independent era objects | [game-assets](../world/game-assets.md) | — |
+| PA-2b | Standalone medieval props: furniture, doors, tools, containers, lighting (material slots, LODs, hinged/sliding parts, sockets, collider and light hints) | [medieval-props](../world/medieval-props.md) | [lineup](../images/pa2b_medieval_lineup.png) |
 | — | Eras, landmarks | [eras](../world/eras.md) | — |
 | 12e | Coupled simulation | [simulation](../concepts/simulation.md) | — |
 

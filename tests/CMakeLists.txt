@@ -438,6 +438,18 @@ add_dependencies(fuhglgraphics_tests fuhglgraphics_test_game_assets)
 add_test(NAME fuhglgraphics_test_game_assets COMMAND fuhglgraphics_test_game_assets)
 set_tests_properties(fuhglgraphics_test_game_assets PROPERTIES LABELS "unit")
 
+# PA-2b: standalone medieval props (furniture, doors, tools, containers, lighting).
+add_executable(fuhglgraphics_test_medieval_props test_medieval_props.cpp)
+target_link_libraries(fuhglgraphics_test_medieval_props PRIVATE fuhglgraphics)
+add_dependencies(fuhglgraphics_tests fuhglgraphics_test_medieval_props)
+add_test(NAME fuhglgraphics_test_medieval_props COMMAND fuhglgraphics_test_medieval_props)
+set_tests_properties(fuhglgraphics_test_medieval_props PROPERTIES LABELS "unit")
+add_executable(fuhglgraphics_gl_smoke_medieval_props ../examples/medieval_props_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_medieval_props PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_medieval_lineup COMMAND fuhglgraphics_gl_smoke_medieval_props --mode lineup --width 800 --height 500)
+add_test(NAME fuhglgraphics_gl_smoke_medieval_open COMMAND fuhglgraphics_gl_smoke_medieval_props --mode open --width 800 --height 500)
+set_tests_properties(fuhglgraphics_gl_smoke_medieval_lineup fuhglgraphics_gl_smoke_medieval_open PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
 # Build the same real preview even when examples are disabled.
 add_executable(fuhglgraphics_gl_smoke_game_assets ../examples/game_assets_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_game_assets PRIVATE fuhglgraphics)

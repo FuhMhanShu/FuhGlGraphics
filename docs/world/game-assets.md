@@ -100,4 +100,7 @@ LOD/instancing. Physics, navigation, gameplay and persistence belong in the
 consumer (e.g. FuhGameEngine); FuhGLCore remains a rendering foundation.
 Hardware performance on Raspberry Pi still requires runner measurements.
 
+The PA-2b [medieval props](medieval-props.md) add 25 standalone medieval
+kinds with material slots, LODs, hinged/sliding parts and light hints.
+
 See also [eras](eras.md) and [world generation](world-generation.md).

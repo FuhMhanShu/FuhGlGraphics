@@ -245,3 +245,7 @@ target_link_libraries(fuhglgraphics_character_screenshot PRIVATE fuhglgraphics)
 # PA-1/PA-2 scene preview, compatible with the GL 3.1 forward path.
 add_executable(fuhglgraphics_game_assets_screenshot game_assets_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_game_assets_screenshot PRIVATE fuhglgraphics)
+
+# PA-2b standalone medieval props preview (lineup, LODs, open parts, variants).
+add_executable(fuhglgraphics_medieval_props_screenshot medieval_props_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_medieval_props_screenshot PRIVATE fuhglgraphics)
