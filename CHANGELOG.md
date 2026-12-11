@@ -7,6 +7,14 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (P5: GPU culling with indirect draw)
+
+- `render::GpuInstanceCuller` (`render/gpu_culling.hpp`): own compute culler for `InstanceBatch` (frustum, LOD and impostor distance bands, compaction into the instance buffer, one `glDraw*Indirect` per level). Same results as FuhGLCore's `GpuCuller`; no newer FuhGLCore needed.
+- `Effect::OcclusionCulling` ("occlusion culling"): Hi-Z pyramid (`render::HiZPyramid`, R32F max-depth mips, conservative odd sizes) from the G-buffer depth of the regular draw items; batch instances hidden behind them are culled on the GPU. GL 4.3, no MSAA. `InstanceBatch::occludedCount()`.
+- `Effect::ShadowCulling` ("shadow culling"): batch instances whose shadow (sphere swept along the light) cannot reach the view are left out of the directional shadow pass. Counter `FrameCounters::shadowBatchInstances`.
+- Both off by default and allowed on the Low tier; `kEffectCount` 43 → 45.
+- Tests: `test_gpu_culling.cpp` (CPU twins) and the new `fuhglgraphics_gl_smoke_culling`. Docs: `docs/rendering/gpu-culling.md`.
+
 ### Fixed (vegetation meshes)
 
 - Inverted winding in the procedural vegetation: branch tubes, leaf kites, thorns and grass blades were clockwise toward their normals. The renderer culls back faces, so trees showed their inner tube walls and the backs of their leaves, lit from the wrong side. Everything is now counter-clockwise toward its normal (new test `testWindingMatchesNormals`). Grass normals follow the curved blade.

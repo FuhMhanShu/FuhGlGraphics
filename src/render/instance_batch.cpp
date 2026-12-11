@@ -1,4 +1,5 @@
 #include "fuhglgraphics/render/instance_batch.hpp"
+#include "fuhglgraphics/render/gpu_culling.hpp"
 #include "fuhglgraphics/render/impostor.hpp"
 
 #include <fuhgl/gl/buffer.hpp>
@@ -7,7 +8,6 @@
 #include <fuhgl/gl/state.hpp>
 #include <fuhgl/gl/vao.hpp>
 #include <fuhgl/math/frustum.hpp>
-#include <fuhgl/render/culling.hpp>
 #include <fuhgl/render/lod.hpp>
 #include <fuhgl/render/mesh.hpp>
 
@@ -25,7 +25,7 @@ struct InstanceBatch::Impl {
         fuhgl::render::Mesh* mesh = nullptr;
         float minDist = 0.f, maxDist = kInf;
         float baseMin = 0.f, baseMax = kInf;         // band without impostors
-        fuhgl::render::GpuCuller culler;             // GPU path
+        GpuInstanceCuller culler;                   // GPU path (P5: own culler, Hi-Z)
         fuhgl::VertexArray vao;                      // CPU path: mesh attribs 0..3 + instances 4..7
         fuhgl::Buffer instances{fuhgl::Buffer::Target::Array};
         std::vector<fuhgl::math::Mat4> visible;      // CPU path, compacted
@@ -40,6 +40,10 @@ struct InstanceBatch::Impl {
     const Impostor* impostor = nullptr;
     float impDist = 0.f, impScale = 1.f;
     bool impActive = false;
+    // P5 shadow caster culling: instances currently in the mesh's instance data
+    std::vector<int> shadowIdx, shadowTmp;
+    std::vector<fuhgl::math::Mat4> shadowMats;
+    bool shadowAll = true;
 };
 
 namespace {
@@ -90,9 +94,6 @@ bool InstanceBatch::setupLevels(int maxInstances, bool allowGpu) {
     path_ = Path::None;
     const fuhgl::gl::Version v = fuhgl::gl::version();
     bool gpu = allowGpu && (v.major > 4 || (v.major == 4 && v.minor >= 3));
-#ifndef FUHGL_GPU_CULLER_F49
-    if (impl_->levels.size() > 1) gpu = false; // distance bands need FuhGLCore F49
-#endif
     if (gpu) {
         for (Impl::Level& l : impl_->levels) {
             if (!l.culler.create(max_)) {
@@ -100,10 +101,8 @@ bool InstanceBatch::setupLevels(int maxInstances, bool allowGpu) {
                 break;
             }
             l.culler.setMesh(*l.mesh);
-#ifdef FUHGL_GPU_CULLER_F49
             l.culler.setBoundingSphere(impl_->sphere);
             l.culler.setDistanceRange(l.minDist, l.maxDist);
-#endif
         }
         if (gpu) {
             path_ = Path::Gpu;
@@ -161,6 +160,8 @@ void InstanceBatch::setTransforms(const fuhgl::math::Mat4* world, int count) {
     // shadows draw every instance through level 0's own instance data
     if (count_ > 0) mesh_->setInstanceData(world, count_);
     else mesh_->clearInstanceData();
+    impl_->shadowAll = true;
+    impl_->shadowIdx.clear();
     // batch bounds: union of the instance spheres (centre = mean, radius = max distance)
     fuhgl::math::Vec3 c{0.f, 0.f, 0.f};
     std::vector<fuhgl::math::Vec4> spheres(static_cast<std::size_t>(count_));
@@ -195,20 +196,13 @@ int InstanceBatch::lodLevel(const fuhgl::math::Mat4& world, const fuhgl::math::V
     return level;
 }
 
-void InstanceBatch::cull(const fuhgl::math::Mat4& viewProj, const fuhgl::math::Vec3& cameraPos) {
+void InstanceBatch::cull(const fuhgl::math::Mat4& viewProj, const fuhgl::math::Vec3& cameraPos,
+                         const HiZPyramid* occlusion) {
     visible_ = 0;
     if (count_ <= 0) return;
     if (path_ == Path::Gpu) {
-#ifdef FUHGL_GPU_CULLER_F49
-        if (impl_->imp && impl_->impActive) impl_->imp->culler.cull(viewProj, cameraPos);
-#endif
-        for (Impl::Level& l : impl_->levels) {
-#ifdef FUHGL_GPU_CULLER_F49
-            l.culler.cull(viewProj, cameraPos);
-#else
-            l.culler.cull(viewProj); // single level only (LOD batches use the CPU path)
-#endif
-        }
+        if (impl_->imp && impl_->impActive) impl_->imp->culler.cull(viewProj, cameraPos, occlusion);
+        for (Impl::Level& l : impl_->levels) l.culler.cull(viewProj, cameraPos, occlusion);
         return;
     }
     if (path_ != Path::Cpu) return;
@@ -272,16 +266,12 @@ void InstanceBatch::setImpostor(const Impostor* impostor, float distance) {
         l->mesh = &impostor->quad();
         bool ok = true;
         if (path_ == Path::Gpu) {
-#ifdef FUHGL_GPU_CULLER_F49
             ok = l->culler.create(max_);
             if (ok) {
                 l->culler.setMesh(*l->mesh);
                 l->culler.setBoundingSphere(impl_->sphere);
                 if (count_ > 0) l->culler.setInstances(impl_->world.data(), count_);
             }
-#else
-            ok = false; // the impostor band needs distance bands (FuhGLCore F49)
-#endif
         } else {
             ok = setupCpuLevel(*l->mesh, l->vao, l->instances, max_);
         }
@@ -310,16 +300,12 @@ void InstanceBatch::applyBands() {
     for (Impl::Level& l : impl_->levels) {
         l.minDist = on ? std::min(l.baseMin, d) : l.baseMin;
         l.maxDist = on ? std::min(l.baseMax, d) : l.baseMax;
-#ifdef FUHGL_GPU_CULLER_F49
         if (path_ == Path::Gpu) l.culler.setDistanceRange(l.minDist, l.maxDist);
-#endif
     }
     if (impl_->imp) {
         impl_->imp->minDist = d;
         impl_->imp->maxDist = kInf;
-#ifdef FUHGL_GPU_CULLER_F49
         if (path_ == Path::Gpu) impl_->imp->culler.setDistanceRange(d, kInf);
-#endif
     }
 }
 
@@ -341,6 +327,62 @@ int InstanceBatch::visibleCount(int level) {
     Impl::Level& l = impl_->levels[static_cast<std::size_t>(level)];
     if (path_ == Path::Gpu) return l.culler.lastVisibleCount();
     return static_cast<int>(l.visible.size());
+}
+
+int InstanceBatch::occludedCount() {
+    if (path_ != Path::Gpu) return 0;
+    int n = 0;
+    for (Impl::Level& l : impl_->levels) n += l.culler.lastOccludedCount();
+    if (impl_->imp && impl_->impActive) n += impl_->imp->culler.lastOccludedCount();
+    return n;
+}
+
+// --- P5 shadow caster culling ---------------------------------------------------------------------
+
+void InstanceBatch::cullShadowSpheres(const fuhgl::math::Mat4& viewProj, const fuhgl::math::Vec3& lightDir,
+                                      const fuhgl::math::Mat4* world, int count, const fuhgl::math::Vec4& localSphere,
+                                      std::vector<int>& casters) {
+    casters.clear();
+    const fuhgl::math::Frustum f = fuhgl::math::Frustum::fromViewProj(viewProj);
+    for (int i = 0; i < count; ++i) {
+        const fuhgl::math::Vec4 s = fuhgl::math::transformSphere(world[i], localSphere);
+        bool reach = true;
+        // the shadow volume of the sphere: the sphere swept along the light's travel direction.
+        // A frustum plane separates it when the sphere is fully outside and the sweep moves
+        // away from (or parallel to) that plane.
+        for (const fuhgl::math::Plane& p : f.planes) {
+            const float d = fuhgl::math::dot(p.n, fuhgl::math::Vec3{s.x, s.y, s.z}) + p.d;
+            if (d < -s.w && fuhgl::math::dot(p.n, lightDir) <= 0.f) {
+                reach = false;
+                break;
+            }
+        }
+        if (reach) casters.push_back(i);
+    }
+}
+
+void InstanceBatch::cullShadowCasters(const fuhgl::math::Mat4& viewProj, const fuhgl::math::Vec3& lightDir) {
+    if (count_ <= 0) return;
+    cullShadowSpheres(viewProj, lightDir, impl_->world.data(), count_, impl_->sphere, impl_->shadowTmp);
+    if (!impl_->shadowAll && impl_->shadowTmp == impl_->shadowIdx) return; // unchanged: no upload
+    impl_->shadowIdx.swap(impl_->shadowTmp);
+    impl_->shadowAll = false;
+    impl_->shadowMats.clear();
+    for (int i : impl_->shadowIdx) impl_->shadowMats.push_back(impl_->world[static_cast<std::size_t>(i)]);
+    if (!impl_->shadowMats.empty())
+        mesh_->setInstanceData(impl_->shadowMats.data(), static_cast<int>(impl_->shadowMats.size()));
+    // (no casters: the instance data stays as is; shadowCasterCount() == 0 -> not drawn)
+}
+
+void InstanceBatch::resetShadowCasters() {
+    if (impl_->shadowAll || count_ <= 0) return;
+    impl_->shadowAll = true;
+    impl_->shadowIdx.clear();
+    mesh_->setInstanceData(impl_->world.data(), count_);
+}
+
+int InstanceBatch::shadowCasterCount() const {
+    return impl_->shadowAll ? count_ : static_cast<int>(impl_->shadowIdx.size());
 }
 
 int InstanceBatch::visibleCount() {

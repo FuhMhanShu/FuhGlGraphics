@@ -13,7 +13,7 @@ using namespace fuhglgraphics::render;
 
 void runRenderTests() {
     // --- effectName / kEffectCount ---
-    CHECK(kEffectCount == 43); // + Weathering (G31), ComicLook (G40), P1 AutoExposure/Vignette/FilmGrain, P2 TerrainLayers/SurfaceWear, P3 Atmosphere/CloudShadows, P4 VegetationWind/Impostors
+    CHECK(kEffectCount == 45); // + Weathering (G31), ComicLook (G40), P1 AutoExposure/Vignette/FilmGrain, P2 TerrainLayers/SurfaceWear, P3 Atmosphere/CloudShadows, P4 VegetationWind/Impostors, P5 OcclusionCulling/ShadowCulling
     CHECK(std::string(effectName(Effect::Taa)) == "TAA");
     CHECK(std::string(effectName(Effect::Upscale)) == "upscaling");
     CHECK(std::string(effectName(Effect::Tonemap)) == "tonemap");
@@ -64,8 +64,8 @@ void runRenderTests() {
         CHECK(effectSupported(eff, 4, 5));
         CHECK(!effectSupported(eff, 3, 0)); // below baseline
         CHECK(!effectSupported(eff, 2, 1));
-        if (eff == Effect::GpuSkinning) {
-            // G14: the SSBO palette path needs GL >= 4.3 (CPU fallback below)
+        if (eff == Effect::GpuSkinning || eff == Effect::OcclusionCulling) {
+            // G14: the SSBO palette path needs GL >= 4.3 (CPU fallback below); P5 Hi-Z = compute
             CHECK(effectSupported(eff, 4, 3));
             CHECK(effectSupported(eff, 4, 6));
             CHECK(!effectSupported(eff, 4, 2));

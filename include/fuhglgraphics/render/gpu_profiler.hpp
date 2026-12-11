@@ -33,6 +33,7 @@ struct FrameCounters {
     std::uint32_t passesSkipped = 0;  ///< post-graph passes disabled this frame
     std::uint32_t materialSlots = 0;  ///< B2: distinct material blocks uploaded (incl. default)
     std::uint32_t instanceBatches = 0; ///< C1: culled instance batches drawn
+    std::uint32_t shadowBatchInstances = 0; ///< P5: batch instances submitted to the shadow pass
 };
 
 /// @brief One resolved scope of a frame (pre-order: parents before their children).

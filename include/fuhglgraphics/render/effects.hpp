@@ -60,10 +60,12 @@ enum class Effect {
     CloudShadows,   ///< P3 cloud shadows: the volumetric cloud layer of Effect::Sky attenuates the sun light (lighting pass, DeferredRenderer::cloudShadows)
     VegetationWind, ///< P4 vegetation wind: vertex bending of batches with InstanceBatch::wind > 0 and of masked materials (G-buffer pass, DeferredRenderer::vegetationWind)
     Impostors,      ///< P4 impostors: far instances of batches with an impostor drawn as baked camera-facing quads (G-buffer pass, DeferredRenderer::impostors)
+    OcclusionCulling, ///< P5 Hi-Z occlusion culling of instance batches on the GPU path (G-buffer pass; needs GL 4.3, no MSAA)
+    ShadowCulling,  ///< P5 shadow caster culling: batch instances whose shadow cannot reach the view are skipped in directional shadow passes
 };
 
 /// @brief Number of Effect values.
-constexpr int kEffectCount = 43;
+constexpr int kEffectCount = 45;
 
 /// @brief Human-readable name of an Effect (for logs/warnings).
 inline const char* effectName(Effect e) {
@@ -111,6 +113,8 @@ inline const char* effectName(Effect e) {
         case Effect::CloudShadows: return "cloud shadows";
         case Effect::VegetationWind: return "vegetation wind";
         case Effect::Impostors: return "impostors";
+        case Effect::OcclusionCulling: return "occlusion culling";
+        case Effect::ShadowCulling: return "shadow culling";
     }
     return "unknown";
 }
@@ -133,7 +137,8 @@ inline bool effectFromName(const std::string& name, Effect& out) {
 inline bool effectSupported(Effect e, int glMajor, int glMinor) {
     // G14: the matrix-palette SSBO path of the G-buffer pass needs GL >= 4.3
     // (below that the renderer falls back to CPU skinning, G6)
-    if (e == Effect::GpuSkinning)
+    // P5: Hi-Z occlusion culling runs in compute shaders (GL >= 4.3)
+    if (e == Effect::GpuSkinning || e == Effect::OcclusionCulling)
         return glMajor > 4 || (glMajor == 4 && glMinor >= 3);
     return glMajor > 3 || (glMajor == 3 && glMinor >= 3);
 }

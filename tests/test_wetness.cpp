@@ -14,7 +14,7 @@ using namespace fuhglgraphics::render;
 void runWetnessTests() {
     // --- effect registry: G22 present ---
     {
-        CHECK(kEffectCount == 43); // + Weathering (G31), ComicLook (G40)
+        CHECK(kEffectCount == 45); // + Weathering (G31), ComicLook (G40)
         Effect e;
         CHECK(effectFromName("wetness", e) && e == Effect::Wetness);
         CHECK(effectSupported(Effect::Wetness, 3, 3));

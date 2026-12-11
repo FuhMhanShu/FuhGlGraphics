@@ -27,7 +27,8 @@ The `shadows` pass runs before the G-buffer; the lighting pass samples the maps.
 The fitted scene bounds are set with `setShadowSceneBounds(center, radius)`; in a scene the same
 values live in `EffectParams` (`shadowCenter`, `shadowRadius`, `shadowZNear/ZFar`, `shadowStrength`).
 Meshes opt out with `MeshEntry::castShadow = false`; `InstanceBatch` keeps *all* transforms for the
-shadow pass so off-screen casters still cast.
+shadow pass so off-screen casters still cast. `Effect::ShadowCulling` (P5, off by default) drops
+the instances whose shadow cannot reach the view ([GPU culling](gpu-culling.md)).
 
 ## Usage
 

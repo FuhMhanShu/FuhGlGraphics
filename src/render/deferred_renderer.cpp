@@ -1,5 +1,6 @@
 #include "fuhglgraphics/render/deferred_renderer.hpp"
 #include "fuhglgraphics/render/sky.hpp"
+#include "fuhglgraphics/render/gpu_culling.hpp"
 #include "fuhglgraphics/gpu/gpu_resources.hpp"
 #include "fuhglgraphics/gpu/sim_fields.hpp"
 #include "fuhglgraphics/shader/shader_library.hpp"
@@ -98,6 +99,7 @@ struct DeferredRenderer::Impl {
 
     fuhgl::render::Material impostorMat; // P4
     bool impostorProgramReady = false;
+    HiZPyramid hiz; // P5 occlusion culling (built lazily for the internal size)
     fuhgl::render::Material gbufferMat, gbufferSkinMat, lightingMat, ssaoMat, hbaoMat, ssrMat, bloomMat, flareMat, volumetricMat, taaMat, upscaleMat, dofMat, tonemapMat, exposureMat, copyMat, decalMat, giMat, caMat, comicMat;
     fuhgl::render::Material glassMat, fireMat, hazeMat; // G44/G45
     fuhgl::math::Vec3 bbColor[32]; // G44 blackbody LUT (500 K .. 2600 K), luminance-normalized
@@ -1088,10 +1090,21 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     if (instanceBatches_ && !instanceBatches_->empty()) {
         // cull first: the GPU path dispatches a compute program (changes the current program)
         const bool impostorsOn = effectEnabled(Effect::Impostors) && im.impostorProgramReady;
+        // P5: Hi-Z pyramid of the occluders drawn so far (regular items) for the GPU-path batches
+        const HiZPyramid* occlusion = nullptr;
+        if (occlusionCullingEnabled_ && msaa_ == 0) {
+            bool anyGpu = false;
+            for (const InstanceBatch* batch : *instanceBatches_)
+                anyGpu = anyGpu || (batch && batch->instanceCount() > 0 && batch->path() == InstanceBatch::Path::Gpu);
+            if (anyGpu && im.hiz.create(internalWidth_, internalHeight_, shaderLib_)) {
+                im.hiz.build(im.texDepth);
+                occlusion = &im.hiz;
+            }
+        }
         for (InstanceBatch* batch : *instanceBatches_)
             if (batch && batch->instanceCount() > 0) {
                 batch->setImpostorsActive(impostorsOn, impostors.distanceScale); // P4
-                batch->cull(viewProj, scene.camera->eye());
+                batch->cull(viewProj, scene.camera->eye(), occlusion);
             }
         prog.use();
         curProg = &prog;
@@ -1565,11 +1578,42 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
             if (castShadow && !castShadow->empty() && (i >= castShadow->size() || !(*castShadow)[i])) continue;
             items.push_back(s.items[i]);
         }
-        // C1: instance batches cast with all their instances (the mesh's own instance data)
-        if (haveBatches)
-            for (const InstanceBatch* b : *instanceBatches_)
-                if (b && b->castShadow && b->instanceCount() > 0 && b->mesh())
-                    items.push_back(fuhgl::render::DrawItem{b->mesh(), b->material, fuhgl::math::Mat4{}, nullptr});
+        // C1: instance batches cast with all their instances (the mesh's own instance data).
+        // P5 Effect::ShadowCulling: only the instances whose shadow can reach the view — for the
+        // directional shadow (CSM / single map); point and spot shadows and the planar water
+        // reflection (mirrored view) keep every caster.
+        if (haveBatches) {
+            const fuhgl::render::Light* sun = nullptr;
+            bool otherShadow = curWater_ != nullptr;
+            if (csmEnabled_ && impl_->csm.cascadeCount() > 0) {
+                for (const fuhgl::render::Light& l : s.lights)
+                    if (l.type == fuhgl::render::LightType::Directional) {
+                        sun = &l;
+                        break;
+                    }
+            } else if (shadows_ && impl_->shadowMap.size() > 0) {
+                for (const fuhgl::render::Light& l : s.lights)
+                    if (l.type == fuhgl::render::LightType::Directional || l.type == fuhgl::render::LightType::Spot) {
+                        if (l.type == fuhgl::render::LightType::Directional) sun = &l;
+                        else otherShadow = true;
+                        break;
+                    }
+            }
+            if (pointShadows_ && pointShadowMap_.size() > 0)
+                for (const fuhgl::render::Light& l : s.lights)
+                    otherShadow = otherShadow || l.type == fuhgl::render::LightType::Point;
+            const bool cullCasters = shadowCullingEnabled_ && sun && !otherShadow &&
+                                     fuhgl::math::length(sun->direction) > 1e-6f;
+            const fuhgl::math::Mat4 camVP = s.camera->projection(s.aspect) * s.camera->view();
+            for (InstanceBatch* b : *instanceBatches_) {
+                if (!b || !b->castShadow || b->instanceCount() <= 0 || !b->mesh()) continue;
+                if (cullCasters) b->cullShadowCasters(camVP, fuhgl::math::normalize(sun->direction));
+                else b->resetShadowCasters();
+                if (b->shadowCasterCount() <= 0) continue;
+                profiler_.counters().shadowBatchInstances += static_cast<std::uint32_t>(b->shadowCasterCount());
+                items.push_back(fuhgl::render::DrawItem{b->mesh(), b->material, fuhgl::math::Mat4{}, nullptr});
+            }
+        }
         shadowScene.items = std::move(items);
         shadowView = &shadowScene;
     }
@@ -2972,6 +3016,8 @@ void DeferredRenderer::applyCapabilities() {
     gate(Effect::CloudShadows, cloudShadowsEnabled_);
     gate(Effect::VegetationWind, vegetationWindEnabled_);
     gate(Effect::Impostors, impostorsEnabled_);
+    gate(Effect::OcclusionCulling, occlusionCullingEnabled_);
+    gate(Effect::ShadowCulling, shadowCullingEnabled_);
 }
 
 void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
@@ -3021,6 +3067,8 @@ void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
         case Effect::CloudShadows: cloudShadowsEnabled_ = on; break;
         case Effect::VegetationWind: vegetationWindEnabled_ = on; break;
         case Effect::Impostors: impostorsEnabled_ = on; break;
+        case Effect::OcclusionCulling: occlusionCullingEnabled_ = on; break;
+        case Effect::ShadowCulling: shadowCullingEnabled_ = on; break;
         case Effect::Msaa:
             // MSAA is a create() parameter (multisampled G-buffer), not runtime-toggleable
             if (on != (msaa_ > 0))
@@ -3080,6 +3128,8 @@ bool DeferredRenderer::effectEnabled(Effect e) const {
         case Effect::CloudShadows: return cloudShadowsEnabled_;
         case Effect::VegetationWind: return vegetationWindEnabled_;
         case Effect::Impostors: return impostorsEnabled_;
+        case Effect::OcclusionCulling: return occlusionCullingEnabled_;
+        case Effect::ShadowCulling: return shadowCullingEnabled_;
     }
     return false;
 }
@@ -3098,6 +3148,7 @@ void DeferredRenderer::setAllEffects(bool on) {
     terrainLayersEnabled_ = surfaceWearEnabled_ = on;
     atmosphereEnabled_ = cloudShadowsEnabled_ = on;
     vegetationWindEnabled_ = impostorsEnabled_ = on;
+    occlusionCullingEnabled_ = shadowCullingEnabled_ = on;
     applyCapabilities();
 }
 

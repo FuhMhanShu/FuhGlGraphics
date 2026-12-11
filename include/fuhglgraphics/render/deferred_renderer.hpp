@@ -780,6 +780,8 @@ private:
     bool cloudShadowsEnabled_ = false;  ///< Effect::CloudShadows (off by default)
     bool vegetationWindEnabled_ = false; ///< Effect::VegetationWind (off by default)
     bool impostorsEnabled_ = false;      ///< Effect::Impostors (off by default)
+    bool occlusionCullingEnabled_ = false; ///< Effect::OcclusionCulling (off by default)
+    bool shadowCullingEnabled_ = false;  ///< Effect::ShadowCulling (off by default)
     float windPrevTime_ = 0.f;           ///< P4: wind clock of the previous frame (motion vectors)
     fuhgl::math::Vec3 atmCloudLit_{1.f, 1.f, 1.f};   ///< P3: per-frame cloud colours (CPU, render())
     fuhgl::math::Vec3 atmCloudShade_{0.3f, 0.33f, 0.4f};

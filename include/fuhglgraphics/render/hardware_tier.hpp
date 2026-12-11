@@ -44,6 +44,8 @@ inline bool effectAllowedOnTier(Effect e, HardwareTier tier) {
         case Effect::Water:
         case Effect::Sky:
         case Effect::DebugHud:
+        case Effect::OcclusionCulling: // P5: culling saves work, cheap tiers profit most
+        case Effect::ShadowCulling:
             return true;
         default:
             return false;

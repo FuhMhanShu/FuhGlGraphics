@@ -28,6 +28,7 @@ void runTonemapTests();
 void runSurfaceLayersTests();
 void runAtmosphereTests();
 void runVegetationWindTests();
+void runGpuCullingTests();
 void runParallaxTests();
 void runHbaoTests();
 void runProceduralNoiseTests();

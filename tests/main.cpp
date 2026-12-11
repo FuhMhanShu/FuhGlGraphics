@@ -30,6 +30,7 @@ int main() {
     runSurfaceLayersTests();
     runAtmosphereTests();
     runVegetationWindTests();
+    runGpuCullingTests();
     runParallaxTests();
     runHbaoTests();
     runProceduralNoiseTests();
