@@ -4,6 +4,7 @@
 //   --mode level     whole cave, isometric (default)
 //   --mode chamber   one chamber up close (--chamber N, default: the largest)
 //   --era medieval|antique|modern, --seed N, --chambers N, --voxel S, --closed
+//   --river, --crystals F, --mushrooms F (PA-3d)
 #include <fuhglgraphics/procedural/cave_level.hpp>
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/render.hpp>
@@ -82,11 +83,14 @@ int main(int argc, char** argv) {
         else if (arg == "--chamber") { if (!number(chamber)) return 2; }
         else if (arg == "--voxel") { if (!number(params.voxelSize)) return 2; }
         else if (arg == "--closed") params.cutawayHeight = 0.f;
+        else if (arg == "--river") params.river = true;
+        else if (arg == "--crystals") { if (!number(params.crystals)) return 2; }
+        else if (arg == "--mushrooms") { if (!number(params.mushrooms)) return 2; }
         else if (arg == "--width") { if (!number(width) || width < 64 || width > 4096) return 2; }
         else if (arg == "--height") { if (!number(height) || height < 64 || height > 4096) return 2; }
         else {
             std::fprintf(stderr, "Usage: cave_level_screenshot [--mode level|chamber] [--era medieval|antique|modern] [--seed N] "
-                                 "[--chambers N] [--chamber N] [--voxel S] [--closed] [--width W] [--height H] [--out file.png]\n");
+                                 "[--chambers N] [--chamber N] [--voxel S] [--closed] [--river] [--crystals F] [--mushrooms F] [--width W] [--height H] [--out file.png]\n");
             return 2;
         }
     }
@@ -131,10 +135,10 @@ int main(int argc, char** argv) {
         std::printf("Chamber %d: %s, radius %.1f, floor %.2f\n", chamber, pg::caveChamberTypeName(c.type), c.radius, c.floorHeight);
     }
     const Mat4 id = translate(Vec3{});
-    const MeshData* parts[] = {&cave.rock, &cave.floor, &cave.stones, &cave.formations, &cave.water};
-    for (int i = 0; i < 5; ++i) {
+    const MeshData* parts[] = {&cave.rock, &cave.floor, &cave.stones, &cave.formations, &cave.water, &cave.flow, &cave.crystals, &cave.fungi};
+    for (int i = 0; i < 8; ++i) {
         const auto& m = cave.materials[static_cast<std::size_t>(i)];
-        scene.mesh(*parts[i], id, scene.material(m.metallic, m.roughness), i < 2);
+        scene.mesh(*parts[i], id, scene.material(m.metallic, m.roughness, m.emissive), i < 2);
     }
     for (const auto& pl : cave.props) {
         pg::PropAsset prop;

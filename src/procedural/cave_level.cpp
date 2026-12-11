@@ -27,7 +27,7 @@ namespace {
 using namespace grown;
 
 // ------------------------------------------------------------------ cave description
-struct Dip { float x, z, r, depth; };
+struct Dip { float x, z, r, depth; bool river = false; };
 struct Pillar { float x, z, waist, foot; };
 struct Chamber {
     float x = 0, z = 0, base = 0, R = 5, H = 6, angle = 0, stretch = 1, phase = 0;
@@ -71,6 +71,51 @@ struct Tunnel {
     }
 };
 
+/// Stream channel: polyline (x, bed, z) with arc length and water level; 2D
+/// buckets of segments for fast nearest queries inside the field.
+struct River {
+    std::vector<Vec3> pts;       // x, bed height, z
+    std::vector<float> level;    // water surface per point
+    float w = .55f;              // channel half width
+    float x0 = 0, z0 = 0, cell = 2.f;
+    int nx = 0, nz = 0;
+    std::vector<std::vector<unsigned>> buckets;
+    void index() {
+        float x1 = -1e9f, z1 = -1e9f;
+        x0 = z0 = 1e9f;
+        for (const Vec3& q : pts) { x0 = std::min(x0, q.x); z0 = std::min(z0, q.z); x1 = std::max(x1, q.x); z1 = std::max(z1, q.z); }
+        x0 -= 4; z0 -= 4; x1 += 4; z1 += 4;
+        nx = static_cast<int>((x1 - x0) / cell) + 1;
+        nz = static_cast<int>((z1 - z0) / cell) + 1;
+        buckets.assign(static_cast<std::size_t>(nx) * nz, {});
+        const float reach = w + 1.6f;
+        for (unsigned i = 0; i + 1 < pts.size(); ++i) {
+            const float ax = std::min(pts[i].x, pts[i + 1].x) - reach, bx = std::max(pts[i].x, pts[i + 1].x) + reach;
+            const float az = std::min(pts[i].z, pts[i + 1].z) - reach, bz = std::max(pts[i].z, pts[i + 1].z) + reach;
+            for (int z = std::max(0, static_cast<int>((az - z0) / cell)); z <= std::min(nz - 1, static_cast<int>((bz - z0) / cell)); ++z)
+                for (int x = std::max(0, static_cast<int>((ax - x0) / cell)); x <= std::min(nx - 1, static_cast<int>((bx - x0) / cell)); ++x)
+                    buckets[static_cast<std::size_t>(z * nx + x)].push_back(i);
+        }
+    }
+    /// Nearest point in xz: distance, segment, parameter. False when far away.
+    bool nearest(float x, float z, float& dist, unsigned& seg, float& t) const {
+        if (pts.size() < 2) return false;
+        const int cx = static_cast<int>((x - x0) / cell), cz = static_cast<int>((z - z0) / cell);
+        if (cx < 0 || cz < 0 || cx >= nx || cz >= nz) return false;
+        dist = 1e9f;
+        for (unsigned i : buckets[static_cast<std::size_t>(cz * nx + cx)]) {
+            const float ax = pts[i].x, az = pts[i].z, dx = pts[i + 1].x - ax, dz = pts[i + 1].z - az;
+            const float len2 = dx * dx + dz * dz;
+            const float tt = len2 > 0 ? clampf(((x - ax) * dx + (z - az) * dz) / len2, 0.f, 1.f) : 0.f;
+            const float qx = ax + dx * tt - x, qz = az + dz * tt - z, d = std::sqrt(qx * qx + qz * qz);
+            if (d < dist) { dist = d; seg = i; t = tt; }
+        }
+        return dist < 1e8f;
+    }
+    float bedAt(unsigned seg, float t) const { return pts[seg].y + (pts[seg + 1].y - pts[seg].y) * t; }
+    float levelAt(unsigned seg, float t) const { return level[seg] + (level[seg + 1] - level[seg]) * t; }
+};
+
 class Field {
 public:
     Field(const CaveLevelParams& params, std::vector<Chamber>& c, std::vector<Tunnel>& t)
@@ -79,6 +124,7 @@ public:
     math::Noise noise;
     std::vector<Chamber>& ch;
     std::vector<Tunnel>& tu;
+    const River* river = nullptr;
 
     float bumps(float x, float z) const {
         return .1f * noise.perlin2(x * .55f + 11.f, z * .55f) + .045f * noise.perlin2(x * 2.3f, z * 2.3f + 7.f);
@@ -154,6 +200,20 @@ public:
                 const float pd = std::sqrt(dx * dx + dz * dz) - r + n3 * .25f;
                 f = smax(f, -pd, .8f);
             }
+        if (river) {
+            // Stream channel: a rounded trough below the floor, open upward to the floor.
+            float dist, t;
+            unsigned seg;
+            if (river->nearest(q.x, q.z, dist, seg, t) && dist < river->w + 1.5f) {
+                const float bed = river->bedAt(seg, t);
+                const float wid = river->w * (1.f + .18f * noise.perlin2(q.x * .5f, q.z * .5f + 7.f));
+                const float across = dist / wid;
+                const float depthHere = bed + .3f * across * across;  // U-shaped cross section
+                float cd = std::max(dist - wid, depthHere - q.y);
+                cd = std::max(cd, q.y - (bed + 1.3f));
+                f = smin(f, cd, .3f);
+            }
+        }
         if (floorBlend) *floorBlend = wsum > 0 ? fsum / wsum : 0.f;
         return f;
     }
@@ -229,6 +289,7 @@ Vec3 rotYaw(Vec3 v, float yaw) {
 }
 
 bool validParams(const CaveLevelParams& p) {
+    if (!inRange(p.crystals, 0, 1) || !inRange(p.mushrooms, 0, 1) || !inRange(p.drips, 0, 1) || !inRange(p.fog, 0, 1)) return false;
     const bool era = p.era == Era::Medieval || p.era == Era::Antique || p.era == Era::Modern;
     return era && p.chamberCount >= 2 && p.chamberCount <= 32 && p.loops >= 0 && p.loops <= 16 &&
            inRange(p.spacing, 10, 40) && inRange(p.minRadius, 2.5f, 12) && inRange(p.maxRadius, p.minRadius, 14) &&
@@ -298,7 +359,7 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
             if (!ok) continue;
             const float run = dist - (ch[parent].R + c.R) * .75f;
             const float maxStep = std::min(p.heightVariation, .3f * run);
-            c.base = ch[parent].base + std::round(rng.range(-1, 1) * maxStep * 4.f) / 4.f;
+            c.base = ch[parent].base + std::trunc(rng.range(-1, 1) * maxStep * 4.f) / 4.f;
             ch.push_back(c);
             addTunnel(parent, static_cast<unsigned>(ch.size() - 1));
             placed = true;
@@ -314,7 +375,8 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
                 return (t.a == a && t.b == b) || (t.a == b && t.b == a);
             });
             if (linked) continue;
-            if (std::fabs(ch[a].base - ch[b].base) > .3f * (d - (ch[a].R + ch[b].R) * .75f)) continue;
+            const float stepAB = std::fabs(ch[a].base - ch[b].base);
+            if (stepAB > .3f * (d - (ch[a].R + ch[b].R) * .75f) || stepAB > p.heightVariation + 1e-4f) continue;
             bool clear = true;
             for (unsigned k = 0; k < ch.size(); ++k) {
                 if (k == a || k == b) continue;
@@ -429,6 +491,161 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
 
     // ---- field and volume
     Field field(p, ch, tu);
+
+    // ---- underground stream (PA-3d): chain of chambers going down, polyline
+    //      through the tunnels (kept to one side), bed below the floor that never
+    //      rises downstream, plunge pool under a waterfall and an end pool.
+    River river;
+    CaveStream stream;
+    float springPoolR = 0, endPoolR = 0;
+    Vec3 springWall{}, springDir{};
+    if (p.river) {
+        Rng rr(p.seed * 6151u + 29u);
+        std::vector<unsigned> chain;
+        float bestScore = -1;
+        for (unsigned start = 0; start < ch.size(); ++start) {
+            std::vector<unsigned> c{start};
+            std::vector<char> seen(ch.size(), 0);
+            seen[start] = 1;
+            unsigned cur = start;
+            while (c.size() < 6) {
+                int next = -1;
+                float lowest = 1e9f;
+                for (unsigned t : ch[cur].tunnels) {
+                    const unsigned nb = tu[t].a == cur ? tu[t].b : tu[t].a;
+                    if (seen[nb] || ch[nb].base > ch[cur].base + 1e-3f) continue;
+                    if (ch[nb].base < lowest) { lowest = ch[nb].base; next = static_cast<int>(nb); }
+                }
+                if (next < 0) break;
+                c.push_back(static_cast<unsigned>(next));
+                seen[static_cast<std::size_t>(next)] = 1;
+                cur = static_cast<unsigned>(next);
+            }
+            const float score = static_cast<float>(c.size()) + .4f * (ch[start].base - ch[c.back()].base);
+            if (c.size() >= 2 && score > bestScore) { bestScore = score; chain = c; }
+        }
+        auto tunnelBetween = [&](unsigned a, unsigned b) {
+            for (unsigned t : ch[a].tunnels) if (tu[t].a == b || tu[t].b == b) return static_cast<int>(t);
+            return -1;
+        };
+        if (chain.size() >= 2) {
+            river.w = rr.range(.5f, .65f);
+            // Spring: on the wall of the first chamber, away from its outgoing tunnel.
+            const Chamber& c0 = ch[chain[0]];
+            const Tunnel& T0 = tu[static_cast<std::size_t>(tunnelBetween(chain[0], chain[1]))];
+            Vec3 toward = T0.a == chain[0] ? Vec3{T0.px[1] - T0.px[0], 0, T0.pz[1] - T0.pz[0]} : Vec3{T0.px[1] - T0.px[2], 0, T0.pz[1] - T0.pz[2]};
+            toward = safeNormalize(toward, {1, 0, 0});
+            const float turn = rr.range(-.7f, .7f);
+            springDir = {-(toward.x * dm::cos(turn) - toward.z * dm::sin(turn)), 0, -(toward.x * dm::sin(turn) + toward.z * dm::cos(turn))};
+            float wallR = c0.R;
+            for (float r = 1.f; r < c0.R * 2.2f; r += .15f) {
+                if (field.cave({c0.x + springDir.x * r, c0.base + 1.2f, c0.z + springDir.z * r}) > -.25f) { wallR = r; break; }
+            }
+            springPoolR = rr.range(.85f, 1.1f);
+            springWall = {c0.x + springDir.x * wallR, c0.base, c0.z + springDir.z * wallR};
+            const Vec3 p0{c0.x + springDir.x * (wallR - springPoolR - .35f), c0.base, c0.z + springDir.z * (wallR - springPoolR - .35f)};
+            // Raw polyline with a floor-height guess per point.
+            std::vector<Vec3> raw{p0, {c0.x, c0.base, c0.z}};
+            for (std::size_t k = 0; k + 1 < chain.size(); ++k) {
+                const unsigned a = chain[k], b = chain[k + 1];
+                const Tunnel& T = tu[static_cast<std::size_t>(tunnelBetween(a, b))];
+                const float side = rr.unit() < .5f ? -1.f : 1.f;
+                const int n = std::max(4, static_cast<int>(T.L / .5f));
+                for (int i = 1; i <= n; ++i) {
+                    const float sA = T.L * static_cast<float>(i) / static_cast<float>(n);
+                    const float sT = T.a == a ? sA : T.L - sA;
+                    const Vec3 q = T.pointAt(sT);
+                    const Vec3 q2 = T.pointAt(std::min(T.L, sT + .3f)), q1 = T.pointAt(std::max(0.f, sT - .3f));
+                    const Vec3 tan = safeNormalize(Vec3{q2.x - q1.x, 0, q2.z - q1.z}, {1, 0, 0});
+                    const Vec3 perp{-tan.z, 0, tan.x};
+                    const float inT = smooth01(T.s0 - .5f, T.s0 + 1.5f, sT) * (1.f - smooth01(T.s1 - 1.5f, T.s1 + .5f, sT));
+                    raw.push_back(q + perp * (side * .58f * T.w * inT));
+                }
+            }
+            // End pool: the deepest existing hollow of the last chamber, else a new one.
+            Chamber& cl = ch[chain.back()];
+            int poolDip = -1;
+            for (std::size_t i = 0; i < cl.dips.size(); ++i)
+                if (cl.dips[i].depth >= .6f && (poolDip < 0 || cl.dips[i].r > cl.dips[static_cast<std::size_t>(poolDip)].r)) poolDip = static_cast<int>(i);
+            if (poolDip < 0) {
+                const float a = rr.range(0, kTwoPi);
+                Vec3 d{dm::cos(a), 0, dm::sin(a)};
+                if (cl.terrace && d.x * cl.tdx + d.z * cl.tdz > 0) d = d * -1.f;
+                cl.dips.push_back({cl.x + d.x * cl.R * .3f, cl.z + d.z * cl.R * .3f, rr.range(1.6f, 2.1f), rr.range(1.f, 1.25f), true});
+                poolDip = static_cast<int>(cl.dips.size() - 1);
+            }
+            cl.dips[static_cast<std::size_t>(poolDip)].river = true;
+            endPoolR = cl.dips[static_cast<std::size_t>(poolDip)].r;
+            raw.push_back({cl.dips[static_cast<std::size_t>(poolDip)].x, cl.base, cl.dips[static_cast<std::size_t>(poolDip)].z});
+            // Meander inside the chambers (continuous offset field), then resample at .35 m.
+            for (std::size_t i = 1; i + 1 < raw.size(); ++i) {
+                float inside = 0;
+                for (unsigned id : chain) {
+                    const float d = std::hypot(raw[i].x - ch[id].x, raw[i].z - ch[id].z);
+                    inside = std::max(inside, (1.f - smooth01(ch[id].R * .5f, ch[id].R * .95f, d)) * ch[id].R * .22f);
+                }
+                raw[i].x += inside * field.noise.perlin2(raw[i].x * .13f + 3.f, raw[i].z * .13f);
+                raw[i].z += inside * field.noise.perlin2(raw[i].x * .13f, raw[i].z * .13f - 8.f);
+            }
+            std::vector<Vec3> pts;
+            pts.push_back(raw[0]);
+            float carry = 0;
+            for (std::size_t i = 0; i + 1 < raw.size(); ++i) {
+                const Vec3 a = raw[i], b = raw[i + 1];
+                const float len = std::hypot(b.x - a.x, b.z - a.z);
+                float s = .35f - carry;
+                while (s <= len) {
+                    const float t = s / std::max(len, 1e-4f);
+                    pts.push_back(a + (b - a) * t);
+                    s += .35f;
+                }
+                carry = len - (s - .35f);
+            }
+            if (std::hypot(pts.back().x - raw.back().x, pts.back().z - raw.back().z) > .05f) pts.push_back(raw.back());
+            // Other hollows and pillars must not sit in the channel.
+            river.pts = pts;
+            river.level.assign(pts.size(), 0.f);
+            river.index();
+            for (unsigned id : chain) {
+                Chamber& c = ch[id];
+                std::vector<Dip> keep;
+                for (const Dip& dp : c.dips) {
+                    float dist, t;
+                    unsigned seg;
+                    if (!dp.river && river.nearest(dp.x, dp.z, dist, seg, t) && dist < dp.r + river.w + .5f) continue;
+                    keep.push_back(dp);
+                }
+                c.dips.swap(keep);
+                std::vector<Pillar> pk;
+                for (const Pillar& pl : c.pillars) {
+                    float dist, t;
+                    unsigned seg;
+                    if (river.nearest(pl.x, pl.z, dist, seg, t) && dist < pl.foot + river.w + .7f) continue;
+                    pk.push_back(pl);
+                }
+                c.pillars.swap(pk);
+            }
+            // Bed: floor (before the pools are dug) minus depth, never rising downstream.
+            // Floor before the pools are dug (the end hollow is switched off while sampling).
+            std::vector<float> floorY(pts.size());
+            Dip& endDip = cl.dips[static_cast<std::size_t>(std::find_if(cl.dips.begin(), cl.dips.end(), [](const Dip& x) { return x.river; }) - cl.dips.begin())];
+            const float endDepth = endDip.depth;
+            endDip.depth = 0;
+            for (std::size_t i = 0; i < pts.size(); ++i) floorY[i] = field.surfaceY(pts[i].x, pts[i].z, pts[i].y);
+            endDip.depth = endDepth;
+            ch[chain[0]].dips.push_back({p0.x, p0.z, springPoolR, rr.range(.7f, .9f), true});
+            for (std::size_t i = 0; i < pts.size(); ++i) {
+                const float want = floorY[i] - .42f;
+                const float ds = i ? std::hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z) : 0.f;
+                pts[i].y = i ? std::min(pts[i - 1].y - .006f * ds, want) : want;
+                river.level[i] = pts[i].y + .24f;
+            }
+            river.pts = pts;
+            river.index();
+            field.river = &river;
+            stream.chambers = chain;
+        }
+    }
     Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
     auto grow = [&](float x, float y, float z, float pad) {
         lo = {std::min(lo.x, x - pad), std::min(lo.y, y - pad), std::min(lo.z, z - pad)};
@@ -456,6 +673,14 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
         const Chamber& c = ch[id];
         for (const Dip& dp : c.dips) {
             const float bottom = field.surfaceY(dp.x, dp.z, field.chamberFloor(c, dp.x, dp.z));
+            if (dp.river && !river.pts.empty()) {
+                float dist, t;
+                unsigned seg;
+                float level = river.level.front();
+                if (river.nearest(dp.x, dp.z, dist, seg, t)) level = river.levelAt(seg, t);
+                if (level > bottom + .05f) d.puddles.push_back({{dp.x, level, dp.z}, dp.r, level - bottom, id});
+                continue;
+            }
             float rim = 1e9f;
             for (int k = 0; k < 16; ++k) {
                 const float a = kTwoPi * static_cast<float>(k) / 16.f;
@@ -473,6 +698,10 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
             const float dist = std::hypot(q.x - pd.center.x, q.z - pd.center.z);
             if (std::fabs(q.y - pd.center.y) < 1.5f) wet = std::max(wet, 1.f - smooth01(pd.radius * .6f, pd.radius * 1.9f, dist));
         }
+        float dist, t;
+        unsigned seg;
+        if (!river.pts.empty() && river.nearest(q.x, q.z, dist, seg, t) && std::fabs(q.y - river.levelAt(seg, t)) < 1.2f)
+            wet = std::max(wet, 1.f - smooth01(river.w * .9f, river.w * 2.8f, dist));
     };
 
     // ---- rock shading and floor/wall split
@@ -563,6 +792,111 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
             d.water.indices.insert(d.water.indices.end(), {center, base + static_cast<unsigned>((k + 1) % segs), base + static_cast<unsigned>(k)});
     }
 
+    // ---- stream ribbon, waterfall, foam rings
+    if (!river.pts.empty()) {
+        Rng fr(p.seed * 4099u + 7u);
+        const std::vector<Vec3>& P = river.pts;
+        const Vec3 p0{P.front().x, river.level.front(), P.front().z}, pe{P.back().x, river.level.back(), P.back().z};
+        MeshOut o{&d.flow};
+        const Vec3 up{0, 1, 0};
+        float arc = 0;
+        int prev = -1;  // first vertex of the previous cross section
+        for (std::size_t i = 0; i < P.size(); ++i) {
+            if (i) arc += std::hypot(P[i].x - P[i - 1].x, P[i].z - P[i - 1].z);
+            const bool inPool = std::hypot(P[i].x - p0.x, P[i].z - p0.z) < springPoolR * .8f ||
+                                std::hypot(P[i].x - pe.x, P[i].z - pe.z) < endPoolR * .8f;
+            if (inPool) { prev = -1; continue; }
+            const std::size_t a = i ? i - 1 : i, b = i + 1 < P.size() ? i + 1 : i;
+            const Vec3 tan = safeNormalize(Vec3{P[b].x - P[a].x, 0, P[b].z - P[a].z}, {1, 0, 0});
+            const Vec3 side{-tan.z, 0, tan.x};
+            const float run = std::max(.1f, std::hypot(P[b].x - P[a].x, P[b].z - P[a].z));
+            const float slope = (river.level[a] - river.level[b]) / run;
+            const float foam = smooth01(.1f, .3f, slope) * .8f;
+            const float half = river.w * .92f * (1.f + .1f * field.noise.perlin2(P[i].x * .7f, P[i].z * .7f));
+            const Vec3 c{P[i].x, river.level[i] + .01f, P[i].z};
+            const Vec3 n = safeNormalize(up + tan * slope);
+            const unsigned first = static_cast<unsigned>(d.flow.vertexCount());
+            for (int k = 0; k < 3; ++k) {
+                const float u = static_cast<float>(k) * .5f;
+                const Vec3 q = c + side * ((u * 2.f - 1.f) * half);
+                const float streak = smooth01(-.1f, .45f, field.noise.perlin2(q.x * 5.f + arc * 1.3f, q.z * 5.f - arc * .7f));
+                Vec3 col = mix3(Vec3{.09f, .16f, .18f}, Vec3{.16f, .26f, .28f}, k == 1 ? 0.f : .7f);
+                col = mix3(col, Vec3{.72f, .8f, .82f}, clampf(foam * streak + (k == 1 ? 0.f : .05f), 0, .75f));
+                o.vertex(q, n, col, u, arc * .5f);
+            }
+            if (prev >= 0) {
+                const unsigned q0 = static_cast<unsigned>(prev);
+                // CCW from above: side points to the left of the flow direction.
+                for (unsigned k = 0; k < 2; ++k) o.quad(q0 + k, q0 + k + 1, first + k + 1, first + k);
+            }
+            prev = static_cast<int>(first);
+        }
+        // Waterfall sheet from the spring down into the plunge pool.
+        float fallH = fr.range(2.2f, 3.4f);
+        if (p.cutawayHeight > 0) fallH = std::min(fallH, p.cutawayHeight - .25f);
+        const float topY = p0.y + fallH;
+        Vec3 wallTop{springWall.x, topY, springWall.z};
+        for (float r = -1.5f; r < 5.f; r += .05f) {
+            const Vec3 q = Vec3{springWall.x, topY, springWall.z} + springDir * r;
+            if (field.cave(q) > -.02f) { wallTop = q; break; }
+        }
+        const Vec3 side{-springDir.z, 0, springDir.x};
+        const int rows = 14;
+        const float baseDist = std::hypot(wallTop.x - p0.x, wallTop.z - p0.z);
+        for (int face = 0; face < 2; ++face) {
+            const unsigned first = static_cast<unsigned>(d.flow.vertexCount());
+            for (int r = 0; r <= rows; ++r) {
+                const float t = static_cast<float>(r) / rows;
+                const float out = .1f + std::min(baseDist - .25f, .25f + .5f * t * t);
+                const Vec3 c = Vec3{wallTop.x, topY + (p0.y - topY) * t, wallTop.z} - springDir * out;
+                const float half = .22f + .32f * t;
+                const Vec3 n = safeNormalize(springDir * -1.f + up * .25f) * (face ? -1.f : 1.f);
+                for (int k = 0; k < 4; ++k) {
+                    const float u = static_cast<float>(k) / 3.f;
+                    const Vec3 q = c + side * ((u * 2.f - 1.f) * half);
+                    const float streak = .5f + .5f * field.noise.perlin2(u * 7.f, t * 2.f + 3.f);
+                    const float foam = clampf(.45f + .45f * streak + .4f * (1.f - smooth01(.0f, .25f, t)) + .5f * smooth01(.8f, 1.f, t), 0, 1);
+                    o.vertex(q - n * (face ? .004f : 0.f), n, mix3(Vec3{.32f, .45f, .5f}, Vec3{.82f, .9f, .92f}, foam), u, t * fallH);
+                }
+            }
+            for (int r = 0; r < rows; ++r)
+                for (unsigned k = 0; k < 3; ++k) {
+                    const unsigned a0 = first + static_cast<unsigned>(r) * 4 + k, b0 = a0 + 4;
+                    if (face == 0) o.quad(a0, b0, b0 + 1, a0 + 1); else o.quad(a0, a0 + 1, b0 + 1, b0);
+                }
+        }
+        // Foam rings where the fall hits the pool and where the stream enters the end pool.
+        auto ring = [&](Vec3 c, float r0, float r1) {
+            const unsigned first = static_cast<unsigned>(d.flow.vertexCount());
+            const int segs = 20;
+            for (int k = 0; k < segs; ++k) {
+                const float a = kTwoPi * static_cast<float>(k) / segs, j = .85f + .3f * fr.unit();
+                o.vertex(c + Vec3{dm::cos(a) * r0 * j, .012f, dm::sin(a) * r0 * j}, up, Vec3{.8f, .86f, .88f});
+                o.vertex(c + Vec3{dm::cos(a) * r1 * j, .008f, dm::sin(a) * r1 * j}, up, Vec3{.3f, .42f, .45f});
+            }
+            for (int k = 0; k < segs; ++k) {
+                const unsigned a0 = first + static_cast<unsigned>(2 * k), a1 = first + static_cast<unsigned>(2 * ((k + 1) % segs));
+                o.quad(a0, a1, a1 + 1, a0 + 1);
+            }
+        };
+        const Vec3 impact = Vec3{wallTop.x, p0.y, wallTop.z} - springDir * std::min(baseDist - .25f, .85f);
+        ring(impact, .15f, .7f);
+        Vec3 entry = pe;
+        for (std::size_t i = 0; i < P.size(); ++i)
+            if (std::hypot(P[i].x - pe.x, P[i].z - pe.z) < endPoolR * .75f) { entry = {P[i].x, pe.y, P[i].z}; break; }
+        ring(entry, .12f, .45f);
+        // Stream record.
+        for (std::size_t i = 0; i < P.size(); ++i) {
+            stream.path.push_back({P[i].x, river.level[i], P[i].z});
+            stream.width.push_back(2.f * river.w * .92f);
+        }
+        stream.springTop = wallTop - springDir * .1f;
+        stream.springFoot = p0;
+        stream.mouth = pe;
+        stream.fallHeight = topY - p0.y;
+        d.streams.push_back(stream);
+    }
+
     // ---- stones, formations
     std::vector<std::vector<Disc>> occupied(ch.size());
     std::vector<Vec3> ico2, ico1;
@@ -581,6 +915,9 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
     };
     auto dry = [&](float x, float z, float r) {
         for (const auto& pd : d.puddles) if (std::hypot(x - pd.center.x, z - pd.center.z) < pd.radius * .9f + r) return false;
+        float dist, t;
+        unsigned seg;
+        if (!river.pts.empty() && river.nearest(x, z, dist, seg, t) && dist < river.w * 1.35f + r) return false;
         return true;
     };
     auto vacant = [&](unsigned id, float x, float z, float r) {
@@ -708,6 +1045,224 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
         }
     }
 
+    // ---- crystal grottos and glowing fungi (PA-3d)
+    {
+        Rng cr(p.seed * 2903u + 61u);
+        std::vector<int> kind(ch.size(), 0);  // 1 crystal, 2 fungal
+        for (unsigned id = 1; id < ch.size(); ++id) {
+            const float r = cr.unit();
+            if (r < p.crystals * .7f) kind[id] = 1;
+            else if (r < p.crystals * .7f + p.mushrooms * .7f) kind[id] = 2;
+        }
+        auto ensure = [&](int k, float amount) {
+            if (amount < .3f || std::count(kind.begin(), kind.end(), k)) return;
+            int best = -1;
+            for (unsigned id = 1; id < ch.size(); ++id)
+                if (kind[id] == 0 && (best < 0 || ch[id].R > ch[static_cast<std::size_t>(best)].R)) best = static_cast<int>(id);
+            if (best >= 0) kind[static_cast<std::size_t>(best)] = k;
+        };
+        ensure(1, p.crystals);
+        ensure(2, p.mushrooms);
+        static const Vec3 crystalPalette[] = {{.62f, .36f, .95f}, {.35f, .85f, .95f}, {.35f, .95f, .55f}, {.95f, .45f, .7f}};
+        static const Vec3 fungusPalette[] = {{.3f, .95f, .85f}, {.7f, .45f, 1.f}, {1.f, .65f, .25f}};
+        const Vec3 up{0, 1, 0};
+        for (unsigned id = 0; id < ch.size(); ++id) {
+            if (!kind[id]) continue;
+            const Chamber& c = ch[id];
+            if (kind[id] == 1) {
+                d.crystalChambers.push_back(id);
+                const Vec3 tint = crystalPalette[cr.index(4)];
+                // Wall spots of this chamber within the visible band.
+                const float yTop = c.base + (p.cutawayHeight > 0 ? std::min(2.5f, p.cutawayHeight - .3f) : c.H);
+                std::vector<std::pair<Vec3, Vec3>> spots;
+                for (std::size_t i = 0; i < d.rock.vertexCount(); i += 3) {
+                    const float* v = &d.rock.vertices[i * MeshData::kFloatsPerVertex];
+                    const Vec3 q{v[0], v[1], v[2]}, n = safeNormalize({v[3], v[4], v[5]});
+                    if (std::hypot(q.x - c.x, q.z - c.z) > c.R * 1.4f || q.y < c.base - .3f || q.y > yTop || n.y > .7f) continue;
+                    if (field.cave(q + n * .4f) > -.15f) continue;  // must face into this void
+                    spots.push_back({q, n});
+                }
+                const int clusters = std::min(static_cast<int>(spots.size()), 6 + static_cast<int>(c.R * 1.8f));
+                int lights = 0;
+                for (int k = 0; k < clusters; ++k) {
+                    const auto& sp = spots[cr.index(spots.size())];
+                    const int n = 4 + static_cast<int>(cr.unit() * 9);
+                    for (int j = 0; j < n; ++j) {
+                        const Vec3 axis = safeNormalize(sp.second + cr.onSphere() * .55f + up * .25f);
+                        const float L = (j == 0 ? cr.range(.7f, 1.4f) : cr.range(.2f, .8f)) * (c.type == CaveChamberType::Hall ? 1.4f : 1.f);
+                        const float rad = L * cr.range(.09f, .14f);
+                        const Vec3 base = sp.first + cr.onSphere() * .12f - axis * .08f;
+                        Vec3 u = safeNormalize(fuhgl::math::cross(axis, std::fabs(axis.y) < .9f ? up : Vec3{1, 0, 0}));
+                        const Vec3 w = fuhgl::math::cross(axis, u);
+                        const float rot = cr.range(0, kTwoPi);
+                        Vec3 ringB[6], ringS[6];
+                        for (int e = 0; e < 6; ++e) {
+                            const float a = rot + kTwoPi * static_cast<float>(e) / 6.f;
+                            const Vec3 dir = u * dm::cos(a) + w * dm::sin(a);
+                            ringB[e] = base + dir * rad;
+                            ringS[e] = base + axis * (L * .72f) + dir * (rad * 1.05f);
+                        }
+                        const Vec3 tip = base + axis * L;
+                        const Vec3 cBase = tint * .3f, cMid = tint * .95f, cTip = mix3(tint, {1, 1, 1}, .65f);
+                        MeshOut o{&d.crystals};
+                        for (int e = 0; e < 6; ++e) {
+                            const int e1 = (e + 1) % 6;
+                            const Vec3 fn = safeNormalize(fuhgl::math::cross(ringS[e] - ringB[e], ringB[e1] - ringB[e]) * -1.f);
+                            const unsigned a0 = o.vertex(ringB[e], fn, cBase), a1 = o.vertex(ringB[e1], fn, cBase);
+                            const unsigned b1 = o.vertex(ringS[e1], fn, cMid), b0 = o.vertex(ringS[e], fn, cMid);
+                            o.quad(a0, a1, b1, b0);
+                            const Vec3 tn = safeNormalize(fuhgl::math::cross(ringS[e1] - ringS[e], tip - ringS[e]));
+                            const unsigned t0 = o.vertex(ringS[e], tn, cMid), t1 = o.vertex(ringS[e1], tn, cMid), t2 = o.vertex(tip, tn, cTip);
+                            o.tri(t0, t1, t2);
+                        }
+                    }
+                    if (sp.first.y < c.base + .4f) occupied[id].push_back({sp.first.x, sp.first.z, .5f});
+                    if (lights < 4 && cr.unit() < .55f) {
+                        DungeonLevelLight l;
+                        l.position = sp.first + sp.second * .6f + up * .2f;
+                        l.color = tint; l.intensity = .9f; l.radius = 3.4f; l.flicker = false; l.room = id;
+                        d.lights.push_back(l);
+                        ++lights;
+                    }
+                }
+            } else {
+                d.fungalChambers.push_back(id);
+                const Vec3 glow = fungusPalette[cr.index(3)];
+                auto mushroom = [&](Vec3 at, float h, float lean, float yaw) {
+                    const float stemR = h * .07f + .008f, capR = h * cr.range(.38f, .6f), capH = capR * cr.range(.35f, .6f);
+                    const Vec3 dir{dm::cos(yaw), 0, dm::sin(yaw)};
+                    std::vector<Vec3> path;
+                    std::vector<float> radius;
+                    std::vector<Vec3> cols;
+                    for (int k = 0; k <= 4; ++k) {
+                        const float t = static_cast<float>(k) / 4.f;
+                        path.push_back(at + up * (h * t - .03f) + dir * (lean * h * t * t));
+                        radius.push_back(stemR * (1.2f - .35f * t));
+                        cols.push_back(mix3(Vec3{.55f, .52f, .45f}, Vec3{.8f, .78f, .7f}, t));
+                    }
+                    appendTube(d.fungi, path, radius, cols, 8, false, false);
+                    const Vec3 top = path.back();
+                    std::vector<Vec3> pos;
+                    std::vector<unsigned> tri;
+                    const int rings = 6, segs = 14;
+                    const float ph = cr.range(0, 20);
+                    for (int r = 0; r <= rings; ++r) {
+                        const float phi = (static_cast<float>(r) / rings) * 1.75f;  // 0 = top .. ~100 deg
+                        for (int sgi = 0; sgi < segs; ++sgi) {
+                            const float a = kTwoPi * static_cast<float>(sgi) / segs;
+                            const float wob = 1.f + .06f * dm::sin(a * 3.f + ph);
+                            pos.push_back(top + Vec3{dm::cos(a) * dm::sin(phi) * capR * wob, capH * dm::cos(phi) - capH * .25f, dm::sin(a) * dm::sin(phi) * capR * wob});
+                        }
+                    }
+                    pos.push_back(top + up * (capH * .75f));
+                    const auto apex = static_cast<unsigned>(pos.size() - 1);
+                    pos.push_back(top - up * (capH * .2f));  // gill center under the cap
+                    const auto under = static_cast<unsigned>(pos.size() - 1);
+                    for (int r = 0; r < rings; ++r)
+                        for (int sgi = 0; sgi < segs; ++sgi) {
+                            const unsigned a0 = static_cast<unsigned>(r * segs + sgi), a1 = static_cast<unsigned>(r * segs + (sgi + 1) % segs);
+                            tri.insert(tri.end(), {a0, a1, a0 + segs, a1, a1 + segs, a0 + segs});
+                        }
+                    for (int sgi = 0; sgi < segs; ++sgi) {
+                        const unsigned a1 = static_cast<unsigned>((sgi + 1) % segs), a0 = static_cast<unsigned>(sgi);
+                        tri.insert(tri.end(), {apex, a1, a0});
+                        const unsigned r0 = static_cast<unsigned>(rings * segs + sgi), r1 = static_cast<unsigned>(rings * segs + (sgi + 1) % segs);
+                        tri.insert(tri.end(), {under, r0, r1});
+                    }
+                    appendSmooth(d.fungi, pos, tri, [&](Vec3 q, Vec3 n) {
+                        if (n.y < -.2f) return glow * .35f;  // gills
+                        const float spot = smooth01(.25f, .45f, field.noise.perlin3(q.x * 30.f, q.y * 30.f, q.z * 30.f));
+                        return mix3(glow * .85f, mix3(glow, {1, 1, 1}, .7f), spot);
+                    });
+                };
+                const int clusters = 3 + static_cast<int>(c.R * .9f);
+                for (int k = 0; k < clusters; ++k) {
+                    for (int attempt = 0; attempt < 12; ++attempt) {
+                        const float a = cr.range(0, kTwoPi), r = c.R * cr.range(.45f, .9f);
+                        const float x = c.x + dm::cos(a) * r, z = c.z + dm::sin(a) * r;
+                        if (!lanesClear(c, id, x, z, .5f) || !vacant(id, x, z, .5f) || !dry(x, z, .5f)) continue;
+                        const float y = field.surfaceY(x, z, field.chamberFloor(c, x, z));
+                        if (field.cave({x, y + .6f, z}) > -.1f) continue;
+                        const int n = 4 + static_cast<int>(cr.unit() * 8);
+                        for (int j = 0; j < n; ++j) {
+                            const float jx = x + cr.range(-.45f, .45f), jz = z + cr.range(-.45f, .45f);
+                            const float jy = field.surfaceY(jx, jz, y);
+                            mushroom({jx, jy, jz}, cr.range(.1f, .45f), cr.range(-.25f, .25f), cr.range(0, kTwoPi));
+                        }
+                        occupied[id].push_back({x, z, .55f});
+                        DungeonLevelLight l;
+                        l.position = {x, y + .45f, z};
+                        l.color = glow; l.intensity = .7f; l.radius = 2.8f; l.flicker = false; l.room = id;
+                        d.lights.push_back(l);
+                        break;
+                    }
+                }
+                // Giant mushrooms in halls and big grottos.
+                const int giants = c.R > p.minRadius + (p.maxRadius - p.minRadius) * .4f ? 1 + static_cast<int>(cr.unit() * 2.f) : 0;
+                for (int k = 0; k < giants; ++k)
+                    for (int attempt = 0; attempt < 16; ++attempt) {
+                        const float a = cr.range(0, kTwoPi), r = c.R * cr.range(.35f, .7f), h = cr.range(1.1f, 2.f);
+                        const float x = c.x + dm::cos(a) * r, z = c.z + dm::sin(a) * r;
+                        if (!lanesClear(c, id, x, z, 1.f) || !vacant(id, x, z, 1.f) || !dry(x, z, 1.f)) continue;
+                        const float y = field.surfaceY(x, z, field.chamberFloor(c, x, z));
+                        if (field.cave({x, y + h + .4f, z}) > -.2f || (p.cutawayHeight > 0 && h + .5f > p.cutawayHeight)) continue;
+                        mushroom({x, y, z}, h, cr.range(-.15f, .15f), cr.range(0, kTwoPi));
+                        occupied[id].push_back({x, z, h * .5f});
+                        DungeonLevelLight l;
+                        l.position = {x, y + h * .8f, z};
+                        l.color = glow; l.intensity = 1.f; l.radius = 4.f; l.flicker = false; l.room = id;
+                        d.lights.push_back(l);
+                        break;
+                    }
+            }
+        }
+    }
+
+    // ---- drips and fog (data for particle and fog effects)
+    {
+        Rng dr(p.seed * 1009u + 17u);
+        auto ceilingAbove = [&](Vec3 q) {
+            float y = q.y + .2f;
+            for (int i = 0; i < 80 && field.cave({q.x, y, q.z}) < 0; ++i) y += .15f;
+            if (p.cutawayHeight > 0) {
+                float fb = 0;
+                field.cave(q, &fb);
+                y = std::min(y, field.capAt(q.x, q.z, fb));
+            }
+            return y - .05f;
+        };
+        for (unsigned id = 0; id < ch.size() && p.drips > 0; ++id) {
+            const Chamber& c = ch[id];
+            const int n = static_cast<int>(p.drips * (2.f + c.R * .6f) + .5f);
+            for (int k = 0; k < n; ++k) {
+                CaveDrip dp;
+                dp.chamber = id;
+                std::vector<const CavePuddle*> here;
+                for (const auto& pd : d.puddles) if (pd.chamber == id) here.push_back(&pd);
+                if (!here.empty() && dr.unit() < .55f) {
+                    const CavePuddle& pd = *here[dr.index(here.size())];
+                    const float a = dr.range(0, kTwoPi), r = pd.radius * dr.range(0, .6f);
+                    dp.impact = pd.center + Vec3{dm::cos(a) * r, 0, dm::sin(a) * r};
+                    dp.intoWater = true;
+                } else {
+                    const float a = dr.range(0, kTwoPi), r = c.R * dr.range(0, .8f);
+                    const float x = c.x + dm::cos(a) * r, z = c.z + dm::sin(a) * r;
+                    dp.impact = {x, field.surfaceY(x, z, field.chamberFloor(c, x, z)), z};
+                }
+                dp.source = {dp.impact.x, ceilingAbove(dp.impact), dp.impact.z};
+                if (dp.source.y < dp.impact.y + .6f) continue;
+                dp.interval = dr.range(.6f, 3.5f);
+                d.drips.push_back(dp);
+            }
+        }
+        if (p.fog > 0) {
+            for (const auto& pd : d.puddles)
+                if (pd.radius > .9f) d.fog.push_back({pd.center, pd.radius * 1.7f, .8f, .35f * p.fog});
+            for (const auto& st : d.streams)
+                for (std::size_t i = 0; i < st.path.size(); i += 16) d.fog.push_back({st.path[i], 2.2f, .55f, .25f * p.fog});
+        }
+    }
+
     // ---- props: era lights and a few containers/tools on flat, dry floor
     for (unsigned id = 0; id < ch.size() && p.furnish; ++id) {
         const Chamber& c = ch[id];
@@ -802,11 +1357,17 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
     }
     d.sockets.push_back({"entrance", d.chambers[d.entrance].center, {0, 0, 1}});
     d.sockets.push_back({"exit", d.chambers[d.exit].center, {0, 0, 1}});
-    d.materials = {{"rock", 0.f, .92f}, {"wet_floor", 0.f, .38f}, {"slick_stone", 0.f, .16f}, {"formation", 0.f, .45f}, {"water", .05f, .04f}};
+    for (const auto& st : d.streams) {
+        d.sockets.push_back({"spring", st.springFoot, fuhgl::math::normalize(Vec3{-springDir.x, 0, -springDir.z + 1e-5f})});
+        d.sockets.push_back({"river_mouth", st.mouth, {0, 0, 1}});
+    }
+    d.materials = {{"rock", 0.f, .92f, {}},       {"wet_floor", 0.f, .38f, {}},          {"slick_stone", 0.f, .16f, {}},
+                   {"formation", 0.f, .45f, {}},  {"water", .05f, .04f, {}},             {"flow", .05f, .06f, {}},
+                   {"crystal", 0.f, .08f, {.14f, .14f, .16f}}, {"fungus", 0.f, .55f, {.12f, .14f, .13f}}};
 
     // ---- bounds, hashes
     bool first = true;
-    for (const MeshData* m : {&d.rock, &d.floor, &d.stones, &d.formations, &d.water})
+    for (const MeshData* m : {&d.rock, &d.floor, &d.stones, &d.formations, &d.water, &d.flow, &d.crystals, &d.fungi})
         for (std::size_t i = 0; i < m->vertices.size(); i += MeshData::kFloatsPerVertex) {
             const Vec3 v{m->vertices[i], m->vertices[i + 1], m->vertices[i + 2]};
             if (first) { d.bounds = {v, v}; first = false; }
@@ -819,10 +1380,9 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
     for (const auto& c : ch) { h = fnvF(h, c.x); h = fnvF(h, c.z); h = fnvF(h, c.base); h = fnvF(h, c.R); h = fnvU(h, static_cast<unsigned>(c.type)); }
     for (const auto& t : tu) { h = fnvU(h, t.a); h = fnvU(h, t.b); }
     d.topologyHash = h;
-    for (const MeshData* m : {&d.rock, &d.floor, &d.stones, &d.formations, &d.water}) {
-        h = fnv(h, m->vertices.data(), m->vertices.size() * sizeof(float));
-        h = fnv(h, m->indices.data(), m->indices.size() * sizeof(unsigned));
-    }
+    for (const MeshData* m : {&d.rock, &d.floor, &d.stones, &d.formations, &d.water, &d.flow, &d.crystals, &d.fungi}) h = fnvMesh(h, *m);
+    for (const auto& dp : d.drips) for (float f : {dp.source.x, dp.source.y, dp.source.z, dp.interval}) h = fnvF(h, f);
+    for (const auto& fg : d.fog) for (float f : {fg.center.x, fg.center.y, fg.center.z, fg.radius, fg.density}) h = fnvF(h, f);
     for (const auto& pl : d.props) {
         h = fnv(h, pl.assetId.data(), pl.assetId.size());
         h = fnvU(h, pl.seed);
