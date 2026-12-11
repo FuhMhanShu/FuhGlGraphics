@@ -1293,7 +1293,8 @@ std::vector<AnalyticVariant> humanExpressions(const Skeleton& s, bool zombie) {
 
     // jaw open: rotation about the jaw hinge (below the ears) of the region under the mouth
     // line, fading out toward the neck and the back of the head
-    const Vec3 hinge = hc + Vec3{0.f, -0.06f, -0.06f} * hh;
+    const int jawHinge = findNode(s, "jawHinge");
+    const Vec3 hinge = jawHinge >= 0 ? s.worldPos(jawHinge) : hc + Vec3{0.f, -0.06f, -0.06f} * hh;
     const float jawAngle = zombie ? 0.32f : 0.22f;
     out.push_back({info("JawOpen", WrinkleChannel::ChinNeck, 1.f), [=](const Vec3& p, std::uint8_t mat) {
         if (mat == eyeMat) return Vec3{0.f, 0.f, 0.f};
@@ -1471,7 +1472,7 @@ JointRegressor buildJointRegressor(const MeshStreams& m, const SkeletonData& sk,
     reg.offset.assign(nj + 1, 0u);
     const std::uint32_t nv = m.vertexCount;
     if (nv == 0) return reg;
-    const std::uint32_t K = std::min<std::uint32_t>(nv, static_cast<std::uint32_t>(std::max(8, clusterSize)));
+    const std::uint32_t initialK = std::min<std::uint32_t>(nv, static_cast<std::uint32_t>(std::max(8, clusterSize)));
     std::vector<std::pair<float, std::uint32_t>> dist(nv);
     for (std::size_t j = 0; j < nj; ++j) {
         const Vec3 J = sk.bindPos[j];
@@ -1479,60 +1480,83 @@ JointRegressor buildJointRegressor(const MeshStreams& m, const SkeletonData& sk,
             const Vec3 d = m.position(v) - J;
             dist[v] = {fuhgl::math::dot(d, d), v};
         }
-        std::nth_element(dist.begin(), dist.begin() + (K - 1), dist.end());
-        std::sort(dist.begin(), dist.begin() + K);
-        const float sigma2 = std::fmax(1e-10f, 0.5f * dist[K - 1].first);
-        // prior: Gaussian of the distance, boosted by the vertex' skin weight to the joint
-        std::vector<double> a0(K);
-        double sum = 0.0;
-        for (std::uint32_t k = 0; k < K; ++k) {
-            const std::uint32_t v = dist[k].second;
-            float sw = 0.f;
-            for (int i = 0; i < 4; ++i)
-                if (m.skin[v].joint[static_cast<std::size_t>(i)] == j) sw += m.skin[v].weightF(i);
-            a0[k] = std::exp(-dist[k].first / sigma2) * (0.25 + sw);
-            sum += a0[k];
-        }
-        for (double& w : a0) w /= sum;
-        // weighted minimum-norm correction a = a0 + D A^T mu with D = diag(a0),
-        // A = [V - J; 1]: (A D A^T) mu = b - A a0, b = (0, 0, 0, 1)
-        double M[4][5] = {};
-        double r[4] = {0.0, 0.0, 0.0, 0.0};
-        for (std::uint32_t k = 0; k < K; ++k) {
-            const Vec3 d = m.position(dist[k].second) - J;
-            const double col[4] = {d.x, d.y, d.z, 1.0};
-            for (int i = 0; i < 4; ++i) {
-                r[i] += col[i] * a0[k];
-                for (int c = 0; c < 4; ++c) M[i][c] += col[i] * a0[k] * col[c];
+        std::uint32_t K = initialK;
+        for (;;) {
+            std::nth_element(dist.begin(), dist.begin() + (K - 1), dist.end());
+            std::sort(dist.begin(), dist.begin() + K);
+            const float sigma2 = std::fmax(1e-10f, 0.5f * dist[K - 1].first);
+            // prior: Gaussian of the distance, boosted by the vertex' skin weight to the joint
+            std::vector<double> a0(K);
+            double sum = 0.0;
+            for (std::uint32_t k = 0; k < K; ++k) {
+                const std::uint32_t v = dist[k].second;
+                float sw = 0.f;
+                for (int i = 0; i < 4; ++i)
+                    if (m.skin[v].joint[static_cast<std::size_t>(i)] == j) sw += m.skin[v].weightF(i);
+                a0[k] = std::exp(-dist[k].first / sigma2) * (0.25 + sw);
+                sum += a0[k];
             }
-        }
-        const double b[4] = {0.0, 0.0, 0.0, 1.0};
-        double trace = 0.0;
-        for (int i = 0; i < 4; ++i) trace += M[i][i];
-        for (int i = 0; i < 4; ++i) {
-            M[i][i] += 1e-12 * trace;
-            M[i][4] = b[i] - r[i];
-        }
-        for (int c = 0; c < 4; ++c) { // Gaussian elimination with partial pivoting
-            int piv = c;
-            for (int i = c + 1; i < 4; ++i)
-                if (std::fabs(M[i][c]) > std::fabs(M[piv][c])) piv = i;
-            for (int k = 0; k < 5; ++k) std::swap(M[c][k], M[piv][k]);
-            const double dpiv = std::fabs(M[c][c]) > 1e-300 ? M[c][c] : 1e-300;
-            for (int i = 0; i < 4; ++i) {
-                if (i == c) continue;
-                const double f = M[i][c] / dpiv;
-                for (int k = c; k < 5; ++k) M[i][k] -= f * M[c][k];
+            for (double& w : a0) w /= sum;
+            // weighted minimum-norm correction a = a0 + D A^T mu with D = diag(a0),
+            // A = [V - J; 1]: (A D A^T) mu = b - A a0, b = (0, 0, 0, 1)
+            double M[4][5] = {};
+            double r[4] = {0.0, 0.0, 0.0, 0.0};
+            for (std::uint32_t k = 0; k < K; ++k) {
+                const Vec3 d = m.position(dist[k].second) - J;
+                const double col[4] = {d.x, d.y, d.z, 1.0};
+                for (int i = 0; i < 4; ++i) {
+                    r[i] += col[i] * a0[k];
+                    for (int c = 0; c < 4; ++c) M[i][c] += col[i] * a0[k] * col[c];
+                }
             }
-        }
-        double mu[4];
-        for (int i = 0; i < 4; ++i) mu[i] = M[i][4] / (std::fabs(M[i][i]) > 1e-300 ? M[i][i] : 1e-300);
-        reg.offset[j] = static_cast<std::uint32_t>(reg.vertex.size());
-        for (std::uint32_t k = 0; k < K; ++k) {
-            const Vec3 d = m.position(dist[k].second) - J;
-            const double w = a0[k] * (1.0 + mu[0] * d.x + mu[1] * d.y + mu[2] * d.z + mu[3]);
-            reg.vertex.push_back(dist[k].second);
-            reg.weight.push_back(static_cast<float>(w));
+            const double b[4] = {0.0, 0.0, 0.0, 1.0};
+            double trace = 0.0;
+            for (int i = 0; i < 4; ++i) trace += M[i][i];
+            for (int i = 0; i < 4; ++i) {
+                M[i][i] += 1e-12 * trace;
+                M[i][4] = b[i] - r[i];
+            }
+            for (int c = 0; c < 4; ++c) { // Gaussian elimination with partial pivoting
+                int piv = c;
+                for (int i = c + 1; i < 4; ++i)
+                    if (std::fabs(M[i][c]) > std::fabs(M[piv][c])) piv = i;
+                for (int k = 0; k < 5; ++k) std::swap(M[c][k], M[piv][k]);
+                const double dpiv = std::fabs(M[c][c]) > 1e-300 ? M[c][c] : 1e-300;
+                for (int i = 0; i < 4; ++i) {
+                    if (i == c) continue;
+                    const double f = M[i][c] / dpiv;
+                    for (int k = c; k < 5; ++k) M[i][k] -= f * M[c][k];
+                }
+            }
+            double mu[4];
+            for (int i = 0; i < 4; ++i) mu[i] = M[i][4] / (std::fabs(M[i][i]) > 1e-300 ? M[i][i] : 1e-300);
+            std::vector<float> weights(K);
+            double weightMagnitude = 0.0, sumWeight = 0.0, errorX = 0.0, errorY = 0.0, errorZ = 0.0;
+            for (std::uint32_t k = 0; k < K; ++k) {
+                const Vec3 d = m.position(dist[k].second) - J;
+                const double w = a0[k] * (1.0 + mu[0] * d.x + mu[1] * d.y + mu[2] * d.z + mu[3]);
+                weights[k] = static_cast<float>(w);
+                const double storedWeight = weights[k];
+                weightMagnitude += std::fabs(storedWeight);
+                sumWeight += storedWeight;
+                errorX += storedWeight * d.x;
+                errorY += storedWeight * d.y;
+                errorZ += storedWeight * d.z;
+            }
+            // Dense, near-coplanar facial samples can yield huge opposing weights,
+            // especially for internal pivots such as the jaw hinge. Widen the
+            // neighbourhood until the stored float weights are well-conditioned.
+            if (K < nv && (weightMagnitude > 64.0 || std::fabs(sumWeight - 1.0) > 2e-6 ||
+                           std::sqrt(errorX * errorX + errorY * errorY + errorZ * errorZ) > 2e-6)) {
+                K += std::min(K, nv - K);
+                continue;
+            }
+            reg.offset[j] = static_cast<std::uint32_t>(reg.vertex.size());
+            for (std::uint32_t k = 0; k < K; ++k) {
+                reg.vertex.push_back(dist[k].second);
+                reg.weight.push_back(weights[k]);
+            }
+            break;
         }
     }
     reg.offset[nj] = static_cast<std::uint32_t>(reg.vertex.size());

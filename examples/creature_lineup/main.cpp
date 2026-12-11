@@ -45,7 +45,7 @@ struct Args {
     int width = 1280, height = 720, frames = 12;
     float scale = 1.f, res = 1.f;
     std::string glbDir; ///< --glb <dir>: also write rigged, animated .glb files
-    std::string only;   ///< --only <shot>: render just one shot (creatures|humans|faces|zombies|walk|skinned)
+    std::string only;   ///< --only <shot>: render just one shot (creatures|humans|faces|dental|zombies|walk|skinned)
 };
 
 Args parseArgs(int argc, char** argv) {
@@ -241,7 +241,7 @@ float hash01(unsigned s) {
 
 Actor humanActor(pg::Sex sex, float age, unsigned seed, float skinTone, float hairTone, int res,
                  bool zombie, float yaw, float poseTime = -1.f, float bodyFat = 0.35f,
-                 float skinTime = -1.f, const std::string& glb = {}, int detail = 0) {
+                 float skinTime = -1.f, const std::string& glb = {}, int detail = 0, float jawAngle = 0.f) {
     pg::HumanTraits t;
     t.sex = sex;
     t.ageYears = age;
@@ -264,6 +264,7 @@ Actor humanActor(pg::Sex sex, float age, unsigned seed, float skinTone, float ha
         look = pg::zombifyLook(look, zp);
         gait = pg::zombifyGait(gait, zp);
     }
+    if (jawAngle > 0.f) skel = pg::poseHumanJaw(skel, jawAngle);
     if (poseTime >= 0.f) skel = pg::applyPose(skel, pg::creatureGaitPose(skel, gait, poseTime, {}));
     const int r = static_cast<int>(res * std::sqrt(std::fmax(0.25f, bp.stature / 1.7f)));
     pg::SurfaceMasks surf;
@@ -499,22 +500,25 @@ int main(int argc, char** argv) {
     }
     // --- 2b. portraits: carved eye sockets + lids, nose ridge/wings/nostrils, lips, brows,
     //        lashes, stubble/beard, ageing lines, zombie face ---
-    if (args.only.empty() || args.only == "faces")
+    if (args.only.empty() || args.only == "faces" || args.only == "dental")
     {
+        const bool dental = args.only == "dental";
         std::vector<Actor> row;
         // one detail-region head per tile: rendered alone, center crop, 2x2 grid
         struct Who { pg::Sex sex; float age; unsigned seed; float skin, hair, fat; bool zombie; };
-        const Who who[4] = {{pg::Sex::Female, 29.f, 34u, 0.25f, 0.15f, 0.35f, false},
+        Who who[4] = {{pg::Sex::Female, 29.f, 34u, 0.25f, 0.15f, 0.35f, false},
                             {pg::Sex::Male, 38.f, 33u, 0.8f, 1.0f, 0.45f, false},
                             {pg::Sex::Male, 84.f, 31u, 0.15f, 0.4f, 0.4f, false},
                             {pg::Sex::Male, 45.f, 51u, 0.3f, 0.7f, 0.35f, true}};
+        if (dental) who[2] = {pg::Sex::Female, 35.f, 52u, 0.55f, 0.65f, 0.35f, true};
         const int fr = static_cast<int>(240 * args.res);
         const int W = args.width, Hh = args.height, tw = W / 2, th = Hh / 2;
         std::vector<unsigned char> grid(static_cast<std::size_t>(W) * Hh * 4, 255);
         for (int k = 0; k < 4; ++k) {
             std::vector<Actor> one;
             one.push_back(humanActor(who[k].sex, who[k].age, who[k].seed, who[k].skin, who[k].hair, fr, who[k].zombie,
-                                     0.3f, -1.f, who[k].fat, -1.f, {}, 1));
+                                     0.3f, -1.f, who[k].fat, -1.f, {}, 1,
+                                     dental && !who[k].zombie ? 0.40f : 0.f));
             pg::HumanTraits t;
             t.sex = who[k].sex;
             t.ageYears = who[k].age;
@@ -531,7 +535,7 @@ int main(int argc, char** argv) {
                             &px[(static_cast<std::size_t>((Hh - th) / 2 + y) * W + (W - tw) / 2) * 4],
                             static_cast<std::size_t>(tw) * 4);
         }
-        const std::string fp = args.prefix + "_faces.png";
+        const std::string fp = args.prefix + (dental ? "_dental.png" : "_faces.png");
         if (!fuhglgraphics::screenshot::writePng(fp.c_str(), grid.data(), W, Hh)) return 1;
         std::fprintf(stderr, "creature_lineup: wrote %s\n", fp.c_str());
     }

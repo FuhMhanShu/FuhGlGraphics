@@ -108,6 +108,8 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
     const float fat = bp.fat;
     const int torso = T.find("torso"), waist = T.find("waist"), pelvis = T.find("pelvis"), neck = T.find("neck");
     const int head = T.find("head");
+    const int jawHinge = T.find("jawHinge");
+    const int jaw = jawHinge >= 0 ? jawHinge : head;
     if (torso < 0 || waist < 0 || pelvis < 0 || neck < 0 || head < 0) return;
     // anatomical anchors of chest, waist and pelvis (the rig joints sit at the measurement
     // sheet ratios 0.716 / 0.348 / 0.036 of the trunk; the bones keep their places)
@@ -440,7 +442,7 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
         T.seg("sternoMast" + S, head, hc + Vec3{sx * 0.15f, -0.12f, -0.13f} * hh, torso, sternTop + Vec3{sx * 0.012f * H, 0.f, 0.f},
               (male ? 0.0065f : 0.0052f) * H, 0.5f, BodyPart::Neck, Mu, neck);
         // jaw muscles (part Head: not part of the skin hull, the face keeps its sculpted shape)
-        T.seg("masseter" + S, head, hc + Vec3{sx * 0.26f, -0.05f, 0.12f} * hh, head, hc + Vec3{sx * 0.22f, -0.3f, 0.02f} * hh,
+        T.seg("masseter" + S, head, hc + Vec3{sx * 0.26f, -0.05f, 0.12f} * hh, jaw, hc + Vec3{sx * 0.22f, -0.3f, 0.02f} * hh,
               0.045f * hh, 0.6f, BodyPart::Head, Mu, head);
         T.blob("temporalis" + S, head, hc + Vec3{sx * 0.3f, 0.1f, 0.02f} * hh, 0.14f * hh, {0.35f, 1.f, 1.1f}, BodyPart::Head, Mu, head);
 
@@ -486,12 +488,12 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
         const std::string S = sd == 0 ? "L" : "R";
         T.seg("zygomatic" + S, head, hc + Vec3{sx * 0.2f, -0.03f, 0.22f} * hh, head, hc + Vec3{sx * 0.28f, -0.03f, -0.02f} * hh,
               0.026f * hh, 1.f, BodyPart::Head, Sk, head);
-        T.chain("mandible" + S + "_", head,
+        T.chain("mandible" + S + "_", jaw,
                 // gonion: ~90 deg jaw angle (male), more obtuse, higher angle (female)
                 {hc + Vec3{sx * 0.25f, -0.08f, -0.04f} * hh,
                  hc + Vec3{sx * (male ? 0.225f : 0.205f), male ? -0.31f : -0.28f, male ? -0.03f : 0.f} * hh,
                  hc + Vec3{sx * 0.13f, -0.43f, 0.2f} * hh, hc + Vec3{0.f, -0.45f, 0.3f} * hh},
-                0.034f * hh, BodyPart::Head, Sk, head);
+                0.034f * hh, BodyPart::Head, Sk, jaw);
     }
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
@@ -516,10 +518,35 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
         skel.nodes[static_cast<std::size_t>(na)].carve = true;
     }
     // chin (mental protuberance): broad and square (male) vs small and pointed (female)
-    T.blob("mentalProtuberance", head, hc + Vec3{0.f, -0.44f, 0.3f} * hh, 0.04f * hh,
-           male ? Vec3{1.f + 0.8f * P, 0.9f, 0.8f} : Vec3{1.f, 1.f, 0.9f}, BodyPart::Head, Sk, head);
-    T.seg("teeth", head, hc + Vec3{-0.1f, -0.27f, 0.26f} * hh, head, hc + Vec3{0.1f, -0.27f, 0.26f} * hh, 0.035f * hh, 1.f,
-          BodyPart::Head, Sk, head);
+    T.blob("mentalProtuberance", jaw, hc + Vec3{0.f, -0.44f, 0.3f} * hh, 0.04f * hh,
+           male ? Vec3{1.f + 0.8f * P, 0.9f, 0.8f} : Vec3{1.f, 1.f, 0.9f}, BodyPart::Head, Sk, jaw);
+    // Two dental arches, sixteen independent crowns per arch. The front
+    // teeth follow the actual mouth landmark, while posterior teeth bend
+    // back along the jaw. Keep indices stable for age/decay morphs.
+    const int mouthSlit = T.find("mouthSlit");
+    const Vec3 mouthCenter = mouthSlit >= 0 ? T.P(mouthSlit) : hc + Vec3{0.f, -0.27f, 0.32f} * hh;
+    const float archWidth = mouthSlit >= 0 ? skel.nodes[mouthSlit].radius / (0.09f * hh) : 1.f;
+    for (int row = 0; row < 2; ++row) {
+        const int parent = row == 0 ? head : jaw;
+        const float rowSign = row == 0 ? 1.f : -1.f;
+        for (int side = 0; side < 2; ++side) {
+            const float sx = side == 0 ? -1.f : 1.f;
+            for (int tooth = 0; tooth < 8; ++tooth) {
+                const float t = (static_cast<float>(tooth) + 0.5f) / 8.f;
+                const float angle = t * 1.5f;
+                const float x = sx * std::sin(angle) * 0.15f * archWidth;
+                const float z = -0.045f - (1.f - std::cos(angle)) * 0.18f;
+                const float size = tooth < 2 ? 0.016f : tooth == 2 ? 0.018f : tooth < 5 ? 0.020f : 0.023f;
+                const Vec3 shape = tooth < 2 ? Vec3{0.83f, 1.45f, 0.62f} :
+                                   tooth == 2 ? Vec3{0.75f, 1.55f, 0.80f} :
+                                                Vec3{0.86f, 0.96f, 1.12f};
+                const std::string name = std::string(row == 0 ? "teethUpper" : "teethLower") +
+                                         (side == 0 ? "L" : "R") + std::to_string(tooth);
+                T.blob(name, parent, mouthCenter + Vec3{x, rowSign * 0.026f, z} * hh,
+                       size * hh, shape, BodyPart::Head, Sk, parent, 0.035f);
+            }
+        }
+    }
     skel.finalize();
 }
 

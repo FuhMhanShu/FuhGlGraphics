@@ -497,7 +497,9 @@ float anatomySdfImpl(const Skeleton& skel, const Anatomy& an, const Vec3& p, con
             if (prim.wound || mouthCut) {
                 if (tissueBody) {
                     const float decay = clamp01(an.woundDepth / (0.22f * std::fmax(0.02f, skel.nodes[0].radius)));
-                    const WoundCuts cuts = anatomicalWoundCuts(prim, p, nz, decay);
+                    const WoundCuts cuts = mouthCut && decay <= 0.f
+                        ? WoundCuts{dc, dc, dc, dc, dc}
+                        : anatomicalWoundCuts(prim, p, nz, decay);
                     wound = std::fmin(wound, cuts.skin);
                     fatCut = std::fmin(fatCut, cuts.fat);
                     muscleCut = std::fmin(muscleCut, cuts.muscle);
@@ -1516,7 +1518,7 @@ void decayHumanFace(Skeleton& s, const ZombieParams& zp) {
             if (s.nodes[i].name == name) return i;
         return -1;
     };
-    const int head = find("head"), slit = find("mouthSlit"), teeth = find("teeth_o");
+    const int head = find("head"), slit = find("mouthSlit"), teeth = find("teethUpperR0");
     if (head < 0 || slit < 0 || teeth < 0) return;
     const float radius = s.nodes[head].radius;
     const char damagedSide = hash01(zp.seed, 91u) < 0.5f ? 'L' : 'R';
@@ -1547,11 +1549,14 @@ void decayHumanFace(Skeleton& s, const ZombieParams& zp) {
     }
     auto& mouth = s.nodes[slit];
     if (opening > 0.f) {
+        const int jaw = find("jawHinge");
+        if (jaw >= 0)
+            rotateSubtree(s, jaw, fuhgl::math::fromAxisAngle(0.20f * opening, {1.f, 0.f, 0.f}));
         // The tooth row is anchored directly to the head. Extend the slit
         // inward to this landmark, preserving the original bone in the CSG.
         mouth.offset.y = lerpF(mouth.offset.y, s.nodes[teeth].offset.y, 0.55f * opening);
         mouth.offset.x += (damagedSide == 'L' ? -1.f : 1.f) * 0.10f * radius * opening;
-        mouth.offset.z = lerpF(mouth.offset.z, s.nodes[teeth].offset.z + 0.20f * radius, opening);
+        mouth.offset.z = lerpF(mouth.offset.z, s.nodes[teeth].offset.z + 0.08f * radius, opening);
         mouth.ellipsoid.y = lerpF(mouth.ellipsoid.y, 0.65f, opening);
         mouth.ellipsoid.z = lerpF(mouth.ellipsoid.z, 1.85f, opening);
         mouth.lateCarve = true;

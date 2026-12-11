@@ -301,19 +301,35 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
     // down there, so the lower face tapers from the cheekbones to the chin)
     b.add("maxilla", head, at(0.f, -0.245f, ellZ(0.f, -0.245f) - 0.1f), 0.13f * hh, Vec3{1.05f, 0.85f, 0.8f},
           BodyPart::Head);
-    const int chin = b.add("chin", head, at(0.f, yChin, ellZ(0.f, yChin) - 0.03f), // projecting chin (reference profile)
+    // A real jaw hinge at the midpoint between the mandibular condyles.
+    // Keep the rest surface unchanged; the lower face and tissue descend
+    // from this geometry-free rig joint.
+    const int jaw = bp.anatomical ? b.add("jawHinge", head, at(0.f, -0.06f, -0.06f),
+                                          0.012f * hh, {1.f, 1.f, 1.f}, BodyPart::Head) : head;
+    if (jaw != head) {
+        b.s.nodes[jaw].noGeometry = true;
+        b.s.nodes[jaw].linkToParent = false;
+    }
+    const int chin = b.add("chin", jaw, at(0.f, yChin, ellZ(0.f, yChin) - 0.03f), // projecting chin (reference profile)
                            0.095f * hh * jawS * lerpF(0.8f, 1.f, g), {1.15f + 0.25f * ma - 0.12f * fe, 0.85f + 0.05f * ma, 0.9f}, BodyPart::Head); // broad square male / small rounded female chin
+    if (jaw != head) {
+        b.s.nodes[chin].linkToParent = false;
+        b.s.nodes[chin].structural = true;
+        b.s.nodes[chin].skinJoint = jaw;
+    }
     // jaw angles (gonion) + mandible line: a wide, square lower face instead of a taper
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         // unlinked: a head->jaw link capsule left a visible crease from temple to jaw angle
-        const int jw = b.add(sd == 0 ? "jawL" : "jawR", head, at(sx * ((male ? 0.14f : 0.12f) + 0.03f * bp.jaw), -0.31f - 0.02f * ma + 0.02f * fe, 0.02f + 0.01f * fe), // gonion below the ear lobe
+        const int jw = b.add(sd == 0 ? "jawL" : "jawR", jaw, at(sx * ((male ? 0.14f : 0.12f) + 0.03f * bp.jaw), -0.31f - 0.02f * ma + 0.02f * fe, 0.02f + 0.01f * fe), // gonion below the ear lobe
                              (0.064f + 0.022f * bp.jaw) * hh * lerpF(0.7f, 1.f, g), {0.82f, 1.f, 1.15f}, BodyPart::Head);
         b.s.nodes[static_cast<std::size_t>(jw)].linkToParent = false;
-        const int jl = b.add(sd == 0 ? "jawLineL" : "jawLineR", head,
+        if (jaw != head) b.s.nodes[jw].skinJoint = jaw;
+        const int jl = b.add(sd == 0 ? "jawLineL" : "jawLineR", jaw,
                              at(sx * ((male ? 0.115f : 0.088f) + 0.02f * bp.jaw), yChin + 0.05f, ellZ(0.105f, yChin + 0.05f) - 0.075f),
                              0.068f * hh * jawS * lerpF(0.8f, 1.f, g), {0.9f, 0.8f, 1.1f}, BodyPart::Head);
         b.s.nodes[static_cast<std::size_t>(jl)].linkToParent = false;
+        if (jaw != head) b.s.nodes[jl].skinJoint = jaw;
         // cheekbones (zygomatic arch): width at the eye line
         const int zy = b.add(sd == 0 ? "zygoL" : "zygoR", head, at(sx * 0.235f, eyeLine - 0.03f, 0.03f), 0.065f * hh, // lateral of the eye: below it read as eye bags
                              {1.f, 0.7f, 1.f}, BodyPart::Head);
@@ -616,6 +632,30 @@ Skeleton buildHumanSkeleton(const HumanBlueprint& bp) {
         addHumanSheetSkin(s, bp);
     }
     return s;
+}
+
+Skeleton poseHumanJaw(const Skeleton& rest, float angleRadians) {
+    Skeleton posed = rest;
+    int jaw = -1, slit = -1;
+    for (int i = 0; i < static_cast<int>(posed.nodes.size()); ++i) {
+        if (posed.nodes[i].name == "jawHinge") jaw = i;
+        if (posed.nodes[i].name == "mouthSlit") slit = i;
+    }
+    const float angle = fuhgl::math::clamp(angleRadians, 0.f, 0.45f);
+    if (jaw < 0 || angle <= 0.f) return posed;
+    rotateSubtree(posed, jaw, fuhgl::math::fromAxisAngle(angle, {1.f, 0.f, 0.f}));
+    if (slit >= 0) {
+        // Extend the mouth opening along the moving lower jaw while keeping
+        // the upper teeth stationary. Skin, bone and teeth share this opening.
+        auto& mouth = posed.nodes[slit];
+        const float amount = angle / 0.45f;
+        mouth.offset.y -= 0.38f * mouth.radius * amount;
+        mouth.ellipsoid.y += 0.65f * amount;
+        mouth.ellipsoid.z = std::fmax(mouth.ellipsoid.z, 1.4f * amount);
+        mouth.lateCarve = true;
+    }
+    posed.finalize();
+    return posed;
 }
 
 Skeleton humanArmRestPosture(const Skeleton& rest) {
@@ -1470,17 +1510,21 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
                 col = fuhgl::math::lerp(look.sclera, look.sclera * Vec3{1.f, 0.82f, 0.8f}, 0.5f * corner);
                 const float ang = std::atan2(dv.y, dv.x);
                 const float streak = 0.85f + 0.3f * (0.5f + 0.5f * std::sin(ang * 38.f + 3.f * fine));
-                const float irisT = clamp01((fw - 0.70f) / 0.24f); // 0 rim .. 1 pupil edge
-                Vec3 iris = look.iris * streak * lerpF(0.65f, 1.15f, std::sqrt(irisT));
-                col = fuhgl::math::lerp(col, look.iris * 0.35f, fuhgl::math::smoothstep(0.66f, 0.69f, fw)); // limbus
-                col = fuhgl::math::lerp(col, iris, fuhgl::math::smoothstep(0.70f, 0.73f, fw));
+                // Iris diameter is about half the globe diameter. On the
+                // spherical eye, a 0.50 radius projects to cos(theta) ~0.866.
+                // Keep a narrow limbus and a distinct pupil instead of a
+                // huge iris covering nearly all of the visible sclera.
+                const float irisT = clamp01((fw - 0.866f) / 0.10f);
+                const Vec3 iris = look.iris * streak * lerpF(0.65f, 1.15f, std::sqrt(irisT));
+                col = fuhgl::math::lerp(col, look.iris * 0.35f, fuhgl::math::smoothstep(0.850f, 0.866f, fw));
+                col = fuhgl::math::lerp(col, iris, fuhgl::math::smoothstep(0.872f, 0.890f, fw));
                 if (look.slitPupil) { // vertical slit (demon)
                     const float slit = (1.f - fuhgl::math::smoothstep(0.03f, 0.05f, std::fabs(dv.x))) *
-                                       fuhgl::math::smoothstep(0.76f, 0.8f, fw);
+                                       fuhgl::math::smoothstep(0.88f, 0.90f, fw);
                     col = fuhgl::math::lerp(col, Vec3{0.02f, 0.015f, 0.01f}, slit);
                 } else {
                     col = fuhgl::math::lerp(col, Vec3{0.02f, 0.02f, 0.02f},
-                                            fuhgl::math::smoothstep(0.935f, 0.95f, fw) * (1.f - 0.7f * look.rot));
+                                            fuhgl::math::smoothstep(0.966f, 0.978f, fw) * (1.f - 0.7f * look.rot));
                 }
                 break;
             }
@@ -1646,7 +1690,7 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
         float exposedWeight = 0.f;
         if (boneNode >= 0) {
             exposedWeight = an.tissueSkinK > 0.f && wounds.any() ? 1.f : 0.f;
-            col = boneColor(skel, boneNode, p, fine);
+            col = boneColor(skel, boneNode, p, fine, look.rot > 0.f);
             reg = BoneR;
         } else {
             wounds.shade(p, fine, col, &exposedWeight);
