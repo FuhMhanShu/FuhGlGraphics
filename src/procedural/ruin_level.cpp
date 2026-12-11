@@ -36,67 +36,6 @@ void dropDegenerate(MeshData& m) {
     m.indices.swap(keep);
 }
 
-void box(MeshData& m, Vec3 center, Vec3 half, float yaw, float tiltX, float tiltZ, Vec3 color) {
-    MeshOut o{&m};
-    auto rot = [&](Vec3 v) {
-        // tilt about x, then z, then yaw about y
-        const float cx = dm::cos(tiltX), sx = dm::sin(tiltX), cz = dm::cos(tiltZ), sz = dm::sin(tiltZ);
-        v = {v.x, v.y * cx - v.z * sx, v.y * sx + v.z * cx};
-        v = {v.x * cz - v.y * sz, v.x * sz + v.y * cz, v.z};
-        const float c = dm::cos(yaw), s = dm::sin(yaw);
-        return Vec3{v.x * c + v.z * s, v.y, -v.x * s + v.z * c};
-    };
-    static const float faces[6][4][3] = {
-        {{1, -1, -1}, {1, 1, -1}, {1, 1, 1}, {1, -1, 1}},     {{-1, -1, 1}, {-1, 1, 1}, {-1, 1, -1}, {-1, -1, -1}},
-        {{-1, 1, -1}, {-1, 1, 1}, {1, 1, 1}, {1, 1, -1}},     {{-1, -1, 1}, {-1, -1, -1}, {1, -1, -1}, {1, -1, 1}},
-        {{-1, -1, 1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, 1}},     {{1, -1, -1}, {-1, -1, -1}, {-1, 1, -1}, {1, 1, -1}}};
-    static const float normals[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-    for (int f = 0; f < 6; ++f) {
-        const Vec3 n = rot({normals[f][0], normals[f][1], normals[f][2]});
-        const Vec3 shade = color * (f == 2 ? 1.08f : f == 3 ? .7f : .92f);
-        unsigned id[4];
-        for (int k = 0; k < 4; ++k)
-            id[k] = o.vertex(center + rot({faces[f][k][0] * half.x, faces[f][k][1] * half.y, faces[f][k][2] * half.z}), n, shade);
-        o.quad(id[0], id[1], id[2], id[3]);
-    }
-}
-
-/// Grass tuft: thin bent blades, both windings.
-void tuft(MeshData& m, Rng& rng, Vec3 base, float height, Vec3 tint) {
-    MeshOut o{&m};
-    const int blades = 5 + static_cast<int>(rng.unit() * 6);
-    for (int b = 0; b < blades; ++b) {
-        const float a = rng.range(0, kTwoPi), r = rng.range(0, .07f);
-        const Vec3 root = base + Vec3{dm::cos(a) * r, 0, dm::sin(a) * r};
-        const float lean = rng.range(.15f, .5f), dir = rng.range(0, kTwoPi), h = height * rng.range(.6f, 1.15f);
-        const Vec3 tip = root + Vec3{dm::cos(dir) * lean * h, h, dm::sin(dir) * lean * h};
-        const Vec3 mid = root + Vec3{dm::cos(dir) * lean * h * .35f, h * .55f, dm::sin(dir) * lean * h * .35f};
-        const Vec3 side = Vec3{-dm::sin(dir), 0, dm::cos(dir)} * .012f;
-        const Vec3 n = safeNormalize(cross(side, tip - root));
-        const Vec3 cb = tint * .55f, ct = mix3(tint, Vec3{.75f, .72f, .4f}, rng.unit() * .4f);
-        for (int face = 0; face < 2; ++face) {
-            const Vec3 nn = face ? n * -1.f : n;
-            const unsigned v0 = o.vertex(root - side, nn, cb), v1 = o.vertex(root + side, nn, cb);
-            const unsigned v2 = o.vertex(mid + side * .7f, nn, mix3(cb, ct, .6f)), v3 = o.vertex(mid - side * .7f, nn, mix3(cb, ct, .6f));
-            const unsigned v4 = o.vertex(tip, nn, ct);
-            if (face == 0) { o.quad(v0, v1, v2, v3); o.tri(v3, v2, v4); }
-            else { o.quad(v0, v3, v2, v1); o.tri(v3, v4, v2); }
-        }
-    }
-}
-
-/// Irregular flat patch (soil/moss) slightly above the floor.
-void patch(MeshData& m, Rng& rng, const math::Noise& noise, Vec3 c, float r, Vec3 color) {
-    MeshOut o{&m};
-    const int segs = 14;
-    const unsigned center = o.vertex(c + Vec3{0, .012f, 0}, {0, 1, 0}, color * .9f);
-    for (int k = 0; k < segs; ++k) {
-        const float a = kTwoPi * static_cast<float>(k) / segs;
-        const float rr = r * (.75f + .45f * noise.perlin2(c.x + dm::cos(a) * 1.3f, c.z + dm::sin(a) * 1.3f) + .15f * rng.unit());
-        o.vertex(c + Vec3{dm::cos(a) * rr, .006f, dm::sin(a) * rr}, {0, 1, 0}, color * (1.f + .1f * rng.unit()));
-    }
-    for (int k = 0; k < segs; ++k) o.tri(center, center + 1 + static_cast<unsigned>((k + 1) % segs), center + 1 + static_cast<unsigned>(k));
-}
 }  // namespace
 
 bool generateRuinLevel(const RuinLevelParams& p, RuinLevel& out, std::string* error) {

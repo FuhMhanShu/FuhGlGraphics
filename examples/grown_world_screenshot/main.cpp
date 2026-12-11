@@ -4,6 +4,7 @@
 //   --scene weathering   medieval props, clean (back row) and weathered (front row)
 //   --scene overgrowth   ivy, roots and vines on a small dungeon level
 //   --scene ruin         an overgrown ruin (decayed dungeon level with trees)
+//   --scene village      a grown village (square, well, winding roads, houses by age)
 //   --scene fauna        cave dwellers: flying + roosting bat, spider, olm, cave fish
 //   --creature KIND      fauna scene: close-up of bat, spider, olm or cave_fish
 //   --era, --decay D, --season S
@@ -13,6 +14,7 @@
 #include <fuhglgraphics/procedural/medieval_props.hpp>
 #include <fuhglgraphics/procedural/overgrowth.hpp>
 #include <fuhglgraphics/procedural/ruin_level.hpp>
+#include <fuhglgraphics/procedural/village.hpp>
 #include <fuhglgraphics/procedural/weathering.hpp>
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/render.hpp>
@@ -209,6 +211,51 @@ bool sceneRuin(Scene& sc, const Options& o) {
     return true;
 }
 
+/// Draws a village (houses in their world pose, all world-space parts).
+void drawVillage(Scene& sc, const pg::Village& v, bool fit) {
+    for (const auto& h : v.houses) {
+        const Mat4 t = pg::villageHouseTransform(h);
+        sc.mesh(h.mesh.walls, t, sc.material(0, .85f), fit);
+        sc.mesh(h.mesh.details, t, sc.material(0, .75f), fit);
+        sc.mesh(h.mesh.roof, t, sc.material(0, .8f), fit);
+        sc.mesh(h.mesh.doors, t, sc.material(0, .7f), false);
+        sc.mesh(h.mesh.glass, t, sc.material(0, .15f), false);
+    }
+    sc.mesh(v.terrain, Mat4{}, sc.material(0, .95f), false);
+    sc.mesh(v.roadSurface, Mat4{}, sc.material(0, .9f), fit);
+    sc.mesh(v.square, Mat4{}, sc.material(0, .8f), fit);
+    sc.mesh(v.well, Mat4{}, sc.material(0, .85f), fit);
+    sc.mesh(v.fences, Mat4{}, sc.material(0, .9f), false);
+    sc.mesh(v.ground, Mat4{}, sc.material(0, .9f), false);
+    sc.mesh(v.treeBark, Mat4{}, sc.material(0, .9f), false);
+    sc.mesh(v.treeLeaves, Mat4{}, sc.material(0, .6f), false);
+    drawOvergrowth(sc, v.ivy);
+    drawProps(sc, v.props, nullptr);
+    for (const auto& l : v.lights) sc.lights.push_back({l.position, l.color, l.intensity, l.radius});
+}
+
+bool sceneVillage(Scene& sc, const Options& o) {
+    pg::VillageParams vp;
+    vp.seed = o.seed;
+    vp.era = o.era;
+    vp.season = o.season;
+    vp.age = o.decay;
+    pg::Village v;
+    std::string error;
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!pg::generateVillage(vp, v, &error)) { std::fprintf(stderr, "%s\n", error.c_str()); return false; }
+    std::printf("village: %zu roads, %zu houses, %zu props, %zu ivy leaves, %.0f ms\n", v.roads.size(), v.houses.size(),
+                v.props.size(), v.ivy.leafCount,
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    drawVillage(sc, v, true);
+    sc.sunDir = {-.5f, -.8f, -.35f};
+    sc.sunIntensity = 1.7f;
+    sc.ambient = {.36f, .38f, .42f};
+    sc.clear = {.62f, .74f, .88f}; sc.fogColor = sc.clear; sc.fogDensity = .004f;
+    sc.autoYaw = .7f; sc.autoPitch = .62f; sc.autoDistance = .62f; sc.fovDeg = 40.f;
+    return true;
+}
+
 /// Draws one cave creature with its placement transform.
 void drawCreature(Scene& sc, const pg::CaveCreature& c, const Mat4& model) {
     sc.mesh(c.mesh, model, sc.material(0, c.roughness));
@@ -268,6 +315,7 @@ bool sceneFauna(Scene& sc, const Options& o) {
 const std::map<std::string, std::function<bool(Scene&, const Options&)>>& scenes() {
     static const std::map<std::string, std::function<bool(Scene&, const Options&)>> s = {
         {"fauna", sceneFauna},
+        {"village", sceneVillage},
         {"weathering", sceneWeathering},
         {"overgrowth", sceneOvergrowth},
         {"ruin", sceneRuin},

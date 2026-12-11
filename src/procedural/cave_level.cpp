@@ -271,23 +271,6 @@ std::vector<int> kindsFor(Era era, int role) {
     if (role == 1) return {I(MK::Barrel), I(MK::Crate), I(MK::Sack), I(MK::Chest), I(MK::Bucket)};
     return {I(MK::Shovel), I(MK::Pitchfork)};
 }
-DungeonPropPlacement placementOf(Era era, int kind, unsigned seed) {
-    DungeonPropPlacement pl;
-    pl.era = era; pl.kind = kind; pl.seed = seed; pl.variation = .5f;
-    pl.family = era == Era::Medieval ? medievalPropFamilyOf(static_cast<MedievalPropKind>(kind))
-              : era == Era::Antique  ? antiquePropFamilyOf(static_cast<AntiquePropKind>(kind))
-                                     : modernPropFamilyOf(static_cast<ModernPropKind>(kind));
-    const char* k = era == Era::Medieval ? medievalPropKindName(static_cast<MedievalPropKind>(kind))
-                  : era == Era::Antique  ? antiquePropKindName(static_cast<AntiquePropKind>(kind))
-                                         : modernPropKindName(static_cast<ModernPropKind>(kind));
-    pl.assetId = std::string(eraName(era)) + "/" + propFamilyName(pl.family) + "/" + k;
-    return pl;
-}
-Vec3 rotYaw(Vec3 v, float yaw) {
-    const float c = dm::cos(yaw), s = dm::sin(yaw);
-    return {v.x * c + v.z * s, v.y, -v.x * s + v.z * c};
-}
-
 bool validParams(const CaveLevelParams& p) {
     if (!inRange(p.crystals, 0, 1) || !inRange(p.mushrooms, 0, 1) || !inRange(p.drips, 0, 1) || !inRange(p.fog, 0, 1)) return false;
     const bool era = p.era == Era::Medieval || p.era == Era::Antique || p.era == Era::Modern;

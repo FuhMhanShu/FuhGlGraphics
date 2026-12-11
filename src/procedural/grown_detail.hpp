@@ -4,6 +4,8 @@
 #include <fuhgl/math.hpp>
 #include <fuhgl/render/mesh.hpp>
 #include <fuhglgraphics/math/deterministic.hpp>
+#include <fuhglgraphics/math/noise.hpp>
+#include <fuhglgraphics/procedural/dungeon_level.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -163,4 +165,16 @@ private:
     int nx_ = 0, ny_ = 0, nz_ = 0;
     int cellIndex(int x, int y, int z) const { return (z * ny_ + y) * nx_ + x; }
 };
+
+/// Box (center, half extents) tilted about x, then z, then turned by `yaw`; flat
+/// shaded faces with a slightly lighter top.
+void box(MeshData& m, Vec3 center, Vec3 half, float yaw, float tiltX, float tiltZ, Vec3 color);
+/// Grass tuft: thin bent blades, both windings.
+void tuft(MeshData& m, Rng& rng, Vec3 base, float height, Vec3 tint);
+/// Irregular flat patch (soil/moss) slightly above the floor.
+void patch(MeshData& m, Rng& rng, const fuhglgraphics::math::Noise& noise, Vec3 c, float r, Vec3 color);
+/// Placement of a period prop (era + kind value), with family and asset id.
+DungeonPropPlacement placementOf(Era era, int kind, unsigned seed);
+/// Rotation about +Y (the prop / placement yaw convention).
+Vec3 rotYaw(Vec3 v, float yaw);
 }  // namespace fuhglgraphics::procedural::grown

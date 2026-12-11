@@ -4,6 +4,7 @@
 #include <fuhglgraphics/procedural/medieval_props.hpp>
 #include <fuhglgraphics/procedural/overgrowth.hpp>
 #include <fuhglgraphics/procedural/ruin_level.hpp>
+#include <fuhglgraphics/procedural/village.hpp>
 #include <fuhglgraphics/procedural/weathering.hpp>
 
 #include <cmath>
@@ -379,6 +380,103 @@ void fauna() {
         CHECK(!placed.mesh.indices.empty());
     }
 }
+void village() {
+    VillageParams p;
+    p.seed = 4;
+    p.houses = 12;
+    Village v;
+    std::string err;
+    CHECK(generateVillage(p, v, &err));
+    CHECK(err.empty());
+    CHECK(v.roads.size() >= 3);
+    CHECK(v.houses.size() >= 6);
+    CHECK(static_cast<int>(v.houses.size()) <= p.houses);
+    CHECK(validMesh(v.terrain));
+    CHECK(validMesh(v.roadSurface));
+    CHECK(validMesh(v.square));
+    CHECK(validMesh(v.well));
+    CHECK(!v.well.indices.empty());
+    CHECK(!v.treeBark.indices.empty());
+    CHECK(v.squareRadius > 4);
+    CHECK(v.contentHash != 0);
+    // Houses: oldest first, outside the square, off the roads, not overlapping, on the terrain.
+    for (std::size_t i = 0; i < v.houses.size(); ++i) {
+        const auto& h = v.houses[i];
+        CHECK(!h.mesh.walls.indices.empty() && !h.mesh.roof.indices.empty());
+        if (i) CHECK(h.age < v.houses[i - 1].age);
+        const float r = std::sqrt(h.position.x * h.position.x + h.position.z * h.position.z);
+        CHECK(r > v.squareRadius);
+        CHECK(r < p.radius + 1);
+        for (const auto& road : v.roads)
+            for (const auto& q : road.path) {
+                const float dx = q.x - h.position.x, dz = q.z - h.position.z;
+                CHECK(dx * dx + dz * dz > .25f * h.params.depth * h.params.depth);
+            }
+        for (std::size_t j = 0; j < i; ++j) {
+            const auto& o = v.houses[j];
+            const float d = std::hypot(o.position.x - h.position.x, o.position.z - h.position.z);
+            CHECK(d > .5f * (std::min(h.params.width, h.params.depth) + std::min(o.params.width, o.params.depth)));
+        }
+        // the door faces its road (or the square)
+        const Vec3 fwd{std::sin(h.yaw), 0, std::cos(h.yaw)};
+        Vec3 target{0, 0, 0};
+        if (h.road >= 0) {
+            float best = 1e9f;
+            for (const auto& q : v.roads[static_cast<std::size_t>(h.road)].path) {
+                const float d = std::hypot(q.x - h.position.x, q.z - h.position.z);
+                if (d < best) { best = d; target = q; }
+            }
+        }
+        const Vec3 to = target - h.position;
+        CHECK(fwd.x * to.x + fwd.z * to.z > 0);
+    }
+    // Roads start at the square and follow the terrain.
+    for (const auto& road : v.roads) {
+        CHECK(road.path.size() >= 3);
+        for (std::size_t i = 1; i < road.path.size(); ++i)
+            CHECK(std::fabs(road.path[i].y - road.path[i - 1].y) < 1.2f);
+        if (road.parent < 0) CHECK(std::hypot(road.path.front().x, road.path.front().z) < v.squareRadius);
+    }
+    int doors = 0;
+    for (const auto& s : v.sockets) doors += s.name.find("/door") != std::string::npos;
+    CHECK(doors == static_cast<int>(v.houses.size()));
+    // Old houses age: ivy grows on them.
+    CHECK(v.ivy.leafCount > 0);
+    // Determinism and variation.
+    Village again;
+    CHECK(generateVillage(p, again));
+    CHECK(again.contentHash == v.contentHash);
+    p.seed = 5;
+    CHECK(generateVillage(p, again));
+    CHECK(again.contentHash != v.contentHash);
+    // Eras, no terrain, young village (no ivy).
+    for (Era e : {Era::Antique, Era::Modern}) {
+        VillageParams q = p;
+        q.era = e;
+        q.houses = 5;
+        q.terrainMargin = 0;
+        q.age = 0;
+        q.trees = 0;
+        Village w;
+        CHECK(generateVillage(q, w));
+        CHECK(w.terrain.indices.empty());
+        CHECK(w.ground.indices.empty());
+        CHECK(w.ivy.leafCount == 0);
+        CHECK(w.treeBark.indices.empty());
+        CHECK(!w.houses.empty());
+        for (const auto& h : w.houses) CHECK(h.params.context.era == e);
+    }
+    // Invalid.
+    VillageParams bad;
+    bad.houses = 2;
+    CHECK(!generateVillage(bad, v));
+    bad = {};
+    bad.terrainMargin = 3;
+    CHECK(!generateVillage(bad, v));
+    bad = {};
+    bad.radius = 200;
+    CHECK(!generateVillage(bad, v));
+}
 }  // namespace
 
 int main() {
@@ -386,6 +484,7 @@ int main() {
     overgrowth();
     ruins();
     fauna();
+    village();
     std::printf("grown_world: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
     return fuhglgraphicstest::failures() ? 1 : 0;
 }
