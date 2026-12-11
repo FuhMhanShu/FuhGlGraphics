@@ -54,10 +54,12 @@ enum class Effect {
     AutoExposure,   ///< P1 eye adaptation: 1x1 feedback pass meters the frame after TAA, tonemap scales the exposure (DeferredRenderer::autoExposure)
     Vignette,       ///< P1 lens vignette: corner darkening in the tonemap pass (DeferredRenderer::cameraLook.vignette)
     FilmGrain,      ///< P1 film grain: mid-tone weighted noise in display space (DeferredRenderer::cameraLook.grain)
+    TerrainLayers,  ///< P2 terrain material layers: grass/dirt/rock/mud by slope, height, moisture + height blend + detail normal (lighting pass, DeferredRenderer::terrainLayers)
+    SurfaceWear,    ///< P2 material weathering: edge wear, cavity grime, moss, dust on a material-ID mask (lighting pass, DeferredRenderer::surfaceWear)
 };
 
 /// @brief Number of Effect values.
-constexpr int kEffectCount = 37;
+constexpr int kEffectCount = 39;
 
 /// @brief Human-readable name of an Effect (for logs/warnings).
 inline const char* effectName(Effect e) {
@@ -99,6 +101,8 @@ inline const char* effectName(Effect e) {
         case Effect::AutoExposure: return "auto exposure";
         case Effect::Vignette: return "vignette";
         case Effect::FilmGrain: return "film grain";
+        case Effect::TerrainLayers: return "terrain layers";
+        case Effect::SurfaceWear: return "surface wear";
     }
     return "unknown";
 }

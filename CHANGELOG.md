@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (P2: terrain layers and material wear)
+
+- `Effect::TerrainLayers` ("terrain layers"): in the lighting pass the terrain material ID (`DeferredRenderer::terrainLayers.materialId`, default 1 like `TerrainComponent`) becomes a blend of grass, dirt, rock and mud. The masks come from slope, height above `mudLevel`, moisture (sim field when `wetnessFromSimField` is on, else noise) and noise patches. Layers meet along their relief (height blend). A detail normal from the blended relief fades out with distance. Rock is triplanar.
+- `Effect::SurfaceWear` ("surface wear"): edge wear on convex edges (curvature from G-buffer normals and depth, silhouettes rejected), grime in concave corners and AO cavities, moss and dust on upward faces, for the material IDs in `surfaceWear.materialMask`.
+- Both off by default; `kEffectCount` 37 → 39. Settings and CPU twins (`terrainLayerWeights()`, `terrainHeightBlend()`, `wearCurvature()`, `surfaceWearMasks()`) in `render/surface_layers.hpp`, shader `deferred/lighting/surface_layers.glsl`. Scene params `terrainLayer*` and `wear*` (serialized).
+- Tests: `fuhglgraphics_tests` (layer weights, height blend, curvature, wear masks, mask), new `fuhglgraphics_gl_smoke_surface_layers` (grass top / rock sides / mud ground, crate untouched, wear on/off and masked). Screenshot tool `fuhglgraphics_surface_layers_screenshot`, image `docs/images/p2_surface_compare.png`.
+
 ### Added (P1: camera post — eye adaptation, AgX, vignette, film grain)
 
 - New toggleable effects `Effect::AutoExposure`, `Effect::Vignette`, `Effect::FilmGrain` (`kEffectCount` 34 → 37; names "auto exposure", "vignette", "film grain"; all off by default). They work like every other effect: `setEffectEnabled()`, the scene effect list, the HUD, MCP. `warnedMask_` is now 64-bit (effects past index 31 shifted out of range).

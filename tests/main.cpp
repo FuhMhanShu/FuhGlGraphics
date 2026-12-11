@@ -27,6 +27,7 @@ int main() {
     runVolumetricTests();
     runWetnessTests();
     runTonemapTests();
+    runSurfaceLayersTests();
     runParallaxTests();
     runHbaoTests();
     runProceduralNoiseTests();

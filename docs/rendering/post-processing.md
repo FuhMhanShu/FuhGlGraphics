@@ -13,7 +13,7 @@ the renderer.
 
 ## How it works
 
-Order: `bloom → flare → taa → upscale → ca → dof → tonemap → [custom] → comic → present`
+Order: `bloom → flare → taa → [exposure] → upscale → ca → dof → tonemap → [custom] → comic → present`
 ([full graph](deferred-renderer.md)).
 
 | Pass | Effect | What it does | Main parameters |
@@ -22,7 +22,9 @@ Order: `bloom → flare → taa → upscale → ca → dof → tonemap → [cust
 | flare (G30) | `LensFlare`, `Anamorphic` | glow + ghosts + streak around the sun; wide horizontal streaks from the bright-pass | `lensFlareStrength`, `anamorphicStrength/Stretch/Threshold` |
 | chromatic aberration (G32) | `ChromaticAberration` | radial RGB split | `caStrength` |
 | DoF (G10) | `Dof` | hexagonal bokeh kernel, circle of confusion from depth | `dofFocusDist`, `dofStrength`, `dofMaxCoC` |
-| tonemap (G23) | `Tonemap` | exposure, then `TonemapOperator` ACES / Reinhard / Uncharted 2 / linear, gamma | `exposure`, operator |
+| exposure (P1) | `AutoExposure` | 1x1 feedback pass: center-weighted log luminance after TAA, adapted over time | `autoExposure.key/minEv/maxEv/speedUp/speedDown` |
+| tonemap (G23) | `Tonemap` | exposure (times eye adaptation), then `TonemapOperator` ACES / Reinhard / Uncharted 2 / linear / AgX, gamma | `exposure`, operator |
+| vignette, grain (P1) | `Vignette`, `FilmGrain` | inside the tonemap pass: lens corner falloff (HDR), film grain (display space) | `cameraLook.vignette`, `cameraLook.grain` |
 | comic (G40) | `ComicLook` | posterised colours + Sobel ink edges from the G-buffer | — |
 | debug HUD (G10) | `DebugHud` | fps, frame time, effect toggles (drawn after the graph) | — |
 

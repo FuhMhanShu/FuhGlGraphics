@@ -70,6 +70,7 @@ void registerDeferredShaderSources(fuhglgraphics::shader::ShaderLibrary& lib) {
                   "#include \"lighting/ssao.glsl\"\n"
                   "#include \"lighting/wetness.glsl\"\n"
                   "#include \"lighting/weathering.glsl\"\n"
+                  "#include \"lighting/surface_layers.glsl\"\n"
                   "#include \"lighting/bridge_waterline.glsl\"\n"
                   "#include \"lighting/pbr.glsl\"\n"
                   "#include \"lighting/sky.glsl\"\n"
@@ -2046,6 +2047,49 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         p.setUniform("uWeatherSoil", weatherSoilColor);
         p.setUniform("uWeatherMoss", weatherMossColor);
         p.setUniform("uWeatherBrick", weatherBrickColor);
+        // P2 terrain layers + surface wear (colors authored sRGB -> linear like the G-buffer albedo)
+        {
+            auto lin = [](fuhgl::math::Vec3 c) {
+                return fuhgl::math::Vec3{std::pow(std::max(c.x, 0.f), 2.2f), std::pow(std::max(c.y, 0.f), 2.2f),
+                                         std::pow(std::max(c.z, 0.f), 2.2f)};
+            };
+            const TerrainLayerSettings& tl = terrainLayers;
+            p.setUniform(p.uniformLocation("uTerrainLayersEnabled"), effectEnabled(Effect::TerrainLayers) ? 1 : 0);
+            p.setUniform("uTlMatId", static_cast<float>(tl.materialId));
+            p.setUniform("uTlGrass", lin(tl.grassColor));
+            p.setUniform("uTlDirt", lin(tl.dirtColor));
+            p.setUniform("uTlRock", lin(tl.rockColor));
+            p.setUniform("uTlMud", lin(tl.mudColor));
+            p.setUniform("uTlRough", tl.roughness);
+            p.setUniform("uTlScale", std::max(tl.scale, 1e-3f));
+            p.setUniform("uTlRockSlope", fuhgl::math::Vec2(tl.rockSlopeStart, std::max(tl.rockSlopeEnd, tl.rockSlopeStart + 1e-3f)));
+            p.setUniform("uTlMudLevel", tl.mudLevel);
+            p.setUniform("uTlMudBand", tl.mudBand);
+            p.setUniform("uTlDirtAmount", tl.dirtAmount);
+            p.setUniform("uTlBlendDepth", tl.blendDepth);
+            p.setUniform("uTlDetail", tl.detail);
+            p.setUniform("uTlBaseTint", tl.baseTint);
+            p.setUniform("uTlFadeDist", std::max(tl.detailFadeDistance, 1e-3f));
+            const SurfaceWearSettings& sw = surfaceWear;
+            p.setUniform(p.uniformLocation("uSurfaceWearEnabled"), effectEnabled(Effect::SurfaceWear) ? 1 : 0);
+            p.setUniform("uSwMask", static_cast<unsigned>(sw.materialMask));
+            p.setUniform("uSwEdge", sw.edge);
+            p.setUniform("uSwGrime", sw.grime);
+            p.setUniform("uSwMoss", sw.moss);
+            p.setUniform("uSwDust", sw.dust);
+            p.setUniform("uSwRadius", std::max(sw.radius, 1e-4f));
+            p.setUniform("uSwGrimeColor", lin(sw.grimeColor));
+            p.setUniform("uSwMossColor", lin(sw.mossColor));
+            p.setUniform("uSwDustColor", lin(sw.dustColor));
+            p.setUniform("uSwTexel", fuhgl::math::Vec2(1.f / static_cast<float>(internalWidth_),
+                                                       1.f / static_cast<float>(internalHeight_)));
+            float pixelAngle = 0.001f;
+            if (curScene_ && curScene_->camera) {
+                const float p11 = curScene_->camera->projection(curScene_->aspect)(1, 1);
+                if (p11 > 1e-6f) pixelAngle = 2.f / (p11 * static_cast<float>(internalHeight_));
+            }
+            p.setUniform("uSwPixelAngle", pixelAngle);
+        }
         // G38 bridge waterline (wet algae band just above the water on bridge matId 10)
         p.setUniform("uWaterLevelWorld", waterLevelWorld);
         p.setUniform("uBridgeWaterline",
@@ -2802,6 +2846,8 @@ void DeferredRenderer::applyCapabilities() {
     gate(Effect::AutoExposure, autoExposureEnabled_);
     gate(Effect::Vignette, vignetteEnabled_);
     gate(Effect::FilmGrain, filmGrainEnabled_);
+    gate(Effect::TerrainLayers, terrainLayersEnabled_);
+    gate(Effect::SurfaceWear, surfaceWearEnabled_);
 }
 
 void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
@@ -2845,6 +2891,8 @@ void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
         case Effect::AutoExposure: autoExposureEnabled_ = on; break;
         case Effect::Vignette: vignetteEnabled_ = on; break;
         case Effect::FilmGrain: filmGrainEnabled_ = on; break;
+        case Effect::TerrainLayers: terrainLayersEnabled_ = on; break;
+        case Effect::SurfaceWear: surfaceWearEnabled_ = on; break;
         case Effect::Msaa:
             // MSAA is a create() parameter (multisampled G-buffer), not runtime-toggleable
             if (on != (msaa_ > 0))
@@ -2898,6 +2946,8 @@ bool DeferredRenderer::effectEnabled(Effect e) const {
         case Effect::AutoExposure: return autoExposureEnabled_;
         case Effect::Vignette: return vignetteEnabled_;
         case Effect::FilmGrain: return filmGrainEnabled_;
+        case Effect::TerrainLayers: return terrainLayersEnabled_;
+        case Effect::SurfaceWear: return surfaceWearEnabled_;
     }
     return false;
 }
@@ -2913,6 +2963,7 @@ void DeferredRenderer::setAllEffects(bool on) {
     skyEnabled_ = lightningEnabled_ = on;
     comicEnabled_ = on;
     autoExposureEnabled_ = vignetteEnabled_ = filmGrainEnabled_ = on;
+    terrainLayersEnabled_ = surfaceWearEnabled_ = on;
     applyCapabilities();
 }
 

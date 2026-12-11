@@ -25,6 +25,7 @@ void runTerrainLodTests();
 void runVolumetricTests();
 void runWetnessTests();
 void runTonemapTests();
+void runSurfaceLayersTests();
 void runParallaxTests();
 void runHbaoTests();
 void runProceduralNoiseTests();

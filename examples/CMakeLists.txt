@@ -91,6 +91,10 @@ target_link_libraries(fuhglgraphics_serialization_screenshot PRIVATE fuhglgraphi
 add_executable(fuhglgraphics_terrain_screenshot terrain_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_terrain_screenshot PRIVATE fuhglgraphics)
 
+# P2: terrain layers + surface wear (plain / layers / layers + wear).
+add_executable(fuhglgraphics_surface_layers_screenshot surface_layers_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_surface_layers_screenshot PRIVATE fuhglgraphics)
+
 # G21 volumetric fog demo: terrain scene rendered with Effect::VolumetricFog off / on / dense
 # (raymarched 3D-noise volume, height falloff + Henyey-Greenstein sun scattering) — headless to PNG.
 add_executable(fuhglgraphics_volumetric_screenshot volumetric_screenshot/main.cpp)

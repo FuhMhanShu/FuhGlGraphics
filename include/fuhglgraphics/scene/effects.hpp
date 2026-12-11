@@ -100,6 +100,20 @@ struct EffectParams {
     float autoExposureSpeedDown = 1.f; ///< adaptation rate (1/s) toward darker scenes
     float vignette = 0.35f;            ///< lens vignette strength 0..1
     float filmGrain = 0.03f;           ///< film grain amplitude
+    // --- P2 terrain layers (Effect::TerrainLayers) ---
+    int terrainLayerMaterialId = 1;    ///< G-buffer material ID of the terrain
+    float terrainLayerScale = 1.f;     ///< world size of the layer patterns
+    float terrainLayerRockSlope = 0.3f; ///< slope (1 - N.y) where rock starts (fully rock +0.2)
+    float terrainLayerMudLevel = 0.f;  ///< world y below which flat ground turns to mud
+    float terrainLayerDirt = 0.6f;     ///< share of bare dirt patches 0..1
+    float terrainLayerDetail = 1.f;    ///< detail normal strength
+    // --- P2 surface wear (Effect::SurfaceWear) ---
+    int wearMaterialMask = -1;         ///< bit i = material ID i is worn (-1 = all IDs 0..31)
+    float wearEdge = 0.8f;             ///< edge wear 0..1
+    float wearGrime = 0.6f;            ///< cavity grime 0..1
+    float wearMoss = 0.25f;            ///< moss on upward faces 0..1
+    float wearDust = 0.15f;            ///< dust film on upward faces 0..1
+    float wearRadius = 0.05f;          ///< world width of the worn edge / grime band
     // --- god rays / crepuscular rays (tonemap pass radial blur toward the sun) ---
     bool godRays = false;            ///< enable the renderer's godRays (no Effect enum: a renderer option)
     float godRayStrength = 0.8f;     ///< added ray light (a WeatherSystem scales it by sun height + clouds)

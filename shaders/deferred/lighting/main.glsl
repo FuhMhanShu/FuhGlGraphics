@@ -30,14 +30,17 @@ void main() {
     // the G-buffer stores the material ID byte-wise normalized (RGBA8, id / 255): decode the
     // low byte (IDs 0..255) -- comparing the raw .r against 4.5 etc. never matched before
     float matIdF = floor(texture(uGMatId, vUV).r * 255.0 + 0.5);
+    // G15/G31: multiply the material AO with the screen-space AO factor (HBAO preferred when on)
+    float ssao = (uHbaoEnabled == 1) ? texture(uHbao, vUV).r
+                                     : ((uSsaoEnabled == 1) ? texture(uSsao, vUV).r : 1.0);
+    // P2: terrain material layers, then wear on everything else (before the rain film)
+    applyTerrainLayers(albedo, pbr.g, N, worldPos, matIdF);
+    applySurfaceWear(albedo, pbr.g, vUV, worldPos, N, pbr.b * ssao, matIdF);
     applyWetness(albedo, pbr.g, worldPos, N, matIdF);
     // G31: building weathering (moss / soil splash stain / rain streaks / plaster chips)
     applyWeathering(albedo, pbr.g, worldPos, N, matIdF);
     // G38: bridge waterline (wet dark algae band just above the water level, matId 10)
     applyBridgeWaterline(albedo, pbr.g, worldPos, matIdF);
-    // G15/G31: multiply the material AO with the screen-space AO factor (HBAO preferred when on)
-    float ssao = (uHbaoEnabled == 1) ? texture(uHbao, vUV).r
-                                     : ((uSsaoEnabled == 1) ? texture(uSsao, vUV).r : 1.0);
     // G33: per-item subsurface factor rides in gPbr.a
     float sss = (uSssEnabled == 1) ? pbr.a : 0.0;
     vec3 lit = shade(albedo, pbr.r, pbr.g, pbr.b * ssao, sss, N, worldPos, V) + emissive;

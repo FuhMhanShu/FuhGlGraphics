@@ -33,6 +33,7 @@
 #include "../shader/shader_library.hpp"
 #include "render_graph_info.hpp"
 #include "camera_exposure.hpp"
+#include "surface_layers.hpp"
 #include "tonemap.hpp"
 #include "wetness.hpp"
 
@@ -522,6 +523,14 @@ public:
     fuhgl::math::Vec3 weatherMossColor{0.24f, 0.33f, 0.16f}; ///< moss/lichen color
     fuhgl::math::Vec3 weatherBrickColor{0.45f, 0.22f, 0.16f}; ///< masonry under chipped plaster
 
+    /// @brief P2 terrain material layers (Effect::TerrainLayers, off by default): pixels of
+    /// `terrainLayers.materialId` become grass / dirt / rock / mud by slope, height and moisture
+    /// (sim field when wetnessFromSimField is on), with height blend and detail normal.
+    TerrainLayerSettings terrainLayers;
+    /// @brief P2 material weathering (Effect::SurfaceWear, off by default): edge wear, cavity
+    /// grime, moss and dust on the materials of `surfaceWear.materialMask`.
+    SurfaceWearSettings surfaceWear;
+
     /// @brief G38 bridge waterline (rides on Effect::Weathering): in the lighting pass, bridge
     /// meshes (G-buffer material ID 10) get a dark, wet (low roughness), algae/moss-covered band
     /// in the ~1.1 m just above `waterLevelWorld` (world y of the water plane; <= 0 disables).
@@ -747,6 +756,8 @@ private:
     bool autoExposureEnabled_ = false; ///< Effect::AutoExposure (off by default)
     bool vignetteEnabled_ = false;   ///< Effect::Vignette (off by default)
     bool filmGrainEnabled_ = false;  ///< Effect::FilmGrain (off by default)
+    bool terrainLayersEnabled_ = false; ///< Effect::TerrainLayers (off by default)
+    bool surfaceWearEnabled_ = false;   ///< Effect::SurfaceWear (off by default)
     const std::vector<GlassItem>* glass_ = nullptr;  ///< G45 glass items (setGlass)
     const std::vector<FireSource>* fires_ = nullptr; ///< G44 fires (setFires)
     const std::vector<const MaterialInstance*>* materialInstances_ = nullptr; ///< B2 (setMaterialInstances)

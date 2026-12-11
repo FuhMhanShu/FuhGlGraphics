@@ -23,6 +23,7 @@ add_executable(fuhglgraphics_tests
     test_volumetric.cpp
     test_wetness.cpp
     test_tonemap.cpp
+    test_surface_layers.cpp
     test_parallax.cpp
     test_hbao.cpp
     test_procedural_noise.cpp
@@ -486,3 +487,9 @@ target_link_libraries(fuhglgraphics_gl_smoke_cave_level PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_cave_level COMMAND fuhglgraphics_gl_smoke_cave_level --width 800 --height 500)
 add_test(NAME fuhglgraphics_gl_smoke_cave_chamber COMMAND fuhglgraphics_gl_smoke_cave_level --era modern --mode chamber --closed --width 800 --height 500)
 set_tests_properties(fuhglgraphics_gl_smoke_cave_level fuhglgraphics_gl_smoke_cave_chamber PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# P2: terrain layers (grass top / rock sides / mud ground) + surface wear (crate, material mask).
+add_executable(fuhglgraphics_gl_smoke_surface_layers gl_smoke_surface_layers.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_surface_layers PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_surface_layers COMMAND fuhglgraphics_gl_smoke_surface_layers)
+set_tests_properties(fuhglgraphics_gl_smoke_surface_layers PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)

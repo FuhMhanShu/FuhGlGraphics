@@ -125,6 +125,18 @@ io::Json effectsToJsonImpl(const Effects& fx) {
     p.obj["autoExposureSpeedDown"] = numJson(q.autoExposureSpeedDown);
     p.obj["vignette"] = numJson(q.vignette);
     p.obj["filmGrain"] = numJson(q.filmGrain);
+    p.obj["terrainLayerMaterialId"] = numJson(q.terrainLayerMaterialId);
+    p.obj["wearMaterialMask"] = numJson(q.wearMaterialMask);
+    p.obj["terrainLayerScale"] = numJson(q.terrainLayerScale);
+    p.obj["terrainLayerRockSlope"] = numJson(q.terrainLayerRockSlope);
+    p.obj["terrainLayerMudLevel"] = numJson(q.terrainLayerMudLevel);
+    p.obj["terrainLayerDirt"] = numJson(q.terrainLayerDirt);
+    p.obj["terrainLayerDetail"] = numJson(q.terrainLayerDetail);
+    p.obj["wearEdge"] = numJson(q.wearEdge);
+    p.obj["wearGrime"] = numJson(q.wearGrime);
+    p.obj["wearMoss"] = numJson(q.wearMoss);
+    p.obj["wearDust"] = numJson(q.wearDust);
+    p.obj["wearRadius"] = numJson(q.wearRadius);
     p.obj["comicLevels"] = numJson(q.comicLevels);
     p.obj["comicEdgeStrength"] = numJson(q.comicEdgeStrength);
     p.obj["comicEdgeThreshold"] = numJson(q.comicEdgeThreshold);
@@ -160,6 +172,8 @@ bool setParamField(EffectParams& q, const std::string& name, const io::Json& v) 
     P_VEC3(comicInkColor)
     P_NUM(autoExposureKey) P_NUM(autoExposureMinEv) P_NUM(autoExposureMaxEv)
     P_NUM(autoExposureSpeedUp) P_NUM(autoExposureSpeedDown) P_NUM(vignette) P_NUM(filmGrain)
+    P_INT(terrainLayerMaterialId) P_INT(wearMaterialMask)
+    P_NUM(terrainLayerScale) P_NUM(terrainLayerRockSlope) P_NUM(terrainLayerMudLevel) P_NUM(terrainLayerDirt) P_NUM(terrainLayerDetail) P_NUM(wearEdge) P_NUM(wearGrime) P_NUM(wearMoss) P_NUM(wearDust) P_NUM(wearRadius)
     if (name == "tonemapOperator") {
         if (v.isString()) {
             const std::string op = v.asString();
@@ -603,7 +617,8 @@ std::vector<std::string> effectParamNames() {
             "wetnessNoiseScale", "tonemapOperator",
             "comicLevels", "comicEdgeStrength", "comicEdgeThreshold", "comicSaturation",
             "comicInkColor", "autoExposureKey", "autoExposureMinEv",
-            "autoExposureMaxEv", "autoExposureSpeedUp", "autoExposureSpeedDown", "vignette", "filmGrain"};
+            "autoExposureMaxEv", "autoExposureSpeedUp", "autoExposureSpeedDown", "vignette", "filmGrain",
+            "terrainLayerMaterialId", "wearMaterialMask", "terrainLayerScale", "terrainLayerRockSlope", "terrainLayerMudLevel", "terrainLayerDirt", "terrainLayerDetail", "wearEdge", "wearGrime", "wearMoss", "wearDust", "wearRadius"};
 }
 
 std::unique_ptr<fuhgl::render::Mesh> defaultShapeResolver(const io::Json& meshSpec) {
