@@ -76,19 +76,14 @@ void Effects::applyTo(render::DeferredRenderer& renderer) const {
     renderer.bridgeWaterlineStrength = params.bridgeWaterlineStrength;
     // G23 tonemap operator
     renderer.tonemapOperator = static_cast<render::TonemapOperator>(params.tonemapOperator);
-    // P1 camera post: eye adaptation only when the scene asks for it (like the god rays), so
-    // apps that configure renderer.autoExposure directly keep their settings
-    if (params.autoExposure) {
-        renderer.autoExposure.enabled = true;
-        renderer.autoExposure.key = params.autoExposureKey;
-        renderer.autoExposure.minEv = params.autoExposureMinEv;
-        renderer.autoExposure.maxEv = params.autoExposureMaxEv;
-        renderer.autoExposure.speedUp = params.autoExposureSpeedUp;
-        renderer.autoExposure.speedDown = params.autoExposureSpeedDown;
-    }
-    // vignette / grain: same rule (0 = the scene does not ask for it)
-    if (params.vignette > 0.f) renderer.cameraLook.vignette = params.vignette;
-    if (params.filmGrain > 0.f) renderer.cameraLook.grain = params.filmGrain;
+    // P1 camera post (on/off: Effect::AutoExposure / Vignette / FilmGrain in the list)
+    renderer.autoExposure.key = params.autoExposureKey;
+    renderer.autoExposure.minEv = params.autoExposureMinEv;
+    renderer.autoExposure.maxEv = params.autoExposureMaxEv;
+    renderer.autoExposure.speedUp = params.autoExposureSpeedUp;
+    renderer.autoExposure.speedDown = params.autoExposureSpeedDown;
+    renderer.cameraLook.vignette = params.vignette;
+    renderer.cameraLook.grain = params.filmGrain;
     // god rays (crepuscular rays): only when the scene asks for them, so apps that configure
     // renderer.godRays directly keep their settings
     if (params.godRays) {

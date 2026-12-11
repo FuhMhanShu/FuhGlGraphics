@@ -11,11 +11,11 @@
 
 namespace fuhglgraphics::render {
 
-/// @brief Eye adaptation: exposure follows the center-weighted average scene luminance.
-/// The final exposure is `DeferredRenderer::exposure * weather * autoExposureFactor()`, so
-/// `exposure` acts as exposure compensation while this is on.
+/// @brief Eye adaptation settings (on/off: Effect::AutoExposure). Exposure follows the
+/// center-weighted average scene luminance; the final exposure is
+/// `DeferredRenderer::exposure * weather * autoExposureFactor()`, so `exposure` acts as
+/// exposure compensation while the effect is on.
 struct AutoExposure {
-    bool enabled = false;
     float key = 0.18f;          ///< target middle gray the average luminance is mapped to
     float minEv = -4.f;         ///< exposure clamp in EV (log2 of the factor): darkest allowed boost
     float maxEv = 6.f;          ///< brightest allowed boost (night / dark interiors)
@@ -24,10 +24,10 @@ struct AutoExposure {
     float deltaTime = -1.f;     ///< seconds per frame; < 0 = measured between render() calls
 };
 
-/// @brief Lens/film look of the final image (both off at 0).
+/// @brief Lens/film look strengths (on/off: Effect::Vignette / Effect::FilmGrain).
 struct CameraLook {
-    float vignette = 0.f;       ///< corner darkening 0..1 (1 = black corners)
-    float grain = 0.f;          ///< film grain amplitude in display space (0.02..0.06 is subtle)
+    float vignette = 0.35f;     ///< corner darkening 0..1 (1 = black corners)
+    float grain = 0.03f;        ///< film grain amplitude in display space (0.02..0.06 is subtle)
 };
 
 /// @brief Range of the metered log2 luminance (shader clamps samples to it; also the first

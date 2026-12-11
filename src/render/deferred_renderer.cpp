@@ -809,7 +809,7 @@ bool DeferredRenderer::buildPostGraph() {
     rule("upscale", [this] { return internalWidth_ != width_ || internalHeight_ != height_; }, true);
     rule("ca", [this] { return effectEnabled(Effect::ChromaticAberration); }, true);
     rule("dof", [this] { return effectEnabled(Effect::Dof); }, true);
-    rule("exposure", [this] { return autoExposure.enabled; }, false); // P1 (tonemap ignores it when off)
+    rule("exposure", [this] { return effectEnabled(Effect::AutoExposure); }, false); // P1 (tonemap ignores it when off)
     exposureReset_ = true; // fresh 1x1 target: no adaptation history
     rule("comic", [this] { return effectEnabled(Effect::ComicLook); }, false); // G40 (present picks the chain end)
     for (const PostPass& cp : customPasses_) { // user passes keep their own enabled flag
@@ -1399,7 +1399,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         const double dt = lastRenderSec_ >= 0.0 ? nowSec - lastRenderSec_ : 1.0 / 60.0;
         frameDt_ = static_cast<float>(dt < 0.0 ? 0.0 : (dt > 0.25 ? 0.25 : dt));
         lastRenderSec_ = nowSec;
-        if (!autoExposure.enabled) exposureReset_ = true; // re-enabling starts without stale history
+        if (!effectEnabled(Effect::AutoExposure)) exposureReset_ = true; // re-enabling starts without stale history
     }
     fuhgl::render::SceneView s = scene;
     applyCapabilities();
@@ -2539,13 +2539,13 @@ void DeferredRenderer::drawTonemap(fuhgl::render::RenderGraph::PassContext& ctx)
         p.setUniform("uRaySamples", godRays.samples);
         // P1 camera post: eye adaptation, vignette, film grain
         p.setUniform(p.uniformLocation("uExposureTex"), 2);
-        p.setUniform(p.uniformLocation("uAutoExposure"), autoExposure.enabled ? 1 : 0);
+        p.setUniform(p.uniformLocation("uAutoExposure"), effectEnabled(Effect::AutoExposure) ? 1 : 0);
         p.setUniform("uAeKeyLog", std::log2(std::max(autoExposure.key, 1e-6f)));
         p.setUniform("uAeMinEv", autoExposure.minEv);
         p.setUniform("uAeMaxEv", std::max(autoExposure.maxEv, autoExposure.minEv));
-        p.setUniform("uVignette", std::clamp(cameraLook.vignette, 0.f, 1.f));
+        p.setUniform("uVignette", effectEnabled(Effect::Vignette) ? std::clamp(cameraLook.vignette, 0.f, 1.f) : 0.f);
         p.setUniform("uAspect", static_cast<float>(width_) / static_cast<float>(std::max(height_, 1)));
-        p.setUniform("uGrain", std::max(cameraLook.grain, 0.f));
+        p.setUniform("uGrain", effectEnabled(Effect::FilmGrain) ? std::max(cameraLook.grain, 0.f) : 0.f);
         p.setUniform("uFrame", static_cast<unsigned>(++grainFrame_));
     });
 }
@@ -2759,7 +2759,7 @@ void DeferredRenderer::setWaterReflectionScale(float scale) {
 // --- effects (F39/F40-style gating) ---------------------------------------------------
 void DeferredRenderer::gate(Effect e, bool& flag) {
     if (flag && !effectSupported(e)) {
-        const unsigned bit = 1u << static_cast<int>(e);
+        const std::uint64_t bit = std::uint64_t{1} << static_cast<int>(e);
         if (!(warnedMask_ & bit)) {
             warnUnsupported("fuhglgraphics::DeferredRenderer", e, glMajor_, glMinor_);
             warnedMask_ |= bit;
@@ -2799,6 +2799,9 @@ void DeferredRenderer::applyCapabilities() {
     gate(Effect::Sky, skyEnabled_);
     gate(Effect::Lightning, lightningEnabled_);
     gate(Effect::ComicLook, comicEnabled_);
+    gate(Effect::AutoExposure, autoExposureEnabled_);
+    gate(Effect::Vignette, vignetteEnabled_);
+    gate(Effect::FilmGrain, filmGrainEnabled_);
 }
 
 void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
@@ -2839,6 +2842,9 @@ void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
         case Effect::Glass: glassEnabled_ = on; break;
         case Effect::Fire: fireEnabled_ = on; break;
         case Effect::HeatHaze: hazeEnabled_ = on; break;
+        case Effect::AutoExposure: autoExposureEnabled_ = on; break;
+        case Effect::Vignette: vignetteEnabled_ = on; break;
+        case Effect::FilmGrain: filmGrainEnabled_ = on; break;
         case Effect::Msaa:
             // MSAA is a create() parameter (multisampled G-buffer), not runtime-toggleable
             if (on != (msaa_ > 0))
@@ -2847,7 +2853,7 @@ void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
     }
     if (on && e != Effect::Msaa && !effectSupported(e) && !((warnedMask_ >> static_cast<int>(e)) & 1u)) {
         warnUnsupported("fuhglgraphics::DeferredRenderer", e, glMajor_, glMinor_);
-        warnedMask_ |= 1u << static_cast<int>(e);
+        warnedMask_ |= std::uint64_t{1} << static_cast<int>(e);
     }
     applyCapabilities();
 }
@@ -2889,6 +2895,9 @@ bool DeferredRenderer::effectEnabled(Effect e) const {
         case Effect::Glass: return glassEnabled_;
         case Effect::Fire: return fireEnabled_;
         case Effect::HeatHaze: return hazeEnabled_;
+        case Effect::AutoExposure: return autoExposureEnabled_;
+        case Effect::Vignette: return vignetteEnabled_;
+        case Effect::FilmGrain: return filmGrainEnabled_;
     }
     return false;
 }
@@ -2903,6 +2912,7 @@ void DeferredRenderer::setAllEffects(bool on) {
     caEnabled_ = sssEnabled_ = giEnabled_ = on;
     skyEnabled_ = lightningEnabled_ = on;
     comicEnabled_ = on;
+    autoExposureEnabled_ = vignetteEnabled_ = filmGrainEnabled_ = on;
     applyCapabilities();
 }
 

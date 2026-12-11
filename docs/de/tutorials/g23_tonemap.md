@@ -70,12 +70,14 @@ ACES + Bloom mit `bloomThreshold = 4` — nur Lampenkerne/Sonnenscheibe über HD
 
 ```cpp
 renderer.tonemapOperator = render::TonemapOperator::Agx; // farbtreue Lichter (Feuer, Abendrot)
-renderer.autoExposure.enabled = true;  // Augenadaption; renderer.exposure ist jetzt Korrektur
+renderer.setEffectEnabled(render::Effect::AutoExposure, true); // Augenadaption; exposure = Korrektur
+renderer.setEffectEnabled(render::Effect::Vignette, true);
+renderer.setEffectEnabled(render::Effect::FilmGrain, true);
 renderer.autoExposure.speedUp = 3.f;   // 1/s zu helleren Szenen (aus dem Keller heraus)
 renderer.autoExposure.speedDown = 1.f; // 1/s zu dunkleren Szenen (in den Keller hinein)
 renderer.cameraLook.vignette = 0.35f;  // Randabdunklung des Objektivs
 renderer.cameraLook.grain = 0.03f;     // dezentes Filmkorn
 ```
 
-Szenen-Gegenstücke: `EffectParams::autoExposure*`, `vignette`, `filmGrain`. Die CPU-Zwillinge
+In einer Szene: `Effect::AutoExposure`, `Effect::Vignette`, `Effect::FilmGrain` in der Effektliste (standardmäßig aus; Namen "auto exposure", "vignette", "film grain"), Stärken in `EffectParams::autoExposure*`, `vignette`, `filmGrain`. Die CPU-Zwillinge
 liegen in `render/camera_exposure.hpp`.

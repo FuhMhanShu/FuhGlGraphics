@@ -68,12 +68,14 @@ ACES + bloom with `bloomThreshold = 4` — only the lamp cores/sun disk above HD
 
 ```cpp
 renderer.tonemapOperator = render::TonemapOperator::Agx; // hue-stable highlights (fire, sunsets)
-renderer.autoExposure.enabled = true;  // eye adaptation; renderer.exposure is now compensation
+renderer.setEffectEnabled(render::Effect::AutoExposure, true); // eye adaptation; exposure = compensation
+renderer.setEffectEnabled(render::Effect::Vignette, true);
+renderer.setEffectEnabled(render::Effect::FilmGrain, true);
 renderer.autoExposure.speedUp = 3.f;   // 1/s toward brighter scenes (leaving a cellar)
 renderer.autoExposure.speedDown = 1.f; // 1/s toward darker scenes (entering a cellar)
 renderer.cameraLook.vignette = 0.35f;  // lens corner falloff
 renderer.cameraLook.grain = 0.03f;     // subtle film grain
 ```
 
-Scene equivalents: `EffectParams::autoExposure*`, `vignette`, `filmGrain`. CPU twins are in
+In a scene: `Effect::AutoExposure`, `Effect::Vignette`, `Effect::FilmGrain` in the effect list (all off by default; names "auto exposure", "vignette", "film grain"), strengths in `EffectParams::autoExposure*`, `vignette`, `filmGrain`. CPU twins are in
 `render/camera_exposure.hpp`.

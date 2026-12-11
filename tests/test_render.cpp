@@ -13,7 +13,7 @@ using namespace fuhglgraphics::render;
 
 void runRenderTests() {
     // --- effectName / kEffectCount ---
-    CHECK(kEffectCount == 34); // + Weathering (G31), ComicLook (G40)
+    CHECK(kEffectCount == 37); // + Weathering (G31), ComicLook (G40), P1 AutoExposure/Vignette/FilmGrain
     CHECK(std::string(effectName(Effect::Taa)) == "TAA");
     CHECK(std::string(effectName(Effect::Upscale)) == "upscaling");
     CHECK(std::string(effectName(Effect::Tonemap)) == "tonemap");
@@ -42,6 +42,9 @@ void runRenderTests() {
     CHECK(std::string(effectName(Effect::Subsurface)) == "subsurface scattering");
     CHECK(std::string(effectName(Effect::Gi)) == "GI");
     CHECK(std::string(effectName(Effect::ComicLook)) == "comic look");
+    CHECK(std::string(effectName(Effect::AutoExposure)) == "auto exposure");
+    CHECK(std::string(effectName(Effect::Vignette)) == "vignette");
+    CHECK(std::string(effectName(Effect::FilmGrain)) == "film grain");
 
     // --- effectFromName: inverse of effectName for every effect ---
     for (int e = 0; e < kEffectCount; ++e) {

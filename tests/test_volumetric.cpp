@@ -16,7 +16,7 @@ using namespace fuhglgraphics::render;
 void runVolumetricTests() {
     // --- effect registry: G21 present ---
     {
-        CHECK(kEffectCount == 34); // + Weathering (G31), ComicLook (G40)
+        CHECK(kEffectCount == 37); // + Weathering (G31), ComicLook (G40), P1 AutoExposure/Vignette/FilmGrain
         Effect e;
         CHECK(effectFromName("volumetric fog", e) && e == Effect::VolumetricFog);
         CHECK(effectSupported(Effect::VolumetricFog, 3, 3));

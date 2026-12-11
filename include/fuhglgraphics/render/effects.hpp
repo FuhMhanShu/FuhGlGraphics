@@ -51,10 +51,13 @@ enum class Effect {
     Glass,          ///< G45 glass: forward pass over the lit HDR image — dielectric Fresnel, dispersive refraction (Cauchy/Abbe), Beer-Lambert absorption, frosted blur (DeferredRenderer::setGlass)
     Fire,           ///< G44 volumetric fire: raymarched blackbody emission of a turbulent temperature field + soot absorption (DeferredRenderer::setFires)
     HeatHaze,       ///< G44 heat haze: refraction by the turbulent hot plume above each fire (Gladstone-Dale n(T), physically scaled deflection)
+    AutoExposure,   ///< P1 eye adaptation: 1x1 feedback pass meters the frame after TAA, tonemap scales the exposure (DeferredRenderer::autoExposure)
+    Vignette,       ///< P1 lens vignette: corner darkening in the tonemap pass (DeferredRenderer::cameraLook.vignette)
+    FilmGrain,      ///< P1 film grain: mid-tone weighted noise in display space (DeferredRenderer::cameraLook.grain)
 };
 
 /// @brief Number of Effect values.
-constexpr int kEffectCount = 34;
+constexpr int kEffectCount = 37;
 
 /// @brief Human-readable name of an Effect (for logs/warnings).
 inline const char* effectName(Effect e) {
@@ -93,6 +96,9 @@ inline const char* effectName(Effect e) {
         case Effect::Glass: return "glass";
         case Effect::Fire: return "fire";
         case Effect::HeatHaze: return "heat haze";
+        case Effect::AutoExposure: return "auto exposure";
+        case Effect::Vignette: return "vignette";
+        case Effect::FilmGrain: return "film grain";
     }
     return "unknown";
 }

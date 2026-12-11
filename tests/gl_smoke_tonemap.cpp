@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <vector>
 
 namespace {
@@ -41,12 +42,14 @@ bool headlessContext(fuhgl::Window& window) {
 std::vector<unsigned char> renderFrame(fuhglgraphics::scene::Scene& scene,
                                        fuhgl::FirstPersonCamera& cam,
                                        fuhglgraphics::render::DeferredRenderer& renderer,
-                                       fuhglgraphics::render::TonemapOperator op) {
+                                       fuhglgraphics::render::TonemapOperator op,
+                                       const std::function<void(fuhglgraphics::scene::Effects&)>& fx = {}) {
     using namespace fuhglgraphics;
     for (int i = 0; i < 4; ++i) {
         scene::FrameData frame;
         scene.fillFrame(frame, &cam, W, H);
         frame.effects.enable(render::Effect::Tonemap);
+        if (fx) fx(frame.effects); // P1: camera-post effects + their strengths per frame
         frame.effects.applyTo(renderer);
         renderer.tonemapOperator = op;
         renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems,
@@ -163,12 +166,13 @@ int main() {
         auto frameAt = [&](float sunIntensity, float lampScale, bool ae) {
             sun.light.intensity = sunIntensity;
             le.emissive = fuhgl::math::Vec3{12.f, 8.f, 2.f} * lampScale;
-            renderer.autoExposure.enabled = ae;
             renderer.autoExposure.deltaTime = 10.f; // converge within the 4 frames of renderFrame
             const float skyScale = sunIntensity / 3.f;
             renderer.skyTop = fuhgl::math::Vec3{0.16f, 0.32f, 0.64f} * skyScale;
             renderer.skyBottom = fuhgl::math::Vec3{0.88f, 0.84f, 0.74f} * skyScale;
-            return totalSum(renderFrame(scene, cam, renderer, op));
+            return totalSum(renderFrame(scene, cam, renderer, op, [ae](scene::Effects& e) {
+                if (ae) e.enable(render::Effect::AutoExposure);
+            }));
         };
         const long brightOff = frameAt(3.f, 1.f, false), dimOff = frameAt(0.15f, 0.05f, false);
         const long brightOn = frameAt(3.f, 1.f, true), dimOn = frameAt(0.15f, 0.05f, true);
@@ -179,7 +183,6 @@ int main() {
             std::fprintf(stderr, "gl_smoke_tonemap: auto exposure did not adapt\n");
             return 1;
         }
-        renderer.autoExposure.enabled = false;
         sun.light.intensity = 3.f;
         le.emissive = {12.f, 8.f, 2.f};
         renderer.skyTop = {0.16f, 0.32f, 0.64f};
@@ -189,12 +192,33 @@ int main() {
     // --- P1 vignette darkens the corners, film grain adds noise but keeps the mean ---
     {
         const auto plain = renderFrame(scene, cam, renderer, render::TonemapOperator::Agx);
-        renderer.cameraLook.vignette = 0.8f;
-        const auto vig = renderFrame(scene, cam, renderer, render::TonemapOperator::Agx);
-        renderer.cameraLook.vignette = 0.f;
-        renderer.cameraLook.grain = 0.06f;
-        const auto grain = renderFrame(scene, cam, renderer, render::TonemapOperator::Agx);
-        renderer.cameraLook.grain = 0.f;
+        const auto vig = renderFrame(scene, cam, renderer, render::TonemapOperator::Agx, [](scene::Effects& e) {
+            e.enable(render::Effect::Vignette);
+            e.params.vignette = 0.8f;
+        });
+        const auto grain = renderFrame(scene, cam, renderer, render::TonemapOperator::Agx, [](scene::Effects& e) {
+            e.enable(render::Effect::FilmGrain);
+            e.params.filmGrain = 0.06f;
+        });
+        // strengths set but effects switched off: identical to the plain frame
+        const auto off = renderFrame(scene, cam, renderer, render::TonemapOperator::Agx, [](scene::Effects& e) {
+            e.params.vignette = 0.8f;
+            e.params.filmGrain = 0.06f;
+        });
+        if (meanDiff(plain, off) != 0 || cornerSum(plain) != cornerSum(off)) {
+            std::fprintf(stderr, "gl_smoke_tonemap: vignette/grain active although switched off\n");
+            return 1;
+        }
+        // direct renderer toggle (no scene): on, then off again
+        for (render::Effect e : {render::Effect::AutoExposure, render::Effect::Vignette, render::Effect::FilmGrain}) {
+            renderer.setEffectEnabled(e, true);
+            const bool on = renderer.effectEnabled(e);
+            renderer.setEffectEnabled(e, false);
+            if (!on || renderer.effectEnabled(e)) {
+                std::fprintf(stderr, "gl_smoke_tonemap: toggle of '%s' failed\n", render::effectName(e));
+                return 1;
+            }
+        }
         const long c0 = cornerSum(plain), c1 = cornerSum(vig);
         const long d = meanDiff(plain, grain);
         const double meanShift = std::fabs(static_cast<double>(totalSum(grain) - totalSum(plain))) /

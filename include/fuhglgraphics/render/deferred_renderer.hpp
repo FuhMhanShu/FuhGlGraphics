@@ -292,11 +292,12 @@ public:
     };
     GodRays godRays;
 
-    /// @brief P1 eye adaptation (auto exposure): the "exposure" feedback pass meters the frame
-    /// after TAA and adapts over time; the tonemap pass multiplies `exposure` (now exposure
-    /// compensation) by key / adapted luminance. Off by default. CPU twins: camera_exposure.hpp.
+    /// @brief P1 eye adaptation settings (Effect::AutoExposure, off by default): the "exposure"
+    /// feedback pass meters the frame after TAA and adapts over time; the tonemap pass multiplies
+    /// `exposure` (now exposure compensation) by key / adapted luminance. CPU twins: camera_exposure.hpp.
     AutoExposure autoExposure;
-    /// @brief P1 lens vignette + film grain of the tonemap pass (both 0 = off, the default).
+    /// @brief P1 lens vignette + film grain strengths of the tonemap pass (Effect::Vignette /
+    /// Effect::FilmGrain, both off by default).
     CameraLook cameraLook;
     /// @brief P1: the adapted log2 average luminance is reset (no history) on the next frame,
     /// e.g. after a level load or a teleport between very bright and very dark places.
@@ -743,6 +744,9 @@ private:
     bool glassEnabled_ = false;      ///< Effect::Glass (off by default)
     bool fireEnabled_ = false;       ///< Effect::Fire (off by default)
     bool hazeEnabled_ = false;       ///< Effect::HeatHaze (off by default)
+    bool autoExposureEnabled_ = false; ///< Effect::AutoExposure (off by default)
+    bool vignetteEnabled_ = false;   ///< Effect::Vignette (off by default)
+    bool filmGrainEnabled_ = false;  ///< Effect::FilmGrain (off by default)
     const std::vector<GlassItem>* glass_ = nullptr;  ///< G45 glass items (setGlass)
     const std::vector<FireSource>* fires_ = nullptr; ///< G44 fires (setFires)
     const std::vector<const MaterialInstance*>* materialInstances_ = nullptr; ///< B2 (setMaterialInstances)
@@ -814,7 +818,7 @@ private:
 
     const fuhgl::Texture* skyCube_ = nullptr;
     int glMajor_ = 0, glMinor_ = 0;
-    unsigned warnedMask_ = 0; ///< effects already warned about (bit = Effect index)
+    std::uint64_t warnedMask_ = 0; ///< effects already warned about (bit = Effect index; > 32 effects)
 };
 
 } // namespace fuhglgraphics::render
