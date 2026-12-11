@@ -1643,11 +1643,13 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
             reg = Keratin;
             boneNode = -1;
         }
+        float exposedWeight = 0.f;
         if (boneNode >= 0) {
+            exposedWeight = an.tissueSkinK > 0.f && wounds.any() ? 1.f : 0.f;
             col = boneColor(skel, boneNode, p, fine);
             reg = BoneR;
         } else {
-            wounds.shade(p, fine, col);
+            wounds.shade(p, fine, col, &exposedWeight);
         }
         // zombie overlays on exposed skin + blood everywhere (mouth, hands, clothes)
         const bool skinLike = reg == Skin || reg == Ear || reg == Lid || (reg == HairR && hairMix < 0.5f);
@@ -1687,16 +1689,16 @@ void paintHuman(SurfaceMasks& surf, const Skeleton& skel, const HumanBlueprint& 
             const float r = 0.5f + 0.5f * coarse;
             const float t = 0.66f - 0.3f * look.rot;
             col = fuhgl::math::lerp(col, look.rotColor * (0.8f + 0.3f * fine),
-                                    0.8f * look.rot * fuhgl::math::smoothstep(t, t + 0.1f, r));
+                                    0.8f * look.rot * (1.f - exposedWeight) * fuhgl::math::smoothstep(t, t + 0.1f, r));
             // dark veins
             const float vein = 1.f - fuhgl::math::smoothstep(0.0f, 0.04f, std::fabs(nz.simplex3(p.x * 30.f / H, p.y * 30.f / H, p.z * 30.f / H)));
-            col = col * (1.f - 0.35f * look.rot * vein);
+            col = col * (1.f - 0.35f * look.rot * vein * (1.f - exposedWeight));
         }
         const float wm = woundMask(an, p, wnz);
-        if (wm > 0.f) {
+        if (wm > 0.f && exposedWeight < 1.f) {
             const float deep = fuhgl::math::smoothstep(0.55f, 0.95f, wm);
             col = fuhgl::math::lerp(col, fuhgl::math::lerp(look.woundColor, look.woundColor * 0.3f, deep),
-                                    fuhgl::math::smoothstep(0.05f, 0.4f, wm));
+                                    (1.f - exposedWeight) * fuhgl::math::smoothstep(0.05f, 0.4f, wm));
         }
         if (look.blood > 0.f && reg != EyeR) {
             float boost = 0.15f;

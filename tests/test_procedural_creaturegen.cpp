@@ -8,6 +8,7 @@
 // terrain heightfield, legs out of phase).
 
 #include "test_framework.hpp"
+#include "../src/procedural/creature_internal.hpp"
 
 #include <fuhglgraphics/procedural/creaturegen.hpp>
 #include <fuhglgraphics/procedural/humangen.hpp>
@@ -1244,6 +1245,86 @@ void testRig() {
 }
 
 
+// The shared cutters and tendon profile must be identical for meshing and
+// shading, including arbitrary posed muscle axes.
+void testAnatomicalWoundProfiles() {
+    using namespace fuhglgraphics::procedural;
+    using namespace fuhglgraphics::procedural::detail;
+    Skeleton::Prim cutter{};
+    cutter.a = {0.1f, 0.3f, -0.2f};
+    cutter.ra = 0.08f;
+    cutter.ell = {1.f, 1.4f, 0.8f};
+    const Noise noise(123u);
+    bool serrated = false;
+    for (int i = 0; i < 24; ++i) {
+        const float angle = kTwoPi * static_cast<float>(i) / 24.f;
+        const Vec3 point = cutter.a + Vec3{std::cos(angle), 1.4f * std::sin(angle), 0.f} * cutter.ra;
+        const auto early = anatomicalWoundCuts(cutter, point, noise, 0.1f);
+        const auto late = anatomicalWoundCuts(cutter, point, noise, 1.f);
+        const auto repeat = anatomicalWoundCuts(cutter, point, noise, 1.f);
+        CHECK_NEAR(early.skin, late.skin, 1e-7f);
+        CHECK_NEAR(late.skin, repeat.skin, 1e-7f);
+        CHECK(late.muscle < early.muscle && late.fat < early.fat);
+        CHECK(late.tendon > late.muscle);
+        CHECK(late.fat > late.muscle);
+        if (std::fabs(late.skin - openWoundDistance(cutter, point, noise)) > 1e-4f) serrated = true;
+    }
+    CHECK(serrated);
+    // A curled sheet connects at the wound rim, projects into the cut, and
+    // terminates before the centre. It does not create external geometry.
+    constexpr float reach = 0.02f;
+    CHECK(woundFlapDistance(-0.002f, 0.f, reach) < 0.f);
+    CHECK(woundFlapDistance(-0.006f, -0.01f, reach - 0.01f) < 0.f);
+    CHECK(woundFlapDistance(-0.006f, -0.025f, reach - 0.025f) > 0.f);
+    CHECK(woundFlapDistance(0.001f, -0.01f, reach - 0.01f) > 0.f);
+    CHECK(woundFlapDistance(-0.04f, -0.01f, reach - 0.01f) > 0.f);
+    CHECK(woundFlapDistance(-0.002f, -0.01f, -0.01f) > 1e8f);
+    bool longFlap = false, bareRim = false;
+    for (int i = 0; i < 80; ++i) {
+        const float angle = kTwoPi * static_cast<float>(i) / 80.f;
+        const Vec3 point = cutter.a + Vec3{std::cos(angle), 1.4f * std::sin(angle), 0.f} * cutter.ra;
+        const auto early = anatomicalWoundCuts(cutter, point, noise, 0.1f);
+        const auto late = anatomicalWoundCuts(cutter, point, noise, 1.f);
+        CHECK(late.flap >= late.skin);
+        CHECK(late.flap - late.skin + 1e-7f >= early.flap - early.skin);
+        longFlap |= late.flap - late.skin > 0.15f * cutter.ra;
+        bareRim |= late.flap - late.skin < 0.01f * cutter.ra;
+    }
+    CHECK(longFlap && bareRim);
+    Skeleton::Prim muscle{};
+    muscle.layer = TissueLayer::Muscle;
+    muscle.capsule = true;
+    muscle.a = {-0.03f, 0.12f, 0.05f};
+    muscle.b = {0.11f, 0.25f, 0.23f};
+    muscle.ra = muscle.rb = 0.03f;
+    muscle.tendon = 0.25f;
+    const Vec3 attachment = muscle.a + (muscle.b - muscle.a) * 0.04f;
+    const Vec3 belly = (muscle.a + muscle.b) * 0.5f;
+    CHECK(muscleTendonWeight(muscle, attachment) > 0.5f);
+    CHECK_NEAR(muscleTendonWeight(muscle, belly), 0.f, 1e-6f);
+    CHECK(muscleTendonDistance(muscle, attachment, tissueDistance(muscle, attachment)) < 0.f);
+    CHECK(muscleTendonDistance(muscle, belly, tissueDistance(muscle, belly)) > 0.f);
+    // Fraying can retain narrow projections, but never outside the actual
+    // muscle or in the centre of a deep cut. Verify reproducibility and decay.
+    bool hasFray = false;
+    for (int i = 0; i < 30; ++i) {
+        const Vec3 point = belly + Vec3{0.001f * i, -0.002f, 0.004f};
+        const float original = tissueDistance(muscle, point);
+        const float base = std::fmax(original, 0.001f);
+        const float early = frayedMuscleDistance(muscle, point, original, -0.001f, 0.f, noise);
+        const float late = frayedMuscleDistance(muscle, point, original, -0.001f, 1.f, noise);
+        CHECK_NEAR(base, early, 1e-7f);
+        CHECK(late >= original && late <= early);
+        CHECK_NEAR(late, frayedMuscleDistance(muscle, point, original, -0.001f, 1.f, noise), 1e-7f);
+        CHECK(frayedMuscleDistance(muscle, point, 0.002f, -0.001f, 1.f, noise) >= 0.002f);
+        hasFray |= late < early - 1e-5f;
+    }
+    CHECK(hasFray);
+    muscle.tendon = 1.f; // uniform capsules must never become tendons
+    CHECK_NEAR(muscleTendonWeight(muscle, attachment), 0.f, 1e-6f);
+    CHECK(muscleTendonDistance(muscle, attachment, tissueDistance(muscle, attachment)) > 1e8f);
+}
+
 void testHairAndBigWounds() {
     using namespace fuhglgraphics::procedural;
     const auto make = [](Sex sx, float age, unsigned seed, HairStyle hs) {
@@ -1342,10 +1423,62 @@ void testHairAndBigWounds() {
     for (unsigned int i : m.indices) idxOk = idxOk && i < m.vertexCount();
     CHECK(idxOk && m.vertexCount() == hairM.vertexCount() + hairB.vertexCount());
 
-    // large zombie wounds: carve nodes + exposed bone, really carved into the body
+    // A one-region budget must not always start on the chest. The first
+    // selected region is reproducible and is retained as decay/budget grow.
+    bool seenChest = false, seenOther = false, seenDifferentOther = false;
+    std::string firstOther;
+    for (unsigned seed = 1u; seed <= 16u; ++seed) {
+        ZombieParams one = zp;
+        one.seed = seed;
+        one.bigWounds = 1;
+        one.decay = 0.25f;
+        one.missingParts = false;
+        Skeleton shallow = sm, repeated = sm, deep = sm, expanded = sm;
+        zombifySkeleton(shallow, one);
+        zombifySkeleton(repeated, one);
+        one.decay = 1.f;
+        zombifySkeleton(deep, one);
+        one.bigWounds = 5;
+        zombifySkeleton(expanded, one);
+        std::vector<const SkeletonNode*> shallowWounds, deepWounds, repeatedWounds, expandedWounds;
+        const auto collect = [](const Skeleton& skeleton, auto& wounds) {
+            for (const auto& node : skeleton.nodes)
+                if (node.wound) wounds.push_back(&node);
+        };
+        collect(shallow, shallowWounds);
+        collect(repeated, repeatedWounds);
+        collect(deep, deepWounds);
+        collect(expanded, expandedWounds);
+        CHECK(!shallowWounds.empty());
+        CHECK(shallowWounds.size() == repeatedWounds.size());
+        CHECK(shallowWounds.size() == deepWounds.size());
+        CHECK(expandedWounds.size() >= shallowWounds.size());
+        for (std::size_t i = 0; i < shallowWounds.size() &&
+             i < repeatedWounds.size() && i < deepWounds.size() && i < expandedWounds.size(); ++i) {
+            const auto& wound = *shallowWounds[i];
+            CHECK(wound.name == repeatedWounds[i]->name);
+            CHECK(wound.name == deepWounds[i]->name);
+            CHECK(wound.name == expandedWounds[i]->name);
+            CHECK_NEAR(wound.radius, repeatedWounds[i]->radius, 1e-7f);
+            CHECK_NEAR(fuhgl::math::length(wound.offset - repeatedWounds[i]->offset), 0.f, 1e-7f);
+            CHECK(deepWounds[i]->radius > wound.radius);
+        }
+        if (!shallowWounds.empty()) {
+            const auto& name = shallowWounds.front()->name;
+            if (name == "woundChest") seenChest = true;
+            else {
+                seenOther = true;
+                if (firstOther.empty()) firstOther = name;
+                else if (name != firstOther) seenDifferentOther = true;
+            }
+        }
+    }
+    CHECK(seenChest && seenOther && seenDifferentOther);
+
+    // All five regions: verify the original ribs actually survive the chest cut.
     Skeleton zs = sm;
     zp.seed = 3u;
-    zp.bigWounds = 4;
+    zp.bigWounds = 5;
     zombifySkeleton(zs, zp);
     int woundNodes = 0, boneNodes = 0, chest = -1;
     for (int i = 0; i < static_cast<int>(zs.nodes.size()); ++i) {
@@ -1435,5 +1568,6 @@ void runProceduralCreaturegenTests() {
     testHumanIdentityAndDecay();
     testHumanModes();
     testRig();
+    testAnatomicalWoundProfiles();
     testHairAndBigWounds();
 }
