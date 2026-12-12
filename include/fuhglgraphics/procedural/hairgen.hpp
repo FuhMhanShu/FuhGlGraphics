@@ -12,9 +12,10 @@
 /// full beard for bearded men. Zombie looks thin the hair out in patches.
 /// The result is a plain MeshData (vertex colors) that can be appended to the body mesh, so
 /// `computeSkinWeights()` binds it to the head and it animates with the rig.
-/// Texture coordinates: uv.x = side across the ribbon (0..1) + render::kHairUvTag (the P6
+/// Texture coordinates: uv.x = side across the ribbon (0..1) + math::kHairUvTag (the P6
 /// strand tag the deferred renderer's Effect::HairShading looks for), uv.y = 0 root .. 1 tip.
 
+#include <fuhglgraphics/math/vertex_tags.hpp>
 #include <fuhglgraphics/procedural/humangen.hpp>
 
 namespace fuhglgraphics::procedural {

@@ -17,12 +17,18 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <vector>
 
 namespace {
 
 constexpr int kSkip = 77;
 constexpr int W = 240, H = 160;
+
+/// procedural::ScanImage -> texture (render/ only takes raw RGBA8: no render -> procedural edge)
+std::unique_ptr<fuhgl::Texture> uploadImage(const fuhglgraphics::procedural::ScanImage& img, bool repeat) {
+    return fuhglgraphics::render::uploadScanImage(img.width, img.height, img.pixels.data(), repeat);
+}
 
 bool headlessContext(fuhgl::Window& window) {
 #ifndef _WIN32
@@ -87,11 +93,11 @@ int main() {
     p.textureHeight = 64;
     p.aoRays = 6;
     const procedural::ScanAsset asset = procedural::makeScanRock(p);
-    auto albedo = render::uploadScanImage(asset.albedo, false);
-    auto normal = render::uploadScanImage(asset.normal, false);
-    auto orm = render::uploadScanImage(asset.orm, false);
-    auto detailN = render::uploadScanImage(procedural::makeDetailNormal(64, 3), true);
-    auto detailA = render::uploadScanImage(procedural::makeDetailAlbedo(64, 3), true);
+    auto albedo = uploadImage(asset.albedo, false);
+    auto normal = uploadImage(asset.normal, false);
+    auto orm = uploadImage(asset.orm, false);
+    auto detailN = uploadImage(procedural::makeDetailNormal(64, 3), true);
+    auto detailA = uploadImage(procedural::makeDetailAlbedo(64, 3), true);
     if (!albedo || !normal || !orm || !detailN || !detailA) return 1;
     fuhgl::render::Material scanned, plain; // same maps; only `scanned` gets the P8 entry
     for (fuhgl::render::Material* m : {&scanned, &plain}) {
