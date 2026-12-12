@@ -41,26 +41,28 @@ SKIP_HIGHWAYS = ("proposed", "construction", "platform", "elevator", "corridor",
 def overpass_query(bbox):
     lon0, lat0, lon1, lat1 = bbox
     b = "%.7f,%.7f,%.7f,%.7f" % (lat0, lon0, lat1, lon1)  # Overpass order: south,west,north,east
-    return """[out:json][timeout:180];
+    # The global [bbox:...] setting applies to every statement, so the filters need no
+    # per-line bounding box.
+    return """[out:json][timeout:180][bbox:BBOX];
 (
-  way["waterway"~"^(%s)$"](%s);
-  way["natural"="water"](%s);
-  relation["natural"="water"](%s);
-  way["landuse"~"^(reservoir|basin)$"](%s);
-  relation["landuse"~"^(reservoir|basin)$"](%s);
-  way["highway"](%s);
-  way["building"](%s);
-  relation["building"]["type"="multipolygon"](%s);
-  way["landuse"](%s);
-  relation["landuse"]["type"="multipolygon"](%s);
-  way["natural"~"^(wood|scrub|grassland|heath|bare_rock|scree|shingle|glacier|wetland)$"](%s);
-  relation["natural"~"^(wood|scrub|grassland|heath|bare_rock|scree|shingle|glacier|wetland)$"](%s);
-  way["leisure"~"^(park|garden|pitch|golf_course)$"](%s);
+  way["waterway"~"^(WATERWAYS)$"];
+  way["natural"="water"];
+  relation["natural"="water"];
+  way["landuse"~"^(reservoir|basin)$"];
+  relation["landuse"~"^(reservoir|basin)$"];
+  way["highway"];
+  way["building"];
+  relation["building"]["type"="multipolygon"];
+  way["landuse"];
+  relation["landuse"]["type"="multipolygon"];
+  way["natural"~"^(wood|scrub|grassland|heath|bare_rock|scree|shingle|glacier|wetland)$"];
+  relation["natural"~"^(wood|scrub|grassland|heath|bare_rock|scree|shingle|glacier|wetland)$"];
+  way["leisure"~"^(park|garden|pitch|golf_course)$"];
 );
 out body;
 >;
 out skel qt;
-""" % ("|".join(WATERWAYS), b, b, b, b, b, b, b, b, b, b, b, b, b, b)
+""".replace("BBOX", b).replace("WATERWAYS", "|".join(WATERWAYS))
 
 
 def fetch_overpass(query, url):

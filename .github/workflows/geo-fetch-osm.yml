@@ -9,6 +9,7 @@ on:
     paths:
       - geo-data/plauen.json
       - .github/workflows/geo-fetch-osm.yml
+      - tools/geo_prep/fetch_osm.py
 
 permissions:
   contents: write
