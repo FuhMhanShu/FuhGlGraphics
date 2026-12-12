@@ -11,7 +11,8 @@
 //
 // Content: procedural terrain (street embankment, gardens, brook channel, valley slopes),
 // asphalt street with curbs, sidewalks, crosswalk, manholes and storm drains, street lamps,
-// a bus stop, street-name and allotment signs (bitmap-font textures), 12+ G9 houses
+// a bus stop, signs, advertising pillar, containers, benches, bollards, hydrants, roadworks
+// (all from procedural/street_assets), POM street / facade / roof materials, 15 G9 houses
 // (HouseGenerator, modern era), Plattenbau blocks on the far hill, 16 allotment parcels with
 // garden sheds, fences, hedges, raised beds, greenhouses, rain barrels and garden gnomes,
 // G37 trees in autumn colors and instanced grass, cars (parked, crashed, police, burnt out),
@@ -28,10 +29,14 @@
 #include <fuhglgraphics/graphics.hpp>
 #include <fuhglgraphics/procedural/grass.hpp>
 #include <fuhglgraphics/procedural/hairgen.hpp>
+#include <fuhglgraphics/procedural/building_materials.hpp>
 #include <fuhglgraphics/procedural/house.hpp>
+#include <fuhglgraphics/procedural/mesh_builder.hpp>
 #include <fuhglgraphics/procedural/humangen.hpp>
 #include <fuhglgraphics/procedural/period_props.hpp>
 #include <fuhglgraphics/procedural/prop_asset.hpp>
+#include <fuhglgraphics/procedural/street_assets.hpp>
+#include <fuhglgraphics/procedural/street_materials.hpp>
 #include <fuhglgraphics/procedural/vegetation.hpp>
 
 #include <fuhgl/fuhgl.hpp>
@@ -169,211 +174,50 @@ float streetYaw(float v) { // yaw of the street's -Z direction (the bend)
     return std::atan2(-dx, 1.f);
 }
 
-// =========================================================================================
-// Mesh builder: flat-shaded hexahedra, cylinders, quads into one MeshData (vertex colors)
-// =========================================================================================
-struct MB {
-    MD d;
-    Mat4 xf{};
-    unsigned base() const { return static_cast<unsigned>(d.vertices.size() / 11); }
-    void vtx(const Vec3& p, const Vec3& n, const Vec3& c, float u = 0.f, float v = 0.f) {
-        const Vec4 wp = xf * Vec4{p, 1.f};
-        const Vec4 wn = xf * Vec4{n, 0.f};
-        const Vec3 nn = fm::normalize(Vec3{wn.x, wn.y, wn.z});
-        d.vertices.insert(d.vertices.end(), {wp.x, wp.y, wp.z, nn.x, nn.y, nn.z, c.x, c.y, c.z, u, v});
-    }
-    void quad(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& e, const Vec3& col,
-              const Vec3* uv = nullptr /* 4 x (u,v) packed in 2 Vec3 */) {
-        const Vec3 n = fm::normalize(fm::cross(b - a, e - a));
-        const unsigned o = base();
-        vtx(a, n, col, uv ? uv[0].x : 0.f, uv ? uv[0].y : 0.f);
-        vtx(b, n, col, uv ? uv[0].z : 1.f, uv ? uv[1].x : 0.f);
-        vtx(c, n, col, uv ? uv[1].y : 1.f, uv ? uv[1].z : 1.f);
-        vtx(e, n, col, uv ? uv[2].x : 0.f, uv ? uv[2].y : 1.f);
-        d.indices.insert(d.indices.end(), {o, o + 1, o + 2, o, o + 2, o + 3});
-    }
-    // quad with an outward hint: flips the winding so the normal points away from `inside`
-    void quadOut(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& e, const Vec3& col, const Vec3& inside) {
-        const Vec3 n = fm::cross(b - a, e - a);
-        const Vec3 fc = (a + b + c + e) * 0.25f;
-        if (fm::dot(n, fc - inside) >= 0.f) quad(a, b, c, e, col);
-        else quad(a, e, c, b, col);
-    }
-    // c[0..3] bottom ring, c[4..7] top ring (same order)
-    void hexa(const Vec3* c, const Vec3& col) {
-        Vec3 ctr{0.f, 0.f, 0.f};
-        for (int i = 0; i < 8; ++i) ctr = ctr + c[i];
-        ctr = ctr * 0.125f;
-        quadOut(c[0], c[1], c[2], c[3], col, ctr);
-        quadOut(c[4], c[5], c[6], c[7], col, ctr);
-        for (int i = 0; i < 4; ++i) {
-            const int j = (i + 1) % 4;
-            quadOut(c[i], c[j], c[j + 4], c[i + 4], col, ctr);
-        }
-    }
-    void box(const Vec3& ctr, const Vec3& h, const Vec3& col) {
-        const Vec3 c[8] = {ctr + Vec3{-h.x, -h.y, -h.z}, ctr + Vec3{h.x, -h.y, -h.z}, ctr + Vec3{h.x, -h.y, h.z},
-                           ctr + Vec3{-h.x, -h.y, h.z},  ctr + Vec3{-h.x, h.y, -h.z}, ctr + Vec3{h.x, h.y, -h.z},
-                           ctr + Vec3{h.x, h.y, h.z},    ctr + Vec3{-h.x, h.y, h.z}};
-        hexa(c, col);
-    }
-    // box from y0 to y1 with a footprint of half extents (hx, hz) at (x, z)
-    void post(float x, float z, float y0, float y1, float hx, float hz, const Vec3& col) {
-        box({x, (y0 + y1) * 0.5f, z}, {hx, (y1 - y0) * 0.5f, hz}, col);
-    }
-    void cyl(const Vec3& p0, const Vec3& p1, float r0, float r1, int segs, const Vec3& col, bool caps = true) {
-        const Vec3 ax = fm::normalize(p1 - p0);
-        const Vec3 ref = std::fabs(ax.y) < 0.9f ? Vec3{0.f, 1.f, 0.f} : Vec3{1.f, 0.f, 0.f};
-        const Vec3 t = fm::normalize(fm::cross(ax, ref)), b = fm::cross(ax, t);
-        const unsigned o = base();
-        for (int i = 0; i <= segs; ++i) {
-            const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(segs);
-            const Vec3 r = t * std::cos(a) + b * std::sin(a);
-            const Vec3 n = fm::normalize(r + ax * ((r0 - r1) / std::max(0.01f, fm::length(p1 - p0))));
-            vtx(p0 + r * r0, n, col);
-            vtx(p1 + r * r1, n, col);
-        }
-        for (int i = 0; i < segs; ++i) {
-            const unsigned a = o + 2u * i;
-            d.indices.insert(d.indices.end(), {a, a + 2, a + 1, a + 1, a + 2, a + 3});
-        }
-        if (!caps) return;
-        for (int e = 0; e < 2; ++e) {
-            const Vec3 c = e ? p1 : p0;
-            const float r = e ? r1 : r0;
-            if (r <= 0.f) continue;
-            const Vec3 n = e ? ax : ax * -1.f;
-            const unsigned cc = base();
-            vtx(c, n, col);
-            for (int i = 0; i <= segs; ++i) {
-                const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(segs);
-                vtx(c + (t * std::cos(a) + b * std::sin(a)) * r, n, col);
-            }
-            for (int i = 0; i < segs; ++i) {
-                if (e) d.indices.insert(d.indices.end(), {cc, cc + 1 + i, cc + 2 + i});
-                else d.indices.insert(d.indices.end(), {cc, cc + 2 + i, cc + 1 + i});
-            }
-        }
-    }
-    // flat disc facing `n` with planar UVs (textured round signs)
-    void disc(const Vec3& c, const Vec3& n, const Vec3& up, float r, int segs, const Vec3& col) {
-        const Vec3 rt = fm::normalize(fm::cross(up, n)), upv = fm::cross(n, rt);
-        const unsigned cc = base();
-        vtx(c, n, col, 0.5f, 0.5f);
-        for (int i = 0; i <= segs; ++i) {
-            const float a = 6.2831853f * static_cast<float>(i) / static_cast<float>(segs);
-            const float x = std::cos(a), y = std::sin(a);
-            vtx(c + rt * (x * r) + upv * (y * r), n, col, 0.5f + 0.5f * x, 0.5f - 0.5f * y);
-        }
-        for (int i = 0; i < segs; ++i) d.indices.insert(d.indices.end(), {cc, cc + 1 + i, cc + 2 + i});
-    }
-    void append(const MD& m) {
-        const unsigned o = base();
-        for (std::size_t i = 0; i + 10 < m.vertices.size(); i += 11) {
-            const float* v = &m.vertices[i];
-            vtx({v[0], v[1], v[2]}, {v[3], v[4], v[5]}, {v[6], v[7], v[8]}, v[9], v[10]);
-        }
-        if (m.indices.empty())
-            for (unsigned i = 0; i < m.vertices.size() / 11; ++i) d.indices.push_back(o + i);
-        else
-            for (unsigned i : m.indices) d.indices.push_back(o + i);
-    }
-};
+using MB = pg::MeshBuilder;
 
 Mat4 placeXf(const Vec3& p, float yaw, float tiltX = 0.f, float tiltZ = 0.f) {
     return fm::translate(p) * fm::rotateY(yaw) * fm::rotateX(tiltX) * fm::rotateZ(tiltZ);
 }
 
 // =========================================================================================
-// Bitmap font (5x8) for the sign textures
+// Textures: sign images (clamped) and POM material sets (repeat, sRGB albedo)
 // =========================================================================================
-const char* glyph(char ch) {
-    switch (ch) {
-        case 'A': return ".###.#...##...######...##...##...#.....";
-        case 'M': return "#...###.###.#.##.#.##...##...##...#.....";
-        case 'H': return "#...##...##...#######...##...##...#.....";
-        case 'K': return "#...##..#.#.#..##...#.#..#..#.#...#.....";
-        case 'G': return ".###.#...##....#.####...##...#.###......";
-        case 'V': return "#...##...##...##...##...#.#.#...#.......";
-        case 'm': return "..........##.#.#.#.##.#.##.#.##.#.#.....";
-        case 'i': return "..#..........##....#....#....#...###.....";
-        case 'l': return ".##....#....#....#....#....#...###......";
-        case 'e': return "...........###.#...#######....#.###......";
-        case 's': return "...........#####.....###.....#####......";
-        case 'g': return "...........#####...##...#.####....#.###.";
-        case 'r': return "..........#.##.##..##....#....#.........";
-        case 'u': return "..........#...##...##...##..##.##.#.....";
-        case 'n': return "..........#.##.##..##...##...##...#.....";
-        case 'd': return "....#....#.##.##..###...##...#.####.....";
-        case '.': return ".........................##...##........";
-        default: return "........................................";
-    }
-}
-
-struct TexImage {
-    int w = 0, h = 0;
-    std::vector<unsigned char> px;
-    void set(int x, int y, const Vec3& c) {
-        if (x < 0 || y < 0 || x >= w || y >= h) return;
-        unsigned char* p = &px[(static_cast<std::size_t>(y) * w + x) * 4];
-        p[0] = static_cast<unsigned char>(std::clamp(c.x, 0.f, 1.f) * 255.f);
-        p[1] = static_cast<unsigned char>(std::clamp(c.y, 0.f, 1.f) * 255.f);
-        p[2] = static_cast<unsigned char>(std::clamp(c.z, 0.f, 1.f) * 255.f);
-        p[3] = 255;
-    }
-};
-TexImage textImage(const std::string& text, int scale, const Vec3& bg, const Vec3& fg, int border, int pad) {
-    TexImage t;
-    const int cw = 6 * scale;
-    t.w = static_cast<int>(text.size()) * cw + 2 * pad;
-    t.h = 8 * scale + 2 * pad;
-    t.px.assign(static_cast<std::size_t>(t.w) * t.h * 4, 255);
-    for (int y = 0; y < t.h; ++y)
-        for (int x = 0; x < t.w; ++x) {
-            const bool edge = x < border || y < border || x >= t.w - border || y >= t.h - border;
-            const bool gap = x < 2 * border || y < 2 * border || x >= t.w - 2 * border || y >= t.h - 2 * border;
-            t.set(x, y, edge ? fg : (gap ? bg : bg));
-        }
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const char* g = glyph(text[i]);
-        for (int gy = 0; gy < 8; ++gy)
-            for (int gx = 0; gx < 5; ++gx)
-                if (g[gy * 5 + gx] == '#')
-                    for (int sy = 0; sy < scale; ++sy)
-                        for (int sx = 0; sx < scale; ++sx)
-                            t.set(pad + static_cast<int>(i) * cw + gx * scale + sx, pad + gy * scale + sy, fg);
-    }
-    return t;
-}
-TexImage busStopImage() { // yellow disc, green ring and a green "H"
-    TexImage t;
-    t.w = t.h = 128;
-    t.px.assign(128 * 128 * 4, 255);
-    const Vec3 yellow{0.95f, 0.78f, 0.05f}, green{0.05f, 0.45f, 0.2f};
-    for (int y = 0; y < 128; ++y)
-        for (int x = 0; x < 128; ++x) {
-            const float r = std::hypot(x - 63.5f, y - 63.5f);
-            t.set(x, y, r > 54.f ? green : yellow);
-        }
-    const char* g = glyph('H');
-    for (int gy = 0; gy < 7; ++gy)
-        for (int gx = 0; gx < 5; ++gx)
-            if (g[gy * 5 + gx] == '#')
-                for (int sy = 0; sy < 9; ++sy)
-                    for (int sx = 0; sx < 9; ++sx) t.set(42 + gx * 9 + sx, 32 + gy * 9 + sy, green);
-    return t;
-}
-std::unique_ptr<fuhgl::Texture> upload(const TexImage& img) {
+std::unique_ptr<fuhgl::Texture> makeTexture(int w, int h, const unsigned char* px, bool srgb, bool repeat) {
+    constexpr fuhgl::gl::GLenum kSrgb8Alpha8 = 0x8C43; // GL_SRGB8_ALPHA8: albedo texels are sRGB
     auto t = std::make_unique<fuhgl::Texture>();
     if (!t->create(fuhgl::Texture::Target::Tex2D)) return t;
     t->bind();
-    t->setImage2D(0, fuhgl::gl::GL_RGBA8, img.w, img.h, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, img.px.data());
+    t->setImage2D(0, srgb ? kSrgb8Alpha8 : fuhgl::gl::GL_RGBA8, w, h, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, px);
     t->generateMipmap();
     t->setParameteri(fuhgl::gl::GL_TEXTURE_MIN_FILTER, fuhgl::gl::GL_LINEAR_MIPMAP_LINEAR);
     t->setParameteri(fuhgl::gl::GL_TEXTURE_MAG_FILTER, fuhgl::gl::GL_LINEAR);
-    t->setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_S, fuhgl::gl::GL_CLAMP_TO_EDGE);
-    t->setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_T, fuhgl::gl::GL_CLAMP_TO_EDGE);
+    const auto wrap = repeat ? fuhgl::gl::GL_REPEAT : fuhgl::gl::GL_CLAMP_TO_EDGE;
+    t->setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_S, wrap);
+    t->setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_T, wrap);
     return t;
+}
+
+struct TexSet {
+    std::shared_ptr<fuhgl::Texture> albedo, height, normal;
+    float pom = 0.02f, rough = 0.85f;
+};
+TexSet makeSet(const pg::MaterialTextureSet& m) {
+    TexSet s;
+    s.albedo = makeTexture(m.size, m.size, m.albedo.data(), true, true);
+    s.height = makeTexture(m.size, m.size, m.height.data(), false, true);
+    s.normal = makeTexture(m.size, m.size, m.normal.data(), false, true);
+    s.pom = m.parallaxScale;
+    s.rough = m.roughness;
+    return s;
+}
+void applySet(fuhglgraphics::scene::MeshEntry& e, const TexSet& s) {
+    e.albedoTexture = s.albedo.get();
+    e.normalMap = s.normal.get();
+    e.heightMap = s.height.get(); // parallax occlusion mapping (height 1 = surface)
+    e.parallaxScale = s.pom;
+    e.parallaxLayers = 24;
+    e.roughness = s.rough;
 }
 
 // =========================================================================================
@@ -425,93 +269,6 @@ MD zombieMesh(unsigned seed, pg::Sex sex, float age, int res, float walkT, bool 
     pg::paintHuman(surf, skel, bp, look, an);
     pg::appendMesh(surf.mesh, pg::generateHair(skel, bp, look, an, {}, seed));
     return surf.mesh;
-}
-
-// =========================================================================================
-// Cars (car local: +z = front, x = width, y = up, origin = ground center)
-// =========================================================================================
-struct CarMeshes { MB* paint; MB* glass; MB* dark; MB* chrome; MB* head; MB* tail; };
-enum class CarKind { Hatch, Sedan, Kombi, Small, Van };
-
-void buildCar(CarMeshes& cm, const Mat4& xf, CarKind kind, const Vec3& color, bool burnt = false, float doorOpen = 0.f,
-              float crumple = 0.f) {
-    float L = 4.2f, W = 1.78f, hb = 0.72f, cabL = 2.1f, cabH = 0.58f, cabOff = -0.25f;
-    switch (kind) {
-        case CarKind::Hatch: L = 4.05f; cabL = 2.2f; cabOff = -0.45f; break;
-        case CarKind::Sedan: L = 4.6f; cabL = 2.25f; cabOff = -0.15f; break;
-        case CarKind::Kombi: L = 4.7f; cabL = 2.9f; cabOff = -0.55f; break;
-        case CarKind::Small: L = 3.55f; W = 1.5f; hb = 0.62f; cabL = 1.75f; cabH = 0.55f; cabOff = -0.2f; break;
-        case CarKind::Van: L = 4.9f; W = 1.9f; hb = 1.0f; cabL = 3.4f; cabH = 0.9f; cabOff = -0.55f; break;
-    }
-    const float clr = 0.28f; // ground clearance (wheel radius ~0.32)
-    const float fz = L * 0.5f - crumple, rz = -L * 0.5f;
-    const float hw = W * 0.5f;
-    for (MB* m : {cm.paint, cm.glass, cm.dark, cm.chrome, cm.head, cm.tail}) m->xf = xf;
-    const Vec3 paintC = burnt ? Vec3{0.07f, 0.06f, 0.055f} : color;
-    // lower body: slightly tapered nose, crumpled front when crashed
-    {
-        const float y0 = clr, y1 = clr + hb;
-        const Vec3 c[8] = {{-hw, y0, rz}, {hw, y0, rz}, {hw, y0, fz}, {-hw, y0, fz},
-                           {-hw, y1, rz + 0.08f}, {hw, y1, rz + 0.08f}, {hw * 0.97f, y1 - 0.12f - crumple * 0.3f, fz - 0.15f},
-                           {-hw * 0.97f, y1 - 0.12f - crumple * 0.3f, fz - 0.15f}};
-        cm.paint->hexa(c, paintC);
-    }
-    // cabin: glass greenhouse with a painted roof slab on top
-    {
-        const float y0 = clr + hb, y1 = y0 + cabH;
-        const float c0 = cabOff - cabL * 0.5f, c1 = cabOff + cabL * 0.5f;
-        const float tw = hw * 0.86f;
-        const bool square = kind == CarKind::Kombi || kind == CarKind::Van;
-        const Vec3 c[8] = {{-hw * 0.95f, y0, c0}, {hw * 0.95f, y0, c0}, {hw * 0.95f, y0, c1}, {-hw * 0.95f, y0, c1},
-                           {-tw, y1, c0 + (square ? 0.08f : 0.35f)}, {tw, y1, c0 + (square ? 0.08f : 0.35f)},
-                           {tw, y1, c1 - 0.6f}, {-tw, y1, c1 - 0.6f}};
-        if (burnt) cm.dark->hexa(c, {0.03f, 0.03f, 0.03f});
-        else cm.glass->hexa(c, {0.6f, 0.65f, 0.7f});
-        cm.paint->box({0.f, y1 + 0.025f, (c0 + (square ? 0.08f : 0.35f) + c1 - 0.6f) * 0.5f},
-                      {tw + 0.02f, 0.03f, (c1 - 0.6f - c0 - (square ? 0.08f : 0.35f)) * 0.5f + 0.03f}, paintC);
-        // B pillars
-        cm.paint->box({hw * 0.9f, (y0 + y1) * 0.5f, cabOff}, {0.05f, cabH * 0.5f, 0.06f}, paintC);
-        cm.paint->box({-hw * 0.9f, (y0 + y1) * 0.5f, cabOff}, {0.05f, cabH * 0.5f, 0.06f}, paintC);
-        if (doorOpen > 0.f) { // driver door swung open (left side, hinge at the front edge)
-            MB* m = cm.paint;
-            const Mat4 keep = m->xf;
-            const float hz = cabOff + 0.35f;
-            m->xf = xf * fm::translate({-hw, 0.f, hz}) * fm::rotateY(-doorOpen) * fm::translate({hw, 0.f, -hz});
-            m->box({-hw - 0.04f, clr + hb * 0.55f, hz - 0.55f}, {0.04f, hb * 0.45f, 0.55f}, paintC);
-            m->xf = keep;
-            cm.glass->xf = xf * fm::translate({-hw, 0.f, hz}) * fm::rotateY(-doorOpen) * fm::translate({hw, 0.f, -hz});
-            cm.glass->box({-hw - 0.03f, clr + hb + 0.25f, hz - 0.5f}, {0.02f, 0.24f, 0.48f}, {0.6f, 0.65f, 0.7f});
-            cm.glass->xf = xf;
-        }
-    }
-    // bumpers, plates, lights, mirrors
-    const Vec3 plastic{0.05f, 0.05f, 0.055f};
-    cm.dark->box({0.f, clr + 0.12f, fz + 0.05f}, {hw * 0.98f, 0.11f, 0.08f}, plastic);
-    cm.dark->box({0.f, clr + 0.12f, rz - 0.05f}, {hw * 0.98f, 0.11f, 0.08f}, plastic);
-    cm.chrome->box({0.f, clr + 0.33f, fz + 0.01f}, {0.26f, 0.06f, 0.02f}, {0.85f, 0.85f, 0.85f});
-    cm.chrome->box({0.f, clr + 0.33f, rz - 0.01f}, {0.26f, 0.06f, 0.02f}, {0.85f, 0.85f, 0.85f});
-    if (!burnt) {
-        for (float sx : {-1.f, 1.f}) {
-            cm.head->box({sx * (hw - 0.25f), clr + hb - 0.2f - crumple * 0.3f, fz - 0.06f}, {0.17f, 0.06f, 0.06f}, {0.9f, 0.9f, 0.85f});
-            cm.tail->box({sx * (hw - 0.18f), clr + hb - 0.15f, rz + 0.02f}, {0.13f, 0.07f, 0.04f}, {0.6f, 0.05f, 0.04f});
-            cm.paint->box({sx * (hw + 0.08f), clr + hb + 0.12f, cabOff + cabL * 0.5f - 0.1f}, {0.07f, 0.05f, 0.04f}, paintC);
-        }
-    }
-    // wheels
-    const float wr = 0.32f;
-    const float wz = L * 0.5f - 0.78f;
-    for (float sx : {-1.f, 1.f})
-        for (float sz : {-1.f, 1.f}) {
-            const Vec3 c{sx * (hw - 0.12f), wr, sz * wz};
-            if (burnt) {
-                cm.dark->cyl(c - Vec3{0.1f, 0.f, 0.f}, c + Vec3{0.1f, 0.f, 0.f}, 0.22f, 0.22f, 10, {0.12f, 0.08f, 0.06f});
-            } else {
-                cm.dark->cyl(c - Vec3{0.11f, 0.f, 0.f}, c + Vec3{0.11f, 0.f, 0.f}, wr, wr, 14, {0.025f, 0.025f, 0.025f});
-                cm.chrome->cyl(c + Vec3{sx * 0.1f, 0.f, 0.f}, c + Vec3{sx * 0.115f, 0.f, 0.f}, 0.19f, 0.19f, 12,
-                               {0.55f, 0.56f, 0.58f});
-            }
-        }
-    for (MB* m : {cm.paint, cm.glass, cm.dark, cm.chrome, cm.head, cm.tail}) m->xf = Mat4{};
 }
 
 // =========================================================================================
@@ -718,9 +475,28 @@ int main(int argc, char** argv) {
     }
     std::fprintf(stderr, "milmesgrund: terrain %.0f ms\n", ms());
 
-    // --- street: asphalt, gutters, curbs, sidewalks ------------------------------------------
-    MB road, walk, paint, props, metal, glass, darkM, chrome, foliage, blood, water, wood;
-    MB lampGlow, laubeGlow, headL, tailL, hazard, policeBlue, signStreet, signKgv, signBus, charred;
+    // --- POM material sets (procedural/street_materials + building_materials) -----------------
+    using SS = pg::StreetSurface;
+    std::vector<TexSet> streetTex(static_cast<std::size_t>(SS::Count));
+    for (int i = 0; i < static_cast<int>(SS::Count); ++i)
+        streetTex[static_cast<std::size_t>(i)] = makeSet(pg::makeStreetTextures(static_cast<SS>(i), 256, 7u + i));
+    auto stex = [&](SS s) -> const TexSet& { return streetTex[static_cast<std::size_t>(s)]; };
+    const TexSet plasterTex = makeSet(pg::makeFacadeTextures(pg::FacadeMaterial::Plaster, 256));
+    const TexSet brickTex = makeSet(pg::makeFacadeTextures(pg::FacadeMaterial::Brick, 256));
+    const TexSet concreteTex = makeSet(pg::makeFacadeTextures(pg::FacadeMaterial::Concrete, 256));
+    std::vector<TexSet> roofTex; // per RoofMaterial (the generator resolves the covering)
+    for (int i = 0; i < 6; ++i) roofTex.push_back(makeSet(pg::makeRoofTextures(static_cast<pg::RoofMaterial>(i), 256)));
+    auto rtex = [&](pg::RoofMaterial m) { return &roofTex[static_cast<std::size_t>(m)]; };
+    auto addTextured = [&](const std::string& name, const MD& md, const TexSet& ts, std::uint32_t mat, bool shadow = true) {
+        scene::MeshEntry* e = addNode(name, md, ts.rough, mat, shadow);
+        if (e) applySet(*e, ts);
+        return e;
+    };
+    std::fprintf(stderr, "milmesgrund: material textures %.0f ms\n", ms());
+
+    // --- street: asphalt (upper part) and granite setts (old lower part), granite curbs,
+    //     concrete slab sidewalks - separate meshes with METRIC UVs for the POM sets ----------
+    MB paint, props, metal, glass, darkM, foliage, blood, water, wood;
     {
         const fm::Noise an(77u);
         struct Prof { float u, y; int kind; }; // kind 0 road, 1 curb, 2 sidewalk, 3 verge
@@ -729,63 +505,63 @@ int main(int argc, char** argv) {
         for (float u = -2.6f; u < 2.7f; u += 0.5f) prof.push_back({u, 0.f, 0});
         for (const Prof& p : std::vector<Prof>{{3.1f, 0.f, 0}, {3.1f, 0.14f, 1}, {3.22f, 0.14f, 2}, {5.4f, 0.14f, 2}, {5.8f, 0.10f, 3}})
             prof.push_back(p);
-        auto color = [&](const Prof& p, float v) {
-            const float x = p.u, n1 = an.fbm3(x * 0.6f, 0.f, v * 0.6f, 3), n2 = an.fbm3(x * 3.f, 1.f, v * 3.f, 2);
-            if (p.kind == 0) {
-                Vec3 c = Vec3{0.085f, 0.085f, 0.09f} * (0.85f + 0.35f * n1 + 0.15f * n2);
-                const float wheel = 1.f - sstep(0.25f, 0.6f, std::fabs(std::fabs(x) - 1.45f)); // polished wheel tracks
-                c = c * (1.f + 0.18f * wheel);
-                if (an.fbm3(x * 0.15f, 7.f, v * 0.15f, 2) > 0.32f) c = c * 0.7f;               // repair patches
-                const float crack = std::fabs(an.fbm3(x * 0.9f, 3.f, v * 0.9f, 3));
-                if (crack < 0.025f) c = c * 0.45f;                                              // cracks
-                if (std::fabs(x) > 2.75f) c = c * 0.8f;                                         // gutter grime
-                return c;
+        std::vector<float> arc(prof.size(), 0.f); // arc length across the profile (u + curb faces)
+        for (std::size_t c = 1; c < prof.size(); ++c)
+            arc[c] = arc[c - 1] + std::hypot(prof[c].u - prof[c - 1].u, prof[c].y - prof[c - 1].y);
+        // vertex color = tint over the texture: polished wheel tracks, gutter grime, dirt
+        auto tint = [&](float u, float v, int kind) {
+            const float n1 = an.fbm3(u * 0.6f, 0.f, v * 0.6f, 3), n2 = an.fbm3(u * 3.f, 1.f, v * 3.f, 2);
+            float k = 0.92f + 0.22f * n1 + 0.08f * n2;
+            if (kind == 0) {
+                k *= 1.f + 0.12f * (1.f - sstep(0.25f, 0.6f, std::fabs(std::fabs(u) - 1.45f)));
+                if (std::fabs(u) > 2.75f) k *= 0.78f;
             }
-            if (p.kind == 1) return Vec3{0.52f, 0.51f, 0.49f} * (0.85f + 0.2f * n2);
-            if (p.kind == 2) {
-                const float seam = std::fmod(std::fabs(v) + 100.f, 0.75f) < 0.06f ? 0.75f : 1.f;
-                return Vec3{0.43f, 0.41f, 0.39f} * (0.8f + 0.25f * n1) * seam;
-            }
-            return Vec3{0.22f, 0.24f, 0.10f};
+            if (kind == 3) return Vec3{0.55f, 0.6f, 0.4f} * k; // mossy edge
+            return Vec3{k, k, k * 0.98f};
         };
+        constexpr float kSettsFrom = -112.f; // the old street keeps its granite setts below
+        MB asphalt, setts, curb, slabs;
         const float vStep = 0.5f;
         const int rows = static_cast<int>((70.f + 300.f) / vStep);
-        const int cols = static_cast<int>(prof.size());
-        for (int r = 0; r <= rows; ++r) {
-            const float v = 70.f - r * vStep;
-            for (int c = 0; c < cols; ++c) {
-                const Prof& p = prof[c];
-                const Vec3 pos = S(p.u, v, p.y);
-                const Vec3 col = color(p, v);
-                MB& dst = p.kind == 0 ? road : walk;
-                (void)dst;
-                road.d.vertices.insert(road.d.vertices.end(), {pos.x, pos.y, pos.z, 0.f, 1.f, 0.f, col.x, col.y, col.z, p.u * 0.5f, v * 0.5f});
-            }
-        }
-        // indices + per-face normals (vertical curb faces get side normals by duplicating)
-        MD rd;
-        for (int r = 0; r < rows; ++r)
-            for (int c = 0; c + 1 < cols; ++c) {
-                const float* a = &road.d.vertices[(static_cast<std::size_t>(r) * cols + c) * 11];
-                const float* b = &road.d.vertices[(static_cast<std::size_t>(r) * cols + c + 1) * 11];
-                const float* e = &road.d.vertices[(static_cast<std::size_t>(r + 1) * cols + c) * 11];
-                const float* f = &road.d.vertices[(static_cast<std::size_t>(r + 1) * cols + c + 1) * 11];
-                const Vec3 pa{a[0], a[1], a[2]}, pb{b[0], b[1], b[2]}, pe{e[0], e[1], e[2]};
-                Vec3 n = fm::cross(pe - pa, pb - pa);
+        for (int r = 0; r < rows; ++r) {
+            const float va = 70.f - r * vStep, vb = va - vStep;
+            for (std::size_t c = 0; c + 1 < prof.size(); ++c) {
+                const Prof& p0 = prof[c];
+                const Prof& p1 = prof[c + 1];
+                const int kind = (p0.kind == 1 || p1.kind == 1) ? 1 : (p0.kind == 0 && p1.kind == 0) ? 0 : 2;
+                MB& dst = kind == 1 ? curb : kind == 2 ? slabs : ((va + vb) * 0.5f > kSettsFrom ? asphalt : setts);
+                const SS surf = kind == 1 ? SS::GraniteCurb : kind == 2 ? SS::ConcreteSlabs
+                                                                       : ((va + vb) * 0.5f > kSettsFrom ? SS::Asphalt : SS::Cobblestone);
+                const fm::Vec2 tile = pg::streetTileMeters(surf);
+                const Vec3 a = S(p0.u, va, p0.y), b = S(p1.u, va, p1.y), e = S(p0.u, vb, p0.y), f = S(p1.u, vb, p1.y);
+                Vec3 n = fm::cross(e - a, b - a);
                 if (fm::length(n) < 1e-6f) continue;
                 n = fm::normalize(n);
                 if (n.y < -0.01f) n = n * -1.f;
-                const unsigned o = static_cast<unsigned>(rd.vertices.size() / 11);
-                for (const float* q : {a, b, f, e})
-                    rd.vertices.insert(rd.vertices.end(), {q[0], q[1], q[2], n.x, n.y, n.z, q[6], q[7], q[8], q[9], q[10]});
-                // winding so the face is front-facing along n
-                const Vec3 cr = fm::cross(pb - pa, Vec3{f[0], f[1], f[2]} - pa);
-                if (fm::dot(cr, n) >= 0.f) rd.indices.insert(rd.indices.end(), {o, o + 1, o + 2, o, o + 2, o + 3});
-                else rd.indices.insert(rd.indices.end(), {o, o + 2, o + 1, o, o + 3, o + 2});
+                // curbs: u runs along the street (the 1 m stone), v across; the rest: u across, v along
+                auto uv = [&](float s, float v, float& tu, float& tv) {
+                    if (kind == 1) { tu = -v / tile.x; tv = s / tile.y; }
+                    else { tu = s / tile.x; tv = -v / tile.y; }
+                };
+                const unsigned o = dst.vertexCount();
+                const struct { Vec3 p; float s, v, u; int k; } q[4] = {
+                    {a, arc[c], va, p0.u, p0.kind}, {b, arc[c + 1], va, p1.u, p1.kind},
+                    {f, arc[c + 1], vb, p1.u, p1.kind}, {e, arc[c], vb, p0.u, p0.kind}};
+                for (const auto& qq : q) {
+                    float tu, tv;
+                    uv(qq.s, qq.v, tu, tv);
+                    dst.vertex(qq.p, n, tint(qq.u, qq.v, kind == 2 && qq.k == 3 ? 3 : kind), tu, tv);
+                }
+                const Vec3 cr = fm::cross(b - a, f - a);
+                if (fm::dot(cr, n) >= 0.f) dst.data.indices.insert(dst.data.indices.end(), {o, o + 1, o + 2, o, o + 2, o + 3});
+                else dst.data.indices.insert(dst.data.indices.end(), {o, o + 2, o + 1, o, o + 3, o + 2});
             }
-        road.d = MD{};
-        addNode("street", rd, 0.75f, 3, false);
-        // crosswalk at the bus stop, manholes, storm drains
+        }
+        addTextured("street_asphalt", asphalt.data, stex(SS::Asphalt), 3, false);
+        addTextured("street_setts", setts.data, stex(SS::Cobblestone), 3, false);
+        addTextured("street_curbs", curb.data, stex(SS::GraniteCurb), 33, true);
+        addTextured("sidewalks", slabs.data, stex(SS::ConcreteSlabs), 3, false);
+        // crosswalk at the bus stop (worn paint), lane edge lines, manholes, storm drains
         for (int s = 0; s < 7; ++s) {
             const float u = -2.55f + s * 0.85f;
             for (float v = -17.6f; v > -21.5f; v -= 0.5f) {
@@ -793,16 +569,66 @@ int main(int argc, char** argv) {
                 paint.quad(a, e, c, b, Vec3{0.78f, 0.78f, 0.74f} * (0.8f + 0.2f * hash01(s * 41u + static_cast<unsigned>(-v * 4.f))));
             }
         }
+        for (float v = 60.f; v > kSettsFrom; v -= 9.f) // dashed center line, only on the new asphalt
+            for (float dv = 0.f; dv < 3.f; dv += 0.5f) {
+                const float va = v - dv, vb = va - 0.5f;
+                if (va < -17.f && va > -22.f) continue;
+                paint.quad(S(-0.06f, va, 0.01f), S(-0.06f, vb, 0.01f), S(0.06f, vb, 0.01f), S(0.06f, va, 0.01f), {0.7f, 0.7f, 0.66f});
+            }
         for (float v = 8.f; v > -260.f; v -= 37.f) {
             const Vec3 c = S(0.6f, v, 0.008f);
-            darkM.cyl(c, c + Vec3{0.f, 0.01f, 0.f}, 0.32f, 0.32f, 16, {0.05f, 0.05f, 0.05f});
+            darkM.cylinder(c, c + Vec3{0.f, 0.01f, 0.f}, 0.32f, 0.32f, 16, {0.05f, 0.05f, 0.05f});
+            metal.cylinder(c + Vec3{0.f, 0.011f, 0.f}, c + Vec3{0.f, 0.016f, 0.f}, 0.26f, 0.26f, 16, {0.16f, 0.15f, 0.14f});
         }
         for (float v = 2.f; v > -260.f; v -= 24.f)
             for (float sx : {-1.f, 1.f}) {
                 const Vec3 c = S(sx * 2.85f, v, 0.006f);
                 darkM.box(c, {0.2f, 0.01f, 0.32f}, {0.04f, 0.04f, 0.045f});
+                for (int g = 0; g < 5; ++g) metal.box(c + Vec3{0.f, 0.012f, -0.24f + g * 0.12f}, {0.19f, 0.004f, 0.02f}, {0.12f, 0.12f, 0.12f});
             }
     }
+
+    // --- library assets: everything below goes into one StreetAsset (one draw per slot) ------------
+    pg::StreetAsset street;
+    std::map<const fuhgl::Texture*, MB> signMeshes; // textured sign faces, one draw per sign texture
+    using LK = pg::StreetLightHint::Kind;
+    auto place = [&](pg::StreetAsset a, const Mat4& xf, const fuhgl::Texture* signTex = nullptr) {
+        MD& t = a.slot(pg::StreetSlot::Textured);
+        if (signTex && !t.vertices.empty()) {
+            MB& m = signMeshes[signTex];
+            m.transform = xf;
+            m.append(t);
+            t = MD{};
+        }
+        pg::appendStreetAsset(street, a, xf);
+    };
+    auto moveSlot = [](pg::StreetAsset& a, pg::StreetSlot from, pg::StreetSlot to) {
+        MB m;
+        m.data = std::move(a.slot(to));
+        m.append(a.slot(from));
+        a.slot(to) = std::move(m.data);
+        a.slot(from) = MD{};
+    };
+    // cars: lights only where the story needs them (crashed car: hazards, police: beacons + headlights)
+    auto placeCar = [&](const pg::CarParams& cp, const Mat4& xf, bool lightsOn, bool hazard) {
+        pg::StreetAsset a = pg::generateCar(cp);
+        if (!hazard) moveSlot(a, pg::StreetSlot::Signal, pg::StreetSlot::Paint);
+        if (!lightsOn) {
+            moveSlot(a, pg::StreetSlot::HeadLight, pg::StreetSlot::Chrome);
+            moveSlot(a, pg::StreetSlot::TailLight, pg::StreetSlot::Paint);
+        }
+        a.lights.erase(std::remove_if(a.lights.begin(), a.lights.end(),
+                                      [&](const pg::StreetLightHint& h) {
+                                          return (h.kind == LK::Hazard && !hazard) || (h.kind == LK::Headlight && !lightsOn);
+                                      }),
+                       a.lights.end());
+        place(std::move(a), xf);
+    };
+    std::vector<std::unique_ptr<fuhgl::Texture>> textures;
+    auto signTexture = [&](const pg::SignImage& img) {
+        textures.push_back(makeTexture(img.width, img.height, img.rgba.data(), true, false));
+        return textures.back().get();
+    };
 
     // --- street lamps --------------------------------------------------------------------------
     struct Lamp { Vec3 pos; bool broken; float flicker; };
@@ -812,86 +638,88 @@ int main(int argc, char** argv) {
         for (float v = 26.f; v > -250.f; v -= 23.f, ++k) {
             const float side = (k % 2 == 0) ? 1.f : -1.f;
             const bool crashed = side > 0.f && std::fabs(v - (-43.f)) < 6.f;
-            const float u = side * 5.05f;
-            const Vec3 b = S(u, v, 0.14f);
-            const float tilt = crashed ? 0.32f : 0.f;
+            pg::StreetLampParams lp;
+            lp.broken = crashed;
+            lp.tilt = crashed ? side * 0.32f : 0.f;
             const float yaw = streetYaw(v) + (side > 0.f ? 0.f : 3.1415926f);
-            for (MB* m : {&metal, &lampGlow}) m->xf = placeXf(b, yaw, 0.f, side * tilt);
-            const Vec3 pole{0.35f, 0.37f, 0.38f};
-            metal.cyl({0.f, 0.f, 0.f}, {0.f, 0.6f, 0.f}, 0.12f, 0.1f, 10, pole);
-            metal.cyl({0.f, 0.6f, 0.f}, {0.f, 6.2f, 0.f}, 0.075f, 0.055f, 10, pole);
-            metal.cyl({0.f, 6.1f, 0.f}, {-1.3f, 6.35f, 0.f}, 0.045f, 0.04f, 8, pole); // arm over the road
-            metal.box({-1.55f, 6.33f, 0.f}, {0.36f, 0.07f, 0.16f}, {0.25f, 0.26f, 0.27f});
-            if (!crashed) lampGlow.box({-1.55f, 6.255f, 0.f}, {0.3f, 0.012f, 0.12f}, {1.f, 1.f, 1.f});
-            for (MB* m : {&metal, &lampGlow}) m->xf = Mat4{};
-            const Vec3 head = b + Vec3{std::cos(yaw) * -1.55f, 6.0f, -std::sin(yaw) * -1.55f};
-            lamps.push_back({head, crashed, (k == 7) ? 0.25f : 1.f});
+            place(pg::generateStreetLamp(lp), placeXf(S(side * 5.05f, v, 0.14f), yaw));
         }
     }
 
-    // --- signs: street name, allotment gate, bus stop -------------------------------------------
-    std::vector<std::unique_ptr<fuhgl::Texture>> textures;
-    textures.push_back(upload(textImage("Am Milmesgrund", 6, {0.95f, 0.95f, 0.93f}, {0.05f, 0.05f, 0.05f}, 3, 12)));
-    textures.push_back(upload(textImage("KGV Milmesgrund e.V.", 5, {0.30f, 0.18f, 0.09f}, {0.93f, 0.88f, 0.70f}, 4, 10)));
-    textures.push_back(upload(busStopImage()));
+    // --- signs: street name, zone 30, warning, allotment gate, bus stop ---------------------------
     {
-        // street-name sign at the corner, facing the camera (+z) and the valley (-z)
-        const Vec3 b = S(-5.15f, 22.f, 0.14f);
-        metal.cyl(b, b + Vec3{0.f, 2.9f, 0.f}, 0.04f, 0.04f, 8, {0.5f, 0.5f, 0.52f});
-        const float w = 0.62f, h = 0.13f;
-        const Vec3 c = b + Vec3{0.62f, 2.65f, 0.f};
-        const Vec3 uvF[3] = {{0.f, 1.f, 1.f}, {1.f, 1.f, 0.f}, {0.f, 0.f, 0.f}};
-        const Vec3 uvB[3] = {{1.f, 1.f, 0.f}, {1.f, 0.f, 0.f}, {1.f, 0.f, 0.f}};
-        const Vec3 a0 = c + Vec3{-w, -h, 0.012f}, a1 = c + Vec3{w, -h, 0.012f}, a2 = c + Vec3{w, h, 0.012f}, a3 = c + Vec3{-w, h, 0.012f};
-        signStreet.quad(a0, a1, a2, a3, {1.f, 1.f, 1.f}, uvF);
-        const Vec3 b0 = c + Vec3{w, -h, -0.012f}, b1 = c + Vec3{-w, -h, -0.012f}, b2 = c + Vec3{-w, h, -0.012f}, b3 = c + Vec3{w, h, -0.012f};
-        signStreet.quad(b0, b1, b2, b3, {1.f, 1.f, 1.f}, uvF);
-        (void)uvB;
-        metal.box(c, {w + 0.01f, h + 0.01f, 0.01f}, {0.85f, 0.85f, 0.85f});
-    }
-    {
-        // allotment gate: two posts, a board with the club name, one wing hanging open
+        pg::SignStyle st;
+        st.scale = 5;
+        const fuhgl::Texture* nameTex = signTexture(pg::makeTextSign("Am Milmesgrund", st));
+        place(pg::generateSignPost(1.25f, 0.2f, 0, 2.65f, true), placeXf(S(-5.15f, 22.f, 0.14f), streetYaw(22.f)), nameTex);
+        const fuhgl::Texture* zoneTex = signTexture(pg::makeRoundSign("30", 128));
+        place(pg::generateSignPost(0.6f, 0.6f, 1, 2.2f, false), placeXf(S(5.0f, 24.f, 0.14f), streetYaw(24.f)), zoneTex);
+        place(pg::generateSignPost(0.6f, 0.6f, 1, 2.2f, false), placeXf(S(-5.0f, -128.f, 0.14f), streetYaw(-128.f)), zoneTex);
+        const fuhgl::Texture* warnTex = signTexture(pg::makeTriangleSign("!", 128));
+        place(pg::generateSignPost(0.9f, 0.9f, 2, 2.1f, false), placeXf(S(-5.0f, -84.f, 0.14f), streetYaw(-84.f)), warnTex);
+        pg::SignStyle hs;
+        hs.background = {0.95f, 0.78f, 0.05f};
+        hs.foreground = {0.05f, 0.3f, 0.15f};
+        hs.scale = 3;
+        const fuhgl::Texture* stopTex = signTexture(pg::makeBusStopSign(128));
+        const fuhgl::Texture* kgvTex = [&] {
+            pg::SignStyle ks;
+            ks.background = {0.30f, 0.18f, 0.09f};
+            ks.foreground = {0.93f, 0.88f, 0.70f};
+            ks.scale = 4;
+            ks.border = 4;
+            return signTexture(pg::makeTextSign("KGV Milmesgrund e.V.", ks));
+        }();
+        // allotment gate: two posts, the club board (faces the street, -x), one wing hanging open
         const float gv = -14.f;
         const Vec3 p0 = P(L, kGardenU0 - 0.2f, gv + 1.6f), p1 = P(L, kGardenU0 - 0.2f, gv - 1.6f);
         wood.post(p0.x, p0.z, p0.y, p0.y + 2.7f, 0.08f, 0.08f, {0.28f, 0.18f, 0.1f});
         wood.post(p1.x, p1.z, p1.y, p1.y + 2.7f, 0.08f, 0.08f, {0.28f, 0.18f, 0.1f});
         const Vec3 c = (p0 + p1) * 0.5f + Vec3{-0.1f, 2.45f, 0.f};
         const float hw = 1.55f, hh = 0.2f;
-        const Vec3 uv[3] = {{0.f, 1.f, 1.f}, {1.f, 1.f, 0.f}, {0.f, 0.f, 0.f}};
-        // board faces the street (-x local)
-        signKgv.quad(c + Vec3{-0.03f, -hh, hw}, c + Vec3{-0.03f, -hh, -hw}, c + Vec3{-0.03f, hh, -hw}, c + Vec3{-0.03f, hh, hw},
-                     {1.f, 1.f, 1.f}, uv);
+        signMeshes[kgvTex].quadUV(c + Vec3{-0.03f, -hh, -hw}, c + Vec3{-0.03f, -hh, hw}, c + Vec3{-0.03f, hh, hw},
+                                  c + Vec3{-0.03f, hh, -hw}, {1.f, 1.f, 1.f}, 0.f, 0.f, 1.f, 1.f);
         wood.box(c + Vec3{0.02f, 0.f, 0.f}, {0.04f, hh + 0.04f, hw + 0.06f}, {0.25f, 0.16f, 0.09f});
-        wood.xf = placeXf(p0 + Vec3{0.f, 0.f, -0.1f}, -1.2f);
+        wood.transform = placeXf(p0 + Vec3{0.f, 0.f, -0.1f}, -1.2f);
         for (int s = 0; s < 9; ++s) wood.post(0.f, -0.08f - s * 0.16f, 0.05f, 1.15f, 0.03f, 0.05f, {0.45f, 0.36f, 0.25f});
         wood.box({0.f, 0.35f, -0.75f}, {0.025f, 0.04f, 0.75f}, {0.45f, 0.36f, 0.25f});
         wood.box({0.f, 0.95f, -0.75f}, {0.025f, 0.04f, 0.75f}, {0.45f, 0.36f, 0.25f});
-        wood.xf = Mat4{};
-    }
-    {
-        // bus stop on the right sidewalk: shelter, bench, bin, round "H" sign
-        const float bv = -24.f;
-        const float yaw = streetYaw(bv);
-        const Vec3 b = S(4.75f, bv, 0.14f);
-        for (MB* m : {&metal, &glass, &wood, &signBus, &props}) m->xf = placeXf(b, yaw);
-        for (float z : {-1.9f, 1.9f})
-            for (float x : {-0.55f, 0.55f}) metal.post(x, z, 0.f, 2.35f, 0.04f, 0.04f, {0.3f, 0.32f, 0.33f});
-        metal.box({0.f, 2.4f, 0.f}, {0.75f, 0.05f, 2.05f}, {0.32f, 0.34f, 0.35f});
-        glass.box({0.56f, 1.25f, 0.f}, {0.012f, 1.05f, 1.88f}, {0.7f, 0.75f, 0.78f});
-        glass.box({0.f, 1.25f, 1.9f}, {0.55f, 1.05f, 0.012f}, {0.7f, 0.75f, 0.78f});
-        wood.box({0.32f, 0.47f, 0.f}, {0.2f, 0.03f, 1.2f}, {0.4f, 0.26f, 0.14f});
-        metal.post(0.32f, -1.1f, 0.f, 0.45f, 0.03f, 0.03f, {0.2f, 0.2f, 0.2f});
-        metal.post(0.32f, 1.1f, 0.f, 0.45f, 0.03f, 0.03f, {0.2f, 0.2f, 0.2f});
-        metal.cyl({0.2f, 0.f, -2.6f}, {0.2f, 0.8f, -2.6f}, 0.22f, 0.24f, 12, {0.12f, 0.3f, 0.2f}); // bin
-        metal.cyl({-0.5f, 0.f, -2.4f}, {-0.5f, 2.65f, -2.4f}, 0.035f, 0.035f, 8, {0.55f, 0.55f, 0.55f});
-        signBus.disc({-0.5f, 2.85f, -2.34f}, {0.f, 0.f, 1.f}, {0.f, 1.f, 0.f}, 0.24f, 24, {1.f, 1.f, 1.f});
-        signBus.disc({-0.5f, 2.85f, -2.46f}, {0.f, 0.f, -1.f}, {0.f, 1.f, 0.f}, 0.24f, 24, {1.f, 1.f, 1.f});
-        metal.box({-0.5f, 2.2f, -2.4f}, {0.22f, 0.15f, 0.02f}, {0.9f, 0.9f, 0.88f}); // timetable
-        for (MB* m : {&metal, &glass, &wood, &signBus, &props}) m->xf = Mat4{};
+        wood.transform = Mat4{};
+        // bus stop on the right sidewalk (shelter with bench, bin, round "H" sign, roof light)
+        place(pg::generateBusShelter(3u), placeXf(S(4.75f, -24.f, 0.14f), streetYaw(-24.f)), stopTex);
+        (void)hs;
     }
 
-    // --- houses (HouseGenerator, modern era) -----------------------------------------------------
-    struct HouseParts { MD walls, details, roof, doors, litGlass, darkGlass; };
+    // --- street furniture: advertising pillar, recycling point, benches, bollards, hydrants,
+    //     bike stand, roadworks ----------------------------------------------------------------------
+    {
+        const float kQ = 1.5707963f;
+        place(pg::generateAdvertisingPillar(5u), placeXf(S(-4.35f, -14.5f, 0.14f), streetYaw(-14.5f) + 0.4f));
+        {   // recycling point between two houses on the left: concrete pad + glass/paper containers
+            const Vec3 p = P(L, -8.6f, -39.f);
+            props.box(p + Vec3{0.f, 0.02f, 0.f}, {1.6f, 0.08f, 3.0f}, {0.42f, 0.41f, 0.39f});
+            place(pg::generateRecyclingContainers(9u), placeXf(p + Vec3{0.f, 0.1f, 0.f}, streetYaw(-39.f) + kQ));
+        }
+        place(pg::generateBench(2u), placeXf(S(4.85f, -8.f, 0.14f), streetYaw(-8.f) - kQ));
+        place(pg::generateBench(4u), placeXf(S(-4.85f, -66.f, 0.14f), streetYaw(-66.f) + kQ));
+        for (float dv : {-1.2f, 0.f, 1.2f}) place(pg::generateBollard(), placeXf(S(5.55f, -14.f + dv, 0.14f), 0.f));
+        for (float v : {-17.3f, -21.8f})
+            for (float sx : {-1.f, 1.f}) place(pg::generateBollard(), placeXf(S(sx * 3.45f, v, 0.14f), 0.f));
+        place(pg::generateHydrant(), placeXf(S(-4.95f, -60.f, 0.14f), streetYaw(-60.f) + kQ));
+        place(pg::generateHydrant(), placeXf(S(4.95f, -141.f, 0.14f), streetYaw(-141.f) - kQ));
+        place(pg::generateBikeStand(4), placeXf(S(4.6f, -30.f, 0.14f), streetYaw(-30.f) + kQ));
+        {   // roadworks on the left lane: open manhole fenced in with barriers
+            const float v = -88.f, yaw = streetYaw(v);
+            const Vec3 c = S(-1.7f, v);
+            darkM.cylinder(c + Vec3{0.f, 0.005f, 0.f}, c + Vec3{0.f, 0.012f, 0.f}, 0.33f, 0.33f, 16, {0.01f, 0.01f, 0.01f});
+            metal.cylinder(c + Vec3{0.75f, 0.f, 0.3f}, c + Vec3{0.75f, 0.02f, 0.3f}, 0.3f, 0.3f, 16, {0.16f, 0.15f, 0.14f}); // lid
+            place(pg::generateConstructionBarrier(2.f), placeXf(c + Vec3{0.f, 0.f, 1.1f}, yaw));
+            place(pg::generateConstructionBarrier(2.f), placeXf(c + Vec3{0.f, 0.f, -1.1f}, yaw + 3.1415926f));
+            place(pg::generateConstructionBarrier(2.f), placeXf(c + Vec3{1.1f, 0.f, 0.f}, yaw + kQ));
+        }
+    }
+
+    // --- houses (HouseGenerator, modern era): plaster / brick facades + tile / slate roofs with POM
     std::vector<scene::MeshEntry*> litWindows;
     {
         pg::HouseGenerator hg;
@@ -902,6 +730,23 @@ int main(int argc, char** argv) {
         ctx.wealth = 0.45f;
         ctx.density = 0.25f;
         ctx.era = pg::Era::Modern;
+        auto attach = [&](scene::MeshComponent& mc, const MD& md, float rough, std::uint32_t mat, const TexSet* ts) -> scene::MeshEntry* {
+            if (md.vertices.empty()) return nullptr;
+            scene::MeshEntry& e = mc.addMesh(upMesh(md));
+            e.roughness = rough;
+            e.materialId = mat;
+            if (ts) applySet(e, *ts);
+            return &e;
+        };
+        auto windows = [&](scene::MeshComponent& mc, const MD& lit, const MD& dark, const Vec3& albedo) {
+            for (int g = 0; g < 2; ++g)
+                if (scene::MeshEntry* e = attach(mc, g ? lit : dark, 0.05f, 9, nullptr)) {
+                    e->albedo = albedo;
+                    e->metallic = 0.6f;
+                    e->castShadow = false;
+                    if (g) litWindows.push_back(e);
+                }
+        };
         int idx = 0;
         for (const HouseSite& s : sites) {
             pg::HouseGenerator::Params hp = pg::HouseGenerator::randomParams(pg::HouseStyle::Town, 12.f, s.seed, ctx);
@@ -911,8 +756,9 @@ int main(int argc, char** argv) {
             hp.interior = false;
             hp.facade = idx % 4 == 3 ? pg::FacadeMaterial::Brick : pg::FacadeMaterial::Plaster;
             pg::HouseMesh hm = hg.generate(hp);
-            tintMesh(hm.walls, hp.facade == pg::FacadeMaterial::Brick ? Vec3{0.52f, 0.27f, 0.2f} : s.color, 0.25f);
-            tintMesh(hm.roof, idx % 3 == 0 ? Vec3{0.22f, 0.23f, 0.25f} : Vec3{0.42f, 0.18f, 0.12f}, 0.f);
+            const bool brick = hp.facade == pg::FacadeMaterial::Brick;
+            tintMesh(hm.walls, brick ? Vec3{0.95f, 0.9f, 0.88f} : s.color * 1.12f, 0.25f);
+            tintMesh(hm.roof, idx % 3 == 0 ? Vec3{0.8f, 0.82f, 0.86f} : Vec3{0.95f, 0.9f, 0.88f}, 0.f);
             tintMesh(hm.doors, {0.32f, 0.22f, 0.14f}, 0.f);
             MD lit, dark;
             splitGlass(hm.glass, s.seed, 0.45f, lit, dark);
@@ -920,24 +766,11 @@ int main(int argc, char** argv) {
             n.translation = S(s.u, s.v) + Vec3{0.f, s.y - streetY(s.v) - 0.15f, 0.f};
             n.rotation = fm::fromAxisAngle(s.yaw, {0.f, 1.f, 0.f});
             auto& mc = n.attach<scene::MeshComponent>();
-            auto add = [&](const MD& md, float rough, std::uint32_t mat) -> scene::MeshEntry* {
-                if (md.vertices.empty()) return nullptr;
-                scene::MeshEntry& e = mc.addMesh(upMesh(md));
-                e.roughness = rough;
-                e.materialId = mat;
-                return &e;
-            };
-            add(hm.walls, 0.85f, 5);
-            add(hm.details, 0.7f, 8);
-            add(hm.roof, 0.6f, 6);
-            add(hm.doors, 0.6f, 8);
-            for (int g = 0; g < 2; ++g)
-                if (scene::MeshEntry* e = add(g ? lit : dark, 0.05f, 9)) {
-                    e->albedo = {0.45f, 0.5f, 0.55f};
-                    e->metallic = 0.6f;
-                    e->castShadow = false;
-                    if (g) litWindows.push_back(e);
-                }
+            attach(mc, hm.walls, 0.85f, 5, brick ? &brickTex : &plasterTex);
+            attach(mc, hm.details, 0.7f, 8, nullptr);
+            attach(mc, hm.roof, 0.6f, 6, rtex(hm.spec.roofMaterial));
+            attach(mc, hm.doors, 0.6f, 8, nullptr);
+            windows(mc, lit, dark, {0.45f, 0.5f, 0.55f});
             ++idx;
         }
         // Plattenbau blocks on the far hill (WBS 70 style: long, five storeys, flat roof)
@@ -947,8 +780,9 @@ int main(int argc, char** argv) {
             hp.depth = 12.f;
             hp.floors = 5 + (b % 2) * 1;
             hp.interior = false;
+            hp.facade = pg::FacadeMaterial::Concrete;
             pg::HouseMesh hm = hg.generate(hp);
-            tintMesh(hm.walls, b % 2 ? Vec3{0.80f, 0.78f, 0.72f} : Vec3{0.72f, 0.74f, 0.76f}, 0.1f);
+            tintMesh(hm.walls, b % 2 ? Vec3{1.0f, 0.97f, 0.9f} : Vec3{0.9f, 0.93f, 0.96f}, 0.1f);
             MD lit, dark;
             splitGlass(hm.glass, 77u + b, 0.35f, lit, dark);
             const float u = -70.f + 48.f * b, v = -330.f - 14.f * (b % 2);
@@ -956,29 +790,16 @@ int main(int argc, char** argv) {
             n.translation = {u + streetX(v), L.height(u + streetX(v), v) - 0.5f, v};
             n.rotation = fm::fromAxisAngle(0.15f * (b - 1.5f), {0.f, 1.f, 0.f});
             auto& mc = n.attach<scene::MeshComponent>();
-            for (const MD* md : {&hm.walls, &hm.details, &hm.roof, &hm.doors}) {
-                if (md->vertices.empty()) continue;
-                scene::MeshEntry& e = mc.addMesh(upMesh(*md));
-                e.roughness = 0.85f;
-                e.materialId = 5;
-            }
-            for (int g = 0; g < 2; ++g) {
-                const MD& md = g ? lit : dark;
-                if (md.vertices.empty()) continue;
-                scene::MeshEntry& e = mc.addMesh(upMesh(md));
-                e.albedo = {0.4f, 0.45f, 0.5f};
-                e.roughness = 0.08f;
-                e.metallic = 0.5f;
-                e.castShadow = false;
-                e.materialId = 9;
-                if (g) litWindows.push_back(&e);
-            }
+            attach(mc, hm.walls, 0.85f, 5, &concreteTex);
+            attach(mc, hm.details, 0.85f, 5, nullptr);
+            attach(mc, hm.roof, 0.85f, 6, rtex(hm.spec.roofMaterial));
+            attach(mc, hm.doors, 0.85f, 5, nullptr);
+            windows(mc, lit, dark, {0.4f, 0.45f, 0.5f});
         }
     }
     std::fprintf(stderr, "milmesgrund: %zu houses + 4 blocks %.0f ms\n", sites.size(), ms());
 
-    // --- front gardens: hedges, garden walls, wheelie bins, mailboxes ----------------------------
-    std::vector<std::unique_ptr<pg::ModernPropData>> bins;
+    // --- front gardens: paver driveways, hedges, wheelie bins, mailboxes ----------------------------
     MD binMesh;
     {
         pg::ModernPropParams bp;
@@ -988,7 +809,31 @@ int main(int argc, char** argv) {
         pg::ModernPropData pd;
         if (pg::generateModernProp(bp, pd)) pg::bakeProp(pd, 0, binMesh);
     }
-    MB binsGrey, binsBlue, binsYellow, binsBrown;
+    MB binsGrey, binsBlue, binsYellow, binsBrown, pavers, gravel;
+    // ground-hugging strip with metric UVs: (u0..u1) x (v0..v1) on the terrain + lift
+    auto groundStrip = [&](MB& dst, float u0, float u1, float v0, float v1, float lift, const fm::Vec2& tile, float shade) {
+        const int nu = std::max(1, static_cast<int>(std::fabs(u1 - u0) / 0.5f)), nv = std::max(1, static_cast<int>(std::fabs(v1 - v0) / 0.5f));
+        const unsigned o = dst.vertexCount();
+        for (int j = 0; j <= nv; ++j)
+            for (int i = 0; i <= nu; ++i) {
+                const float u = u0 + (u1 - u0) * i / nu, v = v0 + (v1 - v0) * j / nv;
+                const Vec3 p = P(L, u, v, lift);
+                const float e = 0.25f;
+                const Vec3 n = fm::normalize(Vec3{L.heightUV(u - e, v) - L.heightUV(u + e, v), 2.f * e, L.heightUV(u, v - e) - L.heightUV(u, v + e)});
+                const float k = shade * (0.9f + 0.2f * hash01(static_cast<unsigned>(i * 7 + j * 131) + o));
+                dst.vertex(p, n, {k, k, k}, u / tile.x, -v / tile.y);
+            }
+        for (int j = 0; j < nv; ++j)
+            for (int i = 0; i < nu; ++i) {
+                const unsigned a = o + static_cast<unsigned>(j * (nu + 1) + i), b = a + 1, c = a + nu + 1, d = c + 1;
+                // keep the face up whatever the strip's orientation
+                const Vec3 pa{dst.data.vertices[a * 11], dst.data.vertices[a * 11 + 1], dst.data.vertices[a * 11 + 2]};
+                const Vec3 pb{dst.data.vertices[b * 11], dst.data.vertices[b * 11 + 1], dst.data.vertices[b * 11 + 2]};
+                const Vec3 pc{dst.data.vertices[c * 11], dst.data.vertices[c * 11 + 1], dst.data.vertices[c * 11 + 2]};
+                if (fm::cross(pb - pa, pc - pa).y < 0.f) dst.data.indices.insert(dst.data.indices.end(), {a, b, c, b, d, c});
+                else dst.data.indices.insert(dst.data.indices.end(), {a, c, b, b, c, d});
+            }
+    };
     std::vector<Mat4> hedgeXf; // shrub instances (scale = height in m) that dress the hedge cores
     auto pushHedge = [&](const Vec3& p, float height) {
         for (int k = 0; k < 2; ++k) {
@@ -999,12 +844,18 @@ int main(int argc, char** argv) {
         const float s = height * 0.45f;
         hedgeXf.push_back(fm::translate(p + Vec3{0.f, height * 0.55f, 0.f}) * fm::rotateY(uni(rng) * 6.28f) * fm::scale({s, s, s}));
     };
+    const fm::Vec2 paverTile = pg::streetTileMeters(SS::BlockPavers), gravelTile = pg::streetTileMeters(SS::Gravel);
     for (const HouseSite& s : sites) {
         const float side = s.left ? -1.f : 1.f; // side of the street
         const float uf = side * 6.1f;           // property line just behind the sidewalk
+        // driveway (block pavers) from the sidewalk to the house, garden path (gravel) to the door
+        const float dv = s.v + s.w * 0.5f + 2.2f;
+        const float uh = s.u - side * (s.d * 0.5f - 0.2f);
+        groundStrip(pavers, side * 5.75f, uh, dv + 1.35f, dv - 1.35f, 0.035f, paverTile, 0.95f);
+        groundStrip(gravel, side * 5.75f, uh, s.v + 0.6f, s.v - 0.6f, 0.03f, gravelTile, 1.f);
         // hedge along the property line, with a gap for the driveway / path
         for (float v = s.v + s.w * 0.5f + 4.f; v > s.v - s.w * 0.5f - 4.f; v -= 1.2f) {
-            if (std::fabs(v - (s.v + s.w * 0.5f + 2.2f)) < 1.8f) continue;
+            if (std::fabs(v - dv) < 1.8f) continue;
             if (std::fabs(v - s.v) < 0.9f) continue; // garden path to the door
             const Vec3 p = P(L, uf + side * 0.3f, v);
             const float hh = 0.55f + 0.25f * hash01(static_cast<unsigned>(v * 10.f) + 3u);
@@ -1018,21 +869,22 @@ int main(int argc, char** argv) {
             const bool fallen = hash01(s.seed * 3u + b) < 0.25f;
             const Vec3 p = S(side * 4.9f, v, 0.14f);
             MB* dst = b == 0 ? &binsGrey : b == 1 ? &binsBlue : b == 2 ? &binsYellow : &binsBrown;
-            dst->xf = fallen ? placeXf(p + Vec3{0.f, 0.32f, 0.f}, uni(rng) * 6.28f, 1.5707f) : placeXf(p, (s.left ? 1.57f : -1.57f) + 0.3f * (uni(rng) - 0.5f));
+            dst->transform = fallen ? placeXf(p + Vec3{0.f, 0.32f, 0.f}, uni(rng) * 6.28f, 1.5707f)
+                                    : placeXf(p, (s.left ? 1.57f : -1.57f) + 0.3f * (uni(rng) - 0.5f));
             dst->append(binMesh);
-            dst->xf = Mat4{};
+            dst->transform = Mat4{};
         }
-        // mailbox at the garden gate
-        const Vec3 mb = P(L, uf, s.v + 0.9f);
-        metal.post(mb.x, mb.z, mb.y, mb.y + 1.0f, 0.03f, 0.03f, {0.2f, 0.2f, 0.2f});
-        metal.box(mb + Vec3{0.f, 1.12f, 0.f}, {0.18f, 0.14f, 0.12f}, s.left ? Vec3{0.45f, 0.46f, 0.48f} : Vec3{0.12f, 0.22f, 0.12f});
+        // mailbox at the garden gate, slot toward the street
+        place(pg::generateMailbox(s.left ? Vec3{0.45f, 0.46f, 0.48f} : Vec3{0.12f, 0.22f, 0.12f}),
+              placeXf(P(L, uf, s.v + 0.9f), streetYaw(s.v) + (s.left ? 1.5707963f : -1.5707963f)));
     }
 
     // --- allotment gardens "Milmesgrund" ------------------------------------------------------------
-    struct Shed { Vec3 window; bool lit; };
-    std::vector<Shed> sheds;
     std::vector<Vec3> fruitTrees;
     {
+        // gravel main path through the colony and the access path from the gate
+        groundStrip(gravel, kPathU - 1.3f, kPathU + 1.3f, kGardenV0 + 2.f, kGardenV1 - 1.f, 0.03f, gravelTile, 1.f);
+        groundStrip(gravel, 5.7f, kPathU - 1.3f, -12.9f, -15.1f, 0.03f, gravelTile, 1.f);
         // tall hedge along the street, broken by the gate
         for (float v = kGardenV0 + 6.f; v > kGardenV1; v -= 1.3f) {
             if (std::fabs(v + 14.f) < 1.8f) continue;
@@ -1049,84 +901,48 @@ int main(int argc, char** argv) {
                 const float u0 = row == 0 ? kGardenU0 + 0.8f : kPathU + 1.4f, u1 = row == 0 ? kPathU - 1.4f : kGardenU1;
                 const float v0 = pv, v1 = pv - 14.f;
                 const unsigned ps = 3000u + parcel * 101u;
-                // picket fence toward the path, wire fence + posts on the other sides
+                // picket fence toward the path (4 terrain-following sections, gate in the 2nd),
+                // wire-fence posts on the other sides
                 const float fu = row == 0 ? u1 : u0;
-                for (float v = v0 - 0.2f; v > v1; v -= 0.16f) {
-                    if (std::fabs(v - (v0 - 7.f)) < 0.6f) continue; // little gate
-                    const Vec3 p = P(L, fu, v);
-                    wood.post(p.x, p.z, p.y, p.y + 0.95f + 0.05f * std::sin(v * 40.f), 0.012f, 0.045f, {0.58f, 0.52f, 0.42f});
+                for (int sct = 0; sct < 4; ++sct) {
+                    const float sv = v0 - 0.2f - sct * 3.45f;
+                    const float gate = 6.8f - sct * 3.45f;
+                    place(pg::generatePicketFence(3.45f, 0.95f, gate > 0.f && gate < 3.45f ? gate : -1.f, ps + sct),
+                          fm::translate(P(L, fu, sv)) * fm::rotateY(1.5707963f));
                 }
                 for (float v : {v0 - 0.1f, v1 + 0.1f})
                     for (float u = u0; u <= u1; u += 2.5f) {
                         const Vec3 p = P(L, u, v);
                         metal.post(p.x, p.z, p.y, p.y + 1.1f, 0.025f, 0.025f, {0.25f, 0.3f, 0.22f});
+                        if (u + 2.5f <= u1) // the wire mesh between the posts (thin, dark)
+                            metal.cylinder(p + Vec3{0.f, 1.0f, 0.f}, P(L, u + 2.5f, v, 1.0f), 0.006f, 0.006f, 4, {0.2f, 0.22f, 0.2f}, false);
                     }
-                // the shed (Laube): walls, gable roof, door, window, small veranda roof
+                // the shed (Laube), door toward the path
                 const float su = row == 0 ? u0 + 3.2f : u1 - 3.2f, sv = v0 - 3.5f;
                 const Vec3 sp = P(L, su, sv);
-                const float yaw = row == 0 ? 1.5707963f : -1.5707963f; // door faces the path
-                const Vec3 wc = shedColors[parcel % 6] * (0.85f + 0.3f * hash01(ps));
-                const bool ruined = hash01(ps + 9u) < 0.15f;
-                for (MB* m : {&wood, &props, &glass, &laubeGlow}) m->xf = placeXf(sp, yaw);
-                wood.box({0.f, 1.1f, 0.f}, {1.6f, 1.1f, 1.3f}, wc);                   // walls (x: width, z: depth)
-                wood.box({0.f, 0.06f, 1.9f}, {1.6f, 0.06f, 0.6f}, {0.4f, 0.32f, 0.22f}); // deck
-                {
-                    const Vec3 roofC = ruined ? Vec3{0.1f, 0.09f, 0.08f} : Vec3{0.12f, 0.12f, 0.13f};
-                    const float y0 = 2.2f, y1 = 2.85f;
-                    for (float sz : {-1.f, 1.f}) {
-                        const Vec3 c[8] = {{-1.85f, y0, sz * 1.65f}, {1.85f, y0, sz * 1.65f}, {1.85f, y0 + 0.08f, sz * 1.65f},
-                                           {-1.85f, y0 + 0.08f, sz * 1.65f}, {-1.85f, y1, 0.f}, {1.85f, y1, 0.f},
-                                           {1.85f, y1 + 0.08f, 0.f}, {-1.85f, y1 + 0.08f, 0.f}};
-                        const Vec3 q[8] = {c[0], c[1], c[5], c[4], c[3], c[2], c[6], c[7]};
-                        props.hexa(q, roofC);
-                    }
-                    // gable triangles
-                    for (float sx : {-1.6f, 1.6f}) {
-                        const unsigned o = wood.base();
-                        const Vec3 n{sx > 0.f ? 1.f : -1.f, 0.f, 0.f};
-                        wood.vtx({sx, y0, -1.3f}, n, wc);
-                        wood.vtx({sx, y0, 1.3f}, n, wc);
-                        wood.vtx({sx, y1 - 0.05f, 0.f}, n, wc);
-                        if (sx > 0.f) wood.d.indices.insert(wood.d.indices.end(), {o, o + 2, o + 1});
-                        else wood.d.indices.insert(wood.d.indices.end(), {o, o + 1, o + 2});
-                    }
-                }
-                wood.box({-0.7f, 0.95f, 1.31f}, {0.42f, 0.95f, 0.02f}, {0.3f, 0.2f, 0.12f}); // door
-                const bool lit = !ruined && hash01(ps + 3u) < 0.45f;
-                (lit ? laubeGlow : glass).box({0.55f, 1.35f, 1.31f}, {0.45f, 0.35f, 0.015f}, {0.8f, 0.8f, 0.8f});
-                wood.box({0.55f, 1.35f, 1.33f}, {0.5f, 0.03f, 0.01f}, {0.85f, 0.85f, 0.8f});
-                if (lit) sheds.push_back({sp + Vec3{0.f, 1.4f, 0.f} + toWorld({0.f, 0.f, 0.f}) * 0.f, true});
-                props.cyl({1.95f, 0.f, -0.9f}, {1.95f, 0.95f, -0.9f}, 0.33f, 0.36f, 14, {0.15f, 0.3f, 0.16f}); // rain barrel
-                for (MB* m : {&wood, &props, &glass, &laubeGlow}) m->xf = Mat4{};
+                const float yaw = row == 0 ? 1.5707963f : -1.5707963f;
+                pg::GardenShedParams gp;
+                gp.wallColor = shedColors[parcel % 6];
+                gp.seed = ps;
+                gp.ruined = hash01(ps + 9u) < 0.15f;
+                gp.litWindow = !gp.ruined && hash01(ps + 3u) < 0.45f;
+                gp.veranda = hash01(ps + 21u) < 0.7f;
+                const Mat4 shedXf = placeXf(sp, yaw);
+                place(pg::generateGardenShed(gp), shedXf);
+                place(pg::generateRainBarrel(ps), shedXf * fm::translate({2.05f, 0.f, -1.55f}));
                 // raised beds, compost, greenhouse, gnomes, clothesline, fruit trees
                 const float bu = row == 0 ? u0 + 8.5f : u1 - 8.5f;
-                for (int b = 0; b < 2; ++b) {
-                    const Vec3 p = P(L, bu, v0 - 6.f - b * 3.f);
-                    wood.box(p + Vec3{0.f, 0.22f, 0.f}, {1.0f, 0.22f, 0.6f}, {0.38f, 0.26f, 0.15f});
-                    props.box(p + Vec3{0.f, 0.45f, 0.f}, {0.92f, 0.02f, 0.52f}, {0.13f, 0.09f, 0.06f});
-                    for (int c = 0; c < 4; ++c)
-                        foliage.box(p + Vec3{-0.6f + 0.4f * c, 0.55f, 0.f}, {0.13f, 0.1f, 0.13f}, {0.25f, 0.4f, 0.1f}); // cabbages
-                }
-                if (hash01(ps + 5u) < 0.5f) { // greenhouse
-                    const Vec3 p = P(L, row == 0 ? u1 - 3.f : u0 + 3.f, v1 + 3.f);
-                    glass.box(p + Vec3{0.f, 1.0f, 0.f}, {1.2f, 1.0f, 1.6f}, {0.8f, 0.85f, 0.85f});
-                    metal.box(p + Vec3{0.f, 2.02f, 0.f}, {1.22f, 0.03f, 1.62f}, {0.75f, 0.75f, 0.75f});
-                } else { // compost bin
-                    const Vec3 p = P(L, row == 0 ? u1 - 2.f : u0 + 2.f, v1 + 1.5f);
-                    wood.box(p + Vec3{0.f, 0.45f, 0.f}, {0.6f, 0.45f, 0.6f}, {0.3f, 0.22f, 0.13f});
-                }
+                for (int b = 0; b < 2; ++b) place(pg::generateRaisedBed(ps + b * 7u), placeXf(P(L, bu, v0 - 6.f - b * 3.f), 0.f));
+                if (hash01(ps + 5u) < 0.5f) place(pg::generateGreenhouse(ps), placeXf(P(L, row == 0 ? u1 - 3.f : u0 + 3.f, v1 + 3.f), 0.f));
+                else place(pg::generateCompostBin(ps), placeXf(P(L, row == 0 ? u1 - 2.f : u0 + 2.f, v1 + 1.5f), 0.3f));
                 const int gnomes = static_cast<int>(hash01(ps + 7u) * 3.f);
-                for (int g = 0; g < gnomes; ++g) {
-                    const Vec3 p = P(L, su + (row == 0 ? 2.3f : -2.3f), sv - 1.f - g * 0.5f);
-                    props.cyl(p, p + Vec3{0.f, 0.18f, 0.f}, 0.08f, 0.07f, 8, {0.2f, 0.35f, 0.6f});
-                    props.cyl(p + Vec3{0.f, 0.18f, 0.f}, p + Vec3{0.f, 0.26f, 0.f}, 0.06f, 0.06f, 8, {0.9f, 0.7f, 0.55f});
-                    props.cyl(p + Vec3{0.f, 0.25f, 0.f}, p + Vec3{0.f, 0.42f, 0.f}, 0.07f, 0.f, 8, {0.75f, 0.06f, 0.04f});
-                }
+                for (int g = 0; g < gnomes; ++g)
+                    place(pg::generateGardenGnome(ps + g), placeXf(P(L, su + (row == 0 ? 2.3f : -2.3f), sv - 1.f - g * 0.5f), yaw));
                 if (hash01(ps + 11u) < 0.6f) { // clothesline with a forgotten sheet
                     const Vec3 a = P(L, bu, v0 - 1.f), b = P(L, bu, v1 + 1.f);
                     metal.post(a.x, a.z, a.y, a.y + 1.9f, 0.03f, 0.03f, {0.5f, 0.5f, 0.5f});
                     metal.post(b.x, b.z, b.y, b.y + 1.9f, 0.03f, 0.03f, {0.5f, 0.5f, 0.5f});
-                    metal.cyl(a + Vec3{0.f, 1.85f, 0.f}, b + Vec3{0.f, 1.85f, 0.f}, 0.006f, 0.006f, 4, {0.8f, 0.8f, 0.8f}, false);
+                    metal.cylinder(a + Vec3{0.f, 1.85f, 0.f}, b + Vec3{0.f, 1.85f, 0.f}, 0.006f, 0.006f, 4, {0.8f, 0.8f, 0.8f}, false);
                     const Vec3 m = (a + b) * 0.5f;
                     props.box(m + Vec3{0.f, 1.35f, 1.f}, {0.01f, 0.5f, 0.7f}, {0.85f, 0.84f, 0.8f});
                 }
@@ -1135,6 +951,8 @@ int main(int argc, char** argv) {
             }
         std::fprintf(stderr, "milmesgrund: %d allotment parcels\n", parcel);
     }
+    addTextured("driveways", pavers.data, stex(SS::BlockPavers), 3, false);
+    addTextured("gravel", gravel.data, stex(SS::Gravel), 1, false);
 
     // --- the brook (Milmesbach): a glossy dark ribbon in its channel ----------------------------
     {
@@ -1149,86 +967,73 @@ int main(int argc, char** argv) {
         }
     }
 
-    // --- cars ---------------------------------------------------------------------------------
-    struct Blinker { Vec3 pos; Vec3 color; int kind; }; // kind 0 hazard, 1 police blue, 2 headlights
-    std::vector<Blinker> blinkers;
+    // --- cars (procedural::generateCar) ----------------------------------------------------------
     Vec3 burningCar, crashCar;
     {
-        CarMeshes cm{&metal, &glass, &darkM, &chrome, &headL, &tailL};
-        CarMeshes burnt{&charred, &darkM, &darkM, &darkM, &darkM, &darkM};
         const Vec3 colors[] = {{0.55f, 0.05f, 0.04f}, {0.12f, 0.2f, 0.42f}, {0.7f, 0.7f, 0.72f}, {0.08f, 0.08f, 0.09f},
                                {0.85f, 0.85f, 0.83f}, {0.25f, 0.35f, 0.22f}, {0.45f, 0.4f, 0.32f}, {0.55f, 0.75f, 0.85f}};
-        // parked along the right curb (half on the sidewalk is forbidden, they did it anyway)
+        using CB = pg::CarBody;
+        // parked along the right curb
         const float parkedV[] = {-3.f, -10.f, -33.f, -58.f, -72.f, -80.f, -125.f, -133.f, -150.f, -205.f};
         int k = 0;
         for (float v : parkedV) {
-            const CarKind kinds[] = {CarKind::Hatch, CarKind::Kombi, CarKind::Sedan, CarKind::Small, CarKind::Van};
-            const CarKind kind = k == 3 ? CarKind::Small : kinds[(k * 3) % 5];
-            const Vec3 col = k == 3 ? Vec3{0.55f, 0.72f, 0.80f} : colors[k % 8];
+            const CB kinds[] = {CB::Hatchback, CB::Estate, CB::Sedan, CB::Compact, CB::Van};
+            pg::CarParams cp;
+            cp.body = k == 3 ? CB::Compact : kinds[(k * 3) % 5];
+            cp.color = k == 3 ? Vec3{0.55f, 0.72f, 0.80f} : colors[k % 8];
+            cp.seed = 40u + k;
+            cp.driverDoor = k == 5 ? 1.1f : 0.f;
+            cp.roofRack = k == 1 || k == 7;
             const float yaw = streetYaw(v) + 3.1415926f + 0.04f * (uni(rng) - 0.5f);
-            buildCar(cm, placeXf(S(2.05f, v), yaw), kind, col, false, k == 5 ? 1.1f : 0.f);
+            placeCar(cp, placeXf(S(2.05f, v), yaw), false, false);
             ++k;
         }
-        // left side: two in driveways direction, one on the road
-        buildCar(cm, placeXf(S(-2.05f, -112.f), streetYaw(-112.f)), CarKind::Kombi, colors[6]);
-        buildCar(cm, placeXf(S(-2.05f, -160.f), streetYaw(-160.f) + 0.05f), CarKind::Hatch, colors[1], false, 0.9f);
-        // crashed into the lamp at v = -43: front crumpled, driver door open, hazard lights on
-        crashCar = S(3.2f, -41.5f);
-        buildCar(cm, placeXf(crashCar, streetYaw(-41.f) + 0.75f), CarKind::Sedan, colors[2], false, 1.25f, 0.45f);
-        for (float sx : {-1.f, 1.f}) {
-            const Vec3 local = Vec3{sx * 0.72f, 0.82f, 1.85f};
-            const Mat4 xf = placeXf(crashCar, streetYaw(-41.f) + 0.75f);
-            const Vec4 w = xf * Vec4{local, 1.f};
-            hazard.box({w.x, w.y, w.z}, {0.09f, 0.05f, 0.09f}, {1.f, 1.f, 1.f});
-            const Vec4 r = xf * Vec4{Vec3{sx * 0.72f, 0.85f, -2.3f}, 1.f};
-            hazard.box({r.x, r.y, r.z}, {0.09f, 0.05f, 0.06f}, {1.f, 1.f, 1.f});
-            blinkers.push_back({{w.x, w.y, w.z}, {1.f, 0.45f, 0.05f}, 0});
+        {   // left side: an estate and a hatchback with the driver door open
+            pg::CarParams cp;
+            cp.body = CB::Estate;
+            cp.color = colors[6];
+            cp.seed = 71u;
+            placeCar(cp, placeXf(S(-2.05f, -112.f), streetYaw(-112.f)), false, false);
+            cp.body = CB::Hatchback;
+            cp.color = colors[1];
+            cp.seed = 72u;
+            cp.driverDoor = 0.9f;
+            placeCar(cp, placeXf(S(-2.05f, -160.f), streetYaw(-160.f) + 0.05f), false, false);
         }
-        // police car across the left lane, both doors open, blue lights
+        {   // crashed into the lamp at v = -43: front crumpled, driver door open, hazard lights on
+            crashCar = S(3.2f, -41.5f);
+            pg::CarParams cp;
+            cp.body = CB::Sedan;
+            cp.color = colors[2];
+            cp.seed = 73u;
+            cp.driverDoor = 1.25f;
+            cp.crumple = 0.45f;
+            placeCar(cp, placeXf(crashCar, streetYaw(-41.f) + 0.75f), true, true);
+        }
+        {   // police car across the left lane, both doors open, blue lights, headlights on
+            pg::CarParams cp;
+            cp.body = CB::Estate;
+            cp.police = true;
+            cp.seed = 74u;
+            cp.driverDoor = 1.3f;
+            cp.passengerDoor = 1.1f;
+            placeCar(cp, placeXf(S(-0.6f, -63.f), streetYaw(-63.f) + 1.2f), true, false);
+        }
+        {   // burnt-out car in the middle of the road (burns on through the day)
+            burningCar = S(0.4f, -101.f);
+            pg::CarParams cp;
+            cp.body = CB::Hatchback;
+            cp.burnt = true;
+            cp.seed = 75u;
+            placeCar(cp, placeXf(burningCar, streetYaw(-101.f) - 0.35f), false, false);
+        }
+        // barricade across the road at the bend: pallets, planks, oil drums, tyres, a barrier
+        place(pg::generateBarricade(9.f, 11u), placeXf(S(0.5f, -186.f), streetYaw(-186.f)));
         {
-            const float v = -63.f;
-            const float yaw = streetYaw(v) + 1.2f;
-            const Vec3 p = S(-0.6f, v);
-            buildCar(cm, placeXf(p, yaw), CarKind::Kombi, {0.88f, 0.88f, 0.9f}, false, 1.3f);
-            metal.xf = placeXf(p, yaw);
-            for (float sx : {-1.f, 1.f}) metal.box({sx * 0.9f, 0.62f, 0.f}, {0.012f, 0.1f, 2.1f}, {0.05f, 0.18f, 0.55f}); // livery
-            metal.box({0.f, 1.63f, -0.35f}, {0.55f, 0.05f, 0.14f}, {0.2f, 0.2f, 0.22f});
-            metal.xf = Mat4{};
-            policeBlue.xf = placeXf(p, yaw);
-            policeBlue.box({-0.3f, 1.72f, -0.35f}, {0.2f, 0.06f, 0.12f}, {1.f, 1.f, 1.f});
-            policeBlue.box({0.3f, 1.72f, -0.35f}, {0.2f, 0.06f, 0.12f}, {1.f, 1.f, 1.f});
-            policeBlue.xf = Mat4{};
-            blinkers.push_back({p + toWorld({0.f, 0.f, 0.f}) * 0.f + Vec3{0.f, 1.9f, 0.f}, {0.15f, 0.3f, 1.f}, 1});
-            // headlights still on, pointing down the street
-            headL.xf = Mat4{};
-            const Vec3 fwd{std::sin(yaw), 0.f, std::cos(yaw)};
-            blinkers.push_back({p + fwd * 2.4f + Vec3{0.f, 0.75f, 0.f}, fwd, 2});
+            const Vec3 d = S(1.9f, -184.5f);
+            props.cylinder(d, d + Vec3{0.f, 0.88f, 0.f}, 0.29f, 0.29f, 16, {0.45f, 0.18f, 0.08f}); // the fire drum
         }
-        // burnt-out car in the middle of the road (burns on through the day)
-        burningCar = S(0.4f, -101.f);
-        buildCar(burnt, placeXf(burningCar, streetYaw(-101.f) - 0.35f), CarKind::Hatch, {}, true);
-        // barricade across the road at the bend: pallets, planks, oil drums, a construction barrier
-        for (int i = 0; i < 6; ++i) {
-            const float u = -4.f + i * 1.5f + 0.3f * (uni(rng) - 0.5f);
-            const Vec3 p = S(u, -186.f + 0.6f * (uni(rng) - 0.5f));
-            wood.xf = placeXf(p, streetYaw(-186.f) + 0.3f * (uni(rng) - 0.5f), 0.f, 0.f);
-            for (int s = 0; s < 3; ++s) wood.box({0.f, 0.05f + s * 0.15f, 0.f}, {0.6f, 0.05f, 0.4f}, {0.5f, 0.4f, 0.28f});
-            wood.box({0.f, 1.0f, -0.2f}, {0.7f, 0.08f, 0.02f}, {0.45f, 0.36f, 0.24f});
-            wood.xf = Mat4{};
-            if (i % 2 == 0) {
-                const Vec3 d = S(u + 0.7f, -184.5f);
-                props.cyl(d, d + Vec3{0.f, 0.88f, 0.f}, 0.29f, 0.29f, 14, i == 2 ? Vec3{0.15f, 0.3f, 0.5f} : Vec3{0.45f, 0.18f, 0.08f});
-            }
-        }
-        {
-            const Vec3 b = S(-1.5f, -189.f);
-            props.xf = placeXf(b, streetYaw(-189.f));
-            props.post(-1.f, 0.f, 0.f, 1.0f, 0.04f, 0.04f, {0.9f, 0.9f, 0.9f});
-            props.post(1.f, 0.f, 0.f, 1.0f, 0.04f, 0.04f, {0.9f, 0.9f, 0.9f});
-            for (int s = 0; s < 8; ++s)
-                props.box({-0.875f + s * 0.25f, 0.85f, 0.f}, {0.125f, 0.12f, 0.02f}, s % 2 ? Vec3{0.9f, 0.9f, 0.9f} : Vec3{0.75f, 0.05f, 0.04f});
-            props.xf = Mat4{};
-        }
+        place(pg::generateConstructionBarrier(2.2f), placeXf(S(-1.5f, -189.f), streetYaw(-189.f)));
     }
 
     // --- debris and blood -------------------------------------------------------------------------
@@ -1241,15 +1046,15 @@ int main(int argc, char** argv) {
         }
         auto pool = [&](float u, float v, float r, int segs) {
             const Vec3 c = S(u, v, u > 3.1f || u < -3.1f ? 0.146f : 0.01f);
-            const unsigned o = blood.base();
-            blood.vtx(c, {0.f, 1.f, 0.f}, {0.22f, 0.01f, 0.01f});
+            const unsigned o = blood.vertexCount();
+            blood.vertex(c, {0.f, 1.f, 0.f}, {0.22f, 0.01f, 0.01f}, 0.f, 0.f);
             for (int i = 0; i <= segs; ++i) {
                 const float a = 6.2831853f * i / segs;
                 const float rr = r * (0.6f + 0.5f * hash01(static_cast<unsigned>(u * 1000.f + v * 77.f) + i * 13u));
-                blood.vtx(c + Vec3{std::cos(a) * rr, 0.f, std::sin(a) * rr}, {0.f, 1.f, 0.f}, {0.14f, 0.008f, 0.008f});
+                blood.vertex(c + Vec3{std::cos(a) * rr, 0.f, std::sin(a) * rr}, {0.f, 1.f, 0.f}, {0.14f, 0.008f, 0.008f}, 0.f, 0.f);
             }
             for (int i = 0; i < segs; ++i)
-                blood.d.indices.insert(blood.d.indices.end(), {o, o + 2 + static_cast<unsigned>(i), o + 1 + static_cast<unsigned>(i)});
+                blood.data.indices.insert(blood.data.indices.end(), {o, o + 2 + static_cast<unsigned>(i), o + 1 + static_cast<unsigned>(i)});
         };
         for (int i = 0; i < 14; ++i) pool(1.2f - i * 0.35f + 0.2f * uni(rng), -40.f - i * 0.9f, 0.18f + 0.1f * uni(rng), 10);
         pool(-1.2f, -44.5f, 1.1f, 18);
@@ -1257,55 +1062,94 @@ int main(int argc, char** argv) {
         pool(2.f, -12.f, 0.6f, 14);
         pool(-4.2f, -24.f, 0.5f, 12);
         for (int i = 0; i < 25; ++i) pool(-3.f + 6.f * uni(rng), -5.f - 200.f * uni(rng), 0.1f + 0.25f * uni(rng), 8);
-        // scattered stuff: cardboard boxes, a suitcase, newspapers
+        // scattered stuff: cardboard boxes, newspapers, suitcases, fallen leaves in the gutters
         for (int i = 0; i < 18; ++i) {
             const float u = -4.5f + 9.f * uni(rng), v = -10.f - 170.f * uni(rng);
             const Vec3 p = S(u, v, std::fabs(u) > 3.1f ? 0.14f : 0.f);
-            props.xf = placeXf(p, uni(rng) * 6.28f);
+            props.transform = placeXf(p, uni(rng) * 6.28f);
             if (i % 3 == 0) props.box({0.f, 0.2f, 0.f}, {0.3f, 0.2f, 0.25f}, {0.55f, 0.42f, 0.26f});
             else if (i % 3 == 1) props.box({0.f, 0.005f, 0.f}, {0.22f, 0.004f, 0.3f}, {0.8f, 0.8f, 0.76f});
             else props.box({0.f, 0.12f, 0.f}, {0.35f, 0.12f, 0.1f}, {0.1f, 0.12f, 0.2f});
-            props.xf = Mat4{};
+            props.transform = Mat4{};
+        }
+        for (int i = 0; i < 900; ++i) {
+            const float side = uni(rng) < 0.5f ? -1.f : 1.f;
+            const float u = side * (2.6f + 0.5f * uni(rng)) + (uni(rng) < 0.25f ? (uni(rng) - 0.5f) * 4.f : 0.f);
+            const float v = 40.f - 260.f * uni(rng);
+            const Vec3 p = S(u, v, 0.004f + 0.002f * uni(rng));
+            const Vec3 c = mix(Vec3{0.45f, 0.2f, 0.05f}, Vec3{0.6f, 0.45f, 0.1f}, uni(rng)) * (0.6f + 0.4f * uni(rng));
+            props.transform = placeXf(p, uni(rng) * 6.28f);
+            props.box({0.f, 0.f, 0.f}, {0.04f + 0.03f * uni(rng), 0.002f, 0.025f + 0.02f * uni(rng)}, c);
+            props.transform = Mat4{};
+        }
+    }
+
+    // --- light hints of the library assets -> lamps, blinkers, shed windows ----------------------
+    struct Blinker { Vec3 pos; Vec3 color; int kind; }; // kind 0 hazard, 1 police blue, 2 headlights
+    std::vector<Blinker> blinkers;
+    struct Shed { Vec3 window; bool lit; };
+    std::vector<Shed> sheds;
+    for (const pg::StreetLightHint& h : street.lights) {
+        switch (h.kind) {
+            case LK::Lamp: lamps.push_back({h.position, false, 1.f}); break;
+            case LK::Hazard: blinkers.push_back({h.position, h.color, 0}); break;
+            case LK::Beacon: blinkers.push_back({h.position, h.color, 1}); break;
+            case LK::Headlight: blinkers.push_back({h.position, h.direction, 2}); break;
+            case LK::Window: sheds.push_back({h.position, true}); break;
+            default: break;
         }
     }
 
     // --- upload the batched meshes ------------------------------------------------------------------
-    auto entry = [&](const std::string& name, MB& mb, float rough, std::uint32_t mat, bool shadow = true) {
-        return addNode(name, mb.d, rough, mat, shadow);
+    auto entry = [&](const std::string& name, const MD& md, float rough, std::uint32_t mat, bool shadow = true) {
+        return addNode(name, md, rough, mat, shadow);
     };
-    entry("paint", paint, 0.5f, 3, false);
-    entry("props", props, 0.75f, 33);
-    if (scene::MeshEntry* e = entry("metal", metal, 0.35f, 34)) e->metallic = 0.3f;
-    if (scene::MeshEntry* e = entry("glass", glass, 0.04f, 9, false)) {
+    entry("paint", paint.data, 0.5f, 3, false);
+    entry("props", props.data, 0.75f, 33);
+    if (scene::MeshEntry* e = entry("metal", metal.data, 0.35f, 34)) e->metallic = 0.3f;
+    if (scene::MeshEntry* e = entry("glass", glass.data, 0.04f, 9, false)) {
         e->metallic = 0.7f;
         e->albedo = {0.35f, 0.38f, 0.42f};
     }
-    entry("dark", darkM, 0.6f, 33);
-    if (scene::MeshEntry* e = entry("chrome", chrome, 0.2f, 34)) e->metallic = 0.9f;
-    if (scene::MeshEntry* e = entry("foliage", foliage, 0.9f, 31)) e->subsurface = 0.3f;
-    if (scene::MeshEntry* e = entry("blood", blood, 0.2f, 36, false)) e->metallic = 0.f;
-    if (scene::MeshEntry* e = entry("brook", water, 0.03f, 37, false)) e->metallic = 0.2f;
-    entry("wood", wood, 0.8f, 7);
-    entry("charred", charred, 0.95f, 33);
-    entry("binsGrey", binsGrey, 0.6f, 33, true);
-    if (auto* e = entry("binsBlue", binsBlue, 0.6f, 33)) e->albedo = {0.25f, 0.4f, 1.6f};
-    if (auto* e = entry("binsYellow", binsYellow, 0.6f, 33)) e->albedo = {1.8f, 1.5f, 0.2f};
-    if (auto* e = entry("binsBrown", binsBrown, 0.6f, 33)) e->albedo = {0.9f, 0.55f, 0.3f};
-    scene::MeshEntry* lampE = entry("lampGlass", lampGlow, 0.2f, 35, false);
-    scene::MeshEntry* laubeE = entry("shedWindows", laubeGlow, 0.1f, 9, false);
-    scene::MeshEntry* headE = entry("headlights", headL, 0.1f, 35, false);
-    scene::MeshEntry* tailE = entry("taillights", tailL, 0.2f, 35, false);
-    scene::MeshEntry* hazardE = entry("hazard", hazard, 0.2f, 35, false);
-    scene::MeshEntry* blueE = entry("policeLights", policeBlue, 0.2f, 35, false);
-    if (headE) headE->albedo = {0.9f, 0.9f, 0.85f};
-    if (hazardE) hazardE->albedo = {0.9f, 0.45f, 0.05f};
-    if (blueE) blueE->albedo = {0.1f, 0.2f, 0.9f};
-    if (laubeE) laubeE->albedo = {0.5f, 0.45f, 0.35f};
-    if (lampE) lampE->albedo = {0.9f, 0.9f, 0.85f};
-    if (auto* e = entry("signStreet", signStreet, 0.4f, 34, false)) e->albedoTexture = textures[0].get();
-    if (auto* e = entry("signKgv", signKgv, 0.6f, 7, false)) e->albedoTexture = textures[1].get();
-    if (auto* e = entry("signBus", signBus, 0.4f, 34, false)) e->albedoTexture = textures[2].get();
-    std::fprintf(stderr, "milmesgrund: props %.0f ms\n", ms());
+    entry("dark", darkM.data, 0.6f, 33);
+    if (scene::MeshEntry* e = entry("foliage", foliage.data, 0.9f, 31)) e->subsurface = 0.3f;
+    if (scene::MeshEntry* e = entry("blood", blood.data, 0.2f, 36, false)) e->metallic = 0.f;
+    if (scene::MeshEntry* e = entry("brook", water.data, 0.03f, 37, false)) e->metallic = 0.2f;
+    entry("wood", wood.data, 0.8f, 7);
+    entry("binsGrey", binsGrey.data, 0.6f, 33, true);
+    if (auto* e = entry("binsBlue", binsBlue.data, 0.6f, 33)) e->albedo = {0.25f, 0.4f, 1.6f};
+    if (auto* e = entry("binsYellow", binsYellow.data, 0.6f, 33)) e->albedo = {1.8f, 1.5f, 0.2f};
+    if (auto* e = entry("binsBrown", binsBrown.data, 0.6f, 33)) e->albedo = {0.9f, 0.55f, 0.3f};
+    // library slots
+    using SL = pg::StreetSlot;
+    auto slotEntry = [&](const char* name, SL s, float rough, std::uint32_t mat, bool shadow = true) {
+        return entry(std::string("street_") + name, street.slot(s), rough, mat, shadow);
+    };
+    if (auto* e = slotEntry("paint", SL::Paint, 0.32f, 34)) e->metallic = 0.15f;
+    if (auto* e = slotEntry("glass", SL::Glass, 0.04f, 9, false)) {
+        e->metallic = 0.7f;
+        e->albedo = {0.55f, 0.58f, 0.62f};
+    }
+    slotEntry("rubber", SL::Rubber, 0.75f, 33);
+    if (auto* e = slotEntry("chrome", SL::Chrome, 0.2f, 34)) e->metallic = 0.9f;
+    if (auto* e = slotEntry("metal", SL::Metal, 0.4f, 34)) e->metallic = 0.4f;
+    slotEntry("wood", SL::Wood, 0.85f, 7);
+    slotEntry("roofing", SL::Roofing, 0.9f, 6);
+    if (auto* e = slotEntry("foliage", SL::Foliage, 0.9f, 31)) e->subsurface = 0.3f;
+    scene::MeshEntry* lampE = slotEntry("lampGlass", SL::LampGlow, 0.2f, 35, false);
+    scene::MeshEntry* laubeE = slotEntry("shedWindows", SL::WindowGlow, 0.1f, 9, false);
+    scene::MeshEntry* headE = slotEntry("headlights", SL::HeadLight, 0.1f, 35, false);
+    scene::MeshEntry* tailE = slotEntry("taillights", SL::TailLight, 0.2f, 35, false);
+    scene::MeshEntry* hazardE = slotEntry("hazard", SL::Signal, 0.2f, 35, false);
+    scene::MeshEntry* blueE = slotEntry("policeLights", SL::Beacon, 0.2f, 35, false);
+    if (laubeE) laubeE->albedo = {0.6f, 0.55f, 0.45f};
+    {
+        int si = 0;
+        for (auto& kv : signMeshes)
+            if (auto* e = entry("sign" + std::to_string(si++), kv.second.data, 0.45f, 34, false)) e->albedoTexture = kv.first;
+    }
+    std::fprintf(stderr, "milmesgrund: props (%zu library verts, %zu light hints) %.0f ms\n", street.vertexCount(),
+                 street.lights.size(), ms());
 
     // --- vegetation (G37): autumn species --------------------------------------------------------
     std::vector<std::unique_ptr<Plant>> plants;
@@ -1808,7 +1652,7 @@ int main(int argc, char** argv) {
     const Shot shots[] = {{"sonnenaufgang"}, {"vormittag"}, {"regen"}, {"sonnenuntergang"}, {"nacht"}, {"gewitter"}};
     for (const Shot& sh : shots) {
         const std::string name = sh.name;
-        if (!args.only.empty() && args.only != name) continue;
+        if (!args.only.empty() && ("," + args.only + ",").find("," + std::string(name) + ",") == std::string::npos) continue;
         renderer.resetTemporalHistory();
         bool rainOn = false;
         noVolume = false;

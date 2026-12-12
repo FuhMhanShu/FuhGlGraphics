@@ -49,6 +49,7 @@ add_executable(fuhglgraphics_tests
     test_procedural_clutter.cpp
     test_procedural_lifegen.cpp
     test_procedural_house.cpp
+    test_street_assets.cpp
     test_procedural_citygen.cpp
     test_procedural_plant.cpp
     test_mcp.cpp

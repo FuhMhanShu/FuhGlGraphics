@@ -31,17 +31,43 @@ die Toten kamen. Ein Programm, eine Szene, ein ganzer Tag:
   ist umgefahren), erleuchtete Fenster in Häusern und Plattenbauten, Kerzenlicht in Gartenlauben,
   Blaulicht des Polizeiwagens, Warnblinker des Unfallwagens, Scheinwerfer, Feuer (brennendes Auto,
   Ölfass an der Barrikade, brennende Laube) mit Rauch, Glut und Hitzeflimmern.
+- **Parallax- und Bump-Mapping (POM):** Jede Oberfläche der Straße hat eigene Texturen für
+  Albedo, Höhe und Normalen (`procedural/street_materials.hpp`, `makeStreetTextures`). Oben
+  liegt Asphalt mit Splitt, Rissen, vergossenen Fugen und Flicken, unten im alten Teil
+  Granitpflaster im Segmentbogen. Dazu kommen Granitbordsteine, Betonplatten-Gehwege mit Moos in
+  den Fugen, Verbundpflaster in den Einfahrten und Kies in den Gartenwegen. Die Meshes haben
+  metrische UVs; die Tiefe der Fugen kommt aus Parallax-Occlusion-Mapping, das Licht aus der
+  Normal-Map. Auch Putz-, Klinker- und Betonfassaden sowie Ziegel-, Schiefer- und Flachdächer
+  nutzen POM (`makeFacadeTextures`, `makeRoofTextures`).
 - **Straße mit Details:** Asphalt mit Flicken, Rissen und Fahrspuren, Bordsteine, Gehwege,
   Zebrastreifen, Gullys und Kanaldeckel, Bushaltestelle mit „H“-Schild, Straßenschild
   „Am Milmesgrund“, Mülltonnen (grau/blau/gelb/braun, teils umgekippt), Briefkästen, Hecken,
   parkende Autos (u. a. ein kleiner hellblauer), Unfallwagen an der Laterne, Polizeiwagen,
-  ausgebranntes Auto, Barrikade mit Absperrung, Glassplitter, Kartons, Blutspuren.
+  ausgebranntes Auto, Barrikade mit Absperrung, Glassplitter, Kartons, Blutspuren. Neu sind eine
+  Litfaßsäule, Glas- und Papiercontainer, Bänke, Poller, Hydranten, ein Fahrradständer, eine
+  Baustelle mit offenem Schacht und Absperrschranken, Verkehrsschilder (Zone 30, Gefahrstelle),
+  ein Mittelstreifen, Gullyroste und Laub in der Rinne.
 - **Kleingartenanlage „KGV Milmesgrund e.V.“:** Tor mit Schild, 18 Parzellen mit Lauben,
   Lattenzäunen, Hochbeeten, Gewächshäusern, Regentonnen, Wäscheleinen, Gartenzwergen und
   Obstbäumen.
 - **Zombies (G32):** 14 prozedurale Varianten (Mensch → `zombify` → Gangpose, teils mit
   ausgestreckten Armen), 60 Stück: auf der Straße, am Unfallwagen, an der Haltestelle, in den
   Gärten und vor den Häusern.
+
+## Assets in der Bibliothek
+
+Alle Objekte der Demo kommen aus FuhGlGraphics selbst, nicht aus dem Beispiel:
+
+| Header | Inhalt |
+| --- | --- |
+| `procedural/street_assets.hpp` | `generateCar` (5 Karosserien, offene Türen, Knautschzone, ausgebrannt, Polizei), Straßenlaterne, Bushaltestelle, Schilder, Litfaßsäule, Container, Bank, Poller, Hydrant, Fahrradständer, Absperrschranke, Barrikade, Briefkasten, Laube, Gewächshaus, Hochbeet, Regentonne, Gartenzwerg, Komposter, Lattenzaun; Schildtexturen (`makeTextSign`, `makeRoundSign`, `makeTriangleSign`, `makeBusStopSign`) |
+| `procedural/street_materials.hpp` | POM-Textursätze: Asphalt, Kopfsteinpflaster, Betonplatten, Verbundpflaster, Kies, Granitbordstein |
+| `procedural/mesh_builder.hpp` | `MeshBuilder`: Quader, Zylinder, Giebel und Scheiben mit metrischen UVs |
+
+Ein Asset (`StreetAsset`) besteht aus einem Mesh pro Material-Slot (Lack, Glas, Gummi, Chrom,
+Leuchten, Holz, …) und aus Licht-Hinweisen (`StreetLightHint`: Laterne, Scheinwerfer,
+Warnblinker, Blaulicht, Fenster). `appendStreetAsset` fügt viele Assets zu einem Draw pro Slot
+zusammen. Die App entscheidet, welche Hinweise echte Lichter werden.
 
 ## Hinweis zum Ort
 

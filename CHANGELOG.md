@@ -7,9 +7,17 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (street asset kit + street POM materials)
+
+- `procedural/street_assets.hpp`: modern street and allotment assets as `StreetAsset` (one mesh per material slot plus light hints for lamps, headlights, hazards, beacons, windows). Cars (`generateCar`: 5 bodies, open doors, crumple, burnt, police), street lamp, bus shelter, sign posts, advertising pillar, recycling containers, bench, bollard, hydrant, bike stand, construction barrier, barricade, mailbox, garden shed, greenhouse, raised bed, rain barrel, garden gnome, compost bin, picket fence. Sign textures from the embedded 8x8 font (`makeTextSign`, `makeRoundSign`, `makeTriangleSign`, `makeBusStopSign`). `appendStreetAsset()` batches assets.
+- `procedural/street_materials.hpp`: POM texture sets (albedo, height, normal) for asphalt, granite setts, concrete slabs, block pavers, gravel and granite curbs (`makeStreetTextures`, `streetTileMeters`).
+- `procedural/mesh_builder.hpp`: `MeshBuilder` for hard-surface meshes with metric UVs.
+- The texture-bake helpers of `building_materials.cpp` moved to the internal `material_bake_internal.hpp` (same output).
+- Unit tests: `tests/test_street_assets.cpp`.
+
 ### Added (tech demo "Am Milmesgrund", Plauen)
 
-- `examples/milmesgrund_demo` (`fuhglgraphics_milmesgrund_demo`): a street in Plauen running down to the Milmesbach valley, the allotment gardens beside it and a zombie horde, over a whole day. G38 weather at Plauen's latitude (sunrise/sunset from the sun path, rain, thunderstorm with lightning), night lighting (street lamps switched at dusk, lit windows, shed candles, police blue lights, hazard lights, headlights, fires), wet asphalt with puddles and SSR. Six shots (`--only`) or a day as a timelapse (`--timelapse N`). Docs: `docs/de/tutorials/techdemo_milmesgrund.md`.
+- `examples/milmesgrund_demo` (`fuhglgraphics_milmesgrund_demo`): a street in Plauen running down to the Milmesbach valley, the allotment gardens beside it and a zombie horde, over a whole day. G38 weather at Plauen's latitude (sunrise/sunset from the sun path, rain, thunderstorm with lightning), night lighting (street lamps switched at dusk, lit windows, shed candles, police blue lights, hazard lights, headlights, fires), wet asphalt with puddles and SSR. Six shots (`--only`) or a day as a timelapse (`--timelapse N`). The street, sidewalks, curbs, driveways, garden paths, facades and roofs use parallax occlusion and normal mapping; all props come from the street asset kit. Docs: `docs/de/tutorials/techdemo_milmesgrund.md`.
 
 ### Added (geo import: realistic towns)
 
