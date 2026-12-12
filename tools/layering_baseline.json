@@ -54,7 +54,8 @@
     "procedural": [
       "anim",
       "io",
-      "math"
+      "math",
+      "water"
     ],
     "render": [
       "anim",

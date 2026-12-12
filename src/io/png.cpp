@@ -91,6 +91,7 @@ int PngDecoder::filterUnit() const {
 
 void PngDecoder::reset() {
     image_ = ImageData{};
+    gray16_.clear();
     error_.clear();
     header_ = Header{};
     compressed_.clear();
@@ -262,6 +263,8 @@ bool PngDecoder::expandToRgba(const std::vector<unsigned char>& raw) {
     image_.width = static_cast<int>(header_.width);
     image_.height = static_cast<int>(header_.height);
     image_.rgba.assign(static_cast<std::size_t>(header_.width) * header_.height * 4u, 255);
+    const bool keepGray16 = header_.colorType == 0 && bitDepth == 16;
+    if (keepGray16) gray16_.resize(static_cast<std::size_t>(header_.width) * header_.height);
 
     /// Reads sample `index` of a row at the source bit depth, scaled to 8 bit.
     auto sampleAt = [&](const unsigned char* pixels, std::size_t index) -> int {
@@ -291,6 +294,9 @@ bool PngDecoder::expandToRgba(const std::vector<unsigned char>& raw) {
             switch (header_.colorType) {
                 case 0: { // gray
                     const int gray = sampleAt(pixels, column);
+                    if (keepGray16)
+                        gray16_[row * header_.width + column] =
+                            static_cast<std::uint16_t>(rawSampleAt(pixels, column));
                     target[0] = target[1] = target[2] = static_cast<unsigned char>(gray);
                     const bool keyHit = hasTransparentKey_ &&
                                         static_cast<unsigned>(rawSampleAt(pixels, column)) == transparentKey_[0];

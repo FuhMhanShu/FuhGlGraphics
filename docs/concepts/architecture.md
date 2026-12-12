@@ -66,7 +66,7 @@ Application layer           command/ (undo/redo)   mcp/ (JSON-RPC, tool catalog,
 
 ## Measured dependencies
 
-Module → module edges from `#include` (64 edges; `--public` restricts the scan to public headers):
+Module → module edges from `#include` (70 edges; `--public` restricts the scan to public headers):
 
 | module | depends on (public headers **and** sources) |
 | --- | --- |
@@ -79,8 +79,8 @@ Module → module edges from `#include` (64 edges; `--public` restricts the scan
 | io | anim, math, scene |
 | mcp | assets, command, io, math, procedural, render, scene, water, weather, world |
 | particles | render *(src)*, shader *(src)* |
-| procedural | anim, io, math |
-| render | anim, gpu, math, particles, probes, shader, water, weather |
+| procedural | anim, io, math, water |
+| render | anim, gpu, math, particles, probes, procedural *(src)*, shader, water, weather |
 | scene | anim, io, particles, probes, render, water, weather |
 | shader | assets *(src)* |
 | ui | render, scene |
@@ -102,6 +102,17 @@ Module → module edges from `#include` (64 edges; `--public` restricts the scan
 | `gpu ↔ world` | `gpu/sim_fields.cpp` reads `world/simulation.hpp` |
 | `particles ↔ render` | `particles/particle_system.cpp` uses `render/fire.hpp` |
 | `scene ↔ weather` | `weather/weather.cpp` maps the weather state onto `scene/effects.hpp` (`EffectParams`) |
+
+Intended edges added later (implementation-level edges may close a mutual pair, see the last row):
+
+| Edge | Why |
+| --- | --- |
+| `procedural → water` | the worldgen geo import (`worldgen.hpp`, `geo_features.cpp`) traces and carves OSM rivers with `water::River`, `RiverCarver` and `buildRiverMeshes()`; `GeneratedWorld::geoRivers` holds `water::River` data. `water` does not include `procedural`. |
+
+The P6 vertex tags (hair / garment markers on `uv.x`) are shared by the generators and the
+renderer through `math/vertex_tags.hpp`, so `procedural` and `character` do not include
+`render` (`render/hair_cloth.hpp` re-exports them as `render::kHairUvTag` ...).
+| `render → procedural` *(src)* | `render/scan_material.cpp` turns a `procedural/scan_asset.hpp` photogrammetry scan into a material (P8). Together with `procedural → render` this is one more implementation-only mutual pair. |
 
 Because everything is one static library there is no link-level problem, but logically eleven
 modules (`anim assets gpu io particles procedural render scene shader weather world`) form one

@@ -94,16 +94,6 @@ float flowAt(const RoadInput& in, float x, float z) {
     return (*in.flow)[std::min(idx, in.flow->size() - 1)];
 }
 
-/// @brief Carriageway half width of a road class (same rule as RoadGenerator's profile extrusion).
-float classHalfWidth(const RoadGenParams& p, RoadClass cls) {
-    switch (cls) {
-        case RoadClass::Highway: return p.highwayWidth * 0.5f;
-        case RoadClass::Country: return p.countryWidth * 0.5f;
-        case RoadClass::Trail:   return p.trailWidth * 0.5f;
-    }
-    return p.trailWidth * 0.5f;
-}
-
 Vec3 cross3(const Vec3& a, const Vec3& b) {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
@@ -342,7 +332,7 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
     if (span.last <= span.first || span.last >= n || n < 2) return;
     const BridgeParams& bp = p.bridges;
     Rng rng(seed);
-    const float hw = classHalfWidth(p, path.cls);
+    const float hw = roadPathHalfWidth(p, path);
     const float slab = bp.slabThickness;
 
     // --- colors per construction type ---

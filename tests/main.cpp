@@ -47,6 +47,8 @@ int main() {
     runProceduralCreaturegenTests();
     runCharacterTests();
     runProceduralWorldgenTests();
+    runHeightmapImportTests();
+    runGeoFeaturesTests();
     runProceduralRoadgenTests();
     runProceduralClutterTests();
     runProceduralLifegenTests();

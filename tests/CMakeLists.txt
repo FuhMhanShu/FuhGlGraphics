@@ -43,6 +43,8 @@ add_executable(fuhglgraphics_tests
     test_procedural_creaturegen.cpp
     test_character.cpp
     test_procedural_worldgen.cpp
+    test_heightmap_import.cpp
+    test_geo_features.cpp
     test_procedural_roadgen.cpp
     test_procedural_clutter.cpp
     test_procedural_lifegen.cpp
