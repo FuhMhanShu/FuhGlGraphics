@@ -58,9 +58,12 @@ detail maps.
 of a scanned material on the renderer:
 
 ```cpp
-auto albedo = render::uploadScanImage(asset.albedo, false);   // RGBA8 + mips
-auto normal = render::uploadScanImage(asset.normal, false);
-auto orm    = render::uploadScanImage(asset.orm, false);
+auto up = [](const procedural::ScanImage& i, bool repeat) {     // RGBA8 + mips
+    return render::uploadScanImage(i.width, i.height, i.pixels.data(), repeat);
+};
+auto albedo = up(asset.albedo, false);
+auto normal = up(asset.normal, false);
+auto orm    = up(asset.orm, false);
 fuhgl::render::Material mat;
 mat.builtinShader = true;
 mat.albedoTexture = albedo.get();

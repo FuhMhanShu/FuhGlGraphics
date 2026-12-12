@@ -47,6 +47,11 @@ Args parseArgs(int argc, char** argv) {
     return a;
 }
 
+/// procedural::ScanImage -> texture (render/ only takes raw RGBA8: no render -> procedural edge)
+std::unique_ptr<fuhgl::Texture> uploadImage(const fuhglgraphics::procedural::ScanImage& img, bool repeat) {
+    return fuhglgraphics::render::uploadScanImage(img.width, img.height, img.pixels.data(), repeat);
+}
+
 /// One scanned rock on the GPU: LOD meshes, maps, the preset material and its scan entry.
 struct GpuRock {
     fuhglgraphics::procedural::ScanAsset asset;
@@ -72,9 +77,9 @@ bool makeRock(GpuRock& r, const fuhglgraphics::procedural::ScanRockParams& p, bo
     for (std::size_t i = 1; i < levels.size(); ++i) fr.push_back(0.5f / static_cast<float>(1u << (i - 1)));
     if (!r.lod.create(std::move(levels), fuhgl::render::LodMesh::defaultDistances(fuhgl::math::radians(50.f), bs.w, fr)))
         return false;
-    r.albedo = render::uploadScanImage(captured ? r.asset.captured : r.asset.albedo, false);
-    r.normal = render::uploadScanImage(r.asset.normal, false);
-    r.orm = render::uploadScanImage(r.asset.orm, false);
+    r.albedo = uploadImage(captured ? r.asset.captured : r.asset.albedo, false);
+    r.normal = uploadImage(r.asset.normal, false);
+    r.orm = uploadImage(r.asset.orm, false);
     r.material.builtinShader = true;
     r.material.albedoTexture = r.albedo.get();
     r.material.normalMap = r.normal.get();
@@ -130,8 +135,8 @@ int main(int argc, char** argv) {
         !makeRock(rocks[2], pm, args.captured))
         return 1;
     // shared tiling detail maps
-    auto detailN = render::uploadScanImage(procedural::makeDetailNormal(256, 77, 1.f), true);
-    auto detailA = render::uploadScanImage(procedural::makeDetailAlbedo(256, 77), true);
+    auto detailN = uploadImage(procedural::makeDetailNormal(256, 77, 1.f), true);
+    auto detailA = uploadImage(procedural::makeDetailAlbedo(256, 77), true);
     for (GpuRock& r : rocks) {
         r.scan.detailNormal = detailN.get();
         r.scan.detailAlbedo = detailA.get();

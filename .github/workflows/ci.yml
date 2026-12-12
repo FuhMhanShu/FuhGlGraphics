@@ -55,7 +55,7 @@ jobs:
       # 15 s is the Pi 4 target of docs/project (PI-5) and a loose upper bound for the CI runners, not a tuned value.
       - name: World generation benchmark + cross-architecture hash
         if: runner.os == 'Linux'
-        run: ./build/tests/fuhglgraphics_bench_worldgen --runs 3 --max-ms 15000 --expect-hash 0cdbce1e12218a45
+        run: ./build/tests/fuhglgraphics_bench_worldgen --runs 3 --max-ms 15000 --expect-hash cd91ff0589c0d077
 
       # G12 MCP server smoke (Qt-free, built with FUHGLGRAPHICS_BUILD_TOOLS=ON): speak
       # JSON-RPC 2.0 over stdio — initialize, tools/list (procedural + render + water

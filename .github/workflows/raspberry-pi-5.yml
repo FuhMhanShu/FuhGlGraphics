@@ -47,7 +47,7 @@ jobs:
         run: ctest --test-dir build-pi5 --output-on-failure --no-tests=error -L unit
 
       - name: Measure world generation and verify the reference hash
-        run: ./build-pi5/tests/fuhglgraphics_bench_worldgen --runs 3 --max-ms 15000 --expect-hash 0cdbce1e12218a45
+        run: ./build-pi5/tests/fuhglgraphics_bench_worldgen --runs 3 --max-ms 15000 --expect-hash cd91ff0589c0d077
 
       - name: Build the V3D graphics probe
         run: cmake --build build-pi5 --parallel 2 --target fuhglgraphics_gl_smoke_pi5

@@ -19,11 +19,8 @@
 #include <fuhgl/gl/texture.hpp>
 #include <fuhgl/math.hpp>
 
+#include <cstdint>
 #include <memory>
-
-namespace fuhglgraphics::procedural {
-struct ScanImage;
-}
 
 namespace fuhglgraphics::render {
 
@@ -80,9 +77,10 @@ inline float scanAo(float materialAo, float ormAo, float strength) {
     return materialAo * (1.f + (ormAo - 1.f) * strength);
 }
 
-/// @brief Uploads a ScanImage as RGBA8 2D texture with mips (trilinear). All maps are plain
+/// @brief Uploads an RGBA8 image (`width` x `height`, row 0 = v 0, e.g. the pixels of a
+/// procedural::ScanImage) as 2D texture with mips (trilinear). All maps are plain
 /// RGBA8 (the renderer decodes sRGB albedo itself, uSrgbAlbedo). repeat = GL_REPEAT (detail
 /// maps), else clamp to edge. Needs a current GL context; nullptr for an empty image.
-std::unique_ptr<fuhgl::Texture> uploadScanImage(const procedural::ScanImage& img, bool repeat);
+std::unique_ptr<fuhgl::Texture> uploadScanImage(int width, int height, const std::uint8_t* rgba, bool repeat);
 
 } // namespace fuhglgraphics::render

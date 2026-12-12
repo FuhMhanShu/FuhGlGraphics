@@ -13,7 +13,7 @@
 ///   returned mesh already hangs; `Garment::sim` keeps the state for runtime animation
 ///   (wind, `Garment::update`).
 /// - Output: double-sided MeshData (outer color + darker lining) with the P6 cloth tag in the
-///   UVs (uv.x = arc length [m] + render::kClothUvTag, uv.y = length down [m]), so the
+///   UVs (uv.x = arc length [m] + math::kClothUvTag, uv.y = length down [m]), so the
 ///   deferred renderer's Effect::ClothShading weaves and shades it without a material mask.
 
 #include <fuhglgraphics/anim/cloth.hpp>

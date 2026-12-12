@@ -12,6 +12,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `Effect::Hbao` turned rooms, corners and surfaces next to walls black. The per-direction horizon visibilities were multiplied: 8 directions at 0.7 gave 0.06. They are now averaged, as in a slice integral, and occluders fade out with distance (`render::hbaoFalloff`: full up to 0.75 × `hbaoRadius`, gone at 1.5 ×). The shader (`hbao.frag`) and its CPU twin (`hbaoFactor`) are updated together.
 - New checks in `test_hbao.cpp`: a room is the mean, not the product; a far wall has no effect.
 - `fuhglgraphics_voxel_gi_screenshot --hbao` shows the room case.
+- CI on `main` (red since the P1–P5 merge), three fixes:
+  - **Layering:** the P6 vertex tags moved to `math/vertex_tags.hpp`. `render::kHairUvTag`, `kClothUvTag`, `isHairUv` and `isClothUv` still work as re-exports. `procedural/` and `character/` no longer include `render/`.
+  - **Scan upload:** `render::uploadScanImage` now takes raw RGBA8 (`width, height, pixels`) instead of `procedural::ScanImage`, so `render/` no longer depends on `procedural/`. The layering check passes with the unchanged baseline.
+  - **Worldgen hash and screenshots:** the pinned hash (`ci.yml`, `raspberry-pi-5.yml`) is now `cd91ff0589c0d077`, and the 8 references affected by the P4 vegetation rework are updated (`g31_worldgen_*`, `g37_vegetation_wide`, `g37_vegetation_driptip_closeup`). Both changes come from the intended vegetation rework.
 
 ### Added (P8: photogrammetry assets)
 
