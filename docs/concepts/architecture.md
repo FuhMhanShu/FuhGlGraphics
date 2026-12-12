@@ -103,16 +103,18 @@ Module → module edges from `#include` (70 edges; `--public` restricts the scan
 | `particles ↔ render` | `particles/particle_system.cpp` uses `render/fire.hpp` |
 | `scene ↔ weather` | `weather/weather.cpp` maps the weather state onto `scene/effects.hpp` (`EffectParams`) |
 
-Intended edges added later (implementation-level edges may close a mutual pair, see the last row):
+Intended edges added later (each one-way, no new cycle):
 
 | Edge | Why |
 | --- | --- |
 | `procedural → water` | the worldgen geo import (`worldgen.hpp`, `geo_features.cpp`) traces and carves OSM rivers with `water::River`, `RiverCarver` and `buildRiverMeshes()`; `GeneratedWorld::geoRivers` holds `water::River` data. `water` does not include `procedural`. |
 
-The P6 vertex tags (hair / garment markers on `uv.x`) are shared by the generators and the
-renderer through `math/vertex_tags.hpp`, so `procedural` and `character` do not include
-`render` (`render/hair_cloth.hpp` re-exports them as `render::kHairUvTag` ...).
-| `render → procedural` *(src)* | `render/scan_material.cpp` turns a `procedural/scan_asset.hpp` photogrammetry scan into a material (P8). Together with `procedural → render` this is one more implementation-only mutual pair. |
+
+P6/P8 avoid new edges: the vertex tags (hair / garment markers on `uv.x`) live in
+`math/vertex_tags.hpp`, shared by the generators and the renderer (`render/hair_cloth.hpp`
+re-exports them as `render::kHairUvTag` ...), so `procedural` and `character` do not include
+`render`; and `render::uploadScanImage` takes raw RGBA8 instead of `procedural::ScanImage`, so
+`render` does not include `procedural`.
 
 Because everything is one static library there is no link-level problem, but logically eleven
 modules (`anim assets gpu io particles procedural render scene shader weather world`) form one
