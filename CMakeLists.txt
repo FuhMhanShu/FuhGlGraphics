@@ -58,6 +58,7 @@ add_library(fuhglgraphics STATIC
     src/render/instance_batch.cpp
     src/render/impostor.cpp
     src/render/gpu_culling.cpp
+    src/render/voxel_gi.cpp
     src/gpu/gpu_assets.cpp
     src/gpu/gpu_resources.cpp
     src/gpu/sim_fields.cpp

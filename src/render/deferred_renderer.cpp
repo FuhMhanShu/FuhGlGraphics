@@ -77,6 +77,7 @@ void registerDeferredShaderSources(fuhglgraphics::shader::ShaderLibrary& lib) {
                   "#include \"lighting/atmosphere.glsl\"\n"
                   "#include \"lighting/sky.glsl\"\n" // before pbr: cloud shadows in the light loop
                   "#include \"lighting/hair_cloth.glsl\"\n" // P6: hair / cloth models used by pbr
+                  "#include \"lighting/voxel_gi.glsl\"\n"   // P7: voxel cone tracing used by pbr
                   "#include \"lighting/pbr.glsl\"\n"
                   "#include \"lighting/main.glsl\"\n");
     // SSR: the wetness block goes right after #version (it was inserted after line 1)
@@ -102,6 +103,9 @@ struct DeferredRenderer::Impl {
     fuhgl::render::Material impostorMat; // P4
     bool impostorProgramReady = false;
     HiZPyramid hiz; // P5 occlusion culling (built lazily for the internal size)
+    VoxelGi vxgi;   // P7 voxel GI (created lazily when Effect::VoxelGi is on)
+    std::uint64_t vxFrame = 0;
+    VoxelGrid vxGrid;
     fuhgl::render::Material gbufferMat, gbufferSkinMat, lightingMat, ssaoMat, hbaoMat, ssrMat, bloomMat, flareMat, volumetricMat, taaMat, upscaleMat, dofMat, tonemapMat, exposureMat, copyMat, decalMat, giMat, caMat, comicMat;
     fuhgl::render::Material glassMat, fireMat, hazeMat; // G44/G45
     fuhgl::math::Vec3 bbColor[32]; // G44 blackbody LUT (500 K .. 2600 K), luminance-normalized
@@ -1197,6 +1201,53 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         if (impBound) fuhgl::gl::enable(fuhgl::gl::Cap::CullFace);
     }
 
+    // --- P7 voxel GI: voxelize the draw items around the camera, then light the voxels ---
+    if (voxelGiEnabled_ && im.vxgi.create(voxelGi.resolution, shaderLib_, kMaterialBlockBinding)) {
+        const VoxelGrid grid = voxelGridAround(scene.camera->eye(), voxelGi.extent, im.vxgi.resolution());
+        const bool moved = grid.origin.x != im.vxGrid.origin.x || grid.origin.y != im.vxGrid.origin.y ||
+                           grid.origin.z != im.vxGrid.origin.z || grid.voxelSize != im.vxGrid.voxelSize;
+        const std::uint64_t interval = static_cast<std::uint64_t>(std::max(voxelGi.updateInterval, 1));
+        if (!im.vxgi.hasRadiance() || moved || im.vxFrame % interval == 0) {
+            fuhgl::Program& vp = im.vxgi.beginVoxelize(grid);
+            vp.setUniform(vp.uniformLocation("uMatTex"), fuhgl::render::kTextureUnitAlbedo);
+            vp.setUniform(vp.uniformLocation("uSrgbAlbedo"), lighting.srgbAlbedo ? 1 : 0);
+            const fuhgl::gl::GLint lModel = vp.uniformLocation("uModel"), lInst = vp.uniformLocation("uInstanced");
+            boundTex[0] = ~0u;
+            for (int axis = 0; axis < 3; ++axis) {
+                im.vxgi.setAxis(axis);
+                for (std::size_t i = 0; i < scene.items.size(); ++i) {
+                    const fuhgl::render::DrawItem& item = scene.items[i];
+                    if (curWater_ && item.mesh == &curWater_->mesh()) continue;
+                    if (skins && i < skins->size() && (*skins)[i]) continue; // skinned: not voxelized
+                    const fuhgl::render::Mesh* mesh = fuhgl::render::resolveLodMesh(item, scene.camera->eye(), scene.lodEnabled, nullptr);
+                    if (!mesh) continue;
+                    vp.setUniform(lModel, item.model);
+                    vp.setUniform(lInst, mesh->instanceCount() > 0 ? 1 : 0);
+                    mats.bind(itemSlot[i]);
+                    if (item.material && item.material->builtinShader)
+                        bindTex(0, fuhgl::render::kTextureUnitAlbedo, item.material->albedoTexture);
+                    mesh->draw();
+                }
+            }
+            im.vxgi.endVoxelize();
+            im.vxGrid = grid;
+        }
+        ++im.vxFrame;
+        VoxelGi::InjectInputs vin;
+        vin.lights = &scene.lights;
+        vin.cascades = scene.cascades;
+        vin.shadowLight = scene.cascades ? scene.shadowLightIndex : -1;
+        vin.ambient = scene.ambient;
+        vin.settings = &voxelGi;
+        im.vxgi.inject(vin);
+        // back to the G-buffer state
+        im.gbuffer.bind();
+        fuhgl::gl::viewport(0, 0, internalWidth_, internalHeight_);
+        fuhgl::gl::cullFace(fuhgl::gl::Face::Back);
+        fuhgl::gl::frontFace(true);
+        fuhgl::gl::depthFunc(fuhgl::gl::CompareFunc::Less);
+    }
+
     // --- MSAA resolve: one blit per color attachment + one depth blit ---
     if (msaa_ > 0) {
         f.glBindFramebuffer(fuhgl::gl::GL_READ_FRAMEBUFFER, im.gbuffer.id());
@@ -2228,6 +2279,19 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         f.glBindTexture(fuhgl::gl::GL_TEXTURE_3D,
                         probesOn ? curProbes_->texture(i).id() : im.dummy3D.id());
     }
+    // P7 voxel GI radiance volume: unit 30 when the fragment stage has it, else it shares a
+    // probe unit (both sampler3D) and the effect stays dark in the lighting pass
+    {
+        fuhgl::gl::GLint maxUnits = 0;
+        f.glGetIntegerv(fuhgl::gl::GL_MAX_TEXTURE_IMAGE_UNITS, &maxUnits);
+        const bool unitOk = maxUnits > kVoxelGiUnit;
+        vxUnit_ = unitOk ? kVoxelGiUnit : probes::LightProbeGrid::kFirstTextureUnit;
+        vxLightingOn_ = unitOk && voxelGiEnabled_ && im.vxgi.ready() && im.vxgi.hasRadiance();
+        if (unitOk) {
+            fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + kVoxelGiUnit);
+            f.glBindTexture(fuhgl::gl::GL_TEXTURE_3D, vxLightingOn_ ? im.vxgi.radiance().id() : im.dummy3D.id());
+        }
+    }
 
     // P4 clustered lighting: bin the lights, upload three RGBA32F data textures (units 26..28)
     constexpr int kClUnitLights = 26, kClUnitTable = 27, kClUnitIndex = 28;
@@ -2354,6 +2418,20 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
                                                            std::clamp(clothShading.sheenTint, 0.f, 1.f),
                                                            std::clamp(clothShading.wrap, 0.f, 1.f)));
             p.setUniform("uClothSpecular", std::max(clothShading.specular, 0.f));
+            // P7 voxel GI (radiance volume on unit kVoxelGiUnit, bound with the probes)
+            const bool vxOn = vxLightingOn_;
+            p.setUniform(p.uniformLocation("uVxEnabled"), vxOn ? 1 : 0);
+            p.setUniform(p.uniformLocation("uVxRadiance"), vxUnit_);
+            if (vxOn) {
+                const VoxelGrid& g = impl_->vxgi.grid();
+                p.setUniform("uVxGrid", fuhgl::math::Vec4(g.origin.x, g.origin.y, g.origin.z, g.extent()));
+                p.setUniform("uVxParams", fuhgl::math::Vec4(g.voxelSize, std::max(voxelGi.coneAperture, 0.05f),
+                                                            std::max(voxelGi.maxDistance, 0.05f) * g.extent(),
+                                                            std::max(voxelGi.normalOffset, 0.f)));
+                p.setUniform("uVxLevels", static_cast<float>(impl_->vxgi.levels()));
+                p.setUniform("uVxShade", fuhgl::math::Vec4(std::max(voxelGi.intensity, 0.f), std::clamp(voxelGi.occlusion, 0.f, 1.f),
+                                                           std::max(voxelGi.specular, 0.f), 0.f));
+            }
             const SurfaceWearSettings& sw = surfaceWear;
             p.setUniform(p.uniformLocation("uSurfaceWearEnabled"), effectEnabled(Effect::SurfaceWear) ? 1 : 0);
             p.setUniform("uSwMask", static_cast<unsigned>(sw.materialMask));
@@ -3140,6 +3218,7 @@ void DeferredRenderer::applyCapabilities() {
     gate(Effect::ShadowCulling, shadowCullingEnabled_);
     gate(Effect::HairShading, hairShadingEnabled_);
     gate(Effect::ClothShading, clothShadingEnabled_);
+    gate(Effect::VoxelGi, voxelGiEnabled_);
 }
 
 void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
@@ -3193,6 +3272,7 @@ void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
         case Effect::ShadowCulling: shadowCullingEnabled_ = on; break;
         case Effect::HairShading: hairShadingEnabled_ = on; break;
         case Effect::ClothShading: clothShadingEnabled_ = on; break;
+        case Effect::VoxelGi: voxelGiEnabled_ = on; break;
         case Effect::Msaa:
             // MSAA is a create() parameter (multisampled G-buffer), not runtime-toggleable
             if (on != (msaa_ > 0))
@@ -3256,6 +3336,7 @@ bool DeferredRenderer::effectEnabled(Effect e) const {
         case Effect::ShadowCulling: return shadowCullingEnabled_;
         case Effect::HairShading: return hairShadingEnabled_;
         case Effect::ClothShading: return clothShadingEnabled_;
+        case Effect::VoxelGi: return voxelGiEnabled_;
     }
     return false;
 }
@@ -3275,7 +3356,7 @@ void DeferredRenderer::setAllEffects(bool on) {
     atmosphereEnabled_ = cloudShadowsEnabled_ = on;
     vegetationWindEnabled_ = impostorsEnabled_ = on;
     occlusionCullingEnabled_ = shadowCullingEnabled_ = on;
-    hairShadingEnabled_ = clothShadingEnabled_ = on;
+    hairShadingEnabled_ = clothShadingEnabled_ = voxelGiEnabled_ = on;
     applyCapabilities();
 }
 

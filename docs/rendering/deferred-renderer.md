@@ -55,7 +55,7 @@ they are ordered, culled and timed like the post chain. The debug HUD is drawn a
 ### Capability gating
 
 Every shader is GLSL 330. `effectSupported(effect, glMajor, glMinor)` is a pure function; GPU
-skinning and occlusion culling need GL 4.3, everything else 3.3. A refused effect prints a warning and is disabled.
+skinning, occlusion culling and voxel GI need GL 4.3, everything else 3.3. A refused effect prints a warning and is disabled.
 
 ## Usage
 
@@ -87,7 +87,7 @@ between two existing ones needs a change in the renderer (or a custom post pass 
 ## Related systems
 
 [Lighting](lighting.md) · [Shadows](shadows.md) · [Temporal effects](temporal-effects.md) ·
-[Reflections](reflections.md) · [Post-processing](post-processing.md) · [GPU culling](gpu-culling.md) · [Characters](characters.md) ·
+[Reflections](reflections.md) · [Post-processing](post-processing.md) · [GPU culling](gpu-culling.md) · [Characters](characters.md) · [Voxel GI](voxel-gi.md) ·
 [Render graph (developer)](../developer/render-graph.md)
 
 ## Source / Implementation

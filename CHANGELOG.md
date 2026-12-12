@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (P7: dynamic global illumination)
+
+- `Effect::VoxelGi` ("voxel GI"): voxel cone tracing around the camera (`render::VoxelGi`, `render/voxel_gi.hpp`). Each frame the draw items are voxelized (three axis passes with image stores). A compute pass lights the voxels with direct light (CSM-shadowed), emission, open-sky ambient and the previous frame's bounce (multi-bounce), and the result is mipmapped. In the lighting pass, 6 diffuse cones add bounce light and darken the ambient where geometry occludes the sky; an optional glossy cone adds indirect reflections.
+- The grid snaps to whole voxels and fades out at its edges. Settings are in `DeferredRenderer::voxelGi` (`resolution`, `extent`, `intensity`, `occlusion`, `bounce`, `specular`, cone parameters, `updateInterval`).
+- Off by default; needs GL 4.3; not allowed on the Low tier; `kEffectCount` 47 → 48.
+- Tests: `test_voxel_gi.cpp` (CPU twins) and the new `fuhglgraphics_gl_smoke_voxel_gi`. Screenshot tool `fuhglgraphics_voxel_gi_screenshot`, image `docs/images/p7_voxel_gi_compare.png`, docs `docs/rendering/voxel-gi.md`.
+
 ### Added (P6: characters, strand hair and cloth)
 
 - `Effect::HairShading` ("hair shading"): tagged hair ribbons (`uv.x` + `render::kHairUvTag`, written by `procedural::generateHair`) are split into tapered fibres in the G-buffer and lit with a Marschner R/TT/TRT model plus multiple-scatter diffuse along the strand tangent. Settings `DeferredRenderer::hairShading`.

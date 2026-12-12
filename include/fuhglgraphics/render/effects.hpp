@@ -64,10 +64,11 @@ enum class Effect {
     ShadowCulling,  ///< P5 shadow caster culling: batch instances whose shadow cannot reach the view are skipped in directional shadow passes
     HairShading,    ///< P6 strand hair: tagged hair ribbons split into fibres + Marschner R/TT/TRT shading (G-buffer + lighting, DeferredRenderer::hairShading)
     ClothShading,   ///< P6 cloth: weave normal + sheen/wrap fabric shading for garments and masked materials (G-buffer + lighting, DeferredRenderer::clothShading)
+    VoxelGi,        ///< P7 dynamic GI: voxel cone tracing around the camera (bounce light + ambient occlusion; needs GL 4.3, DeferredRenderer::voxelGi)
 };
 
 /// @brief Number of Effect values.
-constexpr int kEffectCount = 47;
+constexpr int kEffectCount = 48;
 
 /// @brief Human-readable name of an Effect (for logs/warnings).
 inline const char* effectName(Effect e) {
@@ -119,6 +120,7 @@ inline const char* effectName(Effect e) {
         case Effect::ShadowCulling: return "shadow culling";
         case Effect::HairShading: return "hair shading";
         case Effect::ClothShading: return "cloth shading";
+        case Effect::VoxelGi: return "voxel GI";
     }
     return "unknown";
 }
@@ -142,7 +144,8 @@ inline bool effectSupported(Effect e, int glMajor, int glMinor) {
     // G14: the matrix-palette SSBO path of the G-buffer pass needs GL >= 4.3
     // (below that the renderer falls back to CPU skinning, G6)
     // P5: Hi-Z occlusion culling runs in compute shaders (GL >= 4.3)
-    if (e == Effect::GpuSkinning || e == Effect::OcclusionCulling)
+    // P7: voxel GI voxelizes with image stores and injects light in compute (GL >= 4.3)
+    if (e == Effect::GpuSkinning || e == Effect::OcclusionCulling || e == Effect::VoxelGi)
         return glMajor > 4 || (glMajor == 4 && glMinor >= 3);
     return glMajor > 3 || (glMajor == 3 && glMinor >= 3);
 }

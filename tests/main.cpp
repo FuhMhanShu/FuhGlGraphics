@@ -33,6 +33,7 @@ int main() {
     runVegetationWindTests();
     runGpuCullingTests();
     runHairClothTests();
+    runVoxelGiTests();
     runParallaxTests();
     runHbaoTests();
     runProceduralNoiseTests();

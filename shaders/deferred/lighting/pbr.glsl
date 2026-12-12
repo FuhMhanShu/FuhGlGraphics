@@ -243,6 +243,26 @@ vec3 pbrAmbient(vec3 albedo, float metallic, float roughness, float ao, vec3 N, 
     }
     return diff + spec;
 }
+// P7 voxel GI on top of the ambient term: the voxel occlusion darkens the ambient / sky light,
+// the diffuse cones add the bounce light, an optional glossy cone adds indirect reflections
+vec3 applyVoxelGi(vec3 acc, vec3 albedo, float metallic, float roughness, float ao, vec3 N, vec3 V, vec3 worldPos) {
+    if (uVxEnabled != 1) return acc;
+    float f = vxFade(worldPos);
+    if (f <= 0.0) return acc;
+    vec3 p = worldPos + N * (uVxParams.x * uVxParams.w);
+    vec4 gi = vxDiffuse(p, N);
+    float vis = 1.0 - clamp(gi.a * uVxShade.y, 0.0, 1.0);
+    vec3 add = albedo * (1.0 - metallic) * gi.rgb * 0.31830989 * uVxShade.x * ao;
+    if (uVxShade.z > 0.0 && roughness < 0.85) {
+        vec3 R = reflect(-V, N);
+        float tanHalf = clamp(roughness * roughness * 1.5, 0.04, 0.6);
+        vec4 s = vxCone(p, R, tanHalf, uVxParams.z * 1.5);
+        vec3 F0 = mix(vec3(0.04), albedo, metallic);
+        vec3 F = fresnelSchlickRoughness(max(dot(N, V), 0.0), F0, roughness);
+        add += s.rgb * F * (uVxShade.z * (1.0 - roughness) * ao);
+    }
+    return mix(acc, acc * vis + add, f);
+}
 // light data variant of lightVector (clustered path reads the light from textures)
 void lightVectorData(vec4 pI, vec4 dT, vec4 p0, vec4 p1, vec3 worldPos, out vec3 L, out float atten) {
     int t = int(dT.w + 0.5);
@@ -308,6 +328,7 @@ vec3 shade(vec3 albedo, float metallic, float roughness, float ao, float sss, ve
     } else {
         acc = pbrAmbient(albedo, metallic, roughness, ao, N, V, worldPos);
     }
+    acc = applyVoxelGi(acc, albedo, gShadeModel == 0 ? metallic : 0.0, roughness, ao, N, V, worldPos); // P7
     if (uClustered == 1) {
         // P4: globals (directional / unbounded) + the lights of this pixel's cluster
         float depth = max(-dot(uClViewZ, vec4(worldPos, 1.0)), 0.0);
