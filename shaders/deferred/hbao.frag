@@ -26,7 +26,11 @@ void main() {
     float cr = cos(rot), sr = sin(rot);
     int dirs = clamp(uDirs, 1, 16);
     int steps = clamp(uSteps, 1, 8);
-    float ao = 1.0;
+    // visibility = MEAN over the directions (each direction is one slice of the hemisphere).
+    // (Multiplying them, as before, sent every pixel that sees geometry on most sides - a
+    // room, a corner - towards black: 8 directions at 0.7 gave 0.06.)
+    float vis = 0.0;
+    float rad = max(uRadius, 1e-5);
     for (int d = 0; d < 16; ++d) {
         if (d >= dirs) break;
         float phi = 6.2831853 * float(d) / float(dirs);
@@ -48,11 +52,12 @@ void main() {
             if (heightAbove <= uBias) continue;
             float len = length(S - P);
             if (len < 1e-5) continue;
-            float sinB = heightAbove / len;
+            // distance falloff (CPU twin hbaoFalloff): occluders beyond the radius fade out
+            float sinB = heightAbove / len * (1.0 - smoothstep(0.75 * rad, 1.5 * rad, len));
             if (sinB > sinBetaMax) sinBetaMax = sinB;
         }
-        if (sinBetaMax > 0.0) ao *= clamp(cos(asin(clamp(sinBetaMax, 0.0, 1.0))), 0.0, 1.0);
+        vis += sinBetaMax > 0.0 ? clamp(cos(asin(clamp(sinBetaMax, 0.0, 1.0))), 0.0, 1.0) : 1.0;
     }
-    ao = clamp(ao, 0.0, 1.0);
+    float ao = clamp(vis / float(dirs), 0.0, 1.0);
     FragColor = vec4(pow(ao, uPower), 0.0, 0.0, 1.0);
 }

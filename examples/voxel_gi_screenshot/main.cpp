@@ -4,7 +4,8 @@
 // space under the roof get darker (voxel occlusion), sunlight bounces off the floor and the
 // coloured walls, the ember lights the room.
 //   fuhglgraphics_voxel_gi_screenshot [--prefix p7_voxel_gi] [--width 1280] [--height 540]
-//       [--frames 8] [--res 64] [--extent 32]
+//       [--frames 8] [--res 64] [--extent 32] [--hbao]
+// --hbao also enables Effect::Hbao in both panels (regression view for corners / rooms).
 
 #include <fuhglgraphics/graphics.hpp>
 
@@ -25,6 +26,7 @@ struct Args {
     std::string prefix = "p7_voxel_gi";
     int width = 1280, height = 540, frames = 8, res = 64;
     float extent = 32.f;
+    bool hbao = false;
 };
 
 Args parseArgs(int argc, char** argv) {
@@ -36,6 +38,7 @@ Args parseArgs(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) a.frames = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--res") == 0 && i + 1 < argc) a.res = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--extent") == 0 && i + 1 < argc) a.extent = static_cast<float>(std::atof(argv[++i]));
+        else if (std::strcmp(argv[i], "--hbao") == 0) a.hbao = true;
     }
     return a;
 }
@@ -116,6 +119,7 @@ int main(int argc, char** argv) {
             frame.effects.enable(render::Effect::Taa);
             frame.effects.enable(render::Effect::CsmShadows);
             if (gi) frame.effects.enable(render::Effect::VoxelGi);
+            if (args.hbao) frame.effects.enable(render::Effect::Hbao);
             frame.effects.params.tonemapOperator = static_cast<int>(render::TonemapOperator::Agx);
             frame.effects.applyTo(renderer);
             renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems,

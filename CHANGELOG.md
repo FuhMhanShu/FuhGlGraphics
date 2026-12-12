@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `Effect::Hbao` turned rooms, corners and surfaces next to walls black. The per-direction horizon visibilities were multiplied: 8 directions at 0.7 gave 0.06. They are now averaged, as in a slice integral, and occluders fade out with distance (`render::hbaoFalloff`: full up to 0.75 × `hbaoRadius`, gone at 1.5 ×). The shader (`hbao.frag`) and its CPU twin (`hbaoFactor`) are updated together.
+- New checks in `test_hbao.cpp`: a room is the mean, not the product; a far wall has no effect.
+- `fuhglgraphics_voxel_gi_screenshot --hbao` shows the room case.
+
 ### Added (P8: photogrammetry assets)
 
 - `procedural::makeScanRock` (`procedural/scan_asset.hpp`): a scan-to-game-asset pipeline on a procedural "scan".
