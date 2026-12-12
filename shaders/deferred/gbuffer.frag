@@ -27,6 +27,13 @@ uniform int uHairFibers;        // fibres per ribbon (0 = solid)
 uniform int uClothOn;           // Effect::ClothShading on
 uniform int uClothItem;         // per item: material ID in ClothShadingSettings::materialMask
 uniform vec2 uClothWeave;       // weave strength, threads per metre
+// P8 photogrammetry materials (Effect::ScanMaterials, render/scan_material.hpp)
+uniform int uScanItem;          // per item: 1 ORM, 2 detail normal, 4 detail albedo (0 = off)
+uniform vec4 uScanDetail;       // tiling per metre, detail normal strength, fade start, fade end
+uniform vec4 uScanOrm;          // AO strength, roughness scale, metallic scale, detail albedo strength
+uniform sampler2D uScanOrmTex;       // unit 6
+uniform sampler2D uScanDetailNormal; // unit 7
+uniform sampler2D uScanDetailAlbedo; // unit 8
 float p6Hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 float p6Weave(float s, float t) { // CPU twin: weaveHeight()
     float pw = sin(3.14159265 * fract(s)), pf = sin(3.14159265 * fract(t));
@@ -121,6 +128,27 @@ void main() {
     }
     vec3 albedo = uAlbedo * vColor;
     if (USE_TEX) albedo *= texture(uMatTex, uv).rgb;
+    // P8: close-range detail weight (CPU twin scanDetailFade) + triplanar weights of the
+    // geometric normal (scanTriplanarWeights); the textures are sampled whenever the item
+    // has the map (uniform control flow keeps the implicit derivatives valid)
+    float scanW = 0.0;
+    vec3 scanTW = vec3(0.0, 1.0, 0.0);
+    vec3 scanQ = vWorldPos * uScanDetail.x;
+    if (uScanItem != 0) {
+        float span = uScanDetail.w - uScanDetail.z;
+        float dist = length(uCamPos - vWorldPos);
+        float ft = span > 1e-5 ? clamp((dist - uScanDetail.z) / span, 0.0, 1.0) : (dist <= uScanDetail.z ? 0.0 : 1.0);
+        scanW = 1.0 - ft * ft * (3.0 - 2.0 * ft);
+        vec3 gn = normalize(vNormal);
+        vec3 tw = gn * gn;
+        tw *= tw;
+        scanTW = tw / max(tw.x + tw.y + tw.z, 1e-6);
+    }
+    if ((uScanItem & 4) != 0) {
+        float d = scanTW.x * texture(uScanDetailAlbedo, scanQ.zy).r + scanTW.y * texture(uScanDetailAlbedo, scanQ.xz).r +
+                  scanTW.z * texture(uScanDetailAlbedo, scanQ.xy).r;
+        albedo *= 1.0 + (2.0 * d - 1.0) * scanW * uScanOrm.w;
+    }
     // 12d: live simulation tint -- the same drought/ash math as WorldSimulation::surfaceTint(),
     // applied in the same stage (authored sRGB space) as the CPU bake it replaces, so both
     // paths render identically for an identical field state
@@ -136,6 +164,15 @@ void main() {
     if (USE_NORMAL) {
         vec3 nTS = texture(uNormalTex, uv).rgb * 2.0 - 1.0;
         N = normalize(T * nTS.x + B * nTS.y + N * nTS.z);
+    }
+    if ((uScanItem & 2) != 0) {
+        // P8: triplanar detail normal (UDN blend: the tangent xy of each projection added
+        // along that plane's world axes)
+        vec2 tx = texture(uScanDetailNormal, scanQ.zy).xy * 2.0 - 1.0;
+        vec2 ty = texture(uScanDetailNormal, scanQ.xz).xy * 2.0 - 1.0;
+        vec2 tz = texture(uScanDetailNormal, scanQ.xy).xy * 2.0 - 1.0;
+        vec3 dn = scanTW.x * vec3(0.0, tx.y, tx.x) + scanTW.y * vec3(ty.x, 0.0, ty.y) + scanTW.z * vec3(tz.x, tz.y, 0.0);
+        N = normalize(N + dn * (uScanDetail.y * scanW));
     }
     if (model == 1) {
         if (dot(N, uCamPos - vWorldPos) < 0.0) N = -N; // double-sided ribbons face the eye
@@ -166,6 +203,14 @@ void main() {
     // geometric specular AA (Tokuyoshi & Kaplanyan 2019): widen alpha^2 by the screen-space
     // variance of the shading normal so sub-pixel normal detail cannot alias into sparkles
     float rough = uRoughness;
+    float metal = uMetallic, aoOut = uAo;
+    if ((uScanItem & 1) != 0) {
+        // P8: ORM map (R AO, G roughness, B metallic) replaces the scalar roughness/metallic
+        vec3 orm = texture(uScanOrmTex, uv).rgb;
+        rough = clamp(orm.g * uScanOrm.y, 0.02, 1.0);
+        metal = clamp(orm.b * uScanOrm.z, 0.0, 1.0);
+        aoOut = uAo * (1.0 + (orm.r - 1.0) * uScanOrm.x);
+    }
     if (uSpecularAA == 1) {
         vec3 dndx = dFdx(N), dndy = dFdy(N);
         float variance = uSpecularAAVariance * (dot(dndx, dndx) + dot(dndy, dndy));
@@ -173,7 +218,7 @@ void main() {
         float a2 = rough * rough * rough * rough;
         rough = sqrt(sqrt(clamp(a2 + kernel, 0.0, 1.0)));
     }
-    oPbr = vec4(uMetallic, rough, uAo, uSss); // .a = subsurface factor (G33)
+    oPbr = vec4(metal, rough, aoOut, uSss); // .a = subsurface factor (G33)
     oEmissive = vec4(uEmissive, 1.0);
     if (model == 1) {
         // strand direction = the iso-u line in the triangle plane (u runs across the ribbon and

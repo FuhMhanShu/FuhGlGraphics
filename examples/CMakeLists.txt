@@ -294,3 +294,7 @@ target_link_libraries(fuhglgraphics_character_cloth_screenshot PRIVATE fuhglgrap
 # P7: voxel cone traced GI off vs on (docs/images/p7_voxel_gi_compare.png)
 add_executable(fuhglgraphics_voxel_gi_screenshot voxel_gi_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_voxel_gi_screenshot PRIVATE fuhglgraphics)
+
+# P8: photogrammetry-style scan assets, Effect::ScanMaterials off vs on (docs/images/p8_scan_compare.png)
+add_executable(fuhglgraphics_scan_asset_screenshot scan_asset_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_scan_asset_screenshot PRIVATE fuhglgraphics)
