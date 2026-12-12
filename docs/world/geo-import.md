@@ -122,6 +122,46 @@ Screenshot tool: `--osm geo/garmisch_osm.json --world-size real --grid 513 --set
 
 Credit the data when you publish results: (c) OpenStreetMap contributors, ODbL.
 
+## Step 3: buildings and land use from OpenStreetMap
+
+`fetch_osm.py` also writes the building footprints (`buildings`: tag, name, `building:levels`,
+`height`, `roof:shape`, outer ring) and the land use (`landuse`: kind and rings). The kind comes from
+`landuse`, `natural` and `leisure`:
+
+| Kind | OSM tags (examples) | In the world |
+| --- | --- | --- |
+| `forest` | `landuse=forest`, `natural=wood` | dense trees, forest biome |
+| `scrub` | `natural=scrub` | sparse trees, more bushes |
+| `meadow` | `landuse=meadow/grass`, `leisure=park`, `natural=grassland/heath` | grassland, almost no trees |
+| `farmland` | `landuse=farmland/orchard/vineyard` | grassland, soil splat, no trees |
+| `built` | `landuse=residential/commercial/industrial/retail` | paved splat, few trees |
+| `rock` | `natural=bare_rock/scree` | rock splat and biome, no trees |
+| `glacier` | `natural=glacier` | snow |
+| `wetland` | `natural=wetland` | wet soil, few trees |
+
+`applyGeoLanduse()` rasterizes the areas into `GeneratedWorld::landuse` (one `GeoLanduse` per grid
+cell; larger areas first, so a park inside a residential area wins). Splat, biome, tree and bush
+density follow it. Cells without land use keep the procedural look.
+
+Each OSM building becomes a `HouseGenerator` house: the footprint's oriented bounding box
+(`computeObb`) gives position, rotation and an area-preserving width and depth (at least 2.5 m). The
+floor count comes from `building:levels`, else `height` / 3 m, else the building type
+(`geoBuildingFloors()`). The door faces the nearest road. The style follows the size: 6+ floors
+highrise, 3+ floors or apartments/commercial town house, the rest village house. Footprints under
+6 m² and buildings in the water are skipped. Interiors are off by default
+(`geoBuildingInteriors`), because a town has thousands of houses.
+
+```cpp
+p.geoBuildings = true;          // default
+p.geoLanduse = true;            // default
+p.geoBuildingInteriors = false; // default
+```
+
+Screenshot tool: `--osm file --world-size real --settlements 0 --trees 4000` also writes
+`<prefix>_town.png`, a close view of the densest building cluster.
+
+![Synthetic test valley: OSM houses along fixed roads](../images/geo/synthetic_town.png)
+
 ## Limits
 
 - **Scale:** a 7.8 km region in a 200-unit world is about 39 m per world unit. Houses and trees are
@@ -129,8 +169,10 @@ Credit the data when you publish results: (c) OpenStreetMap contributors, ODbL.
   extent (`--world-size real`); keep such areas to a few kilometers (grid cells of a few meters).
 - **Resolution:** the grid is resampled to `terrainGrid` (default 129, preview 193). A finer DEM keeps
   more detail only with a larger grid.
-- Snow starts at `importedSnowlineMeters` (default 2300 m). Rock and biomes still come from slope and
-  climate noise, not from the land use.
+- Snow starts at `importedSnowlineMeters` (default 2300 m). Without OSM land use, rock and biomes
+  come from slope and climate noise.
+- Buildings are boxes from the footprint's bounding box: L-shaped or round footprints become
+  rectangles, and `roof:shape` is not used yet.
 - A lake polygon whose DEM area is not flat (a coarse DEM, or a reservoir drawn larger than its water)
   gets a basin with steep edges on the higher side.
 - Rivers narrower than about one grid cell are widened to 1.2 cells so the grid can carve them.

@@ -133,19 +133,39 @@ bool parseGeoFeatures(const std::string& text, GeoFeatures& out, std::string* er
             if (!readLine((*arr)[i], "highway", l)) return fail(error, "bad road " + std::to_string(i));
             out.roads.push_back(std::move(l));
         }
-    if (const io::Json* arr = root.find("lakes"); arr && arr->isArray())
+    auto readAreas = [&](const char* key, std::vector<GeoArea>& dst) {
+        const io::Json* arr = root.find(key);
+        if (!arr || !arr->isArray()) return true;
         for (std::size_t i = 0; i < arr->size(); ++i) {
             const io::Json& j = (*arr)[i];
             GeoArea a;
             if (const io::Json* v = j.find("name")) a.name = v->asString();
+            if (const io::Json* v = j.find("kind")) a.kind = v->asString();
             const io::Json* rings = j.find("rings");
-            if (!rings || !rings->isArray()) return fail(error, "bad lake " + std::to_string(i));
+            if (!rings || !rings->isArray()) return fail(error, std::string("bad ") + key + " " + std::to_string(i));
             for (std::size_t r = 0; r < rings->size(); ++r) {
                 std::vector<Vec2> ring;
-                if (!readPoints((*rings)[r], ring)) return fail(error, "bad lake ring " + std::to_string(i));
+                if (!readPoints((*rings)[r], ring))
+                    return fail(error, std::string("bad ") + key + " ring " + std::to_string(i));
                 if (ring.size() >= 3) a.rings.push_back(std::move(ring));
             }
-            if (!a.rings.empty()) out.lakes.push_back(std::move(a));
+            if (!a.rings.empty()) dst.push_back(std::move(a));
+        }
+        return true;
+    };
+    if (!readAreas("lakes", out.lakes) || !readAreas("landuse", out.landuse)) return false;
+    if (const io::Json* arr = root.find("buildings"); arr && arr->isArray())
+        for (std::size_t i = 0; i < arr->size(); ++i) {
+            const io::Json& j = (*arr)[i];
+            GeoBuilding b;
+            if (const io::Json* v = j.find("building")) b.type = v->asString();
+            if (const io::Json* v = j.find("name")) b.name = v->asString();
+            if (const io::Json* v = j.find("roofShape")) b.roofShape = v->asString();
+            if (const io::Json* v = j.find("levels")) b.levels = static_cast<int>(v->asNumber());
+            if (const io::Json* v = j.find("height")) b.heightMeters = static_cast<float>(v->asNumber());
+            const io::Json* ring = j.find("ring");
+            if (!ring || !readPoints(*ring, b.ring)) return fail(error, "bad building " + std::to_string(i));
+            if (b.ring.size() >= 3) out.buildings.push_back(std::move(b));
         }
     return true;
 }
@@ -255,6 +275,82 @@ std::vector<std::vector<Vec2>> clipPolylineToSquare(const std::vector<Vec2>& lin
     }
     flush();
     return pieces;
+}
+
+GeoLanduse geoLanduseFromName(const std::string& k) {
+    if (k == "forest") return GeoLanduse::Forest;
+    if (k == "scrub") return GeoLanduse::Scrub;
+    if (k == "meadow") return GeoLanduse::Meadow;
+    if (k == "farmland") return GeoLanduse::Farmland;
+    if (k == "built") return GeoLanduse::Built;
+    if (k == "rock") return GeoLanduse::Rock;
+    if (k == "glacier") return GeoLanduse::Glacier;
+    if (k == "wetland") return GeoLanduse::Wetland;
+    return GeoLanduse::None;
+}
+
+int geoBuildingFloors(const GeoBuilding& b) {
+    int f = 0;
+    if (b.levels > 0) f = b.levels;
+    else if (b.heightMeters > 0.f) f = static_cast<int>(std::lround(b.heightMeters / 3.f));
+    else {
+        const std::string& t = b.type;
+        if (t == "apartments" || t == "residential" || t == "hotel" || t == "office") f = 4;
+        else if (t == "commercial" || t == "retail" || t == "school" || t == "public" || t == "civic" ||
+                 t == "hospital" || t == "university" || t == "church" || t == "townhall")
+            f = 3;
+        else if (t == "garage" || t == "garages" || t == "shed" || t == "hut" || t == "cabin" || t == "carport" ||
+                 t == "industrial" || t == "warehouse" || t == "barn" || t == "farm_auxiliary" || t == "service" ||
+                 t == "kiosk" || t == "stable")
+            f = 1;
+        else f = 2; // house, detached, yes, ...
+    }
+    return std::min(40, std::max(1, f));
+}
+
+void applyGeoLanduse(const GeoFeatures& f, const ImportedHeightmap& hm, GeneratedWorld& w) {
+    const int g = w.gridW;
+    if (g < 3 || w.gridH != g) return;
+    w.landuse.assign(static_cast<std::size_t>(g) * g, 0);
+    const float half = 0.5f * w.sizeX;
+    const float cell = w.sizeX / static_cast<float>(g - 1);
+    // largest areas first: a park inside a residential area keeps its own class
+    std::vector<std::vector<Vec2>> worldRings;
+    std::vector<GeoLanduse> codes;
+    for (const GeoArea& a : f.landuse) {
+        const GeoLanduse code = geoLanduseFromName(a.kind);
+        if (code == GeoLanduse::None) continue;
+        for (const auto& ringPx : a.rings) {
+            std::vector<Vec2> ring;
+            for (const Vec2& p : ringPx) ring.push_back(importedPixelToWorld(hm, w.sizeX, p));
+            worldRings.push_back(std::move(ring));
+            codes.push_back(code);
+        }
+    }
+    std::vector<std::size_t> idx(worldRings.size());
+    for (std::size_t i = 0; i < idx.size(); ++i) idx[i] = i;
+    std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) {
+        return std::fabs(signedArea(worldRings[a])) > std::fabs(signedArea(worldRings[b]));
+    });
+    for (std::size_t k : idx) {
+        const auto& ring = worldRings[k];
+        float minX = 1e30f, minZ = 1e30f, maxX = -1e30f, maxZ = -1e30f;
+        for (const Vec2& p : ring) {
+            minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
+            minZ = std::min(minZ, p.y); maxZ = std::max(maxZ, p.y);
+        }
+        const int i0 = std::max(0, static_cast<int>(std::floor((minX + half) / cell)));
+        const int i1 = std::min(g - 1, static_cast<int>(std::ceil((maxX + half) / cell)));
+        const int j0 = std::max(0, static_cast<int>(std::floor((minZ + half) / cell)));
+        const int j1 = std::min(g - 1, static_cast<int>(std::ceil((maxZ + half) / cell)));
+        for (int j = j0; j <= j1; ++j)
+            for (int i = i0; i <= i1; ++i) {
+                const float x = -half + static_cast<float>(i) * cell, z = -half + static_cast<float>(j) * cell;
+                if (insidePolygon(ring, x, z))
+                    w.landuse[static_cast<std::size_t>(i) + static_cast<std::size_t>(g) * j] =
+                        static_cast<unsigned char>(codes[k]);
+            }
+    }
 }
 
 void applyGeoWater(const GeoFeatures& f, const ImportedHeightmap& hm, float unitsPerMeter, GeneratedWorld& w) {

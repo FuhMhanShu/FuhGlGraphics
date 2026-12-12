@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (geo import, step 3: buildings and land use from OpenStreetMap)
+
+- `GeoFeatures::buildings` (`GeoBuilding`) and `GeoFeatures::landuse` with `GeoLanduse` (forest, scrub, meadow, farmland, built, rock, glacier, wetland). `applyGeoLanduse()` rasterizes the land use into `GeneratedWorld::landuse`, and splat, biome, tree and bush density follow it.
+- OSM buildings become `HouseGenerator` houses: position, rotation and size from the footprint's oriented bounding box, floors from `building:levels`, `height` or the type (`geoBuildingFloors()`), door towards the nearest road, style by size. Switches `geoBuildings`, `geoLanduse` and `geoBuildingInteriors` (off).
+- `fetch_osm.py` writes buildings and land use. Screenshot tool: `--trees N` and the `<prefix>_town.png` shot.
+
 ### Added (geo import, step 2: rivers, lakes and roads from OpenStreetMap)
 
 - `procedural/geo_features.hpp`: `loadGeoFeatures()` reads OSM rivers, lakes and roads in heightmap pixel coordinates. `applyGeoWater()` traces each river along its OSM course with a surface that never rises, carves the bed and builds the flowing-water ribbon (`GeneratedWorld::geoRivers`). Lakes get a flat surface at the shore level, a carved basin and a surface mesh (`GeneratedWorld::geoLakes`). Both mark `GeneratedWorld::waterMask`. `geoFixedRoads()` turns the roads into fixed roads with OSM bridges.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch OpenStreetMap rivers, lakes and roads for a FuhGlGraphics heightmap.
+"""Fetch OpenStreetMap rivers, lakes, roads, buildings and land use for a FuhGlGraphics heightmap.
 
 Reads the sidecar JSON of a heightmap written by fetch_terrarium.py (bbox + Web-Mercator
 georeference), downloads the matching OSM features from the Overpass API (or reads a saved
@@ -10,6 +10,9 @@ y = row, sample centers at integers), so the engine needs no map projection.
   rivers: waterway=river|stream|canal|brook|ditch|drain  (lines, OSM flow direction)
   lakes:  natural=water, landuse=reservoir/basin           (outer rings of ways + multipolygons)
   roads:  highway=*                                        (lines + bridge/tunnel/layer tags)
+  buildings: building=*                                    (outer ring + levels/height/roof tags)
+  landuse: landuse/natural/leisure areas mapped to forest, scrub, meadow, farmland, built,
+           rock, glacier, wetland
 
 Example:
   python3 tools/geo_prep/fetch_terrarium.py --bbox 11.075 47.482 11.115 47.505 --zoom 15 --out geo/garmisch
@@ -46,11 +49,18 @@ def overpass_query(bbox):
   way["landuse"~"^(reservoir|basin)$"](%s);
   relation["landuse"~"^(reservoir|basin)$"](%s);
   way["highway"](%s);
+  way["building"](%s);
+  relation["building"]["type"="multipolygon"](%s);
+  way["landuse"](%s);
+  relation["landuse"]["type"="multipolygon"](%s);
+  way["natural"~"^(wood|scrub|grassland|heath|bare_rock|scree|shingle|glacier|wetland)$"](%s);
+  relation["natural"~"^(wood|scrub|grassland|heath|bare_rock|scree|shingle|glacier|wetland)$"](%s);
+  way["leisure"~"^(park|garden|pitch|golf_course)$"](%s);
 );
 out body;
 >;
 out skel qt;
-""" % ("|".join(WATERWAYS), b, b, b, b, b, b)
+""" % ("|".join(WATERWAYS), b, b, b, b, b, b, b, b, b, b, b, b, b, b)
 
 
 def fetch_overpass(query, url):
@@ -119,6 +129,30 @@ def join_rings(ways):
     return rings
 
 
+LANDUSE_KIND = {
+    ("landuse", "forest"): "forest", ("natural", "wood"): "forest", ("natural", "scrub"): "scrub",
+    ("landuse", "meadow"): "meadow", ("landuse", "grass"): "meadow", ("landuse", "village_green"): "meadow",
+    ("landuse", "recreation_ground"): "meadow", ("natural", "grassland"): "meadow", ("natural", "heath"): "meadow",
+    ("leisure", "park"): "meadow", ("leisure", "garden"): "meadow", ("leisure", "pitch"): "meadow",
+    ("leisure", "golf_course"): "meadow",
+    ("landuse", "farmland"): "farmland", ("landuse", "orchard"): "farmland", ("landuse", "vineyard"): "farmland",
+    ("landuse", "allotments"): "farmland", ("landuse", "farmyard"): "built",
+    ("landuse", "residential"): "built", ("landuse", "commercial"): "built", ("landuse", "retail"): "built",
+    ("landuse", "industrial"): "built", ("landuse", "railway"): "built", ("landuse", "construction"): "built",
+    ("landuse", "cemetery"): "meadow", ("landuse", "quarry"): "rock",
+    ("natural", "bare_rock"): "rock", ("natural", "scree"): "rock", ("natural", "shingle"): "rock",
+    ("natural", "glacier"): "glacier", ("natural", "wetland"): "wetland",
+}
+
+
+def landuse_kind(tags):
+    for key in ("natural", "landuse", "leisure"):
+        k = LANDUSE_KIND.get((key, tags.get(key, "")))
+        if k:
+            return k
+    return ""
+
+
 def number(tags, key):
     v = tags.get(key, "")
     try:
@@ -168,7 +202,14 @@ def main():
                 pts.append([round(x, 2), round(y, 2)])
         return pts
 
-    rivers, lakes, roads = [], [], []
+    rivers, lakes, roads, buildings, landuse = [], [], [], [], []
+
+    def add_building(tags, rings):
+        if not rings or tags.get("building") in ("no", "roof", "construction", "demolished", "proposed"):
+            return
+        buildings.append({"building": tags.get("building", "yes"), "name": tags.get("name", ""),
+                          "levels": int(number(tags, "building:levels")), "height": number(tags, "height"),
+                          "roofShape": tags.get("roof:shape", ""), "ring": rings[0]})
     for w in ways.values():
         tags = w.get("tags", {})
         if not tags:
@@ -183,6 +224,15 @@ def main():
             nd = w.get("nodes", [])
             if len(nd) >= 4 and nd[0] == nd[-1]:
                 lakes.append({"name": tags.get("name", ""), "water": tags.get("water", ""), "rings": [line(nd)]})
+        if "building" in tags:
+            nd = w.get("nodes", [])
+            if len(nd) >= 4 and nd[0] == nd[-1]:
+                add_building(tags, [line(nd)])
+        kind = landuse_kind(tags)
+        if kind:
+            nd = w.get("nodes", [])
+            if len(nd) >= 4 and nd[0] == nd[-1]:
+                landuse.append({"kind": kind, "rings": [line(nd)]})
         hw = tags.get("highway")
         if hw and hw not in SKIP_HIGHWAYS and tags.get("area") != "yes":
             nd = w.get("nodes", [])
@@ -193,22 +243,29 @@ def main():
                               "tunnel": tags.get("tunnel", "no") not in ("no", ""),
                               "layer": int(number(tags, "layer")), "width": number(tags, "width"),
                               "lanes": int(number(tags, "lanes")), "surface": tags.get("surface", ""),
+                              "footway": tags.get("footway", ""),
                               "points": pts})
     for r in rels:
         tags = r.get("tags", {})
-        if not (tags.get("natural") == "water" or tags.get("landuse") in ("reservoir", "basin")):
-            continue
         outer = [ways[m["ref"]]["nodes"] for m in r.get("members", [])
                  if m["type"] == "way" and m.get("role", "outer") in ("outer", "") and m["ref"] in ways]
         rings = [line(rg) for rg in join_rings(outer)]
         rings = [rg for rg in rings if len(rg) >= 4]
-        if rings:
+        if not rings:
+            continue
+        if tags.get("natural") == "water" or tags.get("landuse") in ("reservoir", "basin"):
             lakes.append({"name": tags.get("name", ""), "water": tags.get("water", ""), "rings": rings})
+        elif "building" in tags:
+            add_building(tags, rings)
+        elif landuse_kind(tags):
+            landuse.append({"kind": landuse_kind(tags), "rings": rings})
 
     # stable output order (deterministic worlds for the same data)
     rivers.sort(key=lambda r: (r["waterway"], r["name"], r["points"][0]))
     lakes.sort(key=lambda l: (l["name"], l["rings"][0][0]))
     roads.sort(key=lambda r: (r["highway"], r["name"], r["points"][0]))
+    buildings.sort(key=lambda b: b["ring"][0])
+    landuse.sort(key=lambda l: (l["kind"], l["rings"][0][0]))
     out = {
         "format": "fuhgl-geo-features",
         "version": 1,
@@ -220,11 +277,13 @@ def main():
         "rivers": rivers,
         "lakes": lakes,
         "roads": roads,
+        "buildings": buildings,
+        "landuse": landuse,
     }
     with open(args.out + ".json", "w") as f:
         json.dump(out, f, separators=(",", ":"))
-    print("fetch_osm: wrote %s.json (%d rivers, %d lakes, %d roads)" % (args.out, len(rivers), len(lakes), len(roads)),
-          file=sys.stderr)
+    print("fetch_osm: wrote %s.json (%d rivers, %d lakes, %d roads, %d buildings, %d land-use areas)"
+          % (args.out, len(rivers), len(lakes), len(roads), len(buildings), len(landuse)), file=sys.stderr)
 
 
 if __name__ == "__main__":

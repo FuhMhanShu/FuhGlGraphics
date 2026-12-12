@@ -173,6 +173,10 @@ struct WorldGenParams {
     bool geoRivers = true;        ///< trace + carve the OSM rivers (GeneratedWorld::geoRivers)
     bool geoLakes = true;         ///< flat lake surfaces + basins (GeneratedWorld::geoLakes)
     bool geoRoads = true;         ///< OSM roads as fixed roads of the road network
+    bool geoBuildings = true;     ///< OSM building footprints as HouseGenerator houses
+    bool geoLanduse = true;       ///< OSM land use: ground cover, biomes, vegetation density
+    /// OSM houses get a real floorplan (interior mesh) — off by default: a town has thousands.
+    bool geoBuildingInteriors = false;
     int rockCount = 40;           ///< scattered rocks on steep/rocky splatmask areas (0 = off)
     int grassBlades = 4000;       ///< hint for the app: instanced grass blades over the terrain (scene-side)
     float treeMinDist = 6.f;      ///< min distance between scatter points (poisson disk)
@@ -421,6 +425,9 @@ struct GeneratedWorld {
     std::vector<fuhglgraphics::water::River> geoRivers;
     /// @brief Geo import: the OSM lakes.
     std::vector<GeoLakeSurface> geoLakes;
+    /// @brief Geo import: gridW*gridH GeoLanduse codes (geo_features.hpp) from the OSM land
+    /// use; drives splatmap, biomes and the vegetation density. Empty without land-use data.
+    std::vector<unsigned char> landuse;
 
     // --- landscape settlements & roads (mode == Landscape, settlementCount > 0) ---
     std::vector<Settlement> settlements; ///< placed settlements (hamlet/village houses are in `buildings`)

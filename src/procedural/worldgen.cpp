@@ -10,6 +10,7 @@
 #include <fuhglgraphics/procedural/worldgen.hpp>
 #include <fuhglgraphics/procedural/heightmap_import.hpp>
 #include <fuhglgraphics/procedural/geo_features.hpp>
+#include <fuhglgraphics/procedural/citygen.hpp>
 #include <fuhglgraphics/procedural/landmarks.hpp>
 
 #include <fuhglgraphics/procedural/plant.hpp>
@@ -688,6 +689,9 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         if (p.geoLakes) water.lakes = p.geoFeatures->lakes;
         applyGeoWater(water, *p.importedTerrain, importFit->unitsPerMeter, w);
     }
+    if (importFit && p.geoFeatures && p.importedTerrain && p.geoLanduse && !p.geoFeatures->landuse.empty())
+        applyGeoLanduse(*p.geoFeatures, *p.importedTerrain, w);
+    const bool geoLand = w.landuse.size() == static_cast<std::size_t>(g) * g;
     if (!stages.stage(WorldStage::Hydrology)) return;
 
     // 3. splatmap: per-cell material weights from height, slope and the erosion flow map.
@@ -751,6 +755,16 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             sand = std::min(1.f, sand);
             float grass = std::min(1.f, std::max(0.f, 1.f - rock - snow - sand));
             if (h < waterN) grass *= 0.15f; // lake bed
+            if (geoLand) { // OSM land use: ground cover
+                switch (static_cast<GeoLanduse>(w.landuse[static_cast<std::size_t>(i) + g * j])) {
+                case GeoLanduse::Rock: rock = std::max(rock, 0.9f); grass *= 0.1f; break;
+                case GeoLanduse::Glacier: snow = 1.f; grass = 0.f; break;
+                case GeoLanduse::Built: rock = std::max(rock, 0.25f); grass *= 0.55f; break;
+                case GeoLanduse::Farmland: sand = std::max(sand, 0.25f); break;
+                case GeoLanduse::Wetland: sand = std::max(sand, 0.3f); break;
+                default: break;
+                }
+            }
             if (geoWater && w.waterMask[static_cast<std::size_t>(i) + g * j]) { // OSM river / lake bed
                 grass = 0.f;
                 sand = 1.f;
@@ -799,6 +813,19 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 // overrides: steep slopes = rock, high altitude = snow
                 if (slopeMap[idx] > rockHi) b = Biome::Rock;
                 else if (h > snowHi) b = Biome::Snow;
+                if (geoLand) { // OSM land use overrides the climate lookup
+                    switch (static_cast<GeoLanduse>(w.landuse[idx])) {
+                    case GeoLanduse::Forest:
+                        if (b != Biome::Taiga && b != Biome::Jungle && b != Biome::Snow) b = Biome::Forest;
+                        break;
+                    case GeoLanduse::Meadow:
+                    case GeoLanduse::Farmland:
+                    case GeoLanduse::Built: b = Biome::Grassland; break;
+                    case GeoLanduse::Rock: b = Biome::Rock; break;
+                    case GeoLanduse::Glacier: b = Biome::Snow; break;
+                    default: break;
+                    }
+                }
                 if (geoWater && w.waterMask[idx]) b = Biome::Ocean; // OSM river / lake: open water
                 w.biome[idx] = static_cast<unsigned char>(b);
             }
@@ -1267,6 +1294,97 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         const float roadEdge = p.roads.highwayWidth * 0.5f + p.roads.shoulderWidth;
         struct Pad { fuhgl::math::Vec2 c; float r; };
         std::vector<Pad> pads;
+        // geo import step 3: the OSM building footprints as HouseGenerator houses — oriented
+        // box of the footprint (area-preserving), storeys from the OSM tags, front door toward
+        // the nearest road; the procedural hamlet houses below keep off them (pads)
+        if (importFit && p.geoFeatures && p.importedTerrain && p.geoBuildings) {
+            const float upm = importFit->unitsPerMeter > 0.f ? importFit->unitsPerMeter : 1.f;
+            const float halfW = 0.5f * p.worldSize * 0.995f;
+            std::uint32_t bi = 0;
+            for (const GeoBuilding& gb : p.geoFeatures->buildings) {
+                ++bi;
+                std::vector<fuhgl::math::Vec2> ring;
+                ring.reserve(gb.ring.size());
+                for (const auto& px : gb.ring) ring.push_back(importedPixelToWorld(*p.importedTerrain, p.worldSize, px));
+                if (ring.size() > 3 && dmath::hypot(ring.front().x - ring.back().x, ring.front().y - ring.back().y) < 1e-4f)
+                    ring.pop_back();
+                if (ring.size() < 3) continue;
+                float area = 0.f;
+                for (std::size_t k = 0; k < ring.size(); ++k) {
+                    const auto& a = ring[k];
+                    const auto& b = ring[(k + 1) % ring.size()];
+                    area += a.x * b.y - b.x * a.y;
+                }
+                area = std::fabs(area) * 0.5f;
+                if (area < 6.f * upm * upm) continue; // too small for a house
+                const Obb2 ob = computeObb(ring);
+                if (std::fabs(ob.center.x) > halfW || std::fabs(ob.center.y) > halfW) continue;
+                float lenU = 2.f * ob.halfU, lenV = 2.f * ob.halfV;
+                if (lenU < 1e-3f || lenV < 1e-3f) continue;
+                const float fill = std::sqrt(std::min(1.f, area / (lenU * lenV))); // L-shapes: same area
+                lenU = std::max(2.5f * upm, lenU * fill);
+                lenV = std::max(2.5f * upm, lenV * fill);
+                const float hx = ob.center.x, hz = ob.center.y;
+                if (w.waterMask.size() == static_cast<std::size_t>(g) * g && w.waterMask[gridIdxAt(hx, hz)]) continue;
+                // front: down the road-distance gradient, snapped to one of the four box sides
+                float fx = 0.f, fz = 0.f;
+                if (!w.roadDistance.empty()) {
+                    const float e = std::max(1.f, cellWorld(p, g));
+                    fx = -(w.roadDistanceAt(hx + e, hz) - w.roadDistanceAt(hx - e, hz));
+                    fz = -(w.roadDistanceAt(hx, hz + e) - w.roadDistanceAt(hx, hz - e));
+                }
+                const fuhgl::math::Vec2 sides[4] = {ob.axisV, {-ob.axisV.x, -ob.axisV.y}, ob.axisU, {-ob.axisU.x, -ob.axisU.y}};
+                int best = 0;
+                float bestDot = -1e30f;
+                for (int k = 0; k < 4; ++k) {
+                    const float d = sides[k].x * fx + sides[k].y * fz;
+                    if (d > bestDot + 1e-6f) { bestDot = d; best = k; }
+                }
+                const fuhgl::math::Vec2 front = sides[best];
+                const bool alongU = best >= 2; // the door looks along U: depth = U, width = V
+                const float width = alongU ? lenV : lenU, depth = alongU ? lenU : lenV;
+                const int floors = geoBuildingFloors(gb);
+                const std::size_t cidx = gridIdxAt(hx, hz);
+                BuildingContext ctx;
+                ctx.era = p.era;
+                ctx.temperature = w.temperature.empty() ? 0.5f : w.temperature[cidx];
+                ctx.humidity = w.humidity.empty() ? 0.5f : w.humidity[cidx];
+                ctx.precipitation = ctx.humidity;
+                ctx.wealth = std::min(1.f, std::max(0.f, 0.5f + noise.fbm2(hx * 0.01f + 3.1f, hz * 0.01f + 7.7f, 3,
+                                                                            Noise::Base::Simplex) * 0.35f));
+                ctx.density = floors >= 4 ? 0.8f : floors >= 3 ? 0.55f : 0.3f;
+                ctx.biome = w.biome.empty() ? -1 : w.biome[cidx];
+                const HouseStyle style = floors >= 6 ? HouseStyle::Highrise
+                                         : (floors >= 3 || gb.type == "apartments" || gb.type == "commercial" ||
+                                            gb.type == "retail") ? HouseStyle::Town
+                                                                 : HouseStyle::Village;
+                const std::uint32_t seed = p.seed ^ 0x6E0Bu ^ (bi * 2654435761u);
+                HouseGenerator::Params hp = HouseGenerator::randomParams(style, std::max(width, depth) / upm, seed, ctx);
+                hp.seed = seed;
+                hp.width = width / upm; // the generator works in meters
+                hp.depth = depth / upm;
+                hp.floors = floors;
+                hp.interior = p.geoBuildingInteriors;
+                const HouseMesh hm = houseGen.generate(hp);
+                PlacedMesh pm;
+                pm.mesh = hm.walls;
+                pm.detailMesh = hm.details;
+                pm.roofMesh = hm.roof;
+                pm.glassMesh = hm.glass;
+                pm.interiorMesh = hm.interior;
+                pm.doorMesh = hm.doors;
+                pm.roofType = static_cast<int>(hm.spec.roofType);
+                pm.facade = static_cast<int>(hm.spec.facade);
+                pm.roofMaterial = static_cast<int>(hm.spec.roofMaterial);
+                pm.position = {hx, 0.f, hz}; // y after the pads are leveled
+                pm.rotY = dmath::atan2(front.x, front.y);
+                pm.scale = upm;
+                w.buildings.push_back(std::move(pm));
+                const float r = 0.55f * std::sqrt(width * depth);
+                pads.push_back({{hx, hz}, r});
+                blockers.push_back(Blocker::disc({hx, hz}, 0.5f * dmath::hypot(width, depth)));
+            }
+        }
         for (std::size_t si = 0; si < specs.size(); ++si) {
             const SiteSpec& sp = specs[si];
             Settlement set;
@@ -1549,6 +1667,29 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         else if (b == static_cast<int>(Biome::Snow) || b == static_cast<int>(Biome::Rock)) wgt *= 0.05f;
         return wgt;
     };
+    // geo import: OSM land use sets how wooded a place is (trees: forest >> scrub > unmapped >
+    // gardens of built-up areas > meadows/fields; bushes: scrub and forest understory)
+    auto landuseAt = [&](float x, float z) -> GeoLanduse {
+        if (w.landuse.empty()) return GeoLanduse::None;
+        const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
+        const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
+        return static_cast<GeoLanduse>(w.landuse[static_cast<std::size_t>(u + 0.5f) + g * static_cast<std::size_t>(v + 0.5f)]);
+    };
+    auto treeWeight = [&](float x, float z) {
+        const float wgt = grassWeight(x, z);
+        if (w.landuse.empty() || wgt <= 0.f) return wgt;
+        switch (landuseAt(x, z)) {
+        case GeoLanduse::Forest: return wgt;
+        case GeoLanduse::Scrub: return wgt * 0.45f;
+        case GeoLanduse::Built: return wgt * 0.12f;
+        case GeoLanduse::Meadow: return wgt * 0.06f;
+        case GeoLanduse::Farmland: return wgt * 0.02f;
+        case GeoLanduse::Wetland: return wgt * 0.15f;
+        case GeoLanduse::Rock:
+        case GeoLanduse::Glacier: return 0.f;
+        default: return wgt * 0.35f;
+        }
+    };
     auto rockWeight = [&](float x, float z) {
         const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
         const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
@@ -1595,6 +1736,16 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
     // bushes: grassland + forest edges / understory (near trees) + weeds at the road rim
     auto bushWeight = [&](float x, float z) {
         float wgt = grassWeight(x, z);
+        if (!w.landuse.empty() && wgt > 0.f) {
+            switch (landuseAt(x, z)) {
+            case GeoLanduse::Scrub: break;
+            case GeoLanduse::Forest: wgt *= 0.6f; break;
+            case GeoLanduse::Built: wgt *= 0.25f; break;
+            case GeoLanduse::Meadow: wgt *= 0.15f; break;
+            case GeoLanduse::Farmland: wgt *= 0.05f; break;
+            default: wgt *= 0.5f; break;
+            }
+        }
         const float m = roadMaskAt(x, z);
         if (m > 0.02f && m < 0.55f && !blocked(x, z, 0.6f)) wgt += 0.20f;
         if (wgt > 0.f) {
@@ -1637,7 +1788,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         pm.scale = std::max(vp.scale, 1e-3f) / it->second.second; // relative to the baked size
     };
     {
-        const auto treePts = poissonScatter(half, p.treeMinDist, p.treeCount, grassWeight, rng);
+        const auto treePts = poissonScatter(half, p.treeMinDist, p.treeCount, treeWeight, rng);
         // local stand density: neighbours within 3x the min spacing (open meadow tree ~0,
         // closed forest ~1) — drives self-pruning, crown base and crown width per tree
         const float nr = p.treeMinDist * 3.f;

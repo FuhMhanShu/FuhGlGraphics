@@ -45,7 +45,15 @@ const char* kFeatures = R"({
            {"highway":"secondary","name":"East","bridge":false,"tunnel":false,"points":[[71,50],[124,50]]},
            {"highway":"residential","name":"","bridge":false,"tunnel":false,"points":[[100,8],[100,98]]},
            {"highway":"footway","footway":"sidewalk","name":"","points":[[30,20],[30,60]]},
-           {"highway":"primary","name":"Tunnel","tunnel":true,"points":[[20,90],[40,90]]}]
+           {"highway":"primary","name":"Tunnel","tunnel":true,"points":[[20,90],[40,90]]}],
+  "buildings":[{"building":"house","name":"","levels":3,"height":0,"roofShape":"","ring":[[20,44],[23,44],[23,47],[20,47],[20,44]]},
+               {"building":"yes","name":"","levels":0,"height":0,"roofShape":"","ring":[[30,40],[36,40],[36,42],[32,42],[32,46],[30,46],[30,40]]},
+               {"building":"shed","name":"","levels":0,"height":0,"roofShape":"","ring":[[64,30],[66,30],[66,32],[64,32],[64,30]]},
+               {"building":"kiosk","name":"","levels":0,"height":0,"roofShape":"","ring":[[40,20],[40.3,20],[40.3,20.3],[40,20.3]]}],
+  "landuse":[{"kind":"forest","rings":[[[4,58],[44,58],[44,100],[4,100],[4,58]]]},
+             {"kind":"meadow","rings":[[[80,58],[120,58],[120,100],[80,100],[80,58]]]},
+             {"kind":"rock","rings":[[[106,4],[126,4],[126,30],[106,30],[106,4]]]},
+             {"kind":"skatepark","rings":[[[0,0],[2,0],[2,2],[0,2]]]}]
 })";
 
 void testParse() {
@@ -62,6 +70,25 @@ void testParse() {
     CHECK(f.roads[1].bridge);
     CHECK(f.roads[4].footway == "sidewalk");
     CHECK(f.lakes[0].rings.size() == 1u && f.lakes[0].rings[0].size() == 5u);
+    CHECK(f.buildings.size() == 4u);
+    CHECK(f.landuse.size() == 4u);
+    CHECK(f.buildings[0].levels == 3 && f.buildings[0].type == "house");
+    CHECK(f.landuse[0].kind == "forest");
+    CHECK(procedural::geoLanduseFromName("forest") == procedural::GeoLanduse::Forest);
+    CHECK(procedural::geoLanduseFromName("skatepark") == procedural::GeoLanduse::None);
+    procedural::GeoBuilding gbt;
+    gbt.levels = 3;
+    CHECK(procedural::geoBuildingFloors(gbt) == 3);
+    gbt.levels = 0;
+    gbt.heightMeters = 12.f;
+    CHECK(procedural::geoBuildingFloors(gbt) == 4);
+    gbt.heightMeters = 0.f;
+    gbt.type = "garage";
+    CHECK(procedural::geoBuildingFloors(gbt) == 1);
+    gbt.type = "yes";
+    CHECK(procedural::geoBuildingFloors(gbt) == 2);
+    gbt.type = "apartments";
+    CHECK(procedural::geoBuildingFloors(gbt) == 4);
     CHECK(!procedural::parseGeoFeatures(R"({"format":"geojson"})", f, &err));
     CHECK(!procedural::parseGeoFeatures("{", f, &err));
     CHECK(!procedural::loadGeoFeatures("does_not_exist_geo.json", f, &err));
@@ -183,6 +210,34 @@ void testGeoWorld() {
     for (std::size_t i = 0; i < w.bridgeMask.size(); ++i) bridgeOverRiver = bridgeOverRiver || (w.bridgeMask[i] && w.waterMask[i]);
     CHECK(bridgeOverRiver);
 
+    // buildings: house + L-shape placed (the shed in the river and the tiny kiosk skipped),
+    // the house's front door faces the road to its south (+z: rotY ~ 0), it stands on the ground
+    CHECK(w.buildings.size() == 2u);
+    if (w.buildings.size() == 2u) {
+        const auto& h = w.buildings[0];
+        const Vec2 c = procedural::importedPixelToWorld(*hm, 512.f, {21.5f, 45.5f});
+        CHECK_NEAR(h.position.x, c.x, 0.5);
+        CHECK_NEAR(h.position.z, c.y, 0.5);
+        CHECK(std::cos(h.rotY) > 0.7f);
+        CHECK_NEAR(h.position.y, w.heightAt(h.position.x, h.position.z), 0.05);
+        CHECK(h.mesh.vertexCount() > 0u && h.roofMesh.vertexCount() > 0u);
+        CHECK(h.interiorMesh.vertexCount() == 0u); // geoBuildingInteriors off
+        CHECK_NEAR(h.scale, 1.f, 1e-6);
+    }
+    // land use: codes, biome, ground cover
+    CHECK(w.landuse.size() == static_cast<std::size_t>(g) * g);
+    auto cellOf = [&](float px, float py) {
+        const Vec2 c = procedural::importedPixelToWorld(*hm, 512.f, {px, py});
+        const int i = static_cast<int>((c.x + 256.f) / 4.f + 0.5f), j = static_cast<int>((c.y + 256.f) / 4.f + 0.5f);
+        return static_cast<std::size_t>(i) + static_cast<std::size_t>(g) * j;
+    };
+    CHECK(w.landuse[cellOf(20.f, 80.f)] == static_cast<unsigned char>(procedural::GeoLanduse::Forest));
+    CHECK(w.biome[cellOf(20.f, 80.f)] == static_cast<unsigned char>(procedural::Biome::Forest));
+    CHECK(w.landuse[cellOf(100.f, 80.f)] == static_cast<unsigned char>(procedural::GeoLanduse::Meadow));
+    CHECK(w.landuse[cellOf(116.f, 15.f)] == static_cast<unsigned char>(procedural::GeoLanduse::Rock));
+    CHECK(w.splatmap[cellOf(116.f, 15.f) * 4 + 1] > 200);
+    CHECK(w.landuse[cellOf(60.f, 20.f)] == 0);
+
     // deterministic
     const procedural::GeneratedWorld again = procedural::generateWorld(geoParams(hm, f));
     CHECK(again.heightmap == w.heightmap);
@@ -216,6 +271,23 @@ void testGeoWorld() {
         if (ti >= 0 && tj >= 0 && ti < g && tj < g && all.waterMask[static_cast<std::size_t>(ti) + static_cast<std::size_t>(g) * tj]) ++wet;
     }
     CHECK(wet == 0);
+    // land use drives the woods: far more trees in the forest than on the same-size meadow
+    int inForest = 0, onMeadow = 0;
+    const Vec2 f0 = procedural::importedPixelToWorld(*hm, 512.f, {4.f, 58.f}), f1 = procedural::importedPixelToWorld(*hm, 512.f, {44.f, 100.f});
+    const Vec2 m0 = procedural::importedPixelToWorld(*hm, 512.f, {80.f, 58.f}), m1 = procedural::importedPixelToWorld(*hm, 512.f, {120.f, 100.f});
+    for (const auto& t : all.trees) {
+        if (t.position.x > f0.x && t.position.x < f1.x && t.position.z > f0.y && t.position.z < f1.y) ++inForest;
+        if (t.position.x > m0.x && t.position.x < m1.x && t.position.z > m0.y && t.position.z < m1.y) ++onMeadow;
+    }
+    CHECK(inForest > 3 * onMeadow);
+    CHECK(inForest > 5);
+    // switches off: no OSM houses / land use
+    procedural::WorldGenParams noB = geoParams(hm, f);
+    noB.geoBuildings = false;
+    noB.geoLanduse = false;
+    const procedural::GeneratedWorld nb = procedural::generateWorld(noB);
+    CHECK(nb.buildings.empty());
+    CHECK(nb.landuse.empty());
 }
 
 void testSnowline() {

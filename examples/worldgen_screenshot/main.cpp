@@ -27,8 +27,9 @@
 //          [--heightmap dem.png [--vertical-exaggeration 1] [--water-meters 0]] (landscape on real
 //          elevation data, see heightmap_import.hpp + tools/geo_prep/fetch_terrarium.py; adds
 //          <prefix>_terrain.png, an overview of the whole imported relief)
-//          [--osm features.json] [--world-size N|real] [--grid N] [--settlements N] (geo import step 2:
-//          OSM rivers, lakes and roads, see geo_features.hpp + tools/geo_prep/fetch_osm.py)
+//          [--osm features.json] [--world-size N|real] [--grid N] [--settlements N] [--trees N] (geo
+//          import: OSM rivers, lakes, roads, buildings and land use, see geo_features.hpp +
+//          tools/geo_prep/fetch_osm.py; adds <prefix>_town.png over the densest OSM houses)
 //   writes <prefix>_landscape.png, <prefix>_roads.png (street-level at the main hamlet),
 //   <prefix>_clutter.png + <prefix>_shore.png (G39 ground-level close-ups: building/road-rim
 //   clutter at the hamlet, reeds/pebbles at the nearest waterline),
@@ -118,6 +119,7 @@ struct Args {
     float worldSize = 0.f;            // --world-size N (imported terrain; -1 = real extent, 1 unit = 1 m)
     int grid = 0;                     // --grid N (imported terrain resolution)
     int settlements = -1;             // --settlements N (procedural hamlets; -1 = default)
+    int trees = -1;                   // --trees N (landscape tree count; -1 = default)
 };
 
 Args parseArgs(int argc, char** argv) {
@@ -151,6 +153,7 @@ Args parseArgs(int argc, char** argv) {
             a.worldSize = std::strcmp(argv[i + 1], "real") == 0 ? (++i, -1.f) : static_cast<float>(std::atof(argv[++i]));
         else if (std::strcmp(argv[i], "--grid") == 0 && i + 1 < argc) a.grid = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--settlements") == 0 && i + 1 < argc) a.settlements = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--trees") == 0 && i + 1 < argc) a.trees = std::atoi(argv[++i]);
     }
     return a;
 }
@@ -1118,15 +1121,22 @@ int main(int argc, char** argv) {
                 ip.worldSize = args.worldSize;
             if (args.grid > 1) ip.terrainGrid = args.grid;
             if (args.settlements >= 0) ip.settlementCount = args.settlements;
+            if (args.trees >= 0) {
+                ip.treeCount = args.trees;
+                ip.bushCount = args.trees;
+            }
             if (!args.osm.empty()) {
                 auto features = std::make_shared<procedural::GeoFeatures>();
                 if (!procedural::loadGeoFeatures(args.osm, *features, &err)) {
                     std::fprintf(stderr, "worldgen_screenshot: %s\n", err.c_str());
                     return 1;
                 }
-                std::fprintf(stderr, "worldgen_screenshot: osm %s: %zu rivers, %zu lakes, %zu roads\n  data: %s\n",
+                std::fprintf(stderr,
+                             "worldgen_screenshot: osm %s: %zu rivers, %zu lakes, %zu roads, %zu buildings, "
+                             "%zu land-use areas\n  data: %s\n",
                              args.osm.c_str(), features->rivers.size(), features->lakes.size(),
-                             features->roads.size(), features->attribution.c_str());
+                             features->roads.size(), features->buildings.size(), features->landuse.size(),
+                             features->attribution.c_str());
                 ip.geoFeatures = features;
             }
             std::fprintf(stderr, "worldgen_screenshot: imported world %.0f units, grid %d\n", ip.worldSize, ip.terrainGrid);
@@ -1537,6 +1547,28 @@ int main(int argc, char** argv) {
                 return 1;
             }
             std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", tpath.c_str());
+            if (!world.buildings.empty()) {
+                // the densest OSM houses from an oblique bird's-eye view -> <prefix>_town.png
+                fuhgl::math::Vec2 best{world.buildings[0].position.x, world.buildings[0].position.z};
+                std::size_t bestN = 0;
+                for (std::size_t a = 0; a < world.buildings.size(); a += std::max<std::size_t>(1, world.buildings.size() / 200)) {
+                    const auto& pa = world.buildings[a].position;
+                    std::size_t nb = 0;
+                    for (const auto& b : world.buildings)
+                        if (std::hypot(b.position.x - pa.x, b.position.z - pa.z) < 80.f) ++nb;
+                    if (nb > bestN) { bestN = nb; best = {pa.x, pa.z}; }
+                }
+                const float gy = world.heightAt(best.x, best.y);
+                cam.position = {best.x + 40.f, gy + 70.f, best.y + 110.f};
+                aimAt(cam, {best.x, gy + 4.f, best.y});
+                const std::string bpath = args.prefix + "_town.png";
+                if (!renderToPng(scene, cam, renderer, args.frames, args.width, args.height, bpath,
+                                 water ? &water->surface : nullptr, &env)) {
+                    std::fprintf(stderr, "worldgen_screenshot: failed to write %s\n", bpath.c_str());
+                    return 1;
+                }
+                std::fprintf(stderr, "worldgen_screenshot: wrote %s\n", bpath.c_str());
+            }
         }
 
         // oblique close-up of the hamlet and its road hub -> <prefix>_roads.png

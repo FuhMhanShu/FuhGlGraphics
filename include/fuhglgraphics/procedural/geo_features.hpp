@@ -55,11 +55,27 @@ struct GeoLine {
     std::vector<fuhgl::math::Vec2> points;
 };
 
-/// @brief An area feature (lake) in heightmap pixels: outer rings only.
+/// @brief An area feature (lake, land use) in heightmap pixels: outer rings only.
 struct GeoArea {
     std::string name;
+    std::string kind;          ///< land use: forest, scrub, meadow, farmland, built, rock, glacier, wetland
     std::vector<std::vector<fuhgl::math::Vec2>> rings;
 };
+
+/// @brief A building footprint in heightmap pixels.
+struct GeoBuilding {
+    std::string type;          ///< OSM building value ("house", "apartments", "yes", ...)
+    std::string name;
+    std::string roofShape;     ///< OSM roof:shape ("gabled", "hipped", "flat", ...; may be empty)
+    int levels = 0;            ///< building:levels (0 = unknown)
+    float heightMeters = 0.f;  ///< height (0 = unknown)
+    std::vector<fuhgl::math::Vec2> ring; ///< outer ring
+};
+
+/// @brief Land-use class per terrain cell (GeneratedWorld::landuse).
+enum class GeoLanduse : unsigned char { None = 0, Forest, Scrub, Meadow, Farmland, Built, Rock, Glacier, Wetland };
+/// @brief Parses a land-use kind name ("forest", ...); None for unknown names.
+GeoLanduse geoLanduseFromName(const std::string& kind);
 
 /// @brief The OSM features of one heightmap.
 struct GeoFeatures {
@@ -68,6 +84,8 @@ struct GeoFeatures {
     std::vector<GeoLine> rivers;
     std::vector<GeoArea> lakes;
     std::vector<GeoLine> roads;
+    std::vector<GeoBuilding> buildings;
+    std::vector<GeoArea> landuse;
     std::string attribution;
 };
 
@@ -106,6 +124,14 @@ std::vector<std::vector<fuhgl::math::Vec2>> clipPolylineToSquare(const std::vect
 /// the meter-based widths/depths (0 = 1).
 void applyGeoWater(const GeoFeatures& features, const ImportedHeightmap& hm, float unitsPerMeter,
                    GeneratedWorld& w);
+
+/// @brief Rasterizes the land-use areas into `w.landuse` (gridW*gridH GeoLanduse codes; later
+/// areas win, so small areas drawn inside large ones keep their class).
+void applyGeoLanduse(const GeoFeatures& features, const ImportedHeightmap& hm, GeneratedWorld& w);
+
+/// @brief Storeys of an OSM building: building:levels, else height / 3 m, else a default per
+/// building type (house 2, apartments 4, garage/shed 1, ...). Clamped to 1..40.
+int geoBuildingFloors(const GeoBuilding& b);
 
 /// @brief The OSM roads as RoadGenerator FixedRoads in world coordinates (clipped to the
 /// world square, tunnels/sidewalks skipped, bridge flags from the OSM `bridge` tag).
