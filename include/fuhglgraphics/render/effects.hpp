@@ -62,10 +62,12 @@ enum class Effect {
     Impostors,      ///< P4 impostors: far instances of batches with an impostor drawn as baked camera-facing quads (G-buffer pass, DeferredRenderer::impostors)
     OcclusionCulling, ///< P5 Hi-Z occlusion culling of instance batches on the GPU path (G-buffer pass; needs GL 4.3, no MSAA)
     ShadowCulling,  ///< P5 shadow caster culling: batch instances whose shadow cannot reach the view are skipped in directional shadow passes
+    HairShading,    ///< P6 strand hair: tagged hair ribbons split into fibres + Marschner R/TT/TRT shading (G-buffer + lighting, DeferredRenderer::hairShading)
+    ClothShading,   ///< P6 cloth: weave normal + sheen/wrap fabric shading for garments and masked materials (G-buffer + lighting, DeferredRenderer::clothShading)
 };
 
 /// @brief Number of Effect values.
-constexpr int kEffectCount = 45;
+constexpr int kEffectCount = 47;
 
 /// @brief Human-readable name of an Effect (for logs/warnings).
 inline const char* effectName(Effect e) {
@@ -115,6 +117,8 @@ inline const char* effectName(Effect e) {
         case Effect::Impostors: return "impostors";
         case Effect::OcclusionCulling: return "occlusion culling";
         case Effect::ShadowCulling: return "shadow culling";
+        case Effect::HairShading: return "hair shading";
+        case Effect::ClothShading: return "cloth shading";
     }
     return "unknown";
 }

@@ -21,6 +21,18 @@ uniform sampler2D uSimTex;      // unit kTextureUnitSimFields (2): 12d RGBA16F s
 uniform int uSimTint;           // 12d: per-item opt-in (terrain) -- apply the sim tint in-shader
 uniform vec2 uSimGrid;          // sim grid extent in cells (w, h)
 uniform vec3 uSimOriginCell;    // sim world origin x/z + cell size
+// P6 (render/hair_cloth.hpp): tagged hair ribbons / garments of untextured materials
+uniform int uHairStrands;       // Effect::HairShading on
+uniform int uHairFibers;        // fibres per ribbon (0 = solid)
+uniform int uClothOn;           // Effect::ClothShading on
+uniform int uClothItem;         // per item: material ID in ClothShadingSettings::materialMask
+uniform vec2 uClothWeave;       // weave strength, threads per metre
+float p6Hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+float p6Weave(float s, float t) { // CPU twin: weaveHeight()
+    float pw = sin(3.14159265 * fract(s)), pf = sin(3.14159265 * fract(t));
+    bool warpOver = mod(floor(s) + floor(t), 2.0) < 0.5;
+    return warpOver ? pw * (0.65 + 0.35 * pf) : pf * (0.65 + 0.35 * pw);
+}
 // Material permutations: the four per-material features are runtime branches by default (one
 // program for every material). With MAT_STATIC the renderer compiles a variant per feature set
 // (MAT_TEX / MAT_NORMAL / MAT_HEIGHT / MAT_SIMTINT as 0 or 1) - the dead branches (and the whole
@@ -52,6 +64,25 @@ void main() {
     vec2 duv2 = dFdy(vUV);
     vec3 T = normalize(dp1 * duv2.y - dp2 * duv1.y);
     vec3 B = normalize(-dp1 * duv2.x + dp2 * duv1.x);
+    // P6: shading model from the vertex tag (hair ribbons / garments) or the item (cloth mask)
+    int model = 0;
+    if (!USE_TEX && !USE_NORMAL && !USE_HEIGHT) {
+        if (uHairStrands == 1 && vUV.x >= -8.25 && vUV.x <= -6.75) model = 1;
+        else if (uClothOn == 1 && vUV.x >= -64.25 && vUV.x < -32.0) model = 2;
+    }
+    if (uClothOn == 1 && uClothItem == 1) model = 2;
+    float uvDet = duv1.x * duv2.y - duv1.y * duv2.x;
+    float uvSign = uvDet < 0.0 ? -1.0 : 1.0;
+    if (model == 1 && uHairFibers > 0) {
+        // split the ribbon into tapered fibres of random length (per-ribbon seed from its tint)
+        float side = clamp(vUV.x + 8.0, 0.0, 1.0);
+        float seed = fract(vColor.r * 91.7 + vColor.g * 37.13 + vColor.b * 11.9);
+        float t = side * float(uHairFibers) + seed * 3.0;
+        float fid = floor(t);
+        float r1 = p6Hash(vec3(fid, seed * 113.0, 1.7)), r2 = p6Hash(vec3(fid, seed * 71.0, 9.3));
+        float halfW = mix(0.46, 0.12, vUV.y) * (0.7 + 0.3 * r1);
+        if (abs(fract(t) - 0.5) > halfW || vUV.y > 0.72 + 0.28 * r2 || r1 < 0.08) discard;
+    }
     if (USE_HEIGHT) {
         // parallax occlusion mapping (POM): march the view ray through the height layers
         // in tangent space, then sample albedo/normal at the offset UV (mirrors
@@ -106,6 +137,26 @@ void main() {
         vec3 nTS = texture(uNormalTex, uv).rgb * 2.0 - 1.0;
         N = normalize(T * nTS.x + B * nTS.y + N * nTS.z);
     }
+    if (model == 1) {
+        if (dot(N, uCamPos - vWorldPos) < 0.0) N = -N; // double-sided ribbons face the eye
+        float seed = fract(vColor.r * 91.7 + vColor.g * 37.13 + vColor.b * 11.9);
+        albedo *= 0.88 + 0.24 * p6Hash(vec3(floor((vUV.x + 8.0) * float(max(uHairFibers, 1))), seed * 53.0, 4.1));
+    } else if (model == 2 && uClothWeave.x > 0.0) {
+        // plain weave: warp/weft threads in garment metres, faded out below a pixel per thread
+        vec2 cuv = vec2(vUV.x >= -64.25 && vUV.x < -32.0 ? vUV.x + 64.0 : vUV.x, vUV.y) * uClothWeave.y;
+        float tpp = max(length(dFdx(cuv)), length(dFdy(cuv)));
+        float x = clamp((tpp - 0.33) / 0.67, 0.0, 1.0);
+        float fade = (1.0 - x * x * (3.0 - 2.0 * x)) * uClothWeave.x;
+        if (fade > 0.0) {
+            const float e = 0.06;
+            float h = p6Weave(cuv.x, cuv.y);
+            float dhs = (p6Weave(cuv.x + e, cuv.y) - p6Weave(cuv.x - e, cuv.y)) / (2.0 * e);
+            float dht = (p6Weave(cuv.x, cuv.y + e) - p6Weave(cuv.x, cuv.y - e)) / (2.0 * e);
+            N = normalize(N - (T * dhs + B * dht) * (0.18 * fade * uvSign));
+            bool warp = mod(floor(cuv.x) + floor(cuv.y), 2.0) < 0.5;
+            albedo *= mix(1.0, (0.74 + 0.3 * h) * (warp ? 1.0 : 0.92), fade);
+        }
+    }
     // rendering 2.0: authored colors (constants, vertex colors, 8-bit textures) are sRGB --
     // decode to linear before lighting (the tonemap pass re-encodes); before, they were lit
     // as if linear and gamma-encoded once more, which washed every scene out
@@ -124,6 +175,19 @@ void main() {
     }
     oPbr = vec4(uMetallic, rough, uAo, uSss); // .a = subsurface factor (G33)
     oEmissive = vec4(uEmissive, 1.0);
+    if (model == 1) {
+        // strand direction = the iso-u line in the triangle plane (u runs across the ribbon and
+        // changes fast, so its gradient is well conditioned; dP/dv from the tiny v derivatives
+        // is not), oriented root -> tip by the v gradient
+        vec3 ng = cross(dp1, dp2);
+        vec3 gradU = duv1.x * cross(dp2, ng) + duv2.x * cross(ng, dp1);
+        vec3 gradV = duv1.y * cross(dp2, ng) + duv2.y * cross(ng, dp1);
+        vec3 hairT = cross(ng, gradU);
+        if (dot(hairT, gradV) < 0.0) hairT = -hairT;
+        oEmissive = vec4(dot(hairT, hairT) > 1e-8 ? normalize(hairT) : vec3(0.0, -1.0, 0.0), -1.0);
+    } else if (model == 2) {
+        oEmissive = vec4(0.0, 0.0, 0.0, -2.0);
+    }
     vec2 curUV = gl_FragCoord.xy / uResolution;
     vec4 prevClip = uPrevViewProj * vec4(vWorldPos - vWindDelta, 1.0);
     vec2 prevUV = prevClip.xy / max(abs(prevClip.w), 1e-5) * 0.5 + 0.5;

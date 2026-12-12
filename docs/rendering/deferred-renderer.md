@@ -87,7 +87,7 @@ between two existing ones needs a change in the renderer (or a custom post pass 
 ## Related systems
 
 [Lighting](lighting.md) · [Shadows](shadows.md) · [Temporal effects](temporal-effects.md) ·
-[Reflections](reflections.md) · [Post-processing](post-processing.md) · [GPU culling](gpu-culling.md) ·
+[Reflections](reflections.md) · [Post-processing](post-processing.md) · [GPU culling](gpu-culling.md) · [Characters](characters.md) ·
 [Render graph (developer)](../developer/render-graph.md)
 
 ## Source / Implementation

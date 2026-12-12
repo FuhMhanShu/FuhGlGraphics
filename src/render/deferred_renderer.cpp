@@ -76,6 +76,7 @@ void registerDeferredShaderSources(fuhglgraphics::shader::ShaderLibrary& lib) {
                   "#include \"lighting/bridge_waterline.glsl\"\n"
                   "#include \"lighting/atmosphere.glsl\"\n"
                   "#include \"lighting/sky.glsl\"\n" // before pbr: cloud shadows in the light loop
+                  "#include \"lighting/hair_cloth.glsl\"\n" // P6: hair / cloth models used by pbr
                   "#include \"lighting/pbr.glsl\"\n"
                   "#include \"lighting/main.glsl\"\n");
     // SSR: the wetness block goes right after #version (it was inserted after line 1)
@@ -919,7 +920,13 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     mats.upload();
     profiler_.counters().materialSlots = static_cast<std::uint32_t>(mats.slotCount());
     struct ItemLocs {
-        fuhgl::gl::GLint model, instanced, materialId, sss, simTint, wind;
+        fuhgl::gl::GLint model, instanced, materialId, sss, simTint, wind, cloth;
+    };
+    // P6 hair / cloth (G-buffer side: fibres, strand tangent, weave)
+    const bool hairOn = effectEnabled(Effect::HairShading);
+    const bool clothOn = effectEnabled(Effect::ClothShading);
+    auto itemCloth = [&](std::uint32_t materialId) {
+        return clothOn && materialId < 32u && ((clothShading.materialMask >> materialId) & 1u) ? 1 : 0;
     };
     // P4 vegetation wind: per-frame state (weather-driven when a weather system is rendered)
     const bool windOn = effectEnabled(Effect::VegetationWind);
@@ -959,11 +966,18 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         p.setUniform("uVegWindShape", fuhgl::math::Vec4(vegetationWind.gustScale, vegetationWind.gustSpeed,
                                                         vegetationWind.gustAmount, vegetationWind.flutter));
         p.setUniform("uVegWindBend", 0.f);
+        p.setUniform(p.uniformLocation("uHairStrands"), hairOn ? 1 : 0);
+        p.setUniform(p.uniformLocation("uHairFibers"), std::clamp(hairShading.fibers, 0, 32));
+        p.setUniform(p.uniformLocation("uClothOn"), clothOn ? 1 : 0);
+        p.setUniform(p.uniformLocation("uClothItem"), 0);
+        p.setUniform("uClothWeave", fuhgl::math::Vec2(std::clamp(clothShading.weave, 0.f, 1.f),
+                                                      std::max(clothShading.threadsPerMeter, 1.f)));
         return ItemLocs{p.uniformLocation("uModel"), p.uniformLocation("uInstanced"), p.uniformLocation("uMaterialId"),
-                        p.uniformLocation("uSss"), p.uniformLocation("uSimTint"), p.uniformLocation("uVegWindBend")};
+                        p.uniformLocation("uSss"), p.uniformLocation("uSimTint"), p.uniformLocation("uVegWindBend"),
+                        p.uniformLocation("uClothItem")};
     };
     const bool skinAvailable = im.skinProgramReady && effectEnabled(Effect::GpuSkinning);
-    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1, -1};
+    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1, -1, -1};
     ItemLocs plainLocs = locsOf(prog); // leaves the plain program current
     // Material permutations: per feature mask (1 albedo tex, 2 normal map, 4 height map, 8 sim tint)
     // a compile-time variant of the G-buffer program; set up once per frame on first use.
@@ -1034,6 +1048,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         const std::uint32_t mid = materialIds && i < materialIds->size() ? (*materialIds)[i] : 0u;
         p.setUniform(l.materialId, mid);
         p.setUniform(l.wind, itemWind(mid)); // P4
+        p.setUniform(l.cloth, itemCloth(mid)); // P6
         // G33: per-item subsurface factor -> oPbr.a (parallel array, 0 when absent / no preset)
         const bool preset = item.material && item.material->builtinShader;
         p.setUniform(l.sss, preset && subsurface && i < subsurface->size() ? (*subsurface)[i] : 0.f);
@@ -1132,6 +1147,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             bp.setUniform(bl->sss, preset ? batch->subsurface : 0.f);
             bp.setUniform(bl->simTint, 0); // 12d: batches opt out (vegetation handles burns on the CPU)
             bp.setUniform(bl->wind, windOn && batch->wind > 0.f ? batch->wind : itemWind(batch->materialId)); // P4
+            bp.setUniform(bl->cloth, itemCloth(batch->materialId)); // P6
             mats.bind(batchSlot[b]);
             if (preset) {
                 bindTex(0, fuhgl::render::kTextureUnitAlbedo, batch->material->albedoTexture);
@@ -2327,6 +2343,17 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
             p.setUniform("uTlDetail", tl.detail);
             p.setUniform("uTlBaseTint", tl.baseTint);
             p.setUniform("uTlFadeDist", std::max(tl.detailFadeDistance, 1e-3f));
+            // P6 hair / cloth lighting
+            p.setUniform(p.uniformLocation("uHairShadingEnabled"), effectEnabled(Effect::HairShading) ? 1 : 0);
+            p.setUniform("uHairParams", fuhgl::math::Vec4(std::max(hairShading.roughness, 0.05f), hairShading.shift,
+                                                          std::max(hairShading.specular, 0.f), std::max(hairShading.backlit, 0.f)));
+            p.setUniform("uHairScatter", std::clamp(hairShading.scatter, 0.f, 1.f));
+            p.setUniform(p.uniformLocation("uClothShadingEnabled"), effectEnabled(Effect::ClothShading) ? 1 : 0);
+            p.setUniform("uClothParams", fuhgl::math::Vec4(std::max(clothShading.sheen, 0.f),
+                                                           std::clamp(clothShading.sheenRoughness, 0.07f, 1.f),
+                                                           std::clamp(clothShading.sheenTint, 0.f, 1.f),
+                                                           std::clamp(clothShading.wrap, 0.f, 1.f)));
+            p.setUniform("uClothSpecular", std::max(clothShading.specular, 0.f));
             const SurfaceWearSettings& sw = surfaceWear;
             p.setUniform(p.uniformLocation("uSurfaceWearEnabled"), effectEnabled(Effect::SurfaceWear) ? 1 : 0);
             p.setUniform("uSwMask", static_cast<unsigned>(sw.materialMask));
@@ -3111,6 +3138,8 @@ void DeferredRenderer::applyCapabilities() {
     gate(Effect::Impostors, impostorsEnabled_);
     gate(Effect::OcclusionCulling, occlusionCullingEnabled_);
     gate(Effect::ShadowCulling, shadowCullingEnabled_);
+    gate(Effect::HairShading, hairShadingEnabled_);
+    gate(Effect::ClothShading, clothShadingEnabled_);
 }
 
 void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
@@ -3162,6 +3191,8 @@ void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
         case Effect::Impostors: impostorsEnabled_ = on; break;
         case Effect::OcclusionCulling: occlusionCullingEnabled_ = on; break;
         case Effect::ShadowCulling: shadowCullingEnabled_ = on; break;
+        case Effect::HairShading: hairShadingEnabled_ = on; break;
+        case Effect::ClothShading: clothShadingEnabled_ = on; break;
         case Effect::Msaa:
             // MSAA is a create() parameter (multisampled G-buffer), not runtime-toggleable
             if (on != (msaa_ > 0))
@@ -3223,6 +3254,8 @@ bool DeferredRenderer::effectEnabled(Effect e) const {
         case Effect::Impostors: return impostorsEnabled_;
         case Effect::OcclusionCulling: return occlusionCullingEnabled_;
         case Effect::ShadowCulling: return shadowCullingEnabled_;
+        case Effect::HairShading: return hairShadingEnabled_;
+        case Effect::ClothShading: return clothShadingEnabled_;
     }
     return false;
 }
@@ -3242,6 +3275,7 @@ void DeferredRenderer::setAllEffects(bool on) {
     atmosphereEnabled_ = cloudShadowsEnabled_ = on;
     vegetationWindEnabled_ = impostorsEnabled_ = on;
     occlusionCullingEnabled_ = shadowCullingEnabled_ = on;
+    hairShadingEnabled_ = clothShadingEnabled_ = on;
     applyCapabilities();
 }
 
