@@ -6,7 +6,7 @@ generator needs no GL context, terrain, world generator, scene graph, ECS,
 prefab or editor type. A consumer (e.g. a FuhGameEngine asset/generator
 catalog) uploads the meshes and attaches behavior itself.
 
-![All 25 kinds, one row per family](../images/pa2b_medieval_lineup.png)
+![All 30 kinds, one row per family](../images/pa2b_medieval_lineup.png)
 
 ## Usage
 
@@ -34,15 +34,16 @@ if (pg::generateMedievalProp(params, prop, &error)) {
 
 | Family | Kinds (stable keys) | Moving part |
 | --- | --- | --- |
-| Furniture | `trestle_table`, `bench`, `stool`, `chair`, `bed`, `shelf` | — |
+| Furniture | `trestle_table`, `bench`, `stool`, `chair`, `bed`, `shelf`, `lectern` | — |
 | Door | `plank_door`, `arched_door`, `trapdoor`, `portcullis` | `leaf` / `lid` (hinge), `grille` (slide) |
-| Tool | `hammer`, `axe`, `pitchfork`, `shovel`, `anvil` | — |
-| Container | `barrel`, `chest`, `crate`, `bucket`, `sack` | chest `lid` (hinge) |
-| Lighting | `candlestick`, `lantern`, `wall_torch`, `brazier`, `chandelier` | — |
+| Tool | `hammer`, `axe`, `pitchfork`, `shovel`, `anvil`, `grindstone`, `scythe` | — |
+| Container | `barrel`, `chest`, `crate`, `bucket`, `sack`, `cauldron` | chest `lid` (hinge) |
+| Lighting | `candlestick`, `lantern`, `wall_torch`, `brazier`, `chandelier`, `pricket_stand` | — |
 
 The asset ID is `medieval/<family>/<kind>`, e.g. `medieval/container/chest`.
-`MedievalPropKind` values are serializable; new kinds are only appended.
-Hand tools lie on the ground along +X. The wall torch is wall-mounted: the
+`MedievalPropKind` values are serializable; new kinds are only appended
+(PA-2d appended `lectern`, `grindstone`, `scythe`, `cauldron` and `pricket_stand`).
+Hand tools (and the scythe) lie on the ground along +X; the grindstone stands on its trestle. The wall torch is wall-mounted: the
 wall plane is z = 0. The chandelier hangs from its `hang` socket.
 
 ## Detail

@@ -7,6 +7,14 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (period props, PA-2d: five more kinds per era)
+
+- Medieval props: `lectern` (sloped reading desk with an open book), `grindstone` (stone wheel on a trestle with crank and trough), `scythe`, `cauldron` (three-legged iron pot with bail handle) and `pricket_stand` (tall iron floor stand with three candles, flickering light).
+- Antique props: `cartibulum` (marble side table with carved supports and meander inlay), `ara` (Roman altar with bolsters, garland and patera), `libra` (standing bronze balance), `krater` (volute krater with black-glaze bands) and `lamp_bracket` (wall bracket with a hanging lucerna).
+- Modern props: `filing_cabinet` (top drawer slides along +Z), `fire_extinguisher`, `wheelbarrow`, `plastic_crate` (stackable bottle crate) and `street_light` (LED street light, steady electric light hint).
+- The new kinds are appended (`kMedievalPropKindCount`, `kAntiquePropKindCount`, `kModernPropKindCount` are now 30); existing kinds, their geometry and the generator versions are unchanged. Documentation images regenerated.
+- The new kinds are used by the level generators: dungeon era catalogs (medieval lectern, cauldron, scythe, grindstone, pricket stand; antique marble table, krater, balance on tables, lamp bracket as the antique wall light; modern filing cabinet, plastic crate, fire extinguisher, wheelbarrow), cave props (pricket stand, cauldron, scythe, krater, plastic crate, wheelbarrow) and village squares (cauldron, grindstone, krater, marble table, altar, plastic crate; modern villages light the square with a street light). Generated dungeons, caves and villages therefore differ from earlier versions for the same seed; the world generator hash is unchanged.
+
 ### Fixed
 
 - `Effect::Hbao` turned rooms, corners and surfaces next to walls black. The per-direction horizon visibilities were multiplied: 8 directions at 0.7 gave 0.06. They are now averaged, as in a slice integral, and occluders fade out with distance (`render::hbaoFalloff`: full up to 0.75 × `hbaoRadius`, gone at 1.5 ×). The shader (`hbao.frag`) and its CPU twin (`hbaoFactor`) are updated together.

@@ -105,7 +105,8 @@ struct ModernTraits {
     static std::vector<Moving> moving() {
         return {{Kind::FlushDoor, "leaf", PropJoint::Hinge, true}, {Kind::GlassDoor, "leaf", PropJoint::Hinge, true},
                 {Kind::SlidingDoor, "leaf", PropJoint::Slide, true}, {Kind::FloorHatch, "lid", PropJoint::Hinge, false},
-                {Kind::WheelieBin, "lid", PropJoint::Hinge, false}, {Kind::Toolbox, "lid", PropJoint::Hinge, false}};
+                {Kind::WheelieBin, "lid", PropJoint::Hinge, false}, {Kind::Toolbox, "lid", PropJoint::Hinge, false},
+                {Kind::FilingCabinet, "drawer", PropJoint::Slide, false}};
     }
 };
 
