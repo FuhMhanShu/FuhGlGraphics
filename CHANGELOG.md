@@ -7,6 +7,41 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (geo import: realistic towns)
+
+- `procedural/footprint_building.hpp`: `buildFootprintBuilding()` extrudes any outline into walls with window rows (frames, glass, sills), plinth, string course, cornice, front door and shop windows, with a pitched roof from weighted edge offsets (party walls end in a vertical gable) or a flat roof with parapet. Helpers `cleanFootprint()`, `offsetFootprint()`, `footprintSignedArea()`.
+- Geo import: row and block buildings, L/U shapes and large or tall buildings come from their real OSM outline; shared walls between neighbors are detected (no windows, no roof slope there). Small detached houses stay `HouseGenerator` houses. `WorldGenParams::geoFootprintBuildingsOnly`. Footprint buildings block vegetation with their exact outline.
+- More trees and shrubs in built-up areas and parks.
+
+### Added (geo import: paved streets)
+
+- `FixedRoad::paved` and `FixedRoad::width` (echoed in `RoadPath`): paved streets get asphalt (cobble or slabs before the modern era), a crowned profile edge to edge, no wheel ruts and no milestones; `width` sets the road width of country roads and trails. `roadPathHalfWidth()` and `roadCorridorHalfWidth()` give a path's widths; bridges use them too. Procedural roads are unchanged.
+- OSM roads use `surface`, `width` and `lanes` (`geoRoadPaved()`, `geoRoadWidthMeters()`, `GeoLine::surface`): town streets are now asphalt at their real width instead of rutted dirt tracks.
+- `fetch_osm.py`: fixed the Overpass query (one bbox argument too many broke every live download). Real example data for Plauen (Vogtland) in `geo-data/`.
+
+### Added (geo import, step 3: buildings and land use from OpenStreetMap)
+
+- `GeoFeatures::buildings` (`GeoBuilding`) and `GeoFeatures::landuse` with `GeoLanduse` (forest, scrub, meadow, farmland, built, rock, glacier, wetland). `applyGeoLanduse()` rasterizes the land use into `GeneratedWorld::landuse`, and splat, biome, tree and bush density follow it.
+- OSM buildings become `HouseGenerator` houses: position, rotation and size from the footprint's oriented bounding box, floors from `building:levels`, `height` or the type (`geoBuildingFloors()`), door towards the nearest road, style by size. Switches `geoBuildings`, `geoLanduse` and `geoBuildingInteriors` (off).
+- `fetch_osm.py` writes buildings and land use. Screenshot tool: `--trees N` and the `<prefix>_town.png` shot.
+
+### Added (geo import, step 2: rivers, lakes and roads from OpenStreetMap)
+
+- `procedural/geo_features.hpp`: `loadGeoFeatures()` reads OSM rivers, lakes and roads in heightmap pixel coordinates. `applyGeoWater()` traces each river along its OSM course with a surface that never rises, carves the bed and builds the flowing-water ribbon (`GeneratedWorld::geoRivers`). Lakes get a flat surface at the shore level, a carved basin and a surface mesh (`GeneratedWorld::geoLakes`). Both mark `GeneratedWorld::waterMask`. `geoFixedRoads()` turns the roads into fixed roads with OSM bridges.
+- `WorldGenParams::geoFeatures` with the switches `geoRivers`, `geoLakes` and `geoRoads`, and `importedSnowlineMeters`: the snowline of imported terrain is a real altitude.
+- `RoadInput::fixedRoads` (`FixedRoad`): roads with a given course, kept as drawn and routed before the hierarchy, which merges into them. `RoadInput::waterMask`: water above the water level is crossed only by bridges. Without them, networks and hashes are unchanged.
+- Vegetation and biomes keep off the OSM water. Imported terrain without water gets no shore sand band.
+- `tools/geo_prep/fetch_osm.py` (Overpass API, Python standard library only). `fetch_terrarium.py` writes the Web-Mercator georeference (`projection`, `pixelOrigin`).
+- `fuhglgraphics_worldgen_screenshot --osm file [--world-size N|real] [--grid N] [--settlements N]` draws the OSM rivers and lakes as flowing water and thins the fog for large worlds. Unit tests in `tests/test_geo_features.cpp`. Docs in `docs/world/geo-import.md`.
+
+### Added (geo import, step 1: real terrain)
+
+- `procedural/heightmap_import.hpp`: `loadHeightmapFile()` and `decodeHeightmap()` read measured elevation data in meters: 16-bit and 8-bit gray PNG, Terrarium and Terrain-RGB tiles, and raw float32. An optional sidecar JSON gives the encoding, height range and `metersPerPixel`. No-data samples are filled. `fitImportedTerrain()` crops the data to a square, resamples it and normalizes it.
+- `WorldGenParams::importedTerrain`, `importedVerticalExaggeration` and `importedWaterMeters`: the Terrain stage uses the measured relief, with real height proportions and the water level from meters. `importedTerrainParams()` turns off erosion, terracing and carved rivers. Without an import, worlds and hashes are unchanged.
+- `io::PngDecoder::gray16()`: the full 16-bit samples of gray PNGs.
+- `tools/geo_prep/fetch_terrarium.py`: downloads open terrain tiles (AWS Open Data) for a bounding box and writes the heightmap and its sidecar (Python standard library only).
+- `fuhglgraphics_worldgen_screenshot --heightmap file [--vertical-exaggeration] [--water-meters]` with the overview shot `<prefix>_terrain.png`. Unit tests in `tests/test_heightmap_import.cpp`. Docs: `docs/world/geo-import.md`, image `docs/images/geo/zugspitze_terrain.png`.
+
 ### Added (P8: photogrammetry assets)
 
 - `procedural::makeScanRock` (`procedural/scan_asset.hpp`): a scan-to-game-asset pipeline on a procedural "scan".

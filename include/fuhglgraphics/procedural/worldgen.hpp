@@ -24,12 +24,15 @@
 #include "voronoi.hpp"
 #include "wfc.hpp"
 
+#include <fuhglgraphics/water/river.hpp>
+
 #include <fuhgl/math.hpp>
 #include <fuhgl/render/mesh.hpp>
 
 #include <cstdint>
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,6 +47,8 @@ enum class RoadSurface { Asphalt = 0, Cobble = 1, Paving = 2, Dirt = 3 };
 /// @brief Parameters of generateWorld(). `mode` switches between Landscape and City;
 /// all other members are plain knobs with sensible defaults.
 struct GeneratedWorld;
+struct ImportedHeightmap;
+struct GeoFeatures;
 
 /// @brief Phase 11: the stages of the world-generation pipeline, in execution order. Every
 /// stage reads and writes the shared GeneratedWorld; later stages consume what earlier ones
@@ -149,6 +154,33 @@ struct WorldGenParams {
     const std::atomic<bool>* cancel = nullptr;
     /// Phase 11: hooks called after each stage (runtime-only, not serialized).
     std::vector<WorldStageHook> stageHooks;
+    /// Geo import (heightmap_import.hpp): real elevation data instead of the noise relief of
+    /// the Terrain stage (Landscape / World mode). The heightmap is center-cropped to a square
+    /// and resampled to terrainGrid; worldSize spans the crop. Null = procedural terrain (the
+    /// default; worlds and hashes unchanged). Runtime-only, not serialized. Start from
+    /// importedTerrainParams() to also switch off erosion / terracing / carved rivers.
+    std::shared_ptr<const ImportedHeightmap> importedTerrain;
+    /// Height exaggeration of the imported relief (1 = real proportions when metersPerPixel is known).
+    float importedVerticalExaggeration = 1.f;
+    /// Water surface of the imported terrain in meters (sea level 0); water only where the terrain is lower.
+    float importedWaterMeters = 0.f;
+    /// Imported terrain: snow starts at this altitude in meters (full snow ~400 m higher) instead
+    /// of the relative snowline of the procedural terrain.
+    float importedSnowlineMeters = 2300.f;
+    /// Geo import step 2 (geo_features.hpp): OpenStreetMap rivers, lakes and roads in the
+    /// pixels of `importedTerrain` (ignored without it). Runtime-only, not serialized.
+    std::shared_ptr<const GeoFeatures> geoFeatures;
+    bool geoRivers = true;        ///< trace + carve the OSM rivers (GeneratedWorld::geoRivers)
+    bool geoLakes = true;         ///< flat lake surfaces + basins (GeneratedWorld::geoLakes)
+    bool geoRoads = true;         ///< OSM roads as fixed roads of the road network
+    /// OSM buildings: small detached houses as HouseGenerator houses, all others extruded from
+    /// their real outline (procedural/footprint_building.hpp)
+    bool geoBuildings = true;
+    /// every OSM building from its real outline (no HouseGenerator houses)
+    bool geoFootprintBuildingsOnly = false;
+    bool geoLanduse = true;       ///< OSM land use: ground cover, biomes, vegetation density
+    /// OSM houses get a real floorplan (interior mesh) — off by default: a town has thousands.
+    bool geoBuildingInteriors = false;
     int rockCount = 40;           ///< scattered rocks on steep/rocky splatmask areas (0 = off)
     int grassBlades = 4000;       ///< hint for the app: instanced grass blades over the terrain (scene-side)
     float treeMinDist = 6.f;      ///< min distance between scatter points (poisson disk)
@@ -299,6 +331,16 @@ struct PlacedCity {
     bool wetRoads = false;
 };
 
+/// @brief A lake of the geo import: flat water surface over a carved basin.
+struct GeoLakeSurface {
+    std::string name;
+    float level = 0.f;                       ///< water surface (world y)
+    std::vector<fuhgl::math::Vec2> ring;     ///< shoreline (world XZ, CCW, clipped to the world)
+    /// Surface triangles (MeshData layout of the flowing-water pass: color = flow velocity 0,
+    /// uv.x = foam 0, uv.y = water depth) — draw with a water::FlowWaterItem / FlowWaterComponent.
+    fuhgl::render::MeshData surface;
+};
+
 /// @brief Result of generateWorld(): plain CPU data, no GL objects.
 struct GeneratedWorld {
     WorldGenParams::Mode mode = WorldGenParams::Mode::Landscape;
@@ -380,6 +422,16 @@ struct GeneratedWorld {
     /// @brief gridW*gridH pond mask: 1 = mountain-lake cell (a river sink filled to its spill
     /// point). Render as wet mud / place small water discs app-side. Landscape only.
     std::vector<unsigned char> pondMask;
+    /// @brief Geo import: gridW*gridH, 1 = river or lake water of the OSM features (above the
+    /// global water level). Empty without geo features.
+    std::vector<unsigned char> waterMask;
+    /// @brief Geo import: the OSM rivers (course, hydraulics, flowing-water ribbon `surface`).
+    std::vector<fuhglgraphics::water::River> geoRivers;
+    /// @brief Geo import: the OSM lakes.
+    std::vector<GeoLakeSurface> geoLakes;
+    /// @brief Geo import: gridW*gridH GeoLanduse codes (geo_features.hpp) from the OSM land
+    /// use; drives splatmap, biomes and the vegetation density. Empty without land-use data.
+    std::vector<unsigned char> landuse;
 
     // --- landscape settlements & roads (mode == Landscape, settlementCount > 0) ---
     std::vector<Settlement> settlements; ///< placed settlements (hamlet/village houses are in `buildings`)

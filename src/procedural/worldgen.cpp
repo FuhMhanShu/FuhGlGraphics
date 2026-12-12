@@ -8,6 +8,10 @@
 // (Mesh::setMeshData + node transforms).
 
 #include <fuhglgraphics/procedural/worldgen.hpp>
+#include <fuhglgraphics/procedural/heightmap_import.hpp>
+#include <fuhglgraphics/procedural/geo_features.hpp>
+#include <fuhglgraphics/procedural/citygen.hpp>
+#include <fuhglgraphics/procedural/footprint_building.hpp>
 #include <fuhglgraphics/procedural/landmarks.hpp>
 
 #include <fuhglgraphics/procedural/plant.hpp>
@@ -21,6 +25,7 @@
 #include <atomic>
 #include <chrono>
 #include <map>
+#include <memory>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -239,12 +244,39 @@ void repairRoadConnectivity(std::vector<WfcCell>& cells, const std::vector<WfcTi
 /// pad) or an axis-aligned rect (city plate).
 struct Blocker {
     fuhgl::math::Vec2 c{0.f, 0.f};
-    float hx = 0.f, hz = 0.f; ///< rect half extents (rect) / radius in hx (disc)
+    float hx = 0.f, hz = 0.f; ///< rect half extents (rect, polygon bounds) / radius in hx (disc)
     bool isRect = false;
-    static Blocker disc(const fuhgl::math::Vec2& c, float r) { return {c, r, r, false}; }
-    static Blocker rect(const fuhgl::math::Vec2& c, float hx, float hz) { return {c, hx, hz, true}; }
+    /// optional polygon (geo footprint buildings): c/hx/hz are its bounding box
+    std::shared_ptr<const std::vector<fuhgl::math::Vec2>> poly = nullptr;
+    static Blocker disc(const fuhgl::math::Vec2& c, float r) { return {c, r, r, false, nullptr}; }
+    static Blocker rect(const fuhgl::math::Vec2& c, float hx, float hz) { return {c, hx, hz, true, nullptr}; }
+    static Blocker polygon(std::vector<fuhgl::math::Vec2> ring) {
+        float x0 = 1e30f, x1 = -1e30f, z0 = 1e30f, z1 = -1e30f;
+        for (const auto& v : ring) {
+            x0 = std::min(x0, v.x); x1 = std::max(x1, v.x);
+            z0 = std::min(z0, v.y); z1 = std::max(z1, v.y);
+        }
+        return {{0.5f * (x0 + x1), 0.5f * (z0 + z1)}, 0.5f * (x1 - x0), 0.5f * (z1 - z0), true,
+                std::make_shared<const std::vector<fuhgl::math::Vec2>>(std::move(ring))};
+    }
     bool contains(float x, float z, float margin) const {
-        if (isRect) return std::fabs(x - c.x) <= hx + margin && std::fabs(z - c.y) <= hz + margin;
+        if (isRect && !(std::fabs(x - c.x) <= hx + margin && std::fabs(z - c.y) <= hz + margin)) return false;
+        if (poly) {
+            const auto& r = *poly;
+            bool in = false;
+            for (std::size_t i = 0, j = r.size() - 1; i < r.size(); j = i++) {
+                const auto &a = r[i], &b = r[j];
+                if ((a.y > z) != (b.y > z) && x < (b.x - a.x) * (z - a.y) / (b.y - a.y) + a.x) in = !in;
+                if (margin > 0.f) { // within `margin` of an edge
+                    const float ex = b.x - a.x, ez = b.y - a.y;
+                    const float l2 = ex * ex + ez * ez;
+                    const float t = l2 > 0.f ? std::min(1.f, std::max(0.f, ((x - a.x) * ex + (z - a.y) * ez) / l2)) : 0.f;
+                    if (dmath::hypot(x - a.x - ex * t, z - a.y - ez * t) <= margin) return true;
+                }
+            }
+            return in;
+        }
+        if (isRect) return true;
         return dmath::hypot(x - c.x, z - c.y) <= hx + margin;
     }
 };
@@ -569,7 +601,9 @@ struct StageRunner {
     }
 };
 
-void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& stages) {
+void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& stages,
+                       const ImportedTerrainFit* importFit = nullptr) {
+    const std::vector<float>* imported = importFit ? &importFit->normalized : nullptr;
     Noise noise(p.seed);
     const int g = std::max(2, p.terrainGrid);
     w.gridW = g;
@@ -589,6 +623,10 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
     // band just above the water line, plains a third of the way up — otherwise (fixed knots
     // 0 / 0.03 / 0.38) the whole coast + most plains end up below waterLevel and the world
     // turns into an archipelago (~70 % water at waterLevel 0.3).
+    if (imported && imported->size() == w.heightmap.size()) {
+        // geo import: the measured relief replaces the noise layers (no edge falloff, no basin)
+        w.heightmap = *imported;
+    } else {
     Spline1D contSpline;
     const float wl = std::min(0.9f, std::max(0.f, p.waterLevel));
     if (wl > 0.f)
@@ -645,6 +683,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             if (p.waterLevel > 0.f && h < p.waterLevel) h *= p.lakeCarve; // lake bed
             w.heightmap[static_cast<std::size_t>(i) + g * j] = h;
         }
+    }
 
     if (!stages.stage(WorldStage::Terrain)) return;
 
@@ -672,6 +711,16 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
     // 2c. rivers: gradient descent from mountain sources carves V channels into the heightmap
     //     and the flow map; sinks above the water level become filled ponds (mountain lakes)
     carveRivers(w.heightmap, g, p, rng, w.flowmap, w.pondMask);
+    // geo import step 2: OSM lakes + rivers (flat lake surfaces, traced/carved river beds)
+    if (importFit && p.geoFeatures && p.importedTerrain && (p.geoRivers || p.geoLakes)) {
+        GeoFeatures water;
+        if (p.geoRivers) water.rivers = p.geoFeatures->rivers;
+        if (p.geoLakes) water.lakes = p.geoFeatures->lakes;
+        applyGeoWater(water, *p.importedTerrain, importFit->unitsPerMeter, w);
+    }
+    if (importFit && p.geoFeatures && p.importedTerrain && p.geoLanduse && !p.geoFeatures->landuse.empty())
+        applyGeoLanduse(*p.geoFeatures, *p.importedTerrain, w);
+    const bool geoLand = w.landuse.size() == static_cast<std::size_t>(g) * g;
     if (!stages.stage(WorldStage::Hydrology)) return;
 
     // 3. splatmap: per-cell material weights from height, slope and the erosion flow map.
@@ -712,8 +761,14 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
     rockHi = maxSlope * 0.95f;
     // snowline relative to the land above the water level (only the upper ~40 % of the land
     // relief carries snow; at waterLevel 0 this is the classic 0.58..0.8 band)
-    const float snowLo = 0.58f + 0.42f * std::min(0.9f, std::max(0.f, waterN)) * 0.5f;
-    const float snowHi = std::min(0.97f, snowLo + 0.22f);
+    float snowLo = 0.58f + 0.42f * std::min(0.9f, std::max(0.f, waterN)) * 0.5f;
+    float snowHi = std::min(0.97f, snowLo + 0.22f);
+    if (importFit) { // imported terrain: snowline at a real altitude (meters)
+        const float range = std::max(1e-3f, importFit->maxMeters - importFit->minMeters);
+        snowLo = (p.importedSnowlineMeters - importFit->minMeters) / range;
+        snowHi = (p.importedSnowlineMeters + 400.f - importFit->minMeters) / range;
+    }
+    const bool geoWater = w.waterMask.size() == static_cast<std::size_t>(g) * g;
     for (int j = 0; j < g; ++j)
         for (int i = 0; i < g; ++i) {
             const float h = hAt(i, j);
@@ -723,10 +778,26 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             float snow = smoothstep(snowLo, snowHi, h); // altitude-based snowline (heightmap is [0,1])
             // shore band + riverbeds; flow enters squared so only real channels turn sandy
             // (the normalized droplet flow is > 0 almost everywhere)
-            float sand = smoothstep(0.035f, 0.f, std::fabs(h - waterN)) + flow * flow * 0.6f;
+            // (imported terrain without water: no shore band along the lowest ground)
+            float sand = (importFit && waterN <= 0.f ? 0.f : smoothstep(0.035f, 0.f, std::fabs(h - waterN))) +
+                         flow * flow * 0.6f;
             sand = std::min(1.f, sand);
             float grass = std::min(1.f, std::max(0.f, 1.f - rock - snow - sand));
             if (h < waterN) grass *= 0.15f; // lake bed
+            if (geoLand) { // OSM land use: ground cover
+                switch (static_cast<GeoLanduse>(w.landuse[static_cast<std::size_t>(i) + g * j])) {
+                case GeoLanduse::Rock: rock = std::max(rock, 0.9f); grass *= 0.1f; break;
+                case GeoLanduse::Glacier: snow = 1.f; grass = 0.f; break;
+                case GeoLanduse::Built: rock = std::max(rock, 0.25f); grass *= 0.55f; break;
+                case GeoLanduse::Farmland: sand = std::max(sand, 0.25f); break;
+                case GeoLanduse::Wetland: sand = std::max(sand, 0.3f); break;
+                default: break;
+                }
+            }
+            if (geoWater && w.waterMask[static_cast<std::size_t>(i) + g * j]) { // OSM river / lake bed
+                grass = 0.f;
+                sand = 1.f;
+            }
             const std::size_t idx = (static_cast<std::size_t>(i) + g * j) * 4;
             w.splatmap[idx + 0] = static_cast<unsigned char>(grass * 255.f);
             w.splatmap[idx + 1] = static_cast<unsigned char>(std::min(1.f, rock) * 255.f);
@@ -771,6 +842,20 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 // overrides: steep slopes = rock, high altitude = snow
                 if (slopeMap[idx] > rockHi) b = Biome::Rock;
                 else if (h > snowHi) b = Biome::Snow;
+                if (geoLand) { // OSM land use overrides the climate lookup
+                    switch (static_cast<GeoLanduse>(w.landuse[idx])) {
+                    case GeoLanduse::Forest:
+                        if (b != Biome::Taiga && b != Biome::Jungle && b != Biome::Snow) b = Biome::Forest;
+                        break;
+                    case GeoLanduse::Meadow:
+                    case GeoLanduse::Farmland:
+                    case GeoLanduse::Built: b = Biome::Grassland; break;
+                    case GeoLanduse::Rock: b = Biome::Rock; break;
+                    case GeoLanduse::Glacier: b = Biome::Snow; break;
+                    default: break;
+                    }
+                }
+                if (geoWater && w.waterMask[idx]) b = Biome::Ocean; // OSM river / lake: open water
                 w.biome[idx] = static_cast<unsigned char>(b);
             }
     } else {
@@ -1156,7 +1241,11 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         }
     }
 
-    if (!specs.empty()) {
+    // geo import step 2: the OSM roads, kept as drawn; the settlement roads merge into them
+    std::vector<FixedRoad> geoRoads;
+    if (importFit && p.geoFeatures && p.importedTerrain && p.geoRoads)
+        geoRoads = geoFixedRoads(*p.geoFeatures, *p.importedTerrain, p.worldSize);
+    if (!specs.empty() || !geoRoads.empty()) {
         std::vector<RoadSite> sites;
         for (std::size_t i = 0; i < specs.size(); ++i)
             sites.push_back({specs[i].hub, specs[i].importance, static_cast<int>(i)});
@@ -1172,12 +1261,14 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         rin.biome = w.biome.empty() ? nullptr : &w.biome;
         rin.keepOut = keepOut.empty() ? nullptr : &keepOut;
         rin.sites = sites;
+        rin.fixedRoads = std::move(geoRoads);
+        rin.waterMask = w.waterMask.empty() ? nullptr : &w.waterMask;
         // Wohlstand/Tech-Level der Brücken = mittlere Siedlungs-Importance (reichere
         // Siedlungen -> Steinbogen/Fachwerk statt Holzsteg)
         RoadGenParams roadParams = p.roads;
         float techSum = 0.f;
         for (const RoadSite& rs : sites) techSum += rs.importance;
-        roadParams.bridges.techLevel = std::min(1.f, std::max(0.f, techSum / sites.size()));
+        if (!sites.empty()) roadParams.bridges.techLevel = std::min(1.f, std::max(0.f, techSum / sites.size()));
         RoadGenerator roadGen;
         RoadNetwork net = roadGen.generate(rin, roadParams);
         roadGen.carveTerrain(w.heightmap, net, roadParams); // bench + embankment into the terrain
@@ -1232,6 +1323,178 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         const float roadEdge = p.roads.highwayWidth * 0.5f + p.roads.shoulderWidth;
         struct Pad { fuhgl::math::Vec2 c; float r; };
         std::vector<Pad> pads;
+        // geo import step 3: the OSM building footprints. Small detached, nearly rectangular
+        // houses become HouseGenerator houses (oriented box of the footprint, area-preserving,
+        // front door toward the nearest road); everything else (row and block buildings, L/U
+        // shapes, large or tall buildings) is extruded from its real outline with
+        // buildFootprintBuilding() — party walls shared with a neighbor get no windows and a
+        // vertical gable. The procedural hamlet houses below keep off them (pads / blockers).
+        struct GeoFootprint {
+            std::vector<fuhgl::math::Vec2> ring; // world XZ, CCW, cleaned
+            std::vector<char> party;
+            const GeoBuilding* src = nullptr;
+            fuhgl::math::Vec2 front{0.f, 0.f};
+            std::uint32_t seed = 0;
+        };
+        std::vector<GeoFootprint> geoFootprints;
+        const float geoUpm = importFit && importFit->unitsPerMeter > 0.f ? importFit->unitsPerMeter : 1.f;
+        if (importFit && p.geoFeatures && p.importedTerrain && p.geoBuildings) {
+            const float upm = geoUpm;
+            const float halfW = 0.5f * p.worldSize * 0.995f;
+            // 1. world outlines
+            struct Cand { std::vector<fuhgl::math::Vec2> ring; const GeoBuilding* src; std::uint32_t idx; };
+            std::vector<Cand> cands;
+            std::uint32_t bi = 0;
+            for (const GeoBuilding& gb : p.geoFeatures->buildings) {
+                ++bi;
+                std::vector<fuhgl::math::Vec2> raw;
+                raw.reserve(gb.ring.size());
+                for (const auto& px : gb.ring) raw.push_back(importedPixelToWorld(*p.importedTerrain, p.worldSize, px));
+                if (raw.size() > 3 && dmath::hypot(raw.front().x - raw.back().x, raw.front().y - raw.back().y) < 1e-4f)
+                    raw.pop_back();
+                std::vector<fuhgl::math::Vec2> ring = cleanFootprint(raw, 0.3f * upm);
+                if (ring.size() < 3) continue;
+                if (footprintSignedArea(ring) < 6.f * upm * upm) continue; // too small for a house
+                bool inside = true;
+                for (const auto& v : ring)
+                    if (std::fabs(v.x) > halfW || std::fabs(v.y) > halfW) { inside = false; break; }
+                if (!inside) continue;
+                cands.push_back({std::move(ring), &gb, bi});
+            }
+            // 2. party walls: an edge that runs along another building's edge (3 samples, >= 2 hit)
+            const float tol = 0.6f * upm, bucket = 16.f * upm;
+            const int nb = std::max(1, static_cast<int>(p.worldSize / bucket) + 1);
+            std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> grid(static_cast<std::size_t>(nb) * nb);
+            auto bucketOf = [&](float v) { return std::min(nb - 1, std::max(0, static_cast<int>((v + 0.5f * p.worldSize) / bucket))); };
+            for (std::uint32_t ci = 0; ci < cands.size(); ++ci) {
+                const auto& r = cands[ci].ring;
+                for (std::uint32_t e = 0; e < r.size(); ++e) {
+                    const auto &a = r[e], &b = r[(e + 1) % r.size()];
+                    const int x0 = bucketOf(std::min(a.x, b.x) - tol), x1 = bucketOf(std::max(a.x, b.x) + tol);
+                    const int z0 = bucketOf(std::min(a.y, b.y) - tol), z1 = bucketOf(std::max(a.y, b.y) + tol);
+                    for (int z = z0; z <= z1; ++z)
+                        for (int x = x0; x <= x1; ++x) grid[static_cast<std::size_t>(x) + static_cast<std::size_t>(nb) * z].push_back({ci, e});
+                }
+            }
+            std::vector<std::vector<char>> party(cands.size());
+            for (std::uint32_t ci = 0; ci < cands.size(); ++ci) {
+                const auto& r = cands[ci].ring;
+                party[ci].assign(r.size(), 0);
+                for (std::size_t e = 0; e < r.size(); ++e) {
+                    const auto &a = r[e], &b = r[(e + 1) % r.size()];
+                    const float el = dmath::hypot(b.x - a.x, b.y - a.y);
+                    if (el < 1e-4f) continue;
+                    const float dx = (b.x - a.x) / el, dz = (b.y - a.y) / el;
+                    int hits = 0;
+                    for (int sIdx = 1; sIdx <= 3; ++sIdx) {
+                        const float t = 0.25f * sIdx;
+                        const float px = a.x + (b.x - a.x) * t, pz = a.y + (b.y - a.y) * t;
+                        bool hit = false;
+                        for (const auto& se : grid[static_cast<std::size_t>(bucketOf(px)) + static_cast<std::size_t>(nb) * bucketOf(pz)]) {
+                            if (se.first == ci) continue;
+                            const auto& o = cands[se.first].ring;
+                            const auto &c = o[se.second], &d = o[(se.second + 1) % o.size()];
+                            const float ex = d.x - c.x, ez = d.y - c.y;
+                            const float l2 = ex * ex + ez * ez;
+                            if (l2 < 1e-8f) continue;
+                            if (std::fabs(dx * ez - dz * ex) / std::sqrt(l2) > 0.3f) continue; // not parallel
+                            const float u = std::min(1.f, std::max(0.f, ((px - c.x) * ex + (pz - c.y) * ez) / l2));
+                            if (dmath::hypot(px - c.x - ex * u, pz - c.y - ez * u) <= tol) { hit = true; break; }
+                        }
+                        hits += hit ? 1 : 0;
+                    }
+                    party[ci][e] = hits >= 2 ? 1 : 0;
+                }
+            }
+            // 3. HouseGenerator house or footprint building
+            for (std::uint32_t ci = 0; ci < cands.size(); ++ci) {
+                const GeoBuilding& gb = *cands[ci].src;
+                const std::vector<fuhgl::math::Vec2>& ring = cands[ci].ring;
+                const std::uint32_t seed = p.seed ^ 0x6E0Bu ^ (cands[ci].idx * 2654435761u);
+                const float area = footprintSignedArea(ring);
+                const Obb2 ob = computeObb(ring);
+                const float hx = ob.center.x, hz = ob.center.y;
+                if (w.waterMask.size() == static_cast<std::size_t>(g) * g && w.waterMask[gridIdxAt(hx, hz)]) continue;
+                // front: down the road-distance gradient
+                float fx = 0.f, fz = 0.f;
+                if (!w.roadDistance.empty()) {
+                    const float e = std::max(1.f, cellWorld(p, g));
+                    fx = -(w.roadDistanceAt(hx + e, hz) - w.roadDistanceAt(hx - e, hz));
+                    fz = -(w.roadDistanceAt(hx, hz + e) - w.roadDistanceAt(hx, hz - e));
+                }
+                float lenU = 2.f * ob.halfU, lenV = 2.f * ob.halfV;
+                if (lenU < 1e-3f || lenV < 1e-3f) continue;
+                const int floors = geoBuildingFloors(gb);
+                const bool attached = std::any_of(party[ci].begin(), party[ci].end(), [](char c) { return c != 0; });
+                const float boxFill = area / (lenU * lenV);
+                const bool simpleHouse = !attached && boxFill >= 0.85f && area <= 220.f * upm * upm && floors <= 3 &&
+                                         gb.roofShape != "flat" && !p.geoFootprintBuildingsOnly;
+                if (!simpleHouse) {
+                    const float fl = dmath::hypot(fx, fz);
+                    GeoFootprint fp;
+                    fp.ring = ring;
+                    fp.party = party[ci];
+                    fp.src = &gb;
+                    fp.front = fl > 1e-6f ? fuhgl::math::Vec2{fx / fl, fz / fl} : fuhgl::math::Vec2{0.f, 0.f};
+                    fp.seed = seed;
+                    blockers.push_back(Blocker::polygon(ring));
+                    geoFootprints.push_back(std::move(fp));
+                    continue;
+                }
+                const float fill = std::sqrt(std::min(1.f, boxFill)); // same area
+                lenU = std::max(2.5f * upm, lenU * fill);
+                lenV = std::max(2.5f * upm, lenV * fill);
+                // front snapped to one of the four box sides
+                const fuhgl::math::Vec2 sides[4] = {ob.axisV, {-ob.axisV.x, -ob.axisV.y}, ob.axisU, {-ob.axisU.x, -ob.axisU.y}};
+                int best = 0;
+                float bestDot = -1e30f;
+                for (int k = 0; k < 4; ++k) {
+                    const float d = sides[k].x * fx + sides[k].y * fz;
+                    if (d > bestDot + 1e-6f) { bestDot = d; best = k; }
+                }
+                const fuhgl::math::Vec2 front = sides[best];
+                const bool alongU = best >= 2; // the door looks along U: depth = U, width = V
+                const float width = alongU ? lenV : lenU, depth = alongU ? lenU : lenV;
+                const std::size_t cidx = gridIdxAt(hx, hz);
+                BuildingContext ctx;
+                ctx.era = p.era;
+                ctx.temperature = w.temperature.empty() ? 0.5f : w.temperature[cidx];
+                ctx.humidity = w.humidity.empty() ? 0.5f : w.humidity[cidx];
+                ctx.precipitation = ctx.humidity;
+                ctx.wealth = std::min(1.f, std::max(0.f, 0.5f + noise.fbm2(hx * 0.01f + 3.1f, hz * 0.01f + 7.7f, 3,
+                                                                            Noise::Base::Simplex) * 0.35f));
+                ctx.density = floors >= 4 ? 0.8f : floors >= 3 ? 0.55f : 0.3f;
+                ctx.biome = w.biome.empty() ? -1 : w.biome[cidx];
+                const HouseStyle style = floors >= 6 ? HouseStyle::Highrise
+                                         : (floors >= 3 || gb.type == "apartments" || gb.type == "commercial" ||
+                                            gb.type == "retail") ? HouseStyle::Town
+                                                                 : HouseStyle::Village;
+                HouseGenerator::Params hp = HouseGenerator::randomParams(style, std::max(width, depth) / upm, seed, ctx);
+                hp.seed = seed;
+                hp.width = width / upm; // the generator works in meters
+                hp.depth = depth / upm;
+                hp.floors = floors;
+                hp.interior = p.geoBuildingInteriors;
+                const HouseMesh hm = houseGen.generate(hp);
+                PlacedMesh pm;
+                pm.mesh = hm.walls;
+                pm.detailMesh = hm.details;
+                pm.roofMesh = hm.roof;
+                pm.glassMesh = hm.glass;
+                pm.interiorMesh = hm.interior;
+                pm.doorMesh = hm.doors;
+                pm.roofType = static_cast<int>(hm.spec.roofType);
+                pm.facade = static_cast<int>(hm.spec.facade);
+                pm.roofMaterial = static_cast<int>(hm.spec.roofMaterial);
+                pm.position = {hx, 0.f, hz}; // y after the pads are leveled
+                pm.rotY = dmath::atan2(front.x, front.y);
+                pm.scale = upm;
+                w.buildings.push_back(std::move(pm));
+                const float r = 0.55f * std::sqrt(width * depth);
+                pads.push_back({{hx, hz}, r});
+                blockers.push_back(Blocker::disc({hx, hz}, 0.5f * dmath::hypot(width, depth)));
+            }
+        }
         for (std::size_t si = 0; si < specs.size(); ++si) {
             const SiteSpec& sp = specs[si];
             Settlement set;
@@ -1424,6 +1687,110 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 }
         }
         for (auto& b : w.buildings) b.position.y = w.heightAt(b.position.x, b.position.z);
+        // geo footprint buildings on the final terrain (no pad: the plinth follows the slope)
+        for (const GeoFootprint& fp : geoFootprints) {
+            const float upm = geoUpm;
+            fuhgl::math::Vec2 c{0.f, 0.f};
+            for (const auto& v : fp.ring) c = c + v;
+            c = c * (1.f / static_cast<float>(fp.ring.size()));
+            const float y0 = w.heightAt(c.x, c.y);
+            float gMin = 0.f, gMax = 0.f;
+            FootprintBuildingParams bp;
+            bp.ring.reserve(fp.ring.size());
+            for (const auto& v : fp.ring) {
+                const float dy = (w.heightAt(v.x, v.y) - y0) / upm;
+                gMin = std::min(gMin, dy);
+                gMax = std::max(gMax, dy);
+                bp.ring.push_back({(v.x - c.x) / upm, (v.y - c.y) / upm});
+            }
+            bp.partyWall = fp.party;
+            bp.groundMin = gMin;
+            bp.groundMax = gMax;
+            const GeoBuilding& gb = *fp.src;
+            const float areaM = footprintSignedArea(bp.ring);
+            Rng brng(fp.seed);
+            const auto is = [&](std::initializer_list<const char*> l) {
+                for (const char* t : l)
+                    if (gb.type == t) return true;
+                return false;
+            };
+            const bool industrial = is({"industrial", "warehouse", "manufacture", "hangar", "service", "storage_tank",
+                                        "transformer_tower", "train_station"});
+            const bool small = is({"garage", "garages", "shed", "carport", "hut", "roof", "kiosk", "toilets"});
+            const bool sacred = is({"church", "cathedral", "chapel", "religious"});
+            const bool shop = is({"retail", "commercial", "supermarket", "office"});
+            int floors = geoBuildingFloors(gb);
+            bp.floors = floors;
+            bp.floorHeight = industrial ? 4.5f : small ? 2.6f : floors >= 3 ? 3.25f : 3.0f;
+            bp.frontDir = fp.front;
+            bp.seed = fp.seed;
+            bp.windows = !small;
+            // roof: OSM roof:shape, else by type and size
+            bool flat = gb.roofShape == "flat";
+            if (gb.roofShape.empty())
+                flat = small || floors >= 6 || is({"supermarket"}) || ((industrial || shop) && areaM > 1200.f) ||
+                       areaM > 3000.f;
+            bp.roof = flat ? RoofType::Flat : RoofType::Hipped;
+            bp.roofPitchDeg = sacred ? 55.f : industrial ? 18.f : 36.f + 10.f * brng.nextf();
+            // materials: painted plaster, some clinker brick, concrete slabs for high-rises
+            static const fuhgl::math::Vec3 paint[8] = {
+                {0.93f, 0.88f, 0.76f}, {0.90f, 0.80f, 0.60f}, {0.86f, 0.85f, 0.82f}, {0.95f, 0.90f, 0.70f},
+                {0.92f, 0.79f, 0.69f}, {0.95f, 0.94f, 0.91f}, {0.81f, 0.85f, 0.75f}, {0.81f, 0.84f, 0.88f}};
+            const float roll = brng.nextf();
+            if (floors >= 6) {
+                bp.facade = FacadeMaterial::Concrete;
+                bp.wallTint = fuhgl::math::Vec3{0.92f, 0.91f, 0.88f} * (0.92f + 0.12f * brng.nextf());
+            } else if (sacred) {
+                bp.facade = FacadeMaterial::Stone;
+                bp.wallTint = {0.95f, 0.93f, 0.88f};
+            } else if (industrial ? roll < 0.55f : roll < 0.18f) {
+                bp.facade = FacadeMaterial::Brick;
+                bp.wallTint = fuhgl::math::Vec3{1.f, 0.97f, 0.93f} * (0.9f + 0.15f * brng.nextf());
+            } else if (industrial || small) {
+                bp.facade = FacadeMaterial::Concrete;
+                bp.wallTint = fuhgl::math::Vec3{0.88f, 0.87f, 0.84f} * (0.9f + 0.12f * brng.nextf());
+            } else {
+                bp.facade = FacadeMaterial::Plaster;
+                bp.wallTint = paint[brng.next() % 8u] * (0.96f + 0.06f * brng.nextf());
+            }
+            if (flat) bp.roofMaterial = small || industrial ? RoofMaterial::Metal : RoofMaterial::Membrane;
+            else if (sacred) bp.roofMaterial = RoofMaterial::Slate;
+            else if (industrial) bp.roofMaterial = RoofMaterial::Metal;
+            else bp.roofMaterial = brng.nextf() < 0.45f ? RoofMaterial::Slate : RoofMaterial::ClayTiles;
+            if (flat && bp.roofMaterial == RoofMaterial::Metal) bp.roofMaterial = RoofMaterial::Membrane;
+            bp.roofTint = fuhgl::math::Vec3{1.f, 1.f, 1.f} * (0.86f + 0.2f * brng.nextf());
+            bp.trimColor = bp.facade == FacadeMaterial::Plaster ? fuhgl::math::Vec3{0.95f, 0.94f, 0.90f}
+                                                                 : fuhgl::math::Vec3{0.80f, 0.79f, 0.76f};
+            bp.shopFront = shop || (floors >= 3 && !industrial && brng.nextf() < 0.3f &&
+                                    w.roadDistanceAt(c.x, c.y) < 14.f * upm);
+            const FootprintBuildingMesh fm = buildFootprintBuilding(bp);
+            if (fm.walls.vertexCount() == 0) continue;
+            PlacedMesh pm;
+            pm.mesh = fm.walls;
+            pm.roofMesh = fm.roof;
+            pm.detailMesh = fm.details;
+            pm.glassMesh = fm.glass;
+            pm.roofType = static_cast<int>(fm.pitched ? RoofType::Hipped : RoofType::Flat);
+            pm.facade = static_cast<int>(bp.facade);
+            pm.roofMaterial = static_cast<int>(bp.roofMaterial);
+            pm.position = {c.x, y0, c.y};
+            pm.scale = upm;
+            w.buildings.push_back(std::move(pm));
+            // no grass through the floor: trampled / paved ground inside the outline
+            float bx0 = 1e30f, bx1 = -1e30f, bz0 = 1e30f, bz1 = -1e30f;
+            for (const auto& v : fp.ring) {
+                bx0 = std::min(bx0, v.x); bx1 = std::max(bx1, v.x);
+                bz0 = std::min(bz0, v.y); bz1 = std::max(bz1, v.y);
+            }
+            const Blocker inside = Blocker::polygon(fp.ring);
+            const std::size_t i0 = gridIdxAt(bx0, bz0), i1 = gridIdxAt(bx1, bz1);
+            for (int j = static_cast<int>(i0 / g); j <= static_cast<int>(i1 / g); ++j)
+                for (int i = static_cast<int>(i0 % g); i <= static_cast<int>(i1 % g); ++i) {
+                    const auto xz = cellPos(i, j);
+                    if (inside.contains(xz.x, xz.y, 0.f))
+                        w.splatmap[(static_cast<std::size_t>(i) + g * j) * 4 + 0] = 0;
+                }
+        }
         for (auto& b : w.landmarks) b.position.y = w.heightAt(b.position.x, b.position.z) - 0.1f;
         // no grass under the city plates (the plate covers the terrain; grass would poke through)
         for (const auto& pc : w.cities)
@@ -1482,8 +1849,22 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             if (b.contains(x, z, margin)) return true;
         return false;
     };
+    // geo import: any of the 4 cells around (x, z) is OSM river / lake water
+    auto geoWet = [&](float x, float z) {
+        if (w.waterMask.empty()) return false;
+        const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
+        const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
+        const int i0 = static_cast<int>(u), j0 = static_cast<int>(v);
+        for (int dj = 0; dj <= 1; ++dj)
+            for (int di = 0; di <= 1; ++di) {
+                const int i = std::min(g - 1, i0 + di), j = std::min(g - 1, j0 + dj);
+                if (w.waterMask[static_cast<std::size_t>(i) + g * static_cast<std::size_t>(j)]) return true;
+            }
+        return false;
+    };
     auto grassWeight = [&](float x, float z) {
         if (w.heightAt(x, z) < w.waterLevelWorld + 0.3f) return 0.f;
+        if (geoWet(x, z)) return 0.f;
         const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
         const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
         const std::size_t idx = (static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v)) * 4;
@@ -1500,11 +1881,35 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         else if (b == static_cast<int>(Biome::Snow) || b == static_cast<int>(Biome::Rock)) wgt *= 0.05f;
         return wgt;
     };
+    // geo import: OSM land use sets how wooded a place is (trees: forest >> scrub > unmapped >
+    // gardens of built-up areas > meadows/fields; bushes: scrub and forest understory)
+    auto landuseAt = [&](float x, float z) -> GeoLanduse {
+        if (w.landuse.empty()) return GeoLanduse::None;
+        const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
+        const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
+        return static_cast<GeoLanduse>(w.landuse[static_cast<std::size_t>(u + 0.5f) + g * static_cast<std::size_t>(v + 0.5f)]);
+    };
+    auto treeWeight = [&](float x, float z) {
+        const float wgt = grassWeight(x, z);
+        if (w.landuse.empty() || wgt <= 0.f) return wgt;
+        switch (landuseAt(x, z)) {
+        case GeoLanduse::Forest: return wgt;
+        case GeoLanduse::Scrub: return wgt * 0.45f;
+        case GeoLanduse::Built: return wgt * 0.3f;
+        case GeoLanduse::Meadow: return wgt * 0.12f;
+        case GeoLanduse::Farmland: return wgt * 0.02f;
+        case GeoLanduse::Wetland: return wgt * 0.15f;
+        case GeoLanduse::Rock:
+        case GeoLanduse::Glacier: return 0.f;
+        default: return wgt * 0.35f;
+        }
+    };
     auto rockWeight = [&](float x, float z) {
         const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
         const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
         const std::size_t idx = (static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v)) * 4;
         if (blocked(x, z, 1.f)) return 0.f;
+        if (geoWet(x, z)) return 0.f;
         const float road = roadMaskAt(x, z);
         if (road >= GeneratedWorld::kVegetationRoadMaskLimit) return 0.f; // never on the road
         return w.splatmap[idx + 1] / 255.f * (1.f - road);
@@ -1545,6 +1950,16 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
     // bushes: grassland + forest edges / understory (near trees) + weeds at the road rim
     auto bushWeight = [&](float x, float z) {
         float wgt = grassWeight(x, z);
+        if (!w.landuse.empty() && wgt > 0.f) {
+            switch (landuseAt(x, z)) {
+            case GeoLanduse::Scrub: break;
+            case GeoLanduse::Forest: wgt *= 0.6f; break;
+            case GeoLanduse::Built: wgt *= 0.4f; break; // garden hedges and shrubs
+            case GeoLanduse::Meadow: wgt *= 0.15f; break;
+            case GeoLanduse::Farmland: wgt *= 0.05f; break;
+            default: wgt *= 0.5f; break;
+            }
+        }
         const float m = roadMaskAt(x, z);
         if (m > 0.02f && m < 0.55f && !blocked(x, z, 0.6f)) wgt += 0.20f;
         if (wgt > 0.f) {
@@ -1587,7 +2002,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         pm.scale = std::max(vp.scale, 1e-3f) / it->second.second; // relative to the baked size
     };
     {
-        const auto treePts = poissonScatter(half, p.treeMinDist, p.treeCount, grassWeight, rng);
+        const auto treePts = poissonScatter(half, p.treeMinDist, p.treeCount, treeWeight, rng);
         // local stand density: neighbours within 3x the min spacing (open meadow tree ~0,
         // closed forest ~1) — drives self-pruning, crown base and crown width per tree
         const float nr = p.treeMinDist * 3.f;
@@ -2458,12 +2873,26 @@ GeneratedWorld generateWorld(const WorldGenParams& paramsIn, WorldGenReport* rep
     w.mode = params.mode;
     w.seed = params.seed;
     if (report) *report = WorldGenReport{};
+    // geo import: fit the measured heightmap to the grid; its height range and water level
+    // become the terrain height / water level every later stage reads
+    ImportedTerrainFit fit;
+    const bool useImport = params.mode != WorldGenParams::Mode::City && params.importedTerrain &&
+                           params.importedTerrain->valid();
+    if (useImport) {
+        fit = fitImportedTerrain(*params.importedTerrain, params.terrainGrid, params.worldSize,
+                                 params.importedVerticalExaggeration, params.importedWaterMeters,
+                                 params.terrainHeight);
+        params.terrainGrid = fit.grid;
+        params.terrainHeight = fit.heightScale;
+        params.waterLevel = fit.waterLevel;
+        params.lakeRadius = 0.f;
+    }
     StageRunner stages{params, w, report};
     if (params.mode == WorldGenParams::Mode::City) {
         generateCity(params, w);
         stages.stage(WorldStage::City);
     } else {
-        generateLandscape(params, w, stages);
+        generateLandscape(params, w, stages, useImport ? &fit : nullptr);
     }
     return w;
 }

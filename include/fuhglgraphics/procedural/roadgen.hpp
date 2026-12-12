@@ -62,6 +62,20 @@ struct RoadSite {
     int id = 0;                      ///< caller id (settlement index), echoed in RoadPath::fromSite
 };
 
+/// @brief A road whose course is given (e.g. from OpenStreetMap): generate() keeps it as drawn
+/// (spline-resampled, no curve-radius clamp, no A*) and routes the procedural roads onto it.
+struct FixedRoad {
+    RoadClass cls = RoadClass::Country;
+    std::vector<fuhgl::math::Vec2> points; ///< world XZ polyline
+    /// Optional, aligned with `points`: 1 = the road is a bridge there (deck over water/valley).
+    std::vector<char> bridge;
+    /// Paved street (asphalt in the modern era, cobble/slabs before): crowned profile, no
+    /// wheel ruts, no milestones. Highways are always paved.
+    bool paved = false;
+    /// Full road width in world units for Country/Trail roads (0 = the class width).
+    float width = 0.f;
+};
+
 /// @brief Terrain input for the road generator. Heightmap is normalized [0,1], row-major
 /// (index = x + gridW*z), world rect centered at the origin. `flow` is the erosion/river
 /// flow accumulation [0,1] (ford detection + swamp cost), `biome` the optional per-cell
@@ -81,6 +95,12 @@ struct RoadInput {
     /// (e.g. a city gate) instead of cutting through the blocks.
     const std::vector<float>* keepOut = nullptr;
     std::vector<RoadSite> sites;     ///< points of interest to connect
+    /// Roads with a given course (geo import), routed before the hierarchy; the procedural
+    /// roads merge into them (existing-road discount). Empty = unchanged behavior.
+    std::vector<FixedRoad> fixedRoads;
+    /// Optional gridW*gridH mask: cells != 0 are water although above `waterLevel` (rivers and
+    /// lakes of a geo import) — A* crosses them only as a bridge, desire paths never end there.
+    const std::vector<unsigned char>* waterMask = nullptr;
 };
 
 /// @brief Konstruktionsweise einer Bruecke — gewaehlt aus Spannweite, Wohlstand/Tech-Level
@@ -213,8 +233,15 @@ struct RoadPath {
     std::vector<char> bridge;              ///< aligned with `points`
     std::vector<BridgeSpan> spans;         ///< analyzed bridge runs (anchors, span, type) — see
                                            ///< BridgeGenerator::analyzeRuns(), filled by generate()
+    bool paved = false;                    ///< see FixedRoad::paved (procedural roads: false)
+    float width = 0.f;                     ///< see FixedRoad::width (0 = class width)
     float length() const;
 };
+
+/// @brief Half width of a path's carriageway (class width, or RoadPath::width for
+/// Country/Trail roads) and of its corridor incl. highway shoulders.
+float roadPathHalfWidth(const RoadGenParams& p, const RoadPath& path);
+float roadCorridorHalfWidth(const RoadGenParams& p, const RoadPath& path);
 
 /// @brief A prop placed along a road (milestone / lantern / sign / guard wall / bridge
 /// entrance props) as local mesh + placement; the caller wraps it into a scene PlacedMesh.
