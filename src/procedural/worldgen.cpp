@@ -11,6 +11,7 @@
 #include <fuhglgraphics/procedural/heightmap_import.hpp>
 #include <fuhglgraphics/procedural/geo_features.hpp>
 #include <fuhglgraphics/procedural/citygen.hpp>
+#include <fuhglgraphics/procedural/footprint_building.hpp>
 #include <fuhglgraphics/procedural/landmarks.hpp>
 
 #include <fuhglgraphics/procedural/plant.hpp>
@@ -24,6 +25,7 @@
 #include <atomic>
 #include <chrono>
 #include <map>
+#include <memory>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -242,12 +244,39 @@ void repairRoadConnectivity(std::vector<WfcCell>& cells, const std::vector<WfcTi
 /// pad) or an axis-aligned rect (city plate).
 struct Blocker {
     fuhgl::math::Vec2 c{0.f, 0.f};
-    float hx = 0.f, hz = 0.f; ///< rect half extents (rect) / radius in hx (disc)
+    float hx = 0.f, hz = 0.f; ///< rect half extents (rect, polygon bounds) / radius in hx (disc)
     bool isRect = false;
-    static Blocker disc(const fuhgl::math::Vec2& c, float r) { return {c, r, r, false}; }
-    static Blocker rect(const fuhgl::math::Vec2& c, float hx, float hz) { return {c, hx, hz, true}; }
+    /// optional polygon (geo footprint buildings): c/hx/hz are its bounding box
+    std::shared_ptr<const std::vector<fuhgl::math::Vec2>> poly = nullptr;
+    static Blocker disc(const fuhgl::math::Vec2& c, float r) { return {c, r, r, false, nullptr}; }
+    static Blocker rect(const fuhgl::math::Vec2& c, float hx, float hz) { return {c, hx, hz, true, nullptr}; }
+    static Blocker polygon(std::vector<fuhgl::math::Vec2> ring) {
+        float x0 = 1e30f, x1 = -1e30f, z0 = 1e30f, z1 = -1e30f;
+        for (const auto& v : ring) {
+            x0 = std::min(x0, v.x); x1 = std::max(x1, v.x);
+            z0 = std::min(z0, v.y); z1 = std::max(z1, v.y);
+        }
+        return {{0.5f * (x0 + x1), 0.5f * (z0 + z1)}, 0.5f * (x1 - x0), 0.5f * (z1 - z0), true,
+                std::make_shared<const std::vector<fuhgl::math::Vec2>>(std::move(ring))};
+    }
     bool contains(float x, float z, float margin) const {
-        if (isRect) return std::fabs(x - c.x) <= hx + margin && std::fabs(z - c.y) <= hz + margin;
+        if (isRect && !(std::fabs(x - c.x) <= hx + margin && std::fabs(z - c.y) <= hz + margin)) return false;
+        if (poly) {
+            const auto& r = *poly;
+            bool in = false;
+            for (std::size_t i = 0, j = r.size() - 1; i < r.size(); j = i++) {
+                const auto &a = r[i], &b = r[j];
+                if ((a.y > z) != (b.y > z) && x < (b.x - a.x) * (z - a.y) / (b.y - a.y) + a.x) in = !in;
+                if (margin > 0.f) { // within `margin` of an edge
+                    const float ex = b.x - a.x, ez = b.y - a.y;
+                    const float l2 = ex * ex + ez * ez;
+                    const float t = l2 > 0.f ? std::min(1.f, std::max(0.f, ((x - a.x) * ex + (z - a.y) * ez) / l2)) : 0.f;
+                    if (dmath::hypot(x - a.x - ex * t, z - a.y - ez * t) <= margin) return true;
+                }
+            }
+            return in;
+        }
+        if (isRect) return true;
         return dmath::hypot(x - c.x, z - c.y) <= hx + margin;
     }
 };
@@ -1294,45 +1323,128 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         const float roadEdge = p.roads.highwayWidth * 0.5f + p.roads.shoulderWidth;
         struct Pad { fuhgl::math::Vec2 c; float r; };
         std::vector<Pad> pads;
-        // geo import step 3: the OSM building footprints as HouseGenerator houses — oriented
-        // box of the footprint (area-preserving), storeys from the OSM tags, front door toward
-        // the nearest road; the procedural hamlet houses below keep off them (pads)
+        // geo import step 3: the OSM building footprints. Small detached, nearly rectangular
+        // houses become HouseGenerator houses (oriented box of the footprint, area-preserving,
+        // front door toward the nearest road); everything else (row and block buildings, L/U
+        // shapes, large or tall buildings) is extruded from its real outline with
+        // buildFootprintBuilding() — party walls shared with a neighbor get no windows and a
+        // vertical gable. The procedural hamlet houses below keep off them (pads / blockers).
+        struct GeoFootprint {
+            std::vector<fuhgl::math::Vec2> ring; // world XZ, CCW, cleaned
+            std::vector<char> party;
+            const GeoBuilding* src = nullptr;
+            fuhgl::math::Vec2 front{0.f, 0.f};
+            std::uint32_t seed = 0;
+        };
+        std::vector<GeoFootprint> geoFootprints;
+        const float geoUpm = importFit && importFit->unitsPerMeter > 0.f ? importFit->unitsPerMeter : 1.f;
         if (importFit && p.geoFeatures && p.importedTerrain && p.geoBuildings) {
-            const float upm = importFit->unitsPerMeter > 0.f ? importFit->unitsPerMeter : 1.f;
+            const float upm = geoUpm;
             const float halfW = 0.5f * p.worldSize * 0.995f;
+            // 1. world outlines
+            struct Cand { std::vector<fuhgl::math::Vec2> ring; const GeoBuilding* src; std::uint32_t idx; };
+            std::vector<Cand> cands;
             std::uint32_t bi = 0;
             for (const GeoBuilding& gb : p.geoFeatures->buildings) {
                 ++bi;
-                std::vector<fuhgl::math::Vec2> ring;
-                ring.reserve(gb.ring.size());
-                for (const auto& px : gb.ring) ring.push_back(importedPixelToWorld(*p.importedTerrain, p.worldSize, px));
-                if (ring.size() > 3 && dmath::hypot(ring.front().x - ring.back().x, ring.front().y - ring.back().y) < 1e-4f)
-                    ring.pop_back();
+                std::vector<fuhgl::math::Vec2> raw;
+                raw.reserve(gb.ring.size());
+                for (const auto& px : gb.ring) raw.push_back(importedPixelToWorld(*p.importedTerrain, p.worldSize, px));
+                if (raw.size() > 3 && dmath::hypot(raw.front().x - raw.back().x, raw.front().y - raw.back().y) < 1e-4f)
+                    raw.pop_back();
+                std::vector<fuhgl::math::Vec2> ring = cleanFootprint(raw, 0.3f * upm);
                 if (ring.size() < 3) continue;
-                float area = 0.f;
-                for (std::size_t k = 0; k < ring.size(); ++k) {
-                    const auto& a = ring[k];
-                    const auto& b = ring[(k + 1) % ring.size()];
-                    area += a.x * b.y - b.x * a.y;
+                if (footprintSignedArea(ring) < 6.f * upm * upm) continue; // too small for a house
+                bool inside = true;
+                for (const auto& v : ring)
+                    if (std::fabs(v.x) > halfW || std::fabs(v.y) > halfW) { inside = false; break; }
+                if (!inside) continue;
+                cands.push_back({std::move(ring), &gb, bi});
+            }
+            // 2. party walls: an edge that runs along another building's edge (3 samples, >= 2 hit)
+            const float tol = 0.6f * upm, bucket = 16.f * upm;
+            const int nb = std::max(1, static_cast<int>(p.worldSize / bucket) + 1);
+            std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> grid(static_cast<std::size_t>(nb) * nb);
+            auto bucketOf = [&](float v) { return std::min(nb - 1, std::max(0, static_cast<int>((v + 0.5f * p.worldSize) / bucket))); };
+            for (std::uint32_t ci = 0; ci < cands.size(); ++ci) {
+                const auto& r = cands[ci].ring;
+                for (std::uint32_t e = 0; e < r.size(); ++e) {
+                    const auto &a = r[e], &b = r[(e + 1) % r.size()];
+                    const int x0 = bucketOf(std::min(a.x, b.x) - tol), x1 = bucketOf(std::max(a.x, b.x) + tol);
+                    const int z0 = bucketOf(std::min(a.y, b.y) - tol), z1 = bucketOf(std::max(a.y, b.y) + tol);
+                    for (int z = z0; z <= z1; ++z)
+                        for (int x = x0; x <= x1; ++x) grid[static_cast<std::size_t>(x) + static_cast<std::size_t>(nb) * z].push_back({ci, e});
                 }
-                area = std::fabs(area) * 0.5f;
-                if (area < 6.f * upm * upm) continue; // too small for a house
+            }
+            std::vector<std::vector<char>> party(cands.size());
+            for (std::uint32_t ci = 0; ci < cands.size(); ++ci) {
+                const auto& r = cands[ci].ring;
+                party[ci].assign(r.size(), 0);
+                for (std::size_t e = 0; e < r.size(); ++e) {
+                    const auto &a = r[e], &b = r[(e + 1) % r.size()];
+                    const float el = dmath::hypot(b.x - a.x, b.y - a.y);
+                    if (el < 1e-4f) continue;
+                    const float dx = (b.x - a.x) / el, dz = (b.y - a.y) / el;
+                    int hits = 0;
+                    for (int sIdx = 1; sIdx <= 3; ++sIdx) {
+                        const float t = 0.25f * sIdx;
+                        const float px = a.x + (b.x - a.x) * t, pz = a.y + (b.y - a.y) * t;
+                        bool hit = false;
+                        for (const auto& se : grid[static_cast<std::size_t>(bucketOf(px)) + static_cast<std::size_t>(nb) * bucketOf(pz)]) {
+                            if (se.first == ci) continue;
+                            const auto& o = cands[se.first].ring;
+                            const auto &c = o[se.second], &d = o[(se.second + 1) % o.size()];
+                            const float ex = d.x - c.x, ez = d.y - c.y;
+                            const float l2 = ex * ex + ez * ez;
+                            if (l2 < 1e-8f) continue;
+                            if (std::fabs(dx * ez - dz * ex) / std::sqrt(l2) > 0.3f) continue; // not parallel
+                            const float u = std::min(1.f, std::max(0.f, ((px - c.x) * ex + (pz - c.y) * ez) / l2));
+                            if (dmath::hypot(px - c.x - ex * u, pz - c.y - ez * u) <= tol) { hit = true; break; }
+                        }
+                        hits += hit ? 1 : 0;
+                    }
+                    party[ci][e] = hits >= 2 ? 1 : 0;
+                }
+            }
+            // 3. HouseGenerator house or footprint building
+            for (std::uint32_t ci = 0; ci < cands.size(); ++ci) {
+                const GeoBuilding& gb = *cands[ci].src;
+                const std::vector<fuhgl::math::Vec2>& ring = cands[ci].ring;
+                const std::uint32_t seed = p.seed ^ 0x6E0Bu ^ (cands[ci].idx * 2654435761u);
+                const float area = footprintSignedArea(ring);
                 const Obb2 ob = computeObb(ring);
-                if (std::fabs(ob.center.x) > halfW || std::fabs(ob.center.y) > halfW) continue;
-                float lenU = 2.f * ob.halfU, lenV = 2.f * ob.halfV;
-                if (lenU < 1e-3f || lenV < 1e-3f) continue;
-                const float fill = std::sqrt(std::min(1.f, area / (lenU * lenV))); // L-shapes: same area
-                lenU = std::max(2.5f * upm, lenU * fill);
-                lenV = std::max(2.5f * upm, lenV * fill);
                 const float hx = ob.center.x, hz = ob.center.y;
                 if (w.waterMask.size() == static_cast<std::size_t>(g) * g && w.waterMask[gridIdxAt(hx, hz)]) continue;
-                // front: down the road-distance gradient, snapped to one of the four box sides
+                // front: down the road-distance gradient
                 float fx = 0.f, fz = 0.f;
                 if (!w.roadDistance.empty()) {
                     const float e = std::max(1.f, cellWorld(p, g));
                     fx = -(w.roadDistanceAt(hx + e, hz) - w.roadDistanceAt(hx - e, hz));
                     fz = -(w.roadDistanceAt(hx, hz + e) - w.roadDistanceAt(hx, hz - e));
                 }
+                float lenU = 2.f * ob.halfU, lenV = 2.f * ob.halfV;
+                if (lenU < 1e-3f || lenV < 1e-3f) continue;
+                const int floors = geoBuildingFloors(gb);
+                const bool attached = std::any_of(party[ci].begin(), party[ci].end(), [](char c) { return c != 0; });
+                const float boxFill = area / (lenU * lenV);
+                const bool simpleHouse = !attached && boxFill >= 0.85f && area <= 220.f * upm * upm && floors <= 3 &&
+                                         gb.roofShape != "flat" && !p.geoFootprintBuildingsOnly;
+                if (!simpleHouse) {
+                    const float fl = dmath::hypot(fx, fz);
+                    GeoFootprint fp;
+                    fp.ring = ring;
+                    fp.party = party[ci];
+                    fp.src = &gb;
+                    fp.front = fl > 1e-6f ? fuhgl::math::Vec2{fx / fl, fz / fl} : fuhgl::math::Vec2{0.f, 0.f};
+                    fp.seed = seed;
+                    blockers.push_back(Blocker::polygon(ring));
+                    geoFootprints.push_back(std::move(fp));
+                    continue;
+                }
+                const float fill = std::sqrt(std::min(1.f, boxFill)); // same area
+                lenU = std::max(2.5f * upm, lenU * fill);
+                lenV = std::max(2.5f * upm, lenV * fill);
+                // front snapped to one of the four box sides
                 const fuhgl::math::Vec2 sides[4] = {ob.axisV, {-ob.axisV.x, -ob.axisV.y}, ob.axisU, {-ob.axisU.x, -ob.axisU.y}};
                 int best = 0;
                 float bestDot = -1e30f;
@@ -1343,7 +1455,6 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 const fuhgl::math::Vec2 front = sides[best];
                 const bool alongU = best >= 2; // the door looks along U: depth = U, width = V
                 const float width = alongU ? lenV : lenU, depth = alongU ? lenU : lenV;
-                const int floors = geoBuildingFloors(gb);
                 const std::size_t cidx = gridIdxAt(hx, hz);
                 BuildingContext ctx;
                 ctx.era = p.era;
@@ -1358,7 +1469,6 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                                          : (floors >= 3 || gb.type == "apartments" || gb.type == "commercial" ||
                                             gb.type == "retail") ? HouseStyle::Town
                                                                  : HouseStyle::Village;
-                const std::uint32_t seed = p.seed ^ 0x6E0Bu ^ (bi * 2654435761u);
                 HouseGenerator::Params hp = HouseGenerator::randomParams(style, std::max(width, depth) / upm, seed, ctx);
                 hp.seed = seed;
                 hp.width = width / upm; // the generator works in meters
@@ -1577,6 +1687,110 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 }
         }
         for (auto& b : w.buildings) b.position.y = w.heightAt(b.position.x, b.position.z);
+        // geo footprint buildings on the final terrain (no pad: the plinth follows the slope)
+        for (const GeoFootprint& fp : geoFootprints) {
+            const float upm = geoUpm;
+            fuhgl::math::Vec2 c{0.f, 0.f};
+            for (const auto& v : fp.ring) c = c + v;
+            c = c * (1.f / static_cast<float>(fp.ring.size()));
+            const float y0 = w.heightAt(c.x, c.y);
+            float gMin = 0.f, gMax = 0.f;
+            FootprintBuildingParams bp;
+            bp.ring.reserve(fp.ring.size());
+            for (const auto& v : fp.ring) {
+                const float dy = (w.heightAt(v.x, v.y) - y0) / upm;
+                gMin = std::min(gMin, dy);
+                gMax = std::max(gMax, dy);
+                bp.ring.push_back({(v.x - c.x) / upm, (v.y - c.y) / upm});
+            }
+            bp.partyWall = fp.party;
+            bp.groundMin = gMin;
+            bp.groundMax = gMax;
+            const GeoBuilding& gb = *fp.src;
+            const float areaM = footprintSignedArea(bp.ring);
+            Rng brng(fp.seed);
+            const auto is = [&](std::initializer_list<const char*> l) {
+                for (const char* t : l)
+                    if (gb.type == t) return true;
+                return false;
+            };
+            const bool industrial = is({"industrial", "warehouse", "manufacture", "hangar", "service", "storage_tank",
+                                        "transformer_tower", "train_station"});
+            const bool small = is({"garage", "garages", "shed", "carport", "hut", "roof", "kiosk", "toilets"});
+            const bool sacred = is({"church", "cathedral", "chapel", "religious"});
+            const bool shop = is({"retail", "commercial", "supermarket", "office"});
+            int floors = geoBuildingFloors(gb);
+            bp.floors = floors;
+            bp.floorHeight = industrial ? 4.5f : small ? 2.6f : floors >= 3 ? 3.25f : 3.0f;
+            bp.frontDir = fp.front;
+            bp.seed = fp.seed;
+            bp.windows = !small;
+            // roof: OSM roof:shape, else by type and size
+            bool flat = gb.roofShape == "flat";
+            if (gb.roofShape.empty())
+                flat = small || floors >= 6 || is({"supermarket"}) || ((industrial || shop) && areaM > 1200.f) ||
+                       areaM > 3000.f;
+            bp.roof = flat ? RoofType::Flat : RoofType::Hipped;
+            bp.roofPitchDeg = sacred ? 55.f : industrial ? 18.f : 36.f + 10.f * brng.nextf();
+            // materials: painted plaster, some clinker brick, concrete slabs for high-rises
+            static const fuhgl::math::Vec3 paint[8] = {
+                {0.93f, 0.88f, 0.76f}, {0.90f, 0.80f, 0.60f}, {0.86f, 0.85f, 0.82f}, {0.95f, 0.90f, 0.70f},
+                {0.92f, 0.79f, 0.69f}, {0.95f, 0.94f, 0.91f}, {0.81f, 0.85f, 0.75f}, {0.81f, 0.84f, 0.88f}};
+            const float roll = brng.nextf();
+            if (floors >= 6) {
+                bp.facade = FacadeMaterial::Concrete;
+                bp.wallTint = fuhgl::math::Vec3{0.92f, 0.91f, 0.88f} * (0.92f + 0.12f * brng.nextf());
+            } else if (sacred) {
+                bp.facade = FacadeMaterial::Stone;
+                bp.wallTint = {0.95f, 0.93f, 0.88f};
+            } else if (industrial ? roll < 0.55f : roll < 0.18f) {
+                bp.facade = FacadeMaterial::Brick;
+                bp.wallTint = fuhgl::math::Vec3{1.f, 0.97f, 0.93f} * (0.9f + 0.15f * brng.nextf());
+            } else if (industrial || small) {
+                bp.facade = FacadeMaterial::Concrete;
+                bp.wallTint = fuhgl::math::Vec3{0.88f, 0.87f, 0.84f} * (0.9f + 0.12f * brng.nextf());
+            } else {
+                bp.facade = FacadeMaterial::Plaster;
+                bp.wallTint = paint[brng.next() % 8u] * (0.96f + 0.06f * brng.nextf());
+            }
+            if (flat) bp.roofMaterial = small || industrial ? RoofMaterial::Metal : RoofMaterial::Membrane;
+            else if (sacred) bp.roofMaterial = RoofMaterial::Slate;
+            else if (industrial) bp.roofMaterial = RoofMaterial::Metal;
+            else bp.roofMaterial = brng.nextf() < 0.45f ? RoofMaterial::Slate : RoofMaterial::ClayTiles;
+            if (flat && bp.roofMaterial == RoofMaterial::Metal) bp.roofMaterial = RoofMaterial::Membrane;
+            bp.roofTint = fuhgl::math::Vec3{1.f, 1.f, 1.f} * (0.86f + 0.2f * brng.nextf());
+            bp.trimColor = bp.facade == FacadeMaterial::Plaster ? fuhgl::math::Vec3{0.95f, 0.94f, 0.90f}
+                                                                 : fuhgl::math::Vec3{0.80f, 0.79f, 0.76f};
+            bp.shopFront = shop || (floors >= 3 && !industrial && brng.nextf() < 0.3f &&
+                                    w.roadDistanceAt(c.x, c.y) < 14.f * upm);
+            const FootprintBuildingMesh fm = buildFootprintBuilding(bp);
+            if (fm.walls.vertexCount() == 0) continue;
+            PlacedMesh pm;
+            pm.mesh = fm.walls;
+            pm.roofMesh = fm.roof;
+            pm.detailMesh = fm.details;
+            pm.glassMesh = fm.glass;
+            pm.roofType = static_cast<int>(fm.pitched ? RoofType::Hipped : RoofType::Flat);
+            pm.facade = static_cast<int>(bp.facade);
+            pm.roofMaterial = static_cast<int>(bp.roofMaterial);
+            pm.position = {c.x, y0, c.y};
+            pm.scale = upm;
+            w.buildings.push_back(std::move(pm));
+            // no grass through the floor: trampled / paved ground inside the outline
+            float bx0 = 1e30f, bx1 = -1e30f, bz0 = 1e30f, bz1 = -1e30f;
+            for (const auto& v : fp.ring) {
+                bx0 = std::min(bx0, v.x); bx1 = std::max(bx1, v.x);
+                bz0 = std::min(bz0, v.y); bz1 = std::max(bz1, v.y);
+            }
+            const Blocker inside = Blocker::polygon(fp.ring);
+            const std::size_t i0 = gridIdxAt(bx0, bz0), i1 = gridIdxAt(bx1, bz1);
+            for (int j = static_cast<int>(i0 / g); j <= static_cast<int>(i1 / g); ++j)
+                for (int i = static_cast<int>(i0 % g); i <= static_cast<int>(i1 % g); ++i) {
+                    const auto xz = cellPos(i, j);
+                    if (inside.contains(xz.x, xz.y, 0.f))
+                        w.splatmap[(static_cast<std::size_t>(i) + g * j) * 4 + 0] = 0;
+                }
+        }
         for (auto& b : w.landmarks) b.position.y = w.heightAt(b.position.x, b.position.z) - 0.1f;
         // no grass under the city plates (the plate covers the terrain; grass would poke through)
         for (const auto& pc : w.cities)
@@ -1681,8 +1895,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         switch (landuseAt(x, z)) {
         case GeoLanduse::Forest: return wgt;
         case GeoLanduse::Scrub: return wgt * 0.45f;
-        case GeoLanduse::Built: return wgt * 0.12f;
-        case GeoLanduse::Meadow: return wgt * 0.06f;
+        case GeoLanduse::Built: return wgt * 0.3f;
+        case GeoLanduse::Meadow: return wgt * 0.12f;
         case GeoLanduse::Farmland: return wgt * 0.02f;
         case GeoLanduse::Wetland: return wgt * 0.15f;
         case GeoLanduse::Rock:
@@ -1740,7 +1954,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             switch (landuseAt(x, z)) {
             case GeoLanduse::Scrub: break;
             case GeoLanduse::Forest: wgt *= 0.6f; break;
-            case GeoLanduse::Built: wgt *= 0.25f; break;
+            case GeoLanduse::Built: wgt *= 0.4f; break; // garden hedges and shrubs
             case GeoLanduse::Meadow: wgt *= 0.15f; break;
             case GeoLanduse::Farmland: wgt *= 0.05f; break;
             default: wgt *= 0.5f; break;

@@ -128,6 +128,7 @@ add_library(fuhglgraphics STATIC
     src/procedural/worldgen.cpp
     src/procedural/heightmap_import.cpp
     src/procedural/geo_features.cpp
+    src/procedural/footprint_building.cpp
     src/procedural/game_assets.cpp
     src/procedural/dungeon_level.cpp
     src/procedural/cave_level.cpp

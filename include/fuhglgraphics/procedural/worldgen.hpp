@@ -173,7 +173,11 @@ struct WorldGenParams {
     bool geoRivers = true;        ///< trace + carve the OSM rivers (GeneratedWorld::geoRivers)
     bool geoLakes = true;         ///< flat lake surfaces + basins (GeneratedWorld::geoLakes)
     bool geoRoads = true;         ///< OSM roads as fixed roads of the road network
-    bool geoBuildings = true;     ///< OSM building footprints as HouseGenerator houses
+    /// OSM buildings: small detached houses as HouseGenerator houses, all others extruded from
+    /// their real outline (procedural/footprint_building.hpp)
+    bool geoBuildings = true;
+    /// every OSM building from its real outline (no HouseGenerator houses)
+    bool geoFootprintBuildingsOnly = false;
     bool geoLanduse = true;       ///< OSM land use: ground cover, biomes, vegetation density
     /// OSM houses get a real floorplan (interior mesh) — off by default: a town has thousands.
     bool geoBuildingInteriors = false;

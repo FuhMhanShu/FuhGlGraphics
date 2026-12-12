@@ -143,18 +143,36 @@ Credit the data when you publish results: (c) OpenStreetMap contributors, ODbL.
 cell; larger areas first, so a park inside a residential area wins). Splat, biome, tree and bush
 density follow it. Cells without land use keep the procedural look.
 
-Each OSM building becomes a `HouseGenerator` house: the footprint's oriented bounding box
-(`computeObb`) gives position, rotation and an area-preserving width and depth (at least 2.5 m). The
-floor count comes from `building:levels`, else `height` / 3 m, else the building type
-(`geoBuildingFloors()`). The door faces the nearest road. The style follows the size: 6+ floors
-highrise, 3+ floors or apartments/commercial town house, the rest village house. Footprints under
-6 m² and buildings in the water are skipped. Interiors are off by default
-(`geoBuildingInteriors`), because a town has thousands of houses.
+OSM buildings come in two kinds:
+
+- **Small detached houses** (nearly rectangular, up to 220 m², up to 3 floors, no shared wall)
+  become `HouseGenerator` houses: the footprint's oriented bounding box (`computeObb`) gives
+  position, rotation and an area-preserving width and depth, the door faces the nearest road, the
+  style follows the size.
+- **Everything else** (row and block buildings, L/U shapes, large or tall buildings) is extruded
+  from its **real outline** with `buildFootprintBuilding()` (`procedural/footprint_building.hpp`):
+  - walls along every edge with window rows per floor (frame, glass, sill), a plinth that follows
+    the slope down to the lowest ground, a string course and a cornice, a front door toward the
+    street and shop windows on the ground floor of commercial buildings;
+  - **party walls** (an edge that runs along a neighbor's edge, found in `generateWorld`) get no
+    windows and end in a vertical gable, so a block of row houses reads as one closed street front;
+  - a **pitched roof** from weighted edge offsets (every free edge slopes, party edges stay
+    vertical, the largest offset that still gives a simple polygon), with overhang, soffit and
+    fascia; or a **flat roof** with parapet (`roof:shape=flat`, high-rises, sheds, large
+    industrial and retail halls);
+  - materials: painted plaster in eight colors, some clinker brick, concrete for high-rises and
+    sheds, stone and steep slate roofs for churches; roofs in slate or clay tiles.
+
+The floor count comes from `building:levels`, else `height` / 3 m, else the building type
+(`geoBuildingFloors()`). Footprints under 6 m² and buildings in the water are skipped. Footprint
+buildings block vegetation with their exact outline (gardens and courtyards keep their trees).
+Interiors are off by default (`geoBuildingInteriors`), because a town has thousands of houses.
 
 ```cpp
 p.geoBuildings = true;          // default
 p.geoLanduse = true;            // default
 p.geoBuildingInteriors = false; // default
+p.geoFootprintBuildingsOnly = false; // true: every building from its outline
 ```
 
 Screenshot tool: `--osm file --world-size real --settlements 0 --trees 4000` also writes
@@ -181,8 +199,9 @@ Terrain: AWS Terrain Tiles (Mapzen/Tilezen). Map data (c) OpenStreetMap contribu
   more detail only with a larger grid.
 - Snow starts at `importedSnowlineMeters` (default 2300 m). Without OSM land use, rock and biomes
   come from slope and climate noise.
-- Buildings are boxes from the footprint's bounding box: L-shaped or round footprints become
-  rectangles, and `roof:shape` is not used yet.
+- Footprint roofs are hipped or flat: `roof:shape` only chooses between them (gabled, mansard or
+  dome shapes are not modeled), and windows sit on a regular grid, not where the real ones are.
+- Very curved outlines (round towers) are cleaned to their corners.
 - A lake polygon whose DEM area is not flat (a coarse DEM, or a reservoir drawn larger than its water)
   gets a basin with steep edges on the higher side.
 - Rivers narrower than about one grid cell are widened to 1.2 cells so the grid can carve them.

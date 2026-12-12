@@ -4,6 +4,7 @@
 #include "test_framework.hpp"
 #include "tests.hpp"
 
+#include <fuhglgraphics/procedural/footprint_building.hpp>
 #include <fuhglgraphics/procedural/geo_features.hpp>
 #include <fuhglgraphics/procedural/heightmap_import.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
@@ -14,6 +15,7 @@
 
 using namespace fuhglgraphics;
 using fuhgl::math::Vec2;
+using fuhgl::math::Vec3;
 
 namespace {
 
@@ -49,7 +51,9 @@ const char* kFeatures = R"({
   "buildings":[{"building":"house","name":"","levels":3,"height":0,"roofShape":"","ring":[[20,44],[23,44],[23,47],[20,47],[20,44]]},
                {"building":"yes","name":"","levels":0,"height":0,"roofShape":"","ring":[[30,40],[36,40],[36,42],[32,42],[32,46],[30,46],[30,40]]},
                {"building":"shed","name":"","levels":0,"height":0,"roofShape":"","ring":[[64,30],[66,30],[66,32],[64,32],[64,30]]},
-               {"building":"kiosk","name":"","levels":0,"height":0,"roofShape":"","ring":[[40,20],[40.3,20],[40.3,20.3],[40,20.3]]}],
+               {"building":"kiosk","name":"","levels":0,"height":0,"roofShape":"","ring":[[40,20],[40.3,20],[40.3,20.3],[40,20.3]]},
+               {"building":"apartments","name":"","levels":3,"height":0,"roofShape":"","ring":[[108,54],[111,54],[111,57],[108,57]]},
+               {"building":"apartments","name":"","levels":3,"height":0,"roofShape":"","ring":[[111,54],[114,54],[114,57],[111,57]]}],
   "landuse":[{"kind":"forest","rings":[[[4,58],[44,58],[44,100],[4,100],[4,58]]]},
              {"kind":"meadow","rings":[[[80,58],[120,58],[120,100],[80,100],[80,58]]]},
              {"kind":"rock","rings":[[[106,4],[126,4],[126,30],[106,30],[106,4]]]},
@@ -70,7 +74,7 @@ void testParse() {
     CHECK(f.roads[1].bridge);
     CHECK(f.roads[4].footway == "sidewalk");
     CHECK(f.lakes[0].rings.size() == 1u && f.lakes[0].rings[0].size() == 5u);
-    CHECK(f.buildings.size() == 4u);
+    CHECK(f.buildings.size() == 6u);
     CHECK(f.landuse.size() == 4u);
     CHECK(f.buildings[0].levels == 3 && f.buildings[0].type == "house");
     CHECK(f.landuse[0].kind == "forest");
@@ -231,8 +235,8 @@ void testGeoWorld() {
 
     // buildings: house + L-shape placed (the shed in the river and the tiny kiosk skipped),
     // the house's front door faces the road to its south (+z: rotY ~ 0), it stands on the ground
-    CHECK(w.buildings.size() == 2u);
-    if (w.buildings.size() == 2u) {
+    CHECK(w.buildings.size() == 4u);
+    if (w.buildings.size() == 4u) {
         const auto& h = w.buildings[0];
         const Vec2 c = procedural::importedPixelToWorld(*hm, 512.f, {21.5f, 45.5f});
         CHECK_NEAR(h.position.x, c.x, 0.5);
@@ -242,6 +246,29 @@ void testGeoWorld() {
         CHECK(h.mesh.vertexCount() > 0u && h.roofMesh.vertexCount() > 0u);
         CHECK(h.interiorMesh.vertexCount() == 0u); // geoBuildingInteriors off
         CHECK_NEAR(h.scale, 1.f, 1e-6);
+        // the L-shape is extruded from its real outline: not rotated, windows, a roof, the
+        // plinth reaches below the ground at every corner
+        const auto& l = w.buildings[1];
+        CHECK_NEAR(l.rotY, 0.f, 1e-6);
+        CHECK(l.glassMesh.vertexCount() > 0u && l.roofMesh.vertexCount() > 0u && l.detailMesh.vertexCount() > 0u);
+        float minY = 1e9f;
+        for (std::size_t k = 0; k < l.mesh.vertexCount(); ++k) minY = std::min(minY, l.mesh.vertices[k * 11 + 1]);
+        for (const Vec2 px : {Vec2{30.f, 40.f}, Vec2{36.f, 40.f}, Vec2{30.f, 46.f}, Vec2{32.f, 46.f}}) {
+            const Vec2 c = procedural::importedPixelToWorld(*hm, 512.f, px);
+            CHECK(l.position.y + minY < w.heightAt(c.x, c.y));
+        }
+        // the two attached apartment houses share a party wall: no windows on it
+        auto glassFacing = [](const procedural::PlacedMesh& b, float sx) {
+            int k = 0;
+            for (std::size_t v = 0; v < b.glassMesh.vertexCount(); ++v)
+                if (b.glassMesh.vertices[v * 11 + 3] * sx > 0.9f) ++k;
+            return k;
+        };
+        const auto& west = w.buildings[2];
+        const auto& east = w.buildings[3];
+        CHECK(west.position.x < east.position.x);
+        CHECK(glassFacing(west, 1.f) == 0 && glassFacing(west, -1.f) > 0);
+        CHECK(glassFacing(east, -1.f) == 0 && glassFacing(east, 1.f) > 0);
     }
     // land use: codes, biome, ground cover
     CHECK(w.landuse.size() == static_cast<std::size_t>(g) * g);
@@ -381,10 +408,82 @@ void testPavedFixedRoad() {
     CHECK(darkest < 0.2f);
 }
 
+void testFootprintBuilding() {
+    using procedural::FootprintBuildingParams;
+    // cleaning: duplicates and collinear points go, clockwise becomes counter-clockwise
+    const std::vector<Vec2> cw = {{0.f, 0.f}, {0.f, 6.f}, {0.f, 12.f}, {0.f, 12.05f}, {10.f, 12.f}, {10.f, 0.f}};
+    const std::vector<Vec2> cl = procedural::cleanFootprint(cw);
+    CHECK(cl.size() == 4u);
+    CHECK(procedural::footprintSignedArea(cl) > 119.f);
+    // offsets: a 10 m wide rectangle can be inset by 4.9 m but not by 5.1 m
+    bool ok = false;
+    procedural::offsetFootprint(cl, std::vector<float>(4, 4.9f), &ok);
+    CHECK(ok);
+    procedural::offsetFootprint(cl, std::vector<float>(4, 5.1f), &ok);
+    CHECK(!ok);
+
+    FootprintBuildingParams p;
+    p.ring = {{0.f, 0.f}, {20.f, 0.f}, {20.f, 8.f}, {8.f, 8.f}, {8.f, 20.f}, {0.f, 20.f}};
+    p.floors = 3;
+    p.groundMin = -1.f;
+    p.frontDir = {0.f, -1.f};
+    const procedural::FootprintBuildingMesh m = procedural::buildFootprintBuilding(p);
+    CHECK(m.pitched);
+    CHECK_NEAR(m.eaveHeight, 0.15f + 3.f * 3.1f, 1e-4);
+    CHECK(m.ridgeHeight > m.eaveHeight + 2.f && m.ridgeHeight < m.eaveHeight + 6.f);
+    CHECK(m.windowCount > 30);
+    // every wall triangle winds along its (outward) normal; the plinth reaches below the ground
+    int bad = 0;
+    float minY = 1e9f, maxRoof = -1e9f;
+    for (std::size_t i = 0; i + 2 < m.walls.indices.size(); i += 3) {
+        const float* v[3];
+        for (int k = 0; k < 3; ++k) v[k] = &m.walls.vertices[m.walls.indices[i + k] * 11];
+        const Vec3 a{v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
+        const Vec3 b{v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
+        const Vec3 n = fuhgl::math::cross(a, b);
+        if (n.x * v[0][3] + n.y * v[0][4] + n.z * v[0][5] < 0.f) ++bad;
+        // outward: the normal points away from the inside point (4, 4)
+        if ((v[0][0] - 4.f) * v[0][3] + (v[0][2] - 4.f) * v[0][5] < -1e-3f && std::fabs(v[0][4]) < 0.5f) ++bad;
+    }
+    CHECK(bad == 0);
+    for (std::size_t k = 0; k < m.walls.vertexCount(); ++k) minY = std::min(minY, m.walls.vertices[k * 11 + 1]);
+    for (std::size_t k = 0; k < m.roof.vertexCount(); ++k) maxRoof = std::max(maxRoof, m.roof.vertices[k * 11 + 1]);
+    CHECK(minY < -1.f);
+    CHECK_NEAR(maxRoof, m.ridgeHeight, 1e-3);
+
+    // party walls: fewer windows, the roof still fits
+    FootprintBuildingParams r;
+    r.ring = cl; // edges: 0 = (10,12)->(0,12)? whichever order — two opposite long sides shared
+    r.floors = 4;
+    const procedural::FootprintBuildingMesh free = procedural::buildFootprintBuilding(r);
+    r.partyWall.assign(4, 0);
+    for (std::size_t e = 0; e < 4; ++e) {
+        const Vec2 d = cl[(e + 1) % 4] - cl[e];
+        if (std::fabs(d.x) < 1e-3f) r.partyWall[e] = 1; // the two 12 m sides along z
+    }
+    const procedural::FootprintBuildingMesh row = procedural::buildFootprintBuilding(r);
+    CHECK(row.pitched);
+    CHECK(row.windowCount < free.windowCount);
+    for (std::size_t v = 0; v < row.glass.vertexCount(); ++v) CHECK(std::fabs(row.glass.vertices[v * 11 + 3]) < 0.5f);
+    // flat roof: parapet above the eave
+    r.roof = procedural::RoofType::Flat;
+    const procedural::FootprintBuildingMesh flat = procedural::buildFootprintBuilding(r);
+    CHECK(!flat.pitched);
+    CHECK_NEAR(flat.ridgeHeight, flat.eaveHeight + 0.6f, 1e-4);
+    // no windows on sheds
+    r.windows = false;
+    CHECK(procedural::buildFootprintBuilding(r).glass.vertexCount() == 0u);
+    // degenerate outline
+    FootprintBuildingParams bad2;
+    bad2.ring = {{0.f, 0.f}, {1.f, 0.f}, {2.f, 0.f}};
+    CHECK(procedural::buildFootprintBuilding(bad2).walls.vertexCount() == 0u);
+}
+
 void runGeoFeaturesTests() {
     testParse();
     testMappingAndClip();
     testGeoWorld();
     testSnowline();
     testPavedFixedRoad();
+    testFootprintBuilding();
 }

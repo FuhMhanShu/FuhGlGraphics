@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (geo import: realistic towns)
+
+- `procedural/footprint_building.hpp`: `buildFootprintBuilding()` extrudes any outline into walls with window rows (frames, glass, sills), plinth, string course, cornice, front door and shop windows, with a pitched roof from weighted edge offsets (party walls end in a vertical gable) or a flat roof with parapet. Helpers `cleanFootprint()`, `offsetFootprint()`, `footprintSignedArea()`.
+- Geo import: row and block buildings, L/U shapes and large or tall buildings come from their real OSM outline; shared walls between neighbors are detected (no windows, no roof slope there). Small detached houses stay `HouseGenerator` houses. `WorldGenParams::geoFootprintBuildingsOnly`. Footprint buildings block vegetation with their exact outline.
+- More trees and shrubs in built-up areas and parks.
+
 ### Added (geo import: paved streets)
 
 - `FixedRoad::paved` and `FixedRoad::width` (echoed in `RoadPath`): paved streets get asphalt (cobble or slabs before the modern era), a crowned profile edge to edge, no wheel ruts and no milestones; `width` sets the road width of country roads and trails. `roadPathHalfWidth()` and `roadCorridorHalfWidth()` give a path's widths; bridges use them too. Procedural roads are unchanged.
