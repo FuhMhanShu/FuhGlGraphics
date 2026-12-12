@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (period props, PA-2d: five more kinds per era)
+
+- Medieval props: `lectern` (sloped reading desk with an open book), `grindstone` (stone wheel on a trestle with crank and trough), `scythe`, `cauldron` (three-legged iron pot with bail handle) and `pricket_stand` (tall iron floor stand with three candles, flickering light).
+- Antique props: `cartibulum` (marble side table with carved supports and meander inlay), `ara` (Roman altar with bolsters, garland and patera), `libra` (standing bronze balance), `krater` (volute krater with black-glaze bands) and `lamp_bracket` (wall bracket with a hanging lucerna).
+- Modern props: `filing_cabinet` (top drawer slides along +Z), `fire_extinguisher`, `wheelbarrow`, `plastic_crate` (stackable bottle crate) and `street_light` (LED street light, steady electric light hint).
+- The new kinds are appended (`kMedievalPropKindCount`, `kAntiquePropKindCount`, `kModernPropKindCount` are now 30); existing kinds, their geometry and the generator versions are unchanged. Documentation images regenerated.
+
 ### Added (geo import: realistic towns)
 
 - `procedural/footprint_building.hpp`: `buildFootprintBuilding()` extrudes any outline into walls with window rows (frames, glass, sills), plinth, string course, cornice, front door and shop windows, with a pitched roof from weighted edge offsets (party walls end in a vertical gable) or a flat roof with parapet. Helpers `cleanFootprint()`, `offsetFootprint()`, `footprintSignedArea()`.

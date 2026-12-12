@@ -1263,6 +1263,198 @@ void chandelier(Builder& b) {
     b.socket("hang", {0, Hc + .06f, 0}, {0, 1, 0});
 }
 
+// ---------------------------------------------------------------- PA-2d additions
+void lectern(Builder& b) {
+    const float H = b.v(1.12f, .06f), W = b.v(.52f, .08f), D = b.v(.4f, .08f), tilt = .5f;
+    const float top = H - .1f;
+    // Cross feet, central post and (LOD <= 1) four diagonal braces.
+    b.box(M::Wood, {0, .04f, 0}, {.3f, .04f, .045f}, 1);
+    b.box(M::Wood, {0, .04f, 0}, {.045f, .04f, .3f}, 1);
+    b.box(M::Wood, {0, .08f + (top - .08f) * .5f, 0}, {.042f, (top - .08f) * .5f, .042f}, 2);
+    if (b.mid()) for (int k = 0; k < 4; ++k) {
+        const float a = kPi * .5f * k;
+        const Vec3 d{dm::cos(a), 0, dm::sin(a)};
+        b.beam(M::Wood, d * .22f + Vec3{0, .08f, 0}, d * .045f + Vec3{0, .36f, 0}, .016f, .016f, 3, {d.z, 0, -d.x});
+    }
+    if (b.fine()) {
+        // Chamfered knop on the post and pegs through the feet.
+        b.box(M::Wood, {0, top * .55f, 0}, {.055f, .03f, .055f}, 4);
+        for (int k = 0; k < 4; ++k) {
+            const float a = kPi * .5f * k;
+            b.stud(M::Iron, Vec3{dm::cos(a) * .26f, .08f, dm::sin(a) * .26f}, {0, 1, 0}, .008f, 5);
+        }
+    }
+    // Sloped desk: head block on the post, board tilted toward the reader (+z), book ledge.
+    b.box(M::Wood, {0, top + .02f, 0}, {.12f, .03f, .1f}, 6);
+    const Frame f = rotX({0, top + .07f, 0}, tilt);
+    b.obox(M::Wood, f, {W * .5f, .014f, D * .5f}, 7);
+    b.obox(M::Wood, Frame{f.point({0, .03f, D * .5f - .012f}), f.x, f.y, f.z}, {W * .5f, .02f, .012f}, 8);
+    if (b.mid()) for (float sx : {-1.f, 1.f})
+        b.obox(M::Wood, Frame{f.point({sx * (W * .5f - .02f), -.04f, 0}), f.x, f.y, f.z}, {.015f, .03f, D * .45f}, 9);
+    if (b.fine()) {
+        // Open book: leather cover, two page blocks, a cloth bookmark.
+        b.obox(M::Leather, Frame{f.point({0, .018f, -.01f}), f.x, f.y, f.z}, {.2f, .004f, .14f}, 10);
+        b.dye = {1.15f, 1.12f, 1.f};
+        for (float sx : {-1.f, 1.f})
+            b.obox(M::Cloth, Frame{f.point({sx * .095f, .03f, -.01f}), f.x, f.y, f.z}, {.093f, .009f, .13f}, 11);
+        b.dye = {.7f, .12f, .1f};
+        b.obox(M::Cloth, Frame{f.point({.01f, .04f, .05f}), f.x, f.y, f.z}, {.006f, .0015f, .1f}, 12);
+        b.dye = {1, 1, 1};
+    }
+    b.socket("book", f.point({0, .04f, 0}), f.y);
+    b.socket("reader", {0, 0, .55f}, {0, 0, -1});
+}
+
+void grindstone(Builder& b) {
+    const float R = b.v(.36f, .1f), Wt = b.v(.09f, .15f), L = b.v(.9f, .08f);
+    const float axleY = R + .24f, zr = Wt * .5f + .07f, legH = axleY - .1f;
+    // Trestle frame: two rails along x, four legs, stretchers.
+    for (float sz : {-1.f, 1.f}) {
+        b.box(M::Wood, {0, axleY - .06f, sz * zr}, {L * .5f, .04f, .035f}, 1);
+        for (float sx : {-1.f, 1.f})
+            b.box(M::Wood, {sx * (L * .5f - .07f), legH * .5f, sz * zr}, {.035f, legH * .5f, .035f}, 2);
+        if (b.mid()) b.box(M::Wood, {0, .12f, sz * zr}, {L * .5f - .07f, .025f, .025f}, 3);
+    }
+    if (b.mid()) for (float sx : {-1.f, 1.f})
+        b.box(M::Wood, {sx * (L * .5f - .07f), .12f, 0}, {.025f, .025f, zr}, 3);
+    // Water trough under the wheel.
+    const float tw = R * .7f, tz = Wt * .5f + .03f;
+    if (b.mid()) {
+        b.box(M::Wood, {0, .02f, 0}, {tw, .02f, tz}, 4);
+        for (float s : {-1.f, 1.f}) {
+            b.box(M::Wood, {0, .08f, s * (tz - .01f)}, {tw, .06f, .01f}, 4);
+            b.box(M::Wood, {s * (tw - .01f), .08f, 0}, {.01f, .06f, tz - .02f}, 4);
+        }
+    } else {
+        b.box(M::Wood, {0, .07f, 0}, {tw, .07f, tz}, 4);
+    }
+    // Stone wheel on an iron axle, crank on the front (+z).
+    const Vec3 c{0, axleY, 0};
+    b.cyl(M::Stone, c - Vec3{0, 0, Wt * .5f}, c + Vec3{0, 0, Wt * .5f}, R, R, b.fine() ? b.rs() * 2 : b.rs(), 5);
+    const float zEnd = zr + .09f;
+    b.cyl(M::Iron, c - Vec3{0, 0, zr + .05f}, c + Vec3{0, 0, zEnd}, .02f, .02f, b.rs(3), 6);
+    if (b.mid()) for (float s : {-1.f, 1.f}) b.cyl(M::Iron, c + Vec3{0, 0, s * Wt * .5f}, c + Vec3{0, 0, s * (Wt * .5f + .015f)}, .07f, .07f, b.rs(2), 7);
+    const Vec3 ce = c + Vec3{0, 0, zEnd}, hp = ce + Vec3{0, -.2f, .0f};
+    b.beam(M::Iron, ce, hp, .015f, .008f, 8, {1, 0, 0});
+    b.cyl(M::Wood, hp + Vec3{0, 0, .005f}, hp + Vec3{0, 0, .14f}, .018f, .02f, b.rs(3), 9);
+    if (b.fine()) {
+        // Wear groove ring and iron bearing blocks on the rails.
+        b.dye = {.85f, .85f, .82f};
+        b.cyl(M::Stone, c - Vec3{0, 0, Wt * .2f}, c + Vec3{0, 0, Wt * .2f}, R * 1.003f, R * 1.003f, b.rs() * 2, 10);
+        b.dye = {1, 1, 1};
+        for (float sz : {-1.f, 1.f}) b.box(M::Iron, {0, axleY - .01f, sz * zr}, {.05f, .015f, .04f}, 11);
+    }
+    b.socket("grip", hp + Vec3{0, 0, .1f}, {0, 0, 1});
+    b.socket("work", c + Vec3{0, R, 0}, {0, 1, 0});
+}
+
+void scythe(Builder& b) {
+    // Lies on the ground along x: curved snath (handle), two nibs (grips), blade at +x.
+    const float L = b.v(1.5f, .08f), r = .018f, y = r * 1.25f;
+    std::vector<Vec3> snath;
+    const int n = b.fine() ? 12 : b.mid() ? 5 : 2;
+    for (int i = 0; i <= n; ++i) {
+        const float t = static_cast<float>(i) / n;
+        snath.push_back({-L * .5f + L * t, y, .09f * dm::sin(kPi * t)});
+    }
+    b.tube(M::Wood, snath, {r * .9f, r}, b.rs(2), 1);
+    for (float t : {.18f, .55f}) {
+        const Vec3 base{-L * .5f + L * t, y, .09f * dm::sin(kPi * t)};
+        b.beam(M::Wood, base, base + Vec3{0, .02f, -.13f}, .014f, .014f, 2, {1, 0, 0});
+        if (b.mid()) b.cyl(M::Wood, base + Vec3{0, .02f, -.13f}, base + Vec3{0, .02f, -.16f}, .014f, .011f, b.rs(3), 2);
+    }
+    // Iron collar (tang ring) and the curved blade lying flat, sweeping toward -z.
+    const Vec3 heel{L * .5f, y, 0};
+    b.cyl(M::Iron, heel - Vec3{.06f, 0, 0}, heel + Vec3{.005f, 0, 0}, r * 1.25f, r * 1.25f, b.rs(2), 3);
+    const float BL = b.v(.75f, .08f);
+    const int m = b.fine() ? 14 : b.mid() ? 6 : 2;
+    for (int i = 0; i < m; ++i) {
+        const float t0 = static_cast<float>(i) / m, t1 = static_cast<float>(i + 1) / m;
+        auto spine = [&](float t) { return heel + Vec3{.04f + .06f * dm::sin(kPi * t), -y + .004f, -BL * t}; };
+        const float w0 = .06f * (1.f - .85f * t0), w1 = .06f * (1.f - .85f * t1);
+        const Vec3 a = spine(t0), c = spine(t1);
+        b.obox(M::Iron, along((a + c) * .5f + Vec3{w0 * .5f + w1 * .5f, 0, 0} * .5f, c - a, {0, 1, 0}),
+               {.002f, fuhgl::math::length(c - a) * .5f + .001f, (w0 + w1) * .25f}, 4);
+    }
+    if (b.fine()) b.cyl(M::Iron, heel + Vec3{.02f, 0, .01f}, heel + Vec3{.06f, 0, .01f}, .008f, .008f, 6, 5); // wedge
+    b.socket("grip", {-L * .5f + L * .18f, y + .02f, .09f * dm::sin(kPi * .18f) - .14f}, {0, 1, 0});
+    b.socket("tip", heel + Vec3{.04f, 0, -BL}, {0, 0, -1});
+}
+
+void cauldron(Builder& b) {
+    const float R = b.v(.3f, .1f), Hp = b.v(.4f, .08f), y0 = .07f;
+    const std::vector<Vec2> path = b.detail == 2
+        ? std::vector<Vec2>{{0, y0}, {R * .7f, y0 + .01f}, {R, y0 + Hp * .5f}, {R * .88f, y0 + Hp}, {R * .8f, y0 + Hp},
+                            {R * .82f, y0 + Hp * .5f}, {0, y0 + .03f}}
+        : std::vector<Vec2>{{0, y0}, {R * .55f, y0 + .008f}, {R * .86f, y0 + Hp * .18f}, {R, y0 + Hp * .45f},
+                            {R * .95f, y0 + Hp * .75f}, {R * .86f, y0 + Hp * .92f}, {R * .9f, y0 + Hp * .97f},
+                            {R * .9f, y0 + Hp}, {R * .83f, y0 + Hp}, {R * .8f, y0 + Hp * .9f}, {R * .9f, y0 + Hp * .5f},
+                            {R * .78f, y0 + Hp * .2f}, {R * .45f, y0 + .04f}, {0, y0 + .03f}};
+    b.lathe(M::Iron, at({}), path, b.fine() ? b.rs() * 2 : b.rs(), 1);
+    // Three short legs.
+    for (int k = 0; k < 3; ++k) {
+        const float a = kTwoPi * k / 3.f + kPi * .5f;
+        const Vec3 d{dm::cos(a), 0, dm::sin(a)};
+        const Vec3 top = d * (R * .55f) + Vec3{0, y0 + .03f, 0}, foot = grounded(d * (R * .66f), top, .02f);
+        b.cyl(M::Iron, foot, top, .02f, .028f, b.rs(3), 2);
+    }
+    // Lugs and a bail handle arching over the pot.
+    const float yr = y0 + Hp * .93f, hr = R * .9f;
+    for (float s : {-1.f, 1.f}) b.box(M::Iron, {s * (hr + .01f), yr, 0}, {.012f, .025f, .02f}, 3);
+    if (b.mid()) {
+        Frame f; f.o = {0, yr + .01f, 0}; f.x = {1, 0, 0}; f.y = {0, 0, -1}; f.z = {0, 1, 0};
+        b.torus(M::Iron, f, hr + .02f, .008f, b.fine() ? 24 : 10, b.fine() ? 6 : 4, 4, 0, kPi);
+    }
+    if (b.fine()) {
+        // Cast seam and a dark stew surface inside.
+        b.torus(M::Iron, at({0, y0 + Hp * .45f, 0}), R * 1.002f, .004f, b.rs() * 2, 4, 5);
+        b.dye = {.45f, .3f, .18f};
+        b.cyl(M::Cloth, {0, y0 + Hp * .66f, 0}, {0, y0 + Hp * .67f, 0}, R * .85f, R * .85f, b.rs(), 6);
+        b.dye = {1, 1, 1};
+    }
+    b.cylindrical = true;
+    b.socket("contents", {0, y0 + Hp * .7f, 0}, {0, 1, 0});
+    b.socket("hang", {0, yr + hr + .03f, 0}, {0, 1, 0});
+}
+
+void pricketStand(Builder& b) {
+    const float H = b.v(1.35f, .08f), R = b.v(.28f, .08f), arm = b.v(.2f, .1f);
+    // Tripod of splayed legs with scrolled feet.
+    const Vec3 hub{0, .24f, 0};
+    for (int k = 0; k < 3; ++k) {
+        const float a = kTwoPi * k / 3.f + kPi * .5f;
+        const Vec3 d{dm::cos(a), 0, dm::sin(a)};
+        b.cyl(M::Iron, grounded(d * R, hub, .012f), hub, .012f, .014f, b.rs(3), 1);
+        if (b.fine()) {
+            auto curl = Builder::spiral(d * (R - .04f) + Vec3{0, .045f, 0}, d, {0, 1, 0}, .035f, .008f, -kPi * .5f, kTwoPi * .7f, 14);
+            b.tube(M::Iron, curl, {.006f}, 5, 2);
+        }
+    }
+    // Stem with knops, crossbar, three drip pans with candles on prickets.
+    b.turned(M::Iron, hub, {0, H, 0}, b.fine() ? std::vector<Vec2>{{0, .02f}, {.05f, .014f}, {.3f, .012f}, {.33f, .026f},
+                                                                   {.36f, .012f}, {.7f, .011f}, {.73f, .022f}, {.76f, .011f}, {1, .012f}}
+                                              : std::vector<Vec2>{{0, .018f}, {1, .012f}}, b.rs(2), 3);
+    b.cyl(M::Iron, {-arm, H, 0}, {arm, H, 0}, .01f, .01f, b.rs(3), 4);
+    if (b.mid()) for (float s : {-1.f, 1.f}) {
+        auto sc = Builder::spiral({s * arm * .5f, H - .05f, 0}, {s, 0, 0}, {0, 1, 0}, .04f, .01f, kPi * .5f, kTwoPi * 1.1f, b.fine() ? 14 : 6);
+        b.tube(M::Iron, sc, {.005f}, 4, 5);
+    }
+    int i = 0;
+    for (float x : {-arm, 0.f, arm}) {
+        const float yp = x == 0.f ? H + .06f : H + .01f;
+        if (x == 0.f) b.cyl(M::Iron, {0, H, 0}, {0, yp, 0}, .01f, .01f, b.rs(3), 4);
+        Builder::LatheOpts o; o.capStart = o.capEnd = true;
+        b.lathe(M::Iron, at({x, yp, 0}), {{.012f, 0}, {.055f, .008f}, {.06f, .02f}, {.05f, .02f}, {.01f, .01f}}, b.rs(2), 6, o);
+        if (b.fine()) b.cyl(M::Iron, {x, yp + .01f, 0}, {x, yp + .06f, 0}, .004f, .001f, 5, 7);
+        candle(b, {x, yp + .012f, 0}, x == 0.f ? .2f : .16f, .02f, 10 + static_cast<unsigned>(i++));
+    }
+    const Vec3 lp{0, H + .06f + .2f + .03f, 0};
+    b.light(lp, .9f, 5.f);
+    b.cylindrical = true;
+    b.socket("light", lp, {0, 1, 0});
+    b.socket("grip", {0, H * .6f, 0}, {0, 1, 0});
+}
+
 void build(Builder& b, K kind) {
     switch (kind) {
     case K::TrestleTable: trestleTable(b); break;
@@ -1290,6 +1482,11 @@ void build(Builder& b, K kind) {
     case K::WallTorch: wallTorch(b); break;
     case K::Brazier: brazier(b); break;
     case K::Chandelier: chandelier(b); break;
+    case K::Lectern: lectern(b); break;
+    case K::Grindstone: grindstone(b); break;
+    case K::Scythe: scythe(b); break;
+    case K::Cauldron: cauldron(b); break;
+    case K::PricketStand: pricketStand(b); break;
     }
 }
 
@@ -1309,6 +1506,9 @@ const KindInfo kKinds[kMedievalPropKindCount] = {
     {"candlestick", MedievalPropFamily::Lighting}, {"lantern", MedievalPropFamily::Lighting},
     {"wall_torch", MedievalPropFamily::Lighting}, {"brazier", MedievalPropFamily::Lighting},
     {"chandelier", MedievalPropFamily::Lighting},
+    {"lectern", MedievalPropFamily::Furniture}, {"grindstone", MedievalPropFamily::Tool},
+    {"scythe", MedievalPropFamily::Tool}, {"cauldron", MedievalPropFamily::Container},
+    {"pricket_stand", MedievalPropFamily::Lighting},
 };
 bool validKind(K kind) {
     const int i = static_cast<int>(kind);

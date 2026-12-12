@@ -1332,6 +1332,183 @@ void polycandelon(Builder& b) {
     b.socket("hang", {0, Hc + .03f, 0}, {0, 1, 0});
 }
 
+// ---------------------------------------------------------------- PA-2d additions
+void cartibulum(Builder& b) {
+    // Roman marble side table: thick slab on two carved end supports.
+    const float W = b.v(1.2f, .08f), D = b.v(.6f, .08f), H = b.v(.8f, .04f), t = .055f;
+    for (float sx : {-1.f, 1.f}) {
+        const float x = sx * (W * .5f - .16f);
+        b.box(M::Marble, {x, .035f, 0}, {.08f, .035f, D * .42f}, 1);
+        Frame f; f.o = {x, 0, 0}; f.x = {0, 0, 1}; f.y = {0, 1, 0}; f.z = {-1, 0, 0};
+        b.prism(M::Marble, f, {{-D * .3f, .07f}, {D * .3f, .07f}, {D * .4f, H - t}, {-D * .4f, H - t}}, .045f, 2);
+        if (b.mid()) {
+            // Volute scrolls at the top corners of each support.
+            for (float sz : {-1.f, 1.f})
+                b.cyl(M::Marble, {x - .05f, H - t - .06f, sz * D * .36f}, {x + .05f, H - t - .06f, sz * D * .36f}, .05f, .05f, b.rs(2), 3);
+        }
+        if (b.fine()) {
+            for (float sz : {-1.f, 1.f}) {
+                paw(b, M::Marble, {x, .07f, sz * D * .34f}, .04f, {0, 0, sz}, 4);
+                b.dye = {.8f, .78f, .72f};
+                b.torus(M::Marble, Frame{{x - .047f, H - t - .06f, sz * D * .36f}, {0, 0, 1}, {-1, 0, 0}, {0, -1, 0}}, .032f, .006f, 16, 4, 5);
+                b.dye = {1, 1, 1};
+            }
+            // Acanthus-like fluting down the support faces.
+            for (float side : {-1.f, 1.f}) for (int k = -2; k <= 2; ++k)
+                b.box(M::Marble, {x + side * .047f, H * .5f, k * D * .06f}, {.003f, H * .3f, .008f}, 6);
+        }
+    }
+    // Stretcher, slab with a molded underside and a bronze meander inlay on the front.
+    if (b.mid()) b.box(M::Marble, {0, .1f, 0}, {W * .5f - .16f, .025f, .04f}, 7);
+    b.box(M::Marble, {0, H - t * .5f, 0}, {W * .5f, t * .5f, D * .5f}, 8);
+    if (b.mid()) b.box(M::Marble, {0, H - t - .01f, 0}, {W * .5f - .03f, .012f, D * .5f - .03f}, 9);
+    meander(b, M::Bronze, {-W * .5f + .05f, H - t * .5f, D * .5f}, W - .1f, t * .7f, 1.f, 10);
+    b.socket("top", {0, H, 0}, {0, 1, 0});
+}
+
+void ara(Builder& b) {
+    // Roman altar: plinth, die, cornice, bolsters (pulvini) and a bronze patera on top.
+    const float W = b.v(.6f, .1f), D = b.v(.5f, .1f), H = b.v(.95f, .08f);
+    b.box(M::Stone, {0, .06f, 0}, {W * .5f + .06f, .06f, D * .5f + .06f}, 1);
+    if (b.mid()) b.box(M::Stone, {0, .14f, 0}, {W * .5f + .03f, .025f, D * .5f + .03f}, 2);
+    const float y0 = .12f, y1 = H - .18f;
+    b.box(M::Marble, {0, (y0 + y1) * .5f, 0}, {W * .5f, (y1 - y0) * .5f, D * .5f}, 3);
+    if (b.mid()) b.box(M::Stone, {0, y1 + .015f, 0}, {W * .5f + .02f, .02f, D * .5f + .02f}, 2);
+    b.box(M::Stone, {0, H - .12f, 0}, {W * .5f + .045f, .045f, D * .5f + .045f}, 4);
+    b.box(M::Stone, {0, H - .05f, 0}, {W * .5f - .05f, .028f, D * .5f - .05f}, 5);
+    for (float sx : {-1.f, 1.f})
+        b.cyl(M::Stone, {sx * (W * .5f - .02f), H - .04f, -D * .5f - .02f}, {sx * (W * .5f - .02f), H - .04f, D * .5f + .02f}, .065f, .065f, b.rs(2), 6);
+    if (b.fine()) {
+        // Rosettes on the bolster ends, a hanging garland with ribbons on the front face.
+        for (float sx : {-1.f, 1.f}) for (float sz : {-1.f, 1.f})
+            b.stud(M::Stone, {sx * (W * .5f - .02f), H - .04f, sz * (D * .5f + .02f)}, {0, 0, sz}, .03f, 7);
+        Frame g; g.o = {0, y1 - .08f, D * .5f + .012f}; g.x = {1, 0, 0}; g.y = {0, 0, -1}; g.z = {0, 1, 0};
+        b.torus(M::Stone, g, W * .32f, .02f, 20, 5, 8, kPi, kTwoPi);
+        for (float sx : {-1.f, 1.f}) {
+            b.stud(M::Stone, {sx * W * .32f, y1 - .08f, D * .5f}, {0, 0, 1}, .025f, 9);
+            b.box(M::Stone, {sx * W * .32f, y1 - .15f, D * .5f + .004f}, {.006f, .06f, .004f}, 9);
+        }
+        b.dye = {.9f, .88f, .82f};
+        b.box(M::Marble, {0, (y0 + y1) * .5f + .06f, D * .5f + .002f}, {W * .3f, .06f, .002f}, 10); // inscription panel
+        b.dye = {1, 1, 1};
+    }
+    Builder::LatheOpts o; o.capStart = true;
+    b.lathe(M::Bronze, at({0, H - .022f, 0}), {{0, 0}, {.07f, .004f}, {.11f, .018f}, {.115f, .024f}, {.105f, .022f}, {.065f, .01f}, {0, .007f}}, b.rs(), 11, o);
+    b.socket("offering", {0, H, 0}, {0, 1, 0});
+}
+
+void libra(Builder& b) {
+    // Standing bronze balance: base, stem, beam with a pointer, two pans on cords.
+    const float H = b.v(.58f, .08f), L = b.v(.32f, .1f), Rp = b.v(.09f, .1f);
+    Builder::LatheOpts o; o.capStart = o.capEnd = true;
+    b.lathe(M::Bronze, at({}), {{.11f, 0}, {.11f, .018f}, {.07f, .032f}, {.025f, .05f}}, b.rs(), 1, o);
+    b.turned(M::Bronze, {0, .04f, 0}, {0, H, 0}, b.fine() ? std::vector<Vec2>{{0, .016f}, {.1f, .01f}, {.5f, .009f}, {.53f, .016f},
+                                                                              {.56f, .009f}, {.95f, .008f}, {1, .014f}}
+                                                         : std::vector<Vec2>{{0, .014f}, {1, .009f}}, b.rs(2), 2);
+    b.box(M::Bronze, {0, H + .01f, 0}, {.015f, .02f, .012f}, 3);
+    b.cyl(M::Bronze, {-L, H + .01f, 0}, {L, H + .01f, 0}, .006f, .006f, b.rs(3), 4);
+    if (b.mid()) b.cyl(M::Bronze, {0, H + .03f, 0}, {0, H + .11f, 0}, .005f, .001f, b.rs(3), 5);
+    const float yPan = H - .34f;
+    for (float s : {-1.f, 1.f}) {
+        const Vec3 hook{s * L, H + .005f, 0};
+        if (b.mid()) b.torus(M::Bronze, rotX(hook, kPi * .5f), .012f, .003f, 8, 4, 6);
+        b.lathe(M::Bronze, at({s * L, yPan, 0}), {{0, 0}, {Rp * .7f, .008f}, {Rp, .03f}, {Rp * .95f, .032f}, {Rp * .65f, .013f}, {0, .007f}}, b.rs(), 7, o);
+        for (int k = 0; k < 3; ++k) {
+            const float a = kTwoPi * k / 3.f + kPi * .5f;
+            b.cyl(M::Rope, hook - Vec3{0, .012f, 0}, {s * L + Rp * .93f * dm::cos(a), yPan + .03f, Rp * .93f * dm::sin(a)}, .0015f, .0015f, 4, 8);
+        }
+    }
+    if (b.fine()) for (int k = 0; k < 3; ++k) {
+        // Stacked weights in the left pan.
+        const float r = .025f - k * .006f;
+        b.cyl(M::Bronze, {-L, yPan + .012f + k * .012f, 0}, {-L, yPan + .024f + k * .012f, 0}, r, r, 10, 9);
+    }
+    b.cylindrical = true;
+    b.socket("pan_left", {-L, yPan + .02f, 0}, {0, 1, 0});
+    b.socket("pan_right", {L, yPan + .02f, 0}, {0, 1, 0});
+    b.socket("grip", {0, H * .6f, 0}, {0, 1, 0});
+}
+
+void krater(Builder& b) {
+    // Volute krater: footed mixing bowl with a wide mouth and scrolled handles.
+    const float H = b.v(.62f, .08f), R = b.v(.22f, .08f);
+    const std::vector<Vec2> prof = b.detail == 2
+        ? std::vector<Vec2>{{0, 0}, {.08f, 0}, {.045f, .07f}, {R, H * .5f}, {R * .85f, H * .72f}, {R * 1.02f, H}}
+        : std::vector<Vec2>{{0, 0}, {.08f, 0}, {.085f, .015f}, {.06f, .025f}, {.04f, .05f}, {.042f, .08f}, {.06f, .095f},
+                            {R * .55f, H * .2f}, {R * .88f, H * .36f}, {R, H * .48f}, {R * .96f, H * .6f}, {R * .86f, H * .68f},
+                            {R * .82f, H * .78f}, {R * .9f, H * .92f}, {R * 1.02f, H * .98f}, {R * 1.04f, H}};
+    Builder::LatheOpts o; o.capStart = true;
+    b.lathe(M::Terracotta, at({}), vessel(prof, .012f, H * .55f), b.rs(), 1, o);
+    if (b.mid()) for (float s : {-1.f, 1.f}) {
+        // Handles from the shoulder up past the rim.
+        const int n = b.fine() ? 8 : 3;
+        std::vector<Vec3> h;
+        for (int i = 0; i <= n; ++i) {
+            const float t = static_cast<float>(i) / n;
+            h.push_back({s * (R * .9f + .07f * dm::sin(kPi * .5f * t)), H * (.62f + .42f * t), 0});
+        }
+        b.tube(M::Terracotta, h, {.013f}, b.rs(3), 2);
+        if (b.fine()) {
+            auto vol = Builder::spiral({s * (R * .9f + .035f), H * 1.04f, 0}, {s, 0, 0}, {0, 1, 0}, .035f, .008f, 0.f, kTwoPi * .85f, 14);
+            b.tube(M::Terracotta, vol, {.01f}, 5, 3);
+            b.dye = kBlackGlaze;
+            b.cyl(M::Terracotta, {s * (R * .9f + .035f), H * 1.04f, -.012f}, {s * (R * .9f + .035f), H * 1.04f, .012f}, .03f, .03f, 10, 4);
+            b.dye = {1, 1, 1};
+        }
+    }
+    if (b.fine()) {
+        // Black glaze on the neck and foot, a reserved figure frieze in between.
+        band(b, M::Terracotta, {}, prof, H * .7f, H * .98f, kBlackGlaze, 5);
+        band(b, M::Terracotta, {}, prof, .02f, H * .16f, kBlackGlaze, 5);
+        band(b, M::Terracotta, {}, prof, H * .2f, H * .3f, kBlackGlaze, 5);
+        for (int k = 0; k < 8; ++k) {
+            const float a = kTwoPi * k / 8.f;
+            const Vec3 d{dm::cos(a), 0, dm::sin(a)};
+            b.dye = kBlackGlaze;
+            b.obox(M::Terracotta, rotY(d * (R * 1.002f) + Vec3{0, H * .44f, 0}, -a), {.004f, .05f, .018f}, 6);
+        }
+        b.dye = {1, 1, 1};
+    }
+    b.cylindrical = true;
+    b.socket("mouth", {0, H, 0}, {0, 1, 0});
+    b.socket("grip", {R * .9f + .07f, H * .85f, 0}, {1, 0, 0});
+}
+
+void lampBracket(Builder& b) {
+    // Wall bracket (wall plane z = 0) with a lucerna hanging from three chains.
+    const float reach = b.v(.24f, .1f), Hp = .26f;
+    if (b.fine()) {
+        b.prism(M::Bronze, at({0, 0, .005f}), {{0, 0}, {.035f, .03f}, {.04f, Hp - .04f}, {0, Hp}, {-.04f, Hp - .04f}, {-.035f, .03f}}, .005f, 1);
+        for (float y : {.03f, Hp - .03f}) b.stud(M::Bronze, {0, y, .01f}, {0, 0, 1}, .007f, 2);
+    } else {
+        b.box(M::Bronze, {0, Hp * .5f, .005f}, {.035f, Hp * .5f, .005f}, 1);
+    }
+    std::vector<Vec3> arm;
+    const int n = b.fine() ? 12 : b.mid() ? 5 : 2;
+    for (int i = 0; i <= n; ++i) {
+        const float t = static_cast<float>(i) / n;
+        arm.push_back({0, .08f + (Hp - .02f) * (1.f - dm::cos(kPi * .5f * t)), .01f + reach * dm::sin(kPi * .5f * t)});
+    }
+    b.tube(M::Bronze, arm, {.008f}, b.rs(3), 3);
+    const Vec3 tip = arm.back();
+    if (b.mid()) b.turned(M::Bronze, tip, tip + Vec3{0, .05f, 0}, {{0, .01f}, {.4f, .016f}, {1, .002f}}, b.rs(3), 4);
+    if (b.fine()) {
+        auto curl = Builder::spiral({0, .12f, .05f}, {0, 0, 1}, {0, -1, 0}, .03f, .008f, -kPi * .3f, kTwoPi * .8f, 14);
+        b.tube(M::Bronze, curl, {.005f}, 5, 5);
+    }
+    const float s = 1.3f, yL = .1f;
+    const Vec3 lamp{0, yL, tip.z};
+    for (int k = 0; k < 3; ++k) {
+        const float a = kTwoPi * k / 3.f + kPi * .5f;
+        b.cyl(M::Bronze, tip - Vec3{0, .01f, 0}, lamp + Vec3{.04f * s * dm::cos(a), .03f * s, .04f * s * dm::sin(a)}, .002f, .002f, 4, 6);
+    }
+    oilLamp(b, M::Bronze, lamp, s, -kPi * .5f, 7);
+    const Vec3 lp = lamp + Vec3{0, .027f * s + .04f, .068f * s};
+    b.light(lp, .6f, 3.5f);
+    b.socket("mount", {0, Hp * .5f, 0}, {0, 0, -1});
+    b.socket("light", lp, {0, 1, 0});
+}
+
 void build(Builder& b, K kind) {
     switch (kind) {
     case K::Klismos: klismos(b); break;
@@ -1359,6 +1536,11 @@ void build(Builder& b, K kind) {
     case K::Laterna: laterna(b); break;
     case K::TripodBrazier: tripodBrazier(b); break;
     case K::Polycandelon: polycandelon(b); break;
+    case K::Cartibulum: cartibulum(b); break;
+    case K::Ara: ara(b); break;
+    case K::Libra: libra(b); break;
+    case K::Krater: krater(b); break;
+    case K::LampBracket: lampBracket(b); break;
     }
 }
 
@@ -1373,6 +1555,8 @@ const KindEntry kKinds[kAntiquePropKindCount] = {
     {"arca", PropFamily::Container}, {"basket", PropFamily::Container},
     {"oil_lamp", PropFamily::Lighting}, {"candelabrum", PropFamily::Lighting}, {"laterna", PropFamily::Lighting},
     {"tripod_brazier", PropFamily::Lighting}, {"polycandelon", PropFamily::Lighting},
+    {"cartibulum", PropFamily::Furniture}, {"ara", PropFamily::Furniture}, {"libra", PropFamily::Tool},
+    {"krater", PropFamily::Container}, {"lamp_bracket", PropFamily::Lighting},
 };
 } // namespace
 

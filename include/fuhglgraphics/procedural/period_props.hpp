@@ -34,8 +34,10 @@ enum class AntiquePropKind {
     Amphora, Pithos, Hydria, Arca, Basket,
     // lighting
     OilLamp, Candelabrum, Laterna, TripodBrazier, Polycandelon,
+    // PA-2d additions (appended; families: furniture, furniture, tool, container, lighting)
+    Cartibulum, Ara, Libra, Krater, LampBracket,
 };
-inline constexpr int kAntiquePropKindCount = 25;
+inline constexpr int kAntiquePropKindCount = 30;
 
 /// Stable order; values are serializable. Append new kinds at the end only.
 enum class ModernPropKind {
@@ -49,8 +51,10 @@ enum class ModernPropKind {
     WheelieBin, OilDrum, Jerrycan, CardboardBox, Toolbox,
     // lighting
     DeskLamp, FloorLamp, PendantLamp, WallSconce, WorkLight,
+    // PA-2d additions (appended; families: furniture, tool, tool, container, lighting)
+    FilingCabinet, FireExtinguisher, Wheelbarrow, PlasticCrate, StreetLight,
 };
-inline constexpr int kModernPropKindCount = 25;
+inline constexpr int kModernPropKindCount = 30;
 
 /// "klismos", "temple_door", ... / "office_chair", "sliding_door", ... (stable
 /// keys; nullptr for invalid values) and their inverses.
