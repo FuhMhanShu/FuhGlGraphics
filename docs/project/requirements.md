@@ -86,7 +86,8 @@ Game rules (including loot/encounters, physics and networking) stay outside FuhG
 
 Planned track `IS-*`: build an editable scene from a single photo (matched camera, depth,
 segmentation, recognised objects each as its own asset, environment, light), in the library
-(`vision/`), the editor and the MCP catalog; plus planned FuhGLCore building blocks F58–F63.
+(`vision/`, with an in-house inference runtime), the editor and the MCP catalog; object assets as
+`PropAsset` + `.fasset`; reused by FuhGameEngine; plus planned FuhGLCore building blocks F58–F63.
 Full requirements: [image to scene](image-to-scene.md).
 
 ## 4. Non-functional requirements
