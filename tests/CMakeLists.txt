@@ -30,6 +30,7 @@ add_executable(fuhglgraphics_tests
     test_gpu_culling.cpp
     test_hair_cloth.cpp
     test_voxel_gi.cpp
+    test_scan_asset.cpp
     test_parallax.cpp
     test_hbao.cpp
     test_procedural_noise.cpp
@@ -554,3 +555,9 @@ add_executable(fuhglgraphics_gl_smoke_culling gl_smoke_culling.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_culling PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_culling COMMAND fuhglgraphics_gl_smoke_culling)
 set_tests_properties(fuhglgraphics_gl_smoke_culling PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# P8 photogrammetry scan materials smoke test (registered rock changes, everything else exact)
+add_executable(fuhglgraphics_gl_smoke_scan_asset gl_smoke_scan_asset.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_scan_asset PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_scan_asset COMMAND fuhglgraphics_gl_smoke_scan_asset)
+set_tests_properties(fuhglgraphics_gl_smoke_scan_asset PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)

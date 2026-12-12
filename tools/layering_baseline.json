@@ -65,6 +65,7 @@
       "math",
       "particles",
       "probes",
+      "procedural",
       "shader",
       "water",
       "weather"

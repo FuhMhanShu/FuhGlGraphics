@@ -59,6 +59,7 @@ add_library(fuhglgraphics STATIC
     src/render/impostor.cpp
     src/render/gpu_culling.cpp
     src/render/voxel_gi.cpp
+    src/render/scan_material.cpp
     src/gpu/gpu_assets.cpp
     src/gpu/gpu_resources.cpp
     src/gpu/sim_fields.cpp
@@ -130,6 +131,7 @@ add_library(fuhglgraphics STATIC
     src/character/character_ssss.cpp
     src/procedural/hairgen.cpp
     src/procedural/garment.cpp
+    src/procedural/scan_asset.cpp
     src/procedural/worldgen.cpp
     src/procedural/heightmap_import.cpp
     src/procedural/geo_features.cpp

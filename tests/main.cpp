@@ -34,6 +34,7 @@ int main() {
     runGpuCullingTests();
     runHairClothTests();
     runVoxelGiTests();
+    runScanAssetTests();
     runParallaxTests();
     runHbaoTests();
     runProceduralNoiseTests();

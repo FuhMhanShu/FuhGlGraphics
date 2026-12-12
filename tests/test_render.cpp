@@ -13,7 +13,7 @@ using namespace fuhglgraphics::render;
 
 void runRenderTests() {
     // --- effectName / kEffectCount ---
-    CHECK(kEffectCount == 48); // + Weathering (G31), ComicLook (G40), P1 AutoExposure/Vignette/FilmGrain, P2 TerrainLayers/SurfaceWear, P3 Atmosphere/CloudShadows, P4 VegetationWind/Impostors, P5 OcclusionCulling/ShadowCulling, P6 HairShading/ClothShading, P7 VoxelGi
+    CHECK(kEffectCount == 49); // + Weathering (G31), ComicLook (G40), P1 AutoExposure/Vignette/FilmGrain, P2 TerrainLayers/SurfaceWear, P3 Atmosphere/CloudShadows, P4 VegetationWind/Impostors, P5 OcclusionCulling/ShadowCulling, P6 HairShading/ClothShading, P7 VoxelGi, P8 ScanMaterials
     CHECK(std::string(effectName(Effect::Taa)) == "TAA");
     CHECK(std::string(effectName(Effect::Upscale)) == "upscaling");
     CHECK(std::string(effectName(Effect::Tonemap)) == "tonemap");

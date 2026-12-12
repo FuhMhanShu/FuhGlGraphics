@@ -65,10 +65,11 @@ enum class Effect {
     HairShading,    ///< P6 strand hair: tagged hair ribbons split into fibres + Marschner R/TT/TRT shading (G-buffer + lighting, DeferredRenderer::hairShading)
     ClothShading,   ///< P6 cloth: weave normal + sheen/wrap fabric shading for garments and masked materials (G-buffer + lighting, DeferredRenderer::clothShading)
     VoxelGi,        ///< P7 dynamic GI: voxel cone tracing around the camera (bounce light + ambient occlusion; needs GL 4.3, DeferredRenderer::voxelGi)
+    ScanMaterials,  ///< P8 photogrammetry materials: ORM map + close-range triplanar detail normal/albedo for materials registered with DeferredRenderer::setScanMaterial (G-buffer pass)
 };
 
 /// @brief Number of Effect values.
-constexpr int kEffectCount = 48;
+constexpr int kEffectCount = 49;
 
 /// @brief Human-readable name of an Effect (for logs/warnings).
 inline const char* effectName(Effect e) {
@@ -121,6 +122,7 @@ inline const char* effectName(Effect e) {
         case Effect::HairShading: return "hair shading";
         case Effect::ClothShading: return "cloth shading";
         case Effect::VoxelGi: return "voxel GI";
+        case Effect::ScanMaterials: return "scan materials";
     }
     return "unknown";
 }

@@ -32,6 +32,7 @@ void runVegetationWindTests();
 void runGpuCullingTests();
 void runHairClothTests();
 void runVoxelGiTests();
+void runScanAssetTests();
 void runParallaxTests();
 void runHbaoTests();
 void runProceduralNoiseTests();

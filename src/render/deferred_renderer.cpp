@@ -925,6 +925,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     profiler_.counters().materialSlots = static_cast<std::uint32_t>(mats.slotCount());
     struct ItemLocs {
         fuhgl::gl::GLint model, instanced, materialId, sss, simTint, wind, cloth;
+        fuhgl::gl::GLint scanItem, scanDetail, scanOrm;
     };
     // P6 hair / cloth (G-buffer side: fibres, strand tangent, weave)
     const bool hairOn = effectEnabled(Effect::HairShading);
@@ -976,12 +977,17 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         p.setUniform(p.uniformLocation("uClothItem"), 0);
         p.setUniform("uClothWeave", fuhgl::math::Vec2(std::clamp(clothShading.weave, 0.f, 1.f),
                                                       std::max(clothShading.threadsPerMeter, 1.f)));
+        p.setUniform(p.uniformLocation("uScanItem"), 0); // P8: per item below
+        p.setUniform(p.uniformLocation("uScanOrmTex"), kTextureUnitScanOrm);
+        p.setUniform(p.uniformLocation("uScanDetailNormal"), kTextureUnitScanDetailNormal);
+        p.setUniform(p.uniformLocation("uScanDetailAlbedo"), kTextureUnitScanDetailAlbedo);
         return ItemLocs{p.uniformLocation("uModel"), p.uniformLocation("uInstanced"), p.uniformLocation("uMaterialId"),
                         p.uniformLocation("uSss"), p.uniformLocation("uSimTint"), p.uniformLocation("uVegWindBend"),
-                        p.uniformLocation("uClothItem")};
+                        p.uniformLocation("uClothItem"), p.uniformLocation("uScanItem"),
+                        p.uniformLocation("uScanDetail"), p.uniformLocation("uScanOrm")};
     };
     const bool skinAvailable = im.skinProgramReady && effectEnabled(Effect::GpuSkinning);
-    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1, -1, -1};
+    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     ItemLocs plainLocs = locsOf(prog); // leaves the plain program current
     // Material permutations: per feature mask (1 albedo tex, 2 normal map, 4 height map, 8 sim tint)
     // a compile-time variant of the G-buffer program; set up once per frame on first use.
@@ -1038,12 +1044,27 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         if (m && m->builtinShader) mask |= (m->albedoTexture ? 1u : 0u) | (m->normalMap ? 2u : 0u) | (m->heightMap ? 4u : 0u);
         return mask;
     };
-    fuhgl::gl::GLuint boundTex[3] = {~0u, ~0u, ~0u}; // albedo, normal, height units
+    fuhgl::gl::GLuint boundTex[6] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u}; // albedo, normal, height, P8 orm/detail N/detail A
     auto bindTex = [&](int k, int unit, const fuhgl::Texture* t) {
         if (!t || boundTex[k] == t->id()) return;
         fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + unit);
         f.glBindTexture(static_cast<fuhgl::gl::GLenum>(t->target()), t->id());
         boundTex[k] = t->id();
+    };
+    // P8 photogrammetry materials: per item ORM + triplanar detail (registry by material)
+    const bool scanOn = scanMaterialsEnabled_ && !scanMaterials_.empty();
+    auto applyScan = [&](fuhgl::Program& p, const ItemLocs& l, const fuhgl::render::Material* m) {
+        const ScanMaterial* sm = scanOn && m && m->builtinShader ? scanMaterial(m) : nullptr;
+        const int mask = sm ? scanFeatureMask(*sm) : 0;
+        p.setUniform(l.scanItem, mask);
+        if (!mask) return;
+        p.setUniform(l.scanDetail, fuhgl::math::Vec4(std::max(sm->detailTiling, 1e-3f), sm->detailStrength,
+                                                     sm->detailFadeStart, sm->detailFadeEnd));
+        p.setUniform(l.scanOrm, fuhgl::math::Vec4(std::clamp(sm->aoStrength, 0.f, 1.f), sm->roughnessScale,
+                                                  sm->metallicScale, sm->detailAlbedoStrength));
+        bindTex(3, kTextureUnitScanOrm, sm->orm);
+        bindTex(4, kTextureUnitScanDetailNormal, sm->detailNormal);
+        bindTex(5, kTextureUnitScanDetailAlbedo, sm->detailAlbedo);
     };
     auto setItemUniforms = [&](fuhgl::Program& p, const ItemLocs& l, const fuhgl::render::DrawItem& item,
                                std::size_t i, int instanced) {
@@ -1064,6 +1085,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             bindTex(1, fuhgl::render::kTextureUnitNormalMap, item.material->normalMap);
             bindTex(2, fuhgl::render::kTextureUnitHeightMap, item.material->heightMap);
         }
+        applyScan(p, l, item.material); // P8
     };
     for (std::size_t i = 0; i < scene.items.size(); ++i) {
         const fuhgl::render::DrawItem& item = scene.items[i];
@@ -1158,6 +1180,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
                 bindTex(1, fuhgl::render::kTextureUnitNormalMap, batch->material->normalMap);
                 bindTex(2, fuhgl::render::kTextureUnitHeightMap, batch->material->heightMap);
             }
+            applyScan(bp, *bl, batch->material); // P8
             batch->draw();
             FrameCounters& c = profiler_.counters();
             ++c.drawCalls;
@@ -3219,6 +3242,7 @@ void DeferredRenderer::applyCapabilities() {
     gate(Effect::HairShading, hairShadingEnabled_);
     gate(Effect::ClothShading, clothShadingEnabled_);
     gate(Effect::VoxelGi, voxelGiEnabled_);
+    gate(Effect::ScanMaterials, scanMaterialsEnabled_);
 }
 
 void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
@@ -3273,6 +3297,7 @@ void DeferredRenderer::setEffectEnabled(Effect e, bool on) {
         case Effect::HairShading: hairShadingEnabled_ = on; break;
         case Effect::ClothShading: clothShadingEnabled_ = on; break;
         case Effect::VoxelGi: voxelGiEnabled_ = on; break;
+        case Effect::ScanMaterials: scanMaterialsEnabled_ = on; break;
         case Effect::Msaa:
             // MSAA is a create() parameter (multisampled G-buffer), not runtime-toggleable
             if (on != (msaa_ > 0))
@@ -3337,6 +3362,7 @@ bool DeferredRenderer::effectEnabled(Effect e) const {
         case Effect::HairShading: return hairShadingEnabled_;
         case Effect::ClothShading: return clothShadingEnabled_;
         case Effect::VoxelGi: return voxelGiEnabled_;
+        case Effect::ScanMaterials: return scanMaterialsEnabled_;
     }
     return false;
 }
@@ -3357,7 +3383,17 @@ void DeferredRenderer::setAllEffects(bool on) {
     vegetationWindEnabled_ = impostorsEnabled_ = on;
     occlusionCullingEnabled_ = shadowCullingEnabled_ = on;
     hairShadingEnabled_ = clothShadingEnabled_ = voxelGiEnabled_ = on;
+    scanMaterialsEnabled_ = on;
     applyCapabilities();
+}
+
+void DeferredRenderer::setScanMaterial(const fuhgl::render::Material* material, const ScanMaterial& scan) {
+    if (!material) return;
+    if (scanFeatureMask(scan) == 0) {
+        scanMaterials_.erase(material);
+        return;
+    }
+    scanMaterials_[material] = scan;
 }
 
 // --- shadows (on the FuhGLCore F45 shadow kit) -----------------------------------------
