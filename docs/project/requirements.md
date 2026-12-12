@@ -82,6 +82,13 @@ Detailed scope, staged implementation and ownership boundaries:
 [procedural game assets](../world/procedural-game-assets.md).
 Game rules (including loot/encounters, physics and networking) stay outside FuhGlGraphics.
 
+### 3.2 Image → 3D scene (planned)
+
+Planned track `IS-*`: build an editable scene from a single photo (matched camera, depth,
+segmentation, recognised objects each as its own asset, environment, light), in the library
+(`vision/`), the editor and the MCP catalog; plus planned FuhGLCore building blocks F58–F63.
+Full requirements: [image to scene](image-to-scene.md).
+
 ## 4. Non-functional requirements
 
 | ID | Requirement | Details |
