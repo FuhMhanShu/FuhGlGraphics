@@ -151,7 +151,7 @@ OSM buildings come in two kinds:
   style follows the size.
 - **Everything else** (row and block buildings, L/U shapes, large or tall buildings) is extruded
   from its **real outline** with `buildFootprintBuilding()` (`procedural/footprint_building.hpp`):
-  - walls along every edge with window rows per floor (frame, glass, sill), a plinth that follows
+  - walls along every edge with window rows per floor (frame and glass, 8 vertices per window), a plinth that follows
     the slope down to the lowest ground, a string course and a cornice, a front door toward the
     street and shop windows on the ground floor of commercial buildings;
   - **party walls** (an edge that runs along a neighbor's edge, found in `generateWorld`) get no
@@ -189,6 +189,48 @@ Real example, Plauen (Vogtland), 12.115..12.155 E, 50.485..50.505 N: heightmap a
 ![Plauen town close-up](../images/geo/plauen_town.png)
 
 Terrain: AWS Terrain Tiles (Mapzen/Tilezen). Map data (c) OpenStreetMap contributors, ODbL.
+
+## Using an imported town in a game
+
+A real town is large: Plauen has 4942 buildings with about 150,000 windows. The pipeline is set up
+so that it stays fast:
+
+| Part | What it costs (Plauen, 2.8 × 2.2 km, grid 513) |
+| --- | --- |
+| `generateWorld` | ~1.4 s (all distance tests use grids; before: 10.7 s) |
+| Building meshes | 2.7 M triangles, ~205 MB CPU (windows without sills: 8 vertices each) |
+| Collision setup | 6 ms for the colliders, 1 ms for the grid |
+| Collision queries | `resolveCircle` ~0.6 µs, 50 m `raycast` ~3 µs |
+
+**Rendering:** stream the world with `world::WorldStreamer` and batch the buildings. Without
+batching every house costs up to four draw calls (19,191 building meshes in Plauen), with
+batching one per material and chunk (839):
+
+```cpp
+world::StreamParams sp;
+sp.chunksPerSide = 9;           // ~300 m chunks for a 2.8 km town
+sp.batchBuildings = true;       // one mesh per (part, material) and chunk
+sp.instancedVegetation = true;  // with WorldGenParams::vegetationVariants > 0
+sp.uploadBudgetMs = 2.f;        // spread GPU uploads, no hitches
+sp.cacheBytes = 256u << 20;     // returning to a chunk skips the rebuild
+```
+
+**Collision:** `generateWorld` fills `GeneratedWorld::buildingColliders`
+(`procedural/building_colliders.hpp`): one vertical prism per building, world XZ outline plus
+height range. Footprint buildings keep their real outline (an L-shaped building leaves its
+courtyard walkable), generator houses get their rotated bounding box. A `BuildingCollisionGrid`
+answers the game's queries without touching any triangle:
+
+```cpp
+procedural::BuildingCollisionGrid grid;
+grid.build(world.buildingColliders);
+grid.resolveCircle(player.x, player.z, 0.4f, feetY, headY); // slide along walls
+int b = grid.raycast(eye, target, &t);                       // line of sight, camera, bullets
+int inside = grid.colliderAt(x, y, z);                       // -1: not in a building
+```
+
+The terrain is the heightmap (`GeneratedWorld::heightAt`). One grid per thread: queries share a
+small scratch buffer. The colliders are not part of `worldHash()`.
 
 ## Limits
 

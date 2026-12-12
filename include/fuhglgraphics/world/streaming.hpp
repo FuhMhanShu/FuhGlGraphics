@@ -139,6 +139,14 @@ struct StreamParams {
     /// Houses without a prototype stay baked. Per-house tint is not applied to instances.
     /// Batch materials come from BatchSetup (kind + house key, see houseProtoKey()).
     bool instancedHouses = false;
+    /// Static batching for buildings (towns, geo imports): per chunk ONE mesh per building part
+    /// and material — walls per FacadeMaterial, roofs per RoofMaterial, all details, all glass —
+    /// instead of up to four meshes per house (a town of 5000 houses: ~20000 draw calls -> a few
+    /// per chunk). Per-house tint is baked into the vertex colors. EntrySetup then receives as
+    /// `building` the index of one house of the batch (same facade / roof material as all of
+    /// them), so material code written for individual houses keeps working. Houses drawn as
+    /// prototype instances (instancedHouses) are not affected.
+    bool batchBuildings = false;
     /// C4: stream the cities (PlacedCity) chunk by chunk: the city's static slabs are cut
     /// per chunk (triangle centroid), its buildings/bushes/landmarks placed by position.
     /// Off by default: cities attach as before (city-local meshes at once).

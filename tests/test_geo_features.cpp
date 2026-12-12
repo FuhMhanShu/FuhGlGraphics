@@ -8,8 +8,10 @@
 #include <fuhglgraphics/procedural/geo_features.hpp>
 #include <fuhglgraphics/procedural/heightmap_import.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
+#include <fuhglgraphics/world/streaming.hpp>
 
 #include <cmath>
+#include <set>
 #include <memory>
 #include <string>
 
@@ -479,6 +481,161 @@ void testFootprintBuilding() {
     CHECK(procedural::buildFootprintBuilding(bad2).walls.vertexCount() == 0u);
 }
 
+/// Game collision: one prism per building (geo outline or rotated box), grid queries.
+void testBuildingColliders() {
+    const auto hm = valleyDem();
+    auto f = std::make_shared<procedural::GeoFeatures>();
+    CHECK(procedural::parseGeoFeatures(kFeatures, *f));
+    procedural::WorldGenParams p = geoParams(hm, f);
+    p.settlementCount = 2; // generator houses next to the OSM buildings
+    const procedural::GeneratedWorld w = procedural::generateWorld(p);
+    std::size_t houses = w.buildings.size();
+    for (const auto& c : w.cities) houses += c.buildings.size();
+    CHECK(w.buildingColliders.size() == houses);
+    CHECK(houses > 4u);
+    // the colliders are not part of the world hash
+    procedural::GeneratedWorld stripped = w;
+    stripped.buildingColliders.clear();
+    CHECK(procedural::worldHash(stripped).hex() == procedural::worldHash(w).hex());
+
+    std::set<int> seen;
+    for (const auto& c : w.buildingColliders) {
+        if (c.city >= 0) continue;
+        CHECK(c.building >= 0 && c.building < static_cast<int>(w.buildings.size()));
+        seen.insert(c.building);
+        CHECK(c.ring.size() >= 4u);
+        CHECK(c.topY > c.baseY + 2.f);
+        // every wall vertex (world space) lies inside or on the outline, inside the height range
+        const procedural::PlacedMesh& b = w.buildings[static_cast<std::size_t>(c.building)];
+        const procedural::PlacedMesh& src = w.houseOf(b);
+        const float cs = std::cos(b.rotY), sn = std::sin(b.rotY);
+        int outside = 0;
+        for (std::size_t v = 0; v < src.mesh.vertexCount(); ++v) {
+            const float* q = &src.mesh.vertices[v * 11];
+            const float lx = q[0] * b.scale, lz = q[2] * b.scale;
+            const float x = b.position.x + cs * lx + sn * lz, z = b.position.z - sn * lx + cs * lz;
+            const float y = b.position.y + q[1] * b.scale;
+            if (y < c.baseY - 1e-3f || y > c.topY + 1e-3f) ++outside;
+            if (c.containsXZ(x, z)) continue;
+            float edge = 1e9f; // on-edge points count as inside
+            for (std::size_t i = 0, j = c.ring.size() - 1; i < c.ring.size(); j = i++) {
+                const Vec2 a = c.ring[j], d = c.ring[i] - c.ring[j];
+                const float l2 = d.x * d.x + d.y * d.y;
+                const float tt = std::min(1.f, std::max(0.f, ((x - a.x) * d.x + (z - a.y) * d.y) / l2));
+                edge = std::min(edge, std::hypot(x - a.x - d.x * tt, z - a.y - d.y * tt));
+            }
+            if (edge > 0.01f) ++outside;
+        }
+        CHECK(outside == 0);
+    }
+    CHECK(seen.size() == w.buildings.size());
+    // the L-shaped OSM building keeps its real outline (6 corners), not a box
+    int lIdx = -1;
+    for (std::size_t i = 0; i < w.buildingColliders.size(); ++i)
+        if (w.buildingColliders[i].ring.size() == 6u) lIdx = static_cast<int>(i);
+    CHECK(lIdx >= 0);
+    if (lIdx < 0) return;
+
+    procedural::BuildingCollisionGrid grid;
+    grid.build(w.buildingColliders);
+    CHECK(grid.colliders().size() == w.buildingColliders.size());
+    // inside the L's long leg: hit; inside the L's notch (the missing corner): no hit
+    const auto& lc = w.buildingColliders[static_cast<std::size_t>(lIdx)];
+    const float midY = 0.5f * (lc.baseY + lc.topY);
+    const Vec2 leg = procedural::importedPixelToWorld(*hm, 512.f, {31.f, 44.f});
+    const Vec2 notch = procedural::importedPixelToWorld(*hm, 512.f, {34.5f, 44.5f});
+    CHECK(grid.colliderAt(leg.x, midY, leg.y) == lIdx);
+    CHECK(grid.colliderAt(notch.x, midY, notch.y) == -1);
+    CHECK(grid.colliderAt(leg.x, lc.topY + 5.f, leg.y) == -1); // above the roof
+    // a player standing in the wall gets pushed out, no longer overlapping
+    float px = leg.x, pz = leg.y;
+    CHECK(grid.resolveCircle(px, pz, 0.4f, lc.baseY + 0.5f, lc.baseY + 2.f));
+    CHECK(grid.colliderAt(px, midY, pz) == -1);
+    float qx = px, qz = pz;
+    CHECK(!grid.resolveCircle(qx, qz, 0.39f, lc.baseY + 0.5f, lc.baseY + 2.f)); // already free
+    // flying over the roof: no push
+    float fx = leg.x, fz = leg.y;
+    CHECK(!grid.resolveCircle(fx, fz, 0.4f, lc.topY + 1.f, lc.topY + 3.f));
+    // rays: through the building hits it (from outside, at the wall), over it misses
+    const Vec2 west = procedural::importedPixelToWorld(*hm, 512.f, {27.f, 44.f});
+    const Vec2 east = procedural::importedPixelToWorld(*hm, 512.f, {39.f, 44.f});
+    float t = -1.f;
+    CHECK(grid.raycast({west.x, midY, west.y}, {east.x, midY, east.y}, &t) == lIdx);
+    const Vec2 wall = procedural::importedPixelToWorld(*hm, 512.f, {30.f, 44.f});
+    CHECK_NEAR(west.x + (east.x - west.x) * t, wall.x, 0.05);
+    CHECK(grid.raycast({west.x, lc.topY + 2.f, west.y}, {east.x, lc.topY + 2.f, east.y}) == -1);
+    // straight down onto the roof cap
+    CHECK(grid.raycast({leg.x, lc.topY + 10.f, leg.y}, {leg.x, lc.baseY - 1.f, leg.y}, &t) == lIdx);
+    CHECK_NEAR(lc.topY + 10.f + (lc.baseY - 1.f - lc.topY - 10.f) * t, lc.topY, 1e-3);
+    // box query finds exactly the colliders whose bounds overlap
+    std::vector<int> hits;
+    grid.query(-1e6f, -1e6f, 1e6f, 1e6f, hits);
+    CHECK(hits.size() == w.buildingColliders.size());
+    // the grid walk finds the same first hit as a one-cell grid (= testing every building)
+    procedural::BuildingCollisionGrid brute;
+    brute.build(w.buildingColliders, 1e6f);
+    unsigned seed = 7u;
+    auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return static_cast<float>(seed >> 8) / 16777216.f; };
+    int agree = 0, rayHits = 0;
+    for (int k = 0; k < 400; ++k) {
+        const Vec3 a{(rnd() - 0.5f) * 520.f, lc.baseY + rnd() * 20.f, (rnd() - 0.5f) * 520.f};
+        const Vec3 b{(rnd() - 0.5f) * 520.f, lc.baseY + rnd() * 20.f, (rnd() - 0.5f) * 520.f};
+        float t1 = 0.f, t2 = 0.f;
+        const int h1 = grid.raycast(a, b, &t1), h2 = brute.raycast(a, b, &t2);
+        if (h1 == h2 && std::fabs(t1 - t2) < 1e-5f) ++agree;
+        if (h1 >= 0) ++rayHits;
+    }
+    CHECK(agree == 400);
+    CHECK(rayHits > 0);
+    // empty grid is harmless
+    procedural::BuildingCollisionGrid empty;
+    empty.build({});
+    CHECK(empty.colliderAt(0.f, 0.f, 0.f) == -1 && empty.raycast({0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}) == -1);
+}
+
+/// batchBuildings: one mesh per (part, material) and chunk, same triangles as unbatched.
+void testBatchedBuildings() {
+    const auto hm = valleyDem();
+    auto f = std::make_shared<procedural::GeoFeatures>();
+    CHECK(procedural::parseGeoFeatures(kFeatures, *f));
+    procedural::WorldGenParams p = geoParams(hm, f);
+    p.settlementCount = 2;
+    const procedural::GeneratedWorld w = procedural::generateWorld(p);
+    world::StreamParams sp;
+    sp.chunksPerSide = 2;
+    world::StreamParams bp = sp;
+    bp.batchBuildings = true;
+    auto isBuilding = [](world::ChunkMeshKind k) {
+        return k == world::ChunkMeshKind::BuildingWalls || k == world::ChunkMeshKind::BuildingRoof ||
+               k == world::ChunkMeshKind::BuildingDetail || k == world::ChunkMeshKind::BuildingGlass;
+    };
+    std::size_t plainMeshes = 0, batchMeshes = 0, plainTris = 0, batchTris = 0;
+    for (int z = 0; z < 2; ++z)
+        for (int x = 0; x < 2; ++x) {
+            const world::ChunkData a = world::buildChunk(w, sp, {x, z});
+            const world::ChunkData b = world::buildChunk(w, bp, {x, z});
+            const world::ChunkData b2 = world::buildChunk(w, bp, {x, z});
+            std::set<std::pair<int, int>> keys;
+            for (const auto& m : a.meshes)
+                if (isBuilding(m.kind)) { ++plainMeshes; plainTris += m.lods[0].indices.size() / 3; }
+            for (std::size_t i = 0; i < b.meshes.size(); ++i) {
+                const auto& m = b.meshes[i];
+                if (!isBuilding(m.kind)) continue;
+                ++batchMeshes;
+                batchTris += m.lods[0].indices.size() / 3;
+                CHECK(m.building >= 0 && m.building < static_cast<int>(w.buildings.size()));
+                const auto& rep = w.buildings[static_cast<std::size_t>(m.building)];
+                const int material = m.kind == world::ChunkMeshKind::BuildingWalls  ? rep.facade
+                                     : m.kind == world::ChunkMeshKind::BuildingRoof ? rep.roofMaterial
+                                                                                    : 0;
+                CHECK(keys.insert({static_cast<int>(m.kind), material}).second); // one per (kind, material)
+                CHECK(b2.meshes[i].lods[0].vertices == m.lods[0].vertices); // deterministic
+            }
+        }
+    CHECK(batchTris == plainTris && plainTris > 0);
+    CHECK(batchMeshes < plainMeshes);
+}
+
 void runGeoFeaturesTests() {
     testParse();
     testMappingAndClip();
@@ -486,4 +643,6 @@ void runGeoFeaturesTests() {
     testSnowline();
     testPavedFixedRoad();
     testFootprintBuilding();
+    testBuildingColliders();
+    testBatchedBuildings();
 }

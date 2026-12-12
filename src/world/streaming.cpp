@@ -513,7 +513,10 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
     if (w.mode != procedural::WorldGenParams::Mode::City) ribbon(w.roads, ChunkMeshKind::Roads);
     ribbon(w.bridges, ChunkMeshKind::Bridges);
 
-    // buildings: individual (facade/roof texture per house), local mesh -> world space
+    // buildings: individual (facade/roof texture per house), local mesh -> world space; or
+    // batched per part and material (batchBuildings: walls per facade, roofs per covering)
+    struct BuildingBatch { MeshData mesh; int representative = -1; };
+    std::map<std::pair<int, int>, BuildingBatch> batches; // (kind, material) -> batch
     for (std::size_t b = 0; b < w.buildings.size(); ++b) {
         const PlacedMesh& pm = w.buildings[b];
         if (!inChunk(pm.position)) continue;
@@ -524,6 +527,15 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
         const PlacedMesh& hs = w.houseOf(pm); // C5: own or shared prototype meshes
         auto part = [&](const MeshData& src, ChunkMeshKind kind) {
             if (src.vertexCount() == 0) return;
+            if (p.batchBuildings) {
+                const int material = kind == ChunkMeshKind::BuildingWalls  ? pm.facade
+                                     : kind == ChunkMeshKind::BuildingRoof ? pm.roofMaterial
+                                                                           : 0;
+                BuildingBatch& bb = batches[{static_cast<int>(kind), material}];
+                if (bb.representative < 0) bb.representative = static_cast<int>(b);
+                appendTransformed(bb.mesh, src, pm.position, pm.rotY, pm.scale, pm.tint);
+                return;
+            }
             MeshData m;
             appendTransformed(m, src, pm.position, pm.rotY, pm.scale, pm.tint);
             growBounds(m, out.boundsMin, out.boundsMax);
@@ -536,6 +548,18 @@ ChunkData buildChunk(const GeneratedWorld& w, const StreamParams& p, ChunkCoord 
         if (p.includeBuildingInteriors) {
             part(hs.interiorMesh, ChunkMeshKind::BuildingDetail);
             part(hs.doorMesh, ChunkMeshKind::BuildingDetail);
+        }
+    }
+    if (!batches.empty()) {
+        // details and glass vanish at their draw distance anyway: one level, no simplification
+        StreamParams single = p;
+        single.objectLods = 1;
+        for (auto& kv : batches) { // std::map: deterministic order (kind, material)
+            const auto kind = static_cast<ChunkMeshKind>(kv.first.first);
+            const bool fine = kind == ChunkMeshKind::BuildingDetail || kind == ChunkMeshKind::BuildingGlass;
+            growBounds(kv.second.mesh, out.boundsMin, out.boundsMax);
+            out.meshes.push_back(objectLods(std::move(kv.second.mesh), kind, kv.second.representative,
+                                            fine ? single : p, unit));
         }
     }
 

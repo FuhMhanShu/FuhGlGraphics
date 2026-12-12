@@ -242,6 +242,30 @@ void repairRoadConnectivity(std::vector<WfcCell>& cells, const std::vector<WfcTi
 
 /// @brief Footprint that vegetation, rocks, clutter and road props keep off: a disc (house
 /// pad) or an axis-aligned rect (city plate).
+/// @brief Uniform bucket grid over 2D points (XZ) for radius queries. forNear() visits every
+/// point whose bucket overlaps the query square — callers apply their own exact distance
+/// test, so the results equal a scan over all points (only the visiting order differs).
+struct PointGrid {
+    float half = 0.f, cell = 1.f;
+    int n = 1;
+    std::vector<std::vector<std::uint32_t>> buckets;
+    void build(const std::vector<fuhgl::math::Vec2>& pts, float halfExtent, float cellSize) {
+        half = halfExtent;
+        cell = std::max(1e-3f, cellSize);
+        n = std::max(1, static_cast<int>(std::ceil(2.f * half / cell)) + 1);
+        buckets.assign(static_cast<std::size_t>(n) * n, {});
+        for (std::uint32_t i = 0; i < pts.size(); ++i)
+            buckets[static_cast<std::size_t>(cellOf(pts[i].x)) + static_cast<std::size_t>(n) * cellOf(pts[i].y)].push_back(i);
+    }
+    int cellOf(float v) const { return std::min(n - 1, std::max(0, static_cast<int>((v + half) / cell))); }
+    template <class F> void forNear(float x, float z, float r, F&& f) const {
+        const int x0 = cellOf(x - r), x1 = cellOf(x + r), z0 = cellOf(z - r), z1 = cellOf(z + r);
+        for (int j = z0; j <= z1; ++j)
+            for (int i = x0; i <= x1; ++i)
+                for (std::uint32_t k : buckets[static_cast<std::size_t>(i) + static_cast<std::size_t>(n) * j]) f(k);
+    }
+};
+
 struct Blocker {
     fuhgl::math::Vec2 c{0.f, 0.f};
     float hx = 0.f, hz = 0.f; ///< rect half extents (rect, polygon bounds) / radius in hx (disc)
@@ -1776,6 +1800,10 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             pm.position = {c.x, y0, c.y};
             pm.scale = upm;
             w.buildings.push_back(std::move(pm));
+            BuildingCollider col; // the real outline; heights follow in computeBuildingColliders()
+            col.ring = fp.ring;
+            col.building = static_cast<int>(w.buildings.size()) - 1;
+            w.buildingColliders.push_back(std::move(col));
             // no grass through the floor: trampled / paved ground inside the outline
             float bx0 = 1e30f, bx1 = -1e30f, bz0 = 1e30f, bz1 = -1e30f;
             for (const auto& v : fp.ring) {
@@ -1844,9 +1872,35 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         return (at(x0, z0) * (1.f - tx) + at(x1, z0) * tx) * (1.f - tz) +
                (at(x0, z1) * (1.f - tx) + at(x1, z1) * tx) * tz;
     };
+    // blockers are final here: a uniform grid over them (a town has thousands of footprints;
+    // the scatter asks millions of times). Same answers as the linear scan, in any order.
+    constexpr float kBlockPad = 2.f; // >= every margin passed to blocked()
+    const float blockCell = std::max(8.f, p.worldSize / 128.f);
+    const int blockN = std::max(1, static_cast<int>(std::ceil(p.worldSize / blockCell)) + 1);
+    std::vector<std::vector<std::uint32_t>> blockGrid(static_cast<std::size_t>(blockN) * blockN);
+    std::vector<std::uint32_t> blockHuge; // blockers covering most of the world (city plates)
+    auto blockCellOf = [&](float v) {
+        return std::min(blockN - 1, std::max(0, static_cast<int>((v + 0.5f * p.worldSize) / blockCell)));
+    };
+    for (std::uint32_t bi = 0; bi < blockers.size(); ++bi) {
+        const Blocker& b = blockers[bi];
+        const float ex = b.hx + kBlockPad, ez = (b.isRect ? b.hz : b.hx) + kBlockPad;
+        const int x0 = blockCellOf(b.c.x - ex), x1 = blockCellOf(b.c.x + ex);
+        const int z0 = blockCellOf(b.c.y - ez), z1 = blockCellOf(b.c.y + ez);
+        if (static_cast<long>(x1 - x0 + 1) * (z1 - z0 + 1) > 4096) { blockHuge.push_back(bi); continue; }
+        for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x) blockGrid[static_cast<std::size_t>(x) + static_cast<std::size_t>(blockN) * z].push_back(bi);
+    }
     auto blocked = [&](float x, float z, float margin) {
-        for (const auto& b : blockers)
-            if (b.contains(x, z, margin)) return true;
+        if (margin > kBlockPad) {
+            for (const auto& b : blockers)
+                if (b.contains(x, z, margin)) return true;
+            return false;
+        }
+        for (std::uint32_t bi : blockHuge)
+            if (blockers[bi].contains(x, z, margin)) return true;
+        for (std::uint32_t bi : blockGrid[static_cast<std::size_t>(blockCellOf(x)) + static_cast<std::size_t>(blockN) * blockCellOf(z)])
+            if (blockers[bi].contains(x, z, margin)) return true;
         return false;
     };
     // geo import: any of the 4 cells around (x, z) is OSM river / lake water
@@ -1948,6 +2002,24 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         return eco;
     };
     // bushes: grassland + forest edges / understory (near trees) + weeds at the road rim
+    // nearest tree within `r` (exact below r; >= r or 1e9 means "none that close") — the
+    // bushes ask once per candidate, a bucket grid over the final tree positions
+    PointGrid placedTrees;
+    std::size_t placedTreesN = static_cast<std::size_t>(-1);
+    std::vector<fuhgl::math::Vec2> placedTreePos;
+    auto nearestTree = [&](float x, float z, float r) {
+        if (placedTreesN != w.trees.size()) {
+            placedTreePos.clear();
+            for (const auto& t : w.trees) placedTreePos.push_back({t.position.x, t.position.z});
+            placedTrees.build(placedTreePos, 0.5f * p.worldSize, std::max(9.f, p.worldSize / 256.f));
+            placedTreesN = w.trees.size();
+        }
+        float nearest = 1e9f;
+        placedTrees.forNear(x, z, r, [&](std::uint32_t k) {
+            nearest = std::min(nearest, dmath::hypot(placedTreePos[k].x - x, placedTreePos[k].y - z));
+        });
+        return nearest;
+    };
     auto bushWeight = [&](float x, float z) {
         float wgt = grassWeight(x, z);
         if (!w.landuse.empty() && wgt > 0.f) {
@@ -1963,9 +2035,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         const float m = roadMaskAt(x, z);
         if (m > 0.02f && m < 0.55f && !blocked(x, z, 0.6f)) wgt += 0.20f;
         if (wgt > 0.f) {
-            float nearest = 1e9f;
-            for (const auto& t : w.trees)
-                nearest = std::min(nearest, dmath::hypot(t.position.x - x, t.position.z - z));
+            const float nearest = nearestTree(x, z, 9.f); // only < 9 matters below
             if (nearest < 1.6f) return 0.f;                         // not inside a trunk
             if (nearest < 9.f) wgt = std::min(1.f, wgt * 1.6f + 0.1f); // forest edge / understory
         }
@@ -2006,11 +2076,14 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         // local stand density: neighbours within 3x the min spacing (open meadow tree ~0,
         // closed forest ~1) — drives self-pruning, crown base and crown width per tree
         const float nr = p.treeMinDist * 3.f;
+        PointGrid treeGrid; // points far outside the world clamp into the border buckets
+        treeGrid.build(treePts, 0.5f * p.worldSize, std::max(nr, p.worldSize / 256.f));
         for (std::size_t ti = 0; ti < treePts.size(); ++ti) {
             const auto& s = treePts[ti];
             int nb = 0;
-            for (const auto& o : treePts)
-                if (dmath::hypot(o.x - s.x, o.y - s.y) < nr) ++nb;
+            treeGrid.forNear(s.x, s.y, nr, [&](std::uint32_t k) {
+                if (dmath::hypot(treePts[k].x - s.x, treePts[k].y - s.y) < nr) ++nb;
+            });
             const std::uint32_t treeSeed = p.seed ^ (rng.next() * 2654435761u);
             const float rotYDraw = rng.nextf();
             Rng local(treeSeed);
@@ -2039,9 +2112,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         const std::uint32_t bushSeed = p.seed ^ (rng.next() * 40503u);
         const float rotYDraw = rng.nextf();
         EcoEnvironment eco = ecoAt(s.x, s.y);
-        float nearest = 1e9f;
-        for (const auto& t : w.trees)
-            nearest = std::min(nearest, dmath::hypot(t.position.x - s.x, t.position.z - s.y));
+        const float nearest = nearestTree(s.x, s.y, 6.f); // only < 6 shades
         eco.shade = std::max(0.f, 1.f - nearest / 6.f); // under / beside a crown
         eco.seed = bushSeed;
         const VegetationParams vp = VegetationGenerator::randomParams(eco, bushSeed, PlantHabit::Shrub);
@@ -2199,12 +2270,25 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                              w.heightmap[static_cast<std::size_t>(i) + g * (j - 1)];
             return std::sqrt(dx * dx + dz * dz) * 0.5f * (g - 1);
         };
-        auto nearestBuilding = [&](const fuhgl::math::Vec2& xy) {
-            float best = 1e9f;
-            for (const auto& b : w.buildings)
-                best = std::min(best, dmath::hypot(b.position.x - xy.x, b.position.z - xy.y));
-            return best;
-        };
+        // cells within 14 units of a building (the same hypot test per cell as a scan over all
+        // buildings, but only around each building: a town has thousands)
+        constexpr float kHouseClear = 14.f;
+        std::vector<char> nearHouse(static_cast<std::size_t>(g) * g, 0);
+        {
+            const float cw = cellWorld(p, g);
+            const int r = static_cast<int>(std::ceil(kHouseClear / std::max(1e-3f, cw))) + 1;
+            for (const auto& b : w.buildings) {
+                const std::size_t c0 = gridIdxAt(b.position.x, b.position.z);
+                const int ci = static_cast<int>(c0 % g), cj = static_cast<int>(c0 / g);
+                for (int j = std::max(0, cj - r); j <= std::min(g - 1, cj + r); ++j)
+                    for (int i = std::max(0, ci - r); i <= std::min(g - 1, ci + r); ++i) {
+                        const std::size_t idx = static_cast<std::size_t>(i) + g * j;
+                        if (nearHouse[idx]) continue;
+                        const auto xy = cellWorld2(i, j);
+                        if (dmath::hypot(b.position.x - xy.x, b.position.z - xy.y) < kHouseClear) nearHouse[idx] = 1;
+                    }
+            }
+        }
         auto pickScored = [&](auto score, int excludeIdx, float excludeR) -> int {
             int best = -1;
             float bestScore = -1e9f;
@@ -2218,7 +2302,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                         const auto ex = cellWorld2(excludeIdx % g, excludeIdx / g);
                         if (dmath::hypot(xy.x - ex.x, xy.y - ex.y) < excludeR) continue;
                     }
-                    if (nearestBuilding(xy) < 14.f) continue;
+                    if (nearHouse[idx]) continue;
                     const float sc = score(idx, i, j);
                     if (sc > bestScore) { bestScore = sc; best = static_cast<int>(idx); }
                 }
@@ -2894,6 +2978,7 @@ GeneratedWorld generateWorld(const WorldGenParams& paramsIn, WorldGenReport* rep
     } else {
         generateLandscape(params, w, stages, useImport ? &fit : nullptr);
     }
+    w.buildingColliders = computeBuildingColliders(w);
     return w;
 }
 

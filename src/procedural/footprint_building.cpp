@@ -266,7 +266,6 @@ FootprintBuildingMesh buildFootprintBuilding(const FootprintBuildingParams& p) {
         }
     }
     const Vec3 frameCol = p.trimColor;
-    const Vec3 sillCol = trimShade;
     const Vec3 glassCol{0.30f, 0.36f, 0.42f};
     const Vec3 doorCol{0.30f, 0.20f, 0.13f};
     if (p.windows) {
@@ -300,14 +299,12 @@ FootprintBuildingMesh buildFootprintBuilding(const FootprintBuildingParams& p) {
                     if (shop && k == doorSlot) continue;
                     const Vec2 l = a + dir[i] * (sc - ww * 0.5f), r = a + dir[i] * (sc + ww * 0.5f);
                     const Vec2 lf = a + dir[i] * (sc - ww * 0.5f - 0.09f), rf = a + dir[i] * (sc + ww * 0.5f + 0.09f);
-                    const Vec2 o1 = nout[i] * 0.015f, o2 = nout[i] * 0.03f, o3 = nout[i] * 0.11f;
-                    // frame (larger, behind the glass), glass pane, sloped sill
-                    quadPlain(out.details, at(lf + o1, y0 - 0.06f), at(rf + o1, y0 - 0.06f), at(rf + o1, y0 + wh + 0.09f),
+                    const Vec2 o1 = nout[i] * 0.015f, o2 = nout[i] * 0.03f;
+                    // frame (larger, behind the glass) and glass pane: 8 vertices per window (a
+                    // town has ~150k windows)
+                    quadPlain(out.details, at(lf + o1, y0 - 0.1f), at(rf + o1, y0 - 0.1f), at(rf + o1, y0 + wh + 0.09f),
                               at(lf + o1, y0 + wh + 0.09f), nn, frameCol);
                     quadPlain(out.glass, at(l + o2, y0), at(r + o2, y0), at(r + o2, y0 + wh), at(l + o2, y0 + wh), nn, glassCol);
-                    if (!shop)
-                        quadPlain(out.details, at(lf + o1, y0 - 0.04f), at(rf + o1, y0 - 0.04f), at(rf + o3, y0 - 0.1f),
-                                  at(lf + o3, y0 - 0.1f), fuhgl::math::normalize(Vec3{nn.x, 1.5f, nn.z}), sillCol);
                     ++out.windowCount;
                 }
             }

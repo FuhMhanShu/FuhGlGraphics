@@ -1,7 +1,7 @@
 #pragma once
 // Footprint buildings: a building extruded from an arbitrary polygon outline (an OSM building
 // footprint). Walls follow every edge of the outline; windows sit in rows per storey (none on
-// party walls shared with a neighbor), with frames, sills, a plinth, string courses and a
+// party walls shared with a neighbor), with frames, a plinth, string courses and a
 // cornice; the roof is a pitched roof built from weighted edge offsets (party walls end in a
 // vertical gable, every other edge slopes) or a flat roof with a parapet. Pure CPU, no GL;
 // deterministic. Units are meters, local XZ around the origin, y = 0 is the reference ground.

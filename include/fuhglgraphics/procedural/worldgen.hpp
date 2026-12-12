@@ -14,6 +14,7 @@
 /// scene::Scene (upload via Mesh::setMeshData, place via node transforms — see
 /// examples/wfc_screenshot for the scene side).
 
+#include "building_colliders.hpp"
 #include "clutter.hpp"
 #include "house.hpp"
 #include "lifegen.hpp"
@@ -394,6 +395,10 @@ struct GeneratedWorld {
     }
     std::vector<PlacedMesh> rocks;         ///< landscape: scattered rocks (splatmap rock/slope)
     std::vector<PlacedMesh> buildings;     ///< city: one procedural house per non-park "block" cell (mesh = walls+door+windows, roofMesh = gabled roof)
+    /// @brief Game collision: one prism per building of `buildings` and of every
+    /// cities[].buildings (world XZ outline + height range; geo buildings keep their OSM
+    /// outline). Query them with a BuildingCollisionGrid. Not part of worldHash().
+    std::vector<BuildingCollider> buildingColliders;
     /// @brief City mode: the civic buildings (WorldGenParams::civicBuildings; church / temple /
     /// market hall / manor / school, PlacedMesh::roofType = CivicKind) on lots near the centre
     /// (mesh = masonry, roofMesh = roof, detailMesh = ornaments/windows/doors; vertex colors).

@@ -7,9 +7,19 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (geo import: game readiness)
+
+- `procedural/building_colliders.hpp`: `GeneratedWorld::buildingColliders` (one prism per building: real OSM outline for footprint buildings, rotated box for generator houses, height range; not part of `worldHash()`) and `BuildingCollisionGrid` with `colliderAt()`, `query()`, `resolveCircle()` (player/NPC against walls) and `raycast()` (grid walk; line of sight, camera, projectiles).
+- `StreamParams::batchBuildings`: one mesh per part and material per chunk instead of up to four per house (Plauen: 19191 → 839 building meshes, chunk build 9.8 → 3.5 s).
+
+### Changed (geo import: game readiness)
+
+- `generateWorld` on large geo imports: building blockers, house clearance, tree density and the bush/tree distance tests use spatial grids instead of scanning every object (Plauen: 10.7 → 1.4 s, same result).
+- Footprint buildings: no window sills (8 instead of 12 vertices per window; Plauen detail meshes 3.4 M → 2.8 M vertices).
+
 ### Added (geo import: realistic towns)
 
-- `procedural/footprint_building.hpp`: `buildFootprintBuilding()` extrudes any outline into walls with window rows (frames, glass, sills), plinth, string course, cornice, front door and shop windows, with a pitched roof from weighted edge offsets (party walls end in a vertical gable) or a flat roof with parapet. Helpers `cleanFootprint()`, `offsetFootprint()`, `footprintSignedArea()`.
+- `procedural/footprint_building.hpp`: `buildFootprintBuilding()` extrudes any outline into walls with window rows (frames, glass), plinth, string course, cornice, front door and shop windows, with a pitched roof from weighted edge offsets (party walls end in a vertical gable) or a flat roof with parapet. Helpers `cleanFootprint()`, `offsetFootprint()`, `footprintSignedArea()`.
 - Geo import: row and block buildings, L/U shapes and large or tall buildings come from their real OSM outline; shared walls between neighbors are detected (no windows, no roof slope there). Small detached houses stay `HouseGenerator` houses. `WorldGenParams::geoFootprintBuildingsOnly`. Footprint buildings block vegetation with their exact outline.
 - More trees and shrubs in built-up areas and parks.
 

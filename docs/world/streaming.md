@@ -15,6 +15,7 @@ everything is built on worker threads, and every chunk carries LOD levels.
 | `uploadBudgetMs` | 0 (off) | chunks are uploaded one LOD level per step until the GL-thread budget is spent; a chunk is attached to the scene only when complete (no partial pop-in). Worst `update()` frame: 19 → 9 ms in the reference world. |
 | `cacheBytes` | 0 (off) | CPU data of resident chunks is kept and moved into an LRU region cache on unload; re-entering a chunk skips the worker rebuild. Reference: return visit 883 → 195 ms (8 of 10 chunks from cache). |
 | `instancedVegetation` | false | prototype plants (set `WorldGenParams::vegetationVariants`) are no longer baked into the chunk meshes; the streamer keeps one culled LOD `InstanceBatch` per prototype over all resident chunks (`instanceBatches()` → `DeferredRenderer::setInstanceBatches()`, `setBatchSetup()` for materials). `buildChunk` 395 ms/25.8 MiB → 2 ms/0.3 MiB; settle after a camera jump 869 → 21–35 ms. |
+| `batchBuildings` | false | buildings are merged per chunk into ONE mesh per part and material (walls per facade, roofs per covering, all details, all glass; per-house tint baked into the vertex colors). Details and glass get one LOD level (they vanish at their draw distance). Plauen geo import, 4942 buildings, 81 chunks: 19191 → 839 building meshes (draw calls), all chunks built in 9.8 → 3.5 s, max 273 → 93 ms per chunk, same triangles. `EntrySetup` receives one house of the batch as `building` (same material). |
 | `streamCities` (C4) | false | the cities (`GeneratedWorld::cities`) join the same chunk pipeline: static slabs are cut per chunk, buildings/bushes/landmarks are placed by position. See the C4 section below. |
 
 Telemetry: `WorldStreamer::stats()` (builds, uploads, cache hits/evictions/bytes, build ms,
@@ -31,7 +32,7 @@ for them too.
 | Trees, bushes, rocks, road props | **Static batching**: all objects of a kind in the chunk become ONE world-space mesh, so you get one draw call per kind and chunk. LOD chain via FuhGLCore F47 `simplifyMesh` (incremental, `objectLodRatio`). The coarsest level is faceted low poly (`lowPolyFarObjects`). |
 | Clutter | Batched, no LOD, only drawn close by (`drawDistance`). |
 | Roads, bridges | World-space ribbons cut per chunk by triangle centroid, full detail. |
-| Buildings | Individual (facade/roof textures per house), parts walls/roof/detail/glass each with an LOD chain. |
+| Buildings | Individual (facade/roof textures per house), parts walls/roof/detail/glass each with an LOD chain; with `batchBuildings` merged per part and material. |
 
 ## Frame loop
 
@@ -94,6 +95,7 @@ accounted for, second preparation bit-identical (determinism, `tests/test_world_
 - **Pop-in**: raise `loadRadius` / `terrainLodSteps` / `objectLodSteps`.
 - **Too many triangles far away**: lower `objectLodRatio`, raise `objectLods`, lower `drawDistance` of small kinds.
 - **Draw calls**: fewer, bigger chunks (`chunksPerSide`) = fewer calls but coarser culling.
+- **Towns with thousands of houses**: `batchBuildings = true` (one mesh per material and chunk instead of four per house).
 
 Reference (preset world, 380 m, 64 chunks): 5.9 M triangles at LOD 0 → 1.2 M at LOD 2;
 building all chunks takes ~14 s of CPU in total (max ~0.6 s per chunk), spread over the workers.
