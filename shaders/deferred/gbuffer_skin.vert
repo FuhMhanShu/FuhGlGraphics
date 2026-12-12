@@ -9,6 +9,7 @@ layout(std430, binding = 0) buffer Palette { mat4 uPalette[]; };
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 out vec3 vWorldPos;
+out vec3 vWindDelta; // P4: no wind on skinned meshes
 out vec3 vNormal;
 out vec3 vColor;
 out vec2 vUV;
@@ -19,6 +20,7 @@ void main() {
               + aWeights.w * uPalette[int(aJoints.w)];
     vec4 wp = uModel * (skin * vec4(aPos, 1.0));
     vWorldPos = wp.xyz;
+    vWindDelta = vec3(0.0);
     vNormal = mat3(uModel) * mat3(skin) * aNormal;
     vColor = aColor;
     vUV = aUV;

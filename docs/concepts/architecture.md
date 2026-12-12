@@ -52,7 +52,7 @@ Application layer           command/ (undo/redo)   mcp/ (JSON-RPC, tool catalog,
 | `io` | JSON, DEFLATE/PNG/JPEG decoders, glTF 2.0 + GLB export, content-hash cache | `gltf.hpp`, `json.hpp`, `asset_cache.hpp` |
 | `shader` | shader library (GLSL embedded at build time, `#include` resolution) | `shader_library.hpp` |
 | `gpu` | GPU resource registry (VRAM accounting), GPU asset pipeline, simulation field texture | `gpu_resources.hpp`, `gpu_assets.hpp`, `sim_fields.hpp` |
-| `render` | deferred renderer, 34 effects, GPU profiler, instance batches, fire, glass, decals | `deferred_renderer.hpp`, `effects.hpp`, `instance_batch.hpp` |
+| `render` | deferred renderer, 43 effects, GPU profiler, instance batches, fire, glass, decals | `deferred_renderer.hpp`, `effects.hpp`, `instance_batch.hpp` |
 | `water`, `particles`, `probes`, `anim` | Gerstner/JONSWAP water, GPU particles, SH light probes, animation + skinning | one header each |
 | `weather` | seeded weather state machine (sun path, clouds, rain, storms) | `weather.hpp` |
 | `scene` | scene graph, components, runtime view, serialization, picking | `scene.hpp`, `runtime_view.hpp`, `serialize.hpp` |

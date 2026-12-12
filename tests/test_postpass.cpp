@@ -14,7 +14,7 @@ using namespace fuhglgraphics::render;
 
 void runPostPassTests() {
     // --- Effect::ComicLook registry ---
-    CHECK(kEffectCount == 34);
+    CHECK(kEffectCount == 48);
     CHECK(std::string(effectName(Effect::ComicLook)) == "comic look");
     Effect back = Effect::Taa;
     CHECK(effectFromName("comic look", back));

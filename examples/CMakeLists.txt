@@ -91,6 +91,10 @@ target_link_libraries(fuhglgraphics_serialization_screenshot PRIVATE fuhglgraphi
 add_executable(fuhglgraphics_terrain_screenshot terrain_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_terrain_screenshot PRIVATE fuhglgraphics)
 
+# P2: terrain layers + surface wear (plain / layers / layers + wear).
+add_executable(fuhglgraphics_surface_layers_screenshot surface_layers_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_surface_layers_screenshot PRIVATE fuhglgraphics)
+
 # G21 volumetric fog demo: terrain scene rendered with Effect::VolumetricFog off / on / dense
 # (raymarched 3D-noise volume, height falloff + Henyey-Greenstein sun scattering) — headless to PNG.
 add_executable(fuhglgraphics_volumetric_screenshot volumetric_screenshot/main.cpp)
@@ -258,6 +262,14 @@ target_link_libraries(fuhglgraphics_dungeon_level_screenshot PRIVATE fuhglgraphi
 add_executable(fuhglgraphics_cave_level_screenshot cave_level_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_cave_level_screenshot PRIVATE fuhglgraphics)
 
+# P3: physical atmosphere + cloud shadows screenshot tool (docs/images/p3_atmosphere_*.png)
+add_executable(fuhglgraphics_atmosphere_screenshot atmosphere_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_atmosphere_screenshot PRIVATE fuhglgraphics)
+
+# P4: vegetation wind + impostors screenshot tool (docs/images/p4_vegetation_*.png)
+add_executable(fuhglgraphics_vegetation_screenshot vegetation_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_vegetation_screenshot PRIVATE fuhglgraphics)
+
 add_executable(fuhglgraphics_grown_world_screenshot grown_world_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_grown_world_screenshot PRIVATE fuhglgraphics)
 
@@ -274,3 +286,11 @@ target_link_libraries(fuhglgraphics_apocalypse_showcase PRIVATE fuhglgraphics)
 # sky reflection, absorption, foam), planar lake, spray/mist particles — headless to PNG.
 add_executable(fuhglgraphics_river_screenshot river_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_river_screenshot PRIVATE fuhglgraphics)
+
+# P6: strand hair + simulated garments, hair/cloth shading off vs on (docs/images/p6_character_*.png)
+add_executable(fuhglgraphics_character_cloth_screenshot character_cloth_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_character_cloth_screenshot PRIVATE fuhglgraphics)
+
+# P7: voxel cone traced GI off vs on (docs/images/p7_voxel_gi_compare.png)
+add_executable(fuhglgraphics_voxel_gi_screenshot voxel_gi_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_voxel_gi_screenshot PRIVATE fuhglgraphics)

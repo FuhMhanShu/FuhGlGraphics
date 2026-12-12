@@ -28,6 +28,12 @@ int main() {
     runVolumetricTests();
     runWetnessTests();
     runTonemapTests();
+    runSurfaceLayersTests();
+    runAtmosphereTests();
+    runVegetationWindTests();
+    runGpuCullingTests();
+    runHairClothTests();
+    runVoxelGiTests();
     runParallaxTests();
     runHbaoTests();
     runProceduralNoiseTests();

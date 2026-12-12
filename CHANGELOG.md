@@ -42,6 +42,74 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `tools/geo_prep/fetch_terrarium.py`: downloads open terrain tiles (AWS Open Data) for a bounding box and writes the heightmap and its sidecar (Python standard library only).
 - `fuhglgraphics_worldgen_screenshot --heightmap file [--vertical-exaggeration] [--water-meters]` with the overview shot `<prefix>_terrain.png`. Unit tests in `tests/test_heightmap_import.cpp`. Docs: `docs/world/geo-import.md`, image `docs/images/geo/zugspitze_terrain.png`.
 
+### Added (P7: dynamic global illumination)
+
+- `Effect::VoxelGi` ("voxel GI"): voxel cone tracing around the camera (`render::VoxelGi`, `render/voxel_gi.hpp`). Each frame the draw items are voxelized (three axis passes with image stores). A compute pass lights the voxels with direct light (CSM-shadowed), emission, open-sky ambient and the previous frame's bounce (multi-bounce), and the result is mipmapped. In the lighting pass, 6 diffuse cones add bounce light and darken the ambient where geometry occludes the sky; an optional glossy cone adds indirect reflections.
+- The grid snaps to whole voxels and fades out at its edges. Settings are in `DeferredRenderer::voxelGi` (`resolution`, `extent`, `intensity`, `occlusion`, `bounce`, `specular`, cone parameters, `updateInterval`).
+- Off by default; needs GL 4.3; not allowed on the Low tier; `kEffectCount` 47 → 48.
+- Tests: `test_voxel_gi.cpp` (CPU twins) and the new `fuhglgraphics_gl_smoke_voxel_gi`. Screenshot tool `fuhglgraphics_voxel_gi_screenshot`, image `docs/images/p7_voxel_gi_compare.png`, docs `docs/rendering/voxel-gi.md`.
+
+### Added (P6: characters, strand hair and cloth)
+
+- `Effect::HairShading` ("hair shading"): tagged hair ribbons (`uv.x` + `render::kHairUvTag`, written by `procedural::generateHair`) are split into tapered fibres in the G-buffer and lit with a Marschner R/TT/TRT model plus multiple-scatter diffuse along the strand tangent. Settings `DeferredRenderer::hairShading`.
+- `Effect::ClothShading` ("cloth shading"): wrapped diffuse, damped GGX and Charlie sheen, plus a procedural plain weave that fades below one pixel per thread. Applies to tagged garments (`uv.x` + `render::kClothUvTag`) and to the material IDs in `clothShading.materialMask`.
+- The shading model travels in the emissive alpha of the G-buffer (layout unchanged). With both effects off, the frames are identical to before. CPU twins are in `render/hair_cloth.hpp`.
+- `anim::ClothSim` (`anim/cloth.hpp`): PBD cloth with structural, shear and bend constraints, collision against an SDF and capsules with friction, wind with gusts, and a double-sided mesh output with a seam column. `anim::ClothSdfGrid` bakes an expensive SDF into a trilinear grid.
+- `procedural::generateGarment` (`procedural/garment.hpp`): a skirt pinned at the waist and a cloak pinned at the shoulders, fitted to the skin and draped at generation; `Garment::update(dt)` animates them. `procedural::bodyCapsules` gives cheap colliders.
+- Both effects are off by default; `kEffectCount` 45 → 47.
+- Tests: `test_hair_cloth.cpp` and the new `fuhglgraphics_gl_smoke_hair_cloth`. Screenshot tool `fuhglgraphics_character_cloth_screenshot`, images `docs/images/p6_character_compare.png` and `p6_closeup_compare.png`, docs `docs/rendering/characters.md`.
+- The character baker strips the hair UV tag (its own skin shader expects 0..1).
+
+### Added (P5: GPU culling with indirect draw)
+
+- `render::GpuInstanceCuller` (`render/gpu_culling.hpp`): own compute culler for `InstanceBatch` (frustum, LOD and impostor distance bands, compaction into the instance buffer, one `glDraw*Indirect` per level). Same results as FuhGLCore's `GpuCuller`; no newer FuhGLCore needed.
+- `Effect::OcclusionCulling` ("occlusion culling"): Hi-Z pyramid (`render::HiZPyramid`, R32F max-depth mips, conservative odd sizes) from the G-buffer depth of the regular draw items; batch instances hidden behind them are culled on the GPU. GL 4.3, no MSAA. `InstanceBatch::occludedCount()`.
+- `Effect::ShadowCulling` ("shadow culling"): batch instances whose shadow (sphere swept along the light) cannot reach the view are left out of the directional shadow pass. Counter `FrameCounters::shadowBatchInstances`.
+- Both off by default and allowed on the Low tier; `kEffectCount` 43 → 45.
+- Tests: `test_gpu_culling.cpp` (CPU twins) and the new `fuhglgraphics_gl_smoke_culling`. Docs: `docs/rendering/gpu-culling.md`.
+
+### Fixed (vegetation meshes)
+
+- Inverted winding in the procedural vegetation: branch tubes, leaf kites, thorns and grass blades were clockwise toward their normals. The renderer culls back faces, so trees showed their inner tube walls and the backs of their leaves, lit from the wrong side. Everything is now counter-clockwise toward its normal (new test `testWindingMatchesNormals`). Grass normals follow the curved blade.
+
+### Changed (more realistic vegetation)
+
+- Broad and drip-tip leaves are shaped blades (elliptic outline, midrib fold, drooping curved midrib, curvature-correct normals), two per twig slot and turned toward the light, with per-leaf brightness and hue variation and paler undersides.
+- Crown shading: baked self-occlusion inside the crown (leaves and branches), and leaf normals blended with the outward crown normal (the crown is lit as one volume).
+- Trunks flare into the roots, thick limbs get up to 12 sides, the bark has vertical streaks.
+- Grass: 4 segments, darker toward the root (sward self-occlusion), drying blades with straw tips, hue variation per blade.
+- The worldgen golden hash is re-pinned (quantized `ba2a615f535c61b2`, exact `ea7adcb6dbcc6967`). Only the vegetation stage changed; the instance counts are the same.
+
+### Added (P4: vegetation wind and impostors)
+
+- `Effect::VegetationWind` ("vegetation wind"): vertex wind in the G-buffer pass for culled batches with `InstanceBatch::wind > 0` (`MeshEntry::wind`) and for draw items of `vegetationWind.materialMask`. It combines a height-weighted bend with gust waves along the wind, a per-plant sway and a per-vertex flutter, and keeps the stem length. Motion vectors include the sway (`vWindDelta`). Speed and direction follow the weather system when one is rendered. CPU twin `vegetationWindOffset()` in `render/vegetation_wind.hpp`, shader `deferred/vegetation_wind.glsl`; wind clock `DeferredRenderer::windTime`.
+- `Effect::Impostors` ("impostors"): `render::Impostor` bakes a mesh into an N-view atlas (albedo + coverage, normal + depth, premultiplied, mipmapped). `InstanceBatch::setImpostor()` (`MeshEntry::impostor` / `impostorDistance`) draws far instances as camera-facing quads with a view crossfade, mip-compensated alpha test and per-pixel depth (shadows, AO and fog see the crown). Split by camera distance on the GPU (culler distance bands) or on the CPU; with the effect off, all instances are meshes.
+- Both off by default; `kEffectCount` 41 → 43. Scene params `vegetationWind*` and `impostorDistanceScale`, and `MeshEntry` `wind` / `impostorDistance`, are serialized.
+- Tests: `fuhglgraphics_tests` (`test_vegetation_wind.cpp`) and the new `fuhglgraphics_gl_smoke_vegetation`. Screenshot tool `fuhglgraphics_vegetation_screenshot`, image `docs/images/p4_vegetation_compare.png`.
+
+### Added (P3: physical atmosphere and cloud shadows)
+
+- `Effect::Atmosphere` ("atmosphere"): a physically based sky (Rayleigh, Mie and ozone single scattering with an analytic Chapman transmittance and approximate multiple scattering) for background pixels. It adds aerial perspective on lit geometry (distant terrain fades into blue haze; `aerialScale` air metres per world metre, default 4). Directional lights are tinted by the transmitted sunlight, so a low sun is warm and dim. The scene ambient comes from the sky hemisphere, and the volumetric clouds take their lit and shade colours from the atmosphere.
+- `Effect::CloudShadows` ("cloud shadows"): the sun light marches the volumetric cloud slab toward the sun, so clouds cast moving shadows on the ground. It needs `Effect::Sky` with volumetric clouds (a weather system).
+- Both off by default; `kEffectCount` 39 → 41. Settings and CPU twins (`atmTransmittance()`, `atmIntegrate()`, `atmSkyRadiance()`, `atmLightTint()`, `atmSkyAmbient()`) are in `render/atmosphere.hpp`, the shader is `deferred/lighting/atmosphere.glsl`. Scene params `atmosphere*` and `cloudShadowStrength` are serialized.
+- Changed: the volumetric clouds are now anchored in the world (camera position and height count), not to the view ray alone.
+- Tests: `fuhglgraphics_tests` (Chapman vs numeric, transmittance, phases, blue noon / red sunset sky, light tint, ambient) and the new `fuhglgraphics_gl_smoke_atmosphere` (blue sky, aerial perspective near vs far, warm low sun, cloud shadows darken the ground, switched-off effects leave the frame unchanged, toggles). Screenshot tool `fuhglgraphics_atmosphere_screenshot`, image `docs/images/p3_atmosphere_compare.png`.
+
+### Added (P2: terrain layers and material wear)
+
+- `Effect::TerrainLayers` ("terrain layers"): in the lighting pass the terrain material ID (`DeferredRenderer::terrainLayers.materialId`, default 1 like `TerrainComponent`) becomes a blend of grass, dirt, rock and mud. The masks come from slope, height above `mudLevel`, moisture (sim field when `wetnessFromSimField` is on, else noise) and noise patches. Layers meet along their relief (height blend). A detail normal from the blended relief fades out with distance. Rock is triplanar.
+- `Effect::SurfaceWear` ("surface wear"): edge wear on convex edges (curvature from G-buffer normals and depth, silhouettes rejected), grime in concave corners and AO cavities, moss and dust on upward faces, for the material IDs in `surfaceWear.materialMask`.
+- Both off by default; `kEffectCount` 37 → 39. Settings and CPU twins (`terrainLayerWeights()`, `terrainHeightBlend()`, `wearCurvature()`, `surfaceWearMasks()`) in `render/surface_layers.hpp`, shader `deferred/lighting/surface_layers.glsl`. Scene params `terrainLayer*` and `wear*` (serialized).
+- Tests: `fuhglgraphics_tests` (layer weights, height blend, curvature, wear masks, mask), new `fuhglgraphics_gl_smoke_surface_layers` (grass top / rock sides / mud ground, crate untouched, wear on/off and masked). Screenshot tool `fuhglgraphics_surface_layers_screenshot`, image `docs/images/p2_surface_compare.png`.
+
+### Added (P1: camera post — eye adaptation, AgX, vignette, film grain)
+
+- New toggleable effects `Effect::AutoExposure`, `Effect::Vignette`, `Effect::FilmGrain` (`kEffectCount` 34 → 37; names "auto exposure", "vignette", "film grain"; all off by default). They work like every other effect: `setEffectEnabled()`, the scene effect list, the HUD, MCP. `warnedMask_` is now 64-bit (effects past index 31 shifted out of range).
+- `render/camera_exposure.hpp`: settings `DeferredRenderer::autoExposure` (eye adaptation) and `DeferredRenderer::cameraLook` (vignette and grain strength), with pure CPU twins (`adaptLogLuminance()`, `autoExposureFactor()`, `meteringWeight()`, `vignetteFactor()`). The new 1x1 feedback pass `exposure` (`deferred/exposure.frag`) meters the HDR frame after TAA (center-weighted log2 luminance, 32x32 samples). It adapts frame-rate independently, brightening faster than it darkens. `exposure` then acts as exposure compensation. `resetAutoExposure()` drops the history.
+- `TonemapOperator::Agx` (`"agx"`, value 4): AgX tonemapping (Wrensch fit) with hue-stable rolloff for bright saturated light (fire, sunsets). CPU twin `tonemapAgx()`.
+- Scene `EffectParams`: `autoExposureKey/MinEv/MaxEv/SpeedUp/SpeedDown`, `vignette`, `filmGrain` (strengths; serialized, settable via `render_set_param`).
+- Tests: `fuhglgraphics_tests` (AgX, adaptation, exposure clamp, vignette), `fuhglgraphics_gl_smoke_tonemap` (AgX frame, a dim scene adapts to the bright one, vignette darkens the corners, grain keeps the mean, switched-off effects leave the frame unchanged, on/off toggle of all three).
+
 ### Added (Water 2.0: rivers and waterfalls)
 
 - `water/river.hpp`: `traceRiver()` traces a river down any height function. The course descends with inertia, a 9-candidate lookahead and seeded meander, and its water surface never rises. The river ends in a sink (lake), at the bounds or at the sample cap. Hydraulics: discharge grows along the course, depth follows hydraulic geometry, speed follows Manning (`manningSpeed()`), width comes from continuity, and white water starts at `rapidsSlope`. Waterfalls need a drop of `fallMinHeight` within `fallMaxRun` with one sheer step. A fall has a ballistic throw (`waterfallThrow()`), an impact speed, a plunge pool with decaying foam, and spray points. Meshes: flowing ribbons cut at the lips, and ballistic curtains. Vertex color is the world velocity, uv is foam and depth. `RiverCarver` carves the bed, banks, levees and plunge pools and answers `waterAt()`.

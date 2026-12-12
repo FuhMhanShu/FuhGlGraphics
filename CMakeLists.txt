@@ -56,6 +56,9 @@ add_library(fuhglgraphics STATIC
     src/render/gpu_profiler.cpp
     src/render/material_block.cpp
     src/render/instance_batch.cpp
+    src/render/impostor.cpp
+    src/render/gpu_culling.cpp
+    src/render/voxel_gi.cpp
     src/gpu/gpu_assets.cpp
     src/gpu/gpu_resources.cpp
     src/gpu/sim_fields.cpp
@@ -99,6 +102,7 @@ add_library(fuhglgraphics STATIC
     src/particles/particle_system.cpp
     src/anim/animation.cpp
     src/anim/gpu_skinner.cpp
+    src/anim/cloth.cpp
     src/probes/light_probes.cpp
     src/editor/gizmo.cpp
     src/editor/document.cpp
@@ -125,6 +129,7 @@ add_library(fuhglgraphics STATIC
     src/character/character_textures.cpp
     src/character/character_ssss.cpp
     src/procedural/hairgen.cpp
+    src/procedural/garment.cpp
     src/procedural/worldgen.cpp
     src/procedural/heightmap_import.cpp
     src/procedural/geo_features.cpp

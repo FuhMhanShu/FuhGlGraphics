@@ -76,6 +76,8 @@ void MeshComponent::fill(const Node& node, FrameData& frame) const {
             cb.batch->materialId = e.materialId;
             cb.batch->castShadow = e.castShadow;
             cb.batch->subsurface = e.subsurface;
+            cb.batch->wind = e.wind;                                    // P4
+            cb.batch->setImpostor(e.impostor, e.impostorDistance);      // P4 (no-op when unchanged)
             frame.instanceBatches.push_back(cb.batch.get());
             continue;
         }

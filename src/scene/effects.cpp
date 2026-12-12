@@ -76,6 +76,44 @@ void Effects::applyTo(render::DeferredRenderer& renderer) const {
     renderer.bridgeWaterlineStrength = params.bridgeWaterlineStrength;
     // G23 tonemap operator
     renderer.tonemapOperator = static_cast<render::TonemapOperator>(params.tonemapOperator);
+    // P1 camera post (on/off: Effect::AutoExposure / Vignette / FilmGrain in the list)
+    renderer.autoExposure.key = params.autoExposureKey;
+    renderer.autoExposure.minEv = params.autoExposureMinEv;
+    renderer.autoExposure.maxEv = params.autoExposureMaxEv;
+    renderer.autoExposure.speedUp = params.autoExposureSpeedUp;
+    renderer.autoExposure.speedDown = params.autoExposureSpeedDown;
+    renderer.cameraLook.vignette = params.vignette;
+    renderer.cameraLook.grain = params.filmGrain;
+    // P2 terrain layers + surface wear (on/off: Effect::TerrainLayers / Effect::SurfaceWear)
+    renderer.terrainLayers.materialId = static_cast<std::uint32_t>(params.terrainLayerMaterialId < 0 ? 0 : params.terrainLayerMaterialId);
+    renderer.terrainLayers.scale = params.terrainLayerScale;
+    renderer.terrainLayers.rockSlopeStart = params.terrainLayerRockSlope;
+    renderer.terrainLayers.rockSlopeEnd = params.terrainLayerRockSlope + 0.2f;
+    renderer.terrainLayers.mudLevel = params.terrainLayerMudLevel;
+    renderer.terrainLayers.dirtAmount = params.terrainLayerDirt;
+    renderer.terrainLayers.detail = params.terrainLayerDetail;
+    renderer.surfaceWear.materialMask = static_cast<std::uint32_t>(params.wearMaterialMask);
+    renderer.surfaceWear.edge = params.wearEdge;
+    renderer.surfaceWear.grime = params.wearGrime;
+    renderer.surfaceWear.moss = params.wearMoss;
+    renderer.surfaceWear.dust = params.wearDust;
+    renderer.surfaceWear.radius = params.wearRadius;
+    // P3 atmosphere + cloud shadows (on/off: Effect::Atmosphere / Effect::CloudShadows)
+    renderer.atmosphere.haze = params.atmosphereHaze;
+    renderer.atmosphere.rayleigh = params.atmosphereRayleigh;
+    renderer.atmosphere.sunIntensity = params.atmosphereSunIntensity;
+    renderer.atmosphere.skyExposure = params.atmosphereSkyExposure;
+    renderer.atmosphere.aerialScale = params.atmosphereAerialScale;
+    renderer.atmosphere.aerialStrength = params.atmosphereAerialStrength;
+    renderer.atmosphere.groundAltitude = params.atmosphereGroundAltitude;
+    renderer.cloudShadows.strength = params.cloudShadowStrength;
+    renderer.vegetationWind.strength = params.vegetationWindStrength;
+    renderer.vegetationWind.speed = params.vegetationWindSpeed;
+    renderer.vegetationWind.direction = params.vegetationWindDirection;
+    renderer.vegetationWind.gustAmount = params.vegetationWindGust;
+    renderer.vegetationWind.flutter = params.vegetationWindFlutter;
+    renderer.vegetationWind.materialMask = static_cast<std::uint32_t>(params.vegetationWindMaterialMask);
+    renderer.impostors.distanceScale = params.impostorDistanceScale;
     // god rays (crepuscular rays): only when the scene asks for them, so apps that configure
     // renderer.godRays directly keep their settings
     if (params.godRays) {

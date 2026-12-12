@@ -1,0 +1,71 @@
+#version 430 core
+// P5 GPU instance culling (render/gpu_culling.hpp): frustum + camera distance band (LOD /
+// impostor bands) + optional Hi-Z occlusion. Visible model matrices are compacted into
+// Models (also the divisor-1 instance attribute buffer) and counted into the indirect command.
+layout(local_size_x = 64) in;
+
+struct Item { mat4 model; vec4 sphere; };
+layout(std430, binding = 0) readonly buffer Items { Item items[]; };
+layout(std430, binding = 1) writeonly buffer Models { mat4 models[]; };
+layout(std430, binding = 2) buffer Cmd { uint cmd[8]; }; // [0..4] command, [5] visible, [6] occluded
+
+uniform vec4 uPlanes[6]; // xyz = inward normal, w = d
+uniform uint uItemCount;
+uniform vec3 uCamPos;
+uniform vec2 uDistRange; // [min, max) camera distance of the sphere centre
+
+uniform int uHiZOn;
+uniform sampler2D uHiZ;  // R32F max-depth pyramid
+uniform vec2 uHiZSize;   // level 0 size (integers)
+uniform int uHiZLevels;
+uniform mat4 uViewProj;
+
+// CPU twin: hizSphereVisible() in src/render/gpu_culling.cpp
+bool occluded(vec3 c, float r) {
+    vec2 lo = vec2(1e30), hi = vec2(-1e30);
+    float zmin = 1e30;
+    for (int k = 0; k < 8; ++k) {
+        const vec3 o = vec3((k & 1) != 0 ? r : -r, (k & 2) != 0 ? r : -r, (k & 4) != 0 ? r : -r);
+        const vec4 cl = uViewProj * vec4(c + o, 1.0);
+        if (cl.w <= 1e-4) return false; // crosses the camera plane
+        const vec3 n = cl.xyz / cl.w;
+        lo = min(lo, n.xy);
+        hi = max(hi, n.xy);
+        zmin = min(zmin, n.z);
+    }
+    if (zmin <= -1.0) return false; // reaches the near plane
+    const float dmin = zmin * 0.5 + 0.5;
+    const vec2 size = uHiZSize;
+    const ivec2 p0 = ivec2(clamp(floor((lo * 0.5 + 0.5) * size), vec2(0.0), size - 1.0));
+    const ivec2 p1 = ivec2(clamp(floor((hi * 0.5 + 0.5) * size), vec2(0.0), size - 1.0));
+    int L = 0;
+    while (L < uHiZLevels - 1 && ((p1.x >> L) - (p0.x >> L) > 1 || (p1.y >> L) - (p0.y >> L) > 1)) ++L;
+    // level size computed (not textureSize: some drivers take one lod for the whole SIMD group)
+    const ivec2 dims = max(ivec2(uHiZSize) >> L, ivec2(1));
+    const ivec2 a = min(p0 >> L, dims - 1), b = min(p1 >> L, dims - 1);
+    float dmax = 0.0;
+    for (int y = a.y; y <= b.y; ++y)
+        for (int x = a.x; x <= b.x; ++x) dmax = max(dmax, texelFetch(uHiZ, ivec2(x, y), L).r);
+    return dmin > dmax;
+}
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x;
+    if (i >= uItemCount) return;
+    const mat4 model = items[i].model;
+    const vec4 sph = items[i].sphere;
+    const vec3 c = (model * vec4(sph.xyz, 1.0)).xyz;
+    const float s = max(length(model[0].xyz), max(length(model[1].xyz), length(model[2].xyz)));
+    const float r = sph.w * s;
+    for (int p = 0; p < 6; ++p)
+        if (dot(uPlanes[p].xyz, c) + uPlanes[p].w < -r) return;
+    const float d = distance(c, uCamPos);
+    if (d < uDistRange.x || d >= uDistRange.y) return;
+    if (uHiZOn == 1 && occluded(c, r)) {
+        atomicAdd(cmd[6], 1u);
+        return;
+    }
+    const uint slot = atomicAdd(cmd[5], 1u);
+    models[slot] = model;
+    atomicMax(cmd[1], slot + 1u);
+}

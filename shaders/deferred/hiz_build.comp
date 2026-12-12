@@ -1,0 +1,29 @@
+#version 430 core
+// P5 Hi-Z pyramid (render/gpu_culling.hpp): level 0 = G-buffer depth, level i = MAX of the
+// 2x2 (odd source edge: 3) texels of level i-1 -> the farthest occluder depth per texel.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+uniform int uFirst;          // 1: copy level 0 from uDepth
+uniform sampler2D uDepth;    // G-buffer depth (window depth 0..1)
+uniform vec2 uSrcSizeF; // integer sizes (no ivec2 setter)
+uniform vec2 uDstSizeF;
+layout(r32f, binding = 0) uniform readonly image2D uSrc;
+layout(r32f, binding = 1) uniform writeonly image2D uDst;
+
+void main() {
+    const ivec2 uSrcSize = ivec2(uSrcSizeF), uDstSize = ivec2(uDstSizeF);
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= uDstSize.x || p.y >= uDstSize.y) return;
+    if (uFirst == 1) {
+        imageStore(uDst, p, vec4(texelFetch(uDepth, p, 0).r));
+        return;
+    }
+    // conservative odd sizes: the last texel also covers the extra source column/row
+    const int ex = (p.x == uDstSize.x - 1 && (uSrcSize.x & 1) == 1) ? 2 : 1;
+    const int ey = (p.y == uDstSize.y - 1 && (uSrcSize.y & 1) == 1) ? 2 : 1;
+    float m = 0.0;
+    for (int y = 0; y <= ey; ++y)
+        for (int x = 0; x <= ex; ++x)
+            m = max(m, imageLoad(uSrc, min(p * 2 + ivec2(x, y), uSrcSize - 1)).r);
+    imageStore(uDst, p, vec4(m));
+}

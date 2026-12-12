@@ -5,6 +5,7 @@
 #include <fuhglgraphics/character/character_bake.hpp>
 #include <fuhglgraphics/character/character_skinning.hpp>
 #include <fuhglgraphics/procedural/hairgen.hpp>
+#include <fuhglgraphics/render/hair_cloth.hpp>
 
 #include "../procedural/creature_internal.hpp"
 
@@ -490,7 +491,9 @@ void appendHair(MeshStreams& m, const fuhgl::render::MeshData& hair, const Skele
         m.px[v] = f[0]; m.py[v] = f[1]; m.pz[v] = f[2];
         m.nx[v] = f[3]; m.ny[v] = f[4]; m.nz[v] = f[5];
         m.color[v] = packRgba8(f[6], f[7], f[8]);
-        m.uv[v] = Vec2{f[9], f[10]};
+        // P6: hair ribbons carry the strand tag in uv.x (render::kHairUvTag); the character
+        // shaders use the plain 0..1 side coordinate
+        m.uv[v] = Vec2{render::isHairUv(f[9]) ? f[9] - render::kHairUvTag : f[9], f[10]};
         m.material[v] = static_cast<std::uint8_t>(procedural::SurfaceMaterial::Hair);
         m.region[v] = BodyRegion::Hair;
         m.skin[v] = toInfluence(sw, i);

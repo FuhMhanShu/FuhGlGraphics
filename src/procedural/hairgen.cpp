@@ -5,6 +5,7 @@
 #include <fuhglgraphics/procedural/hairgen.hpp>
 
 #include <fuhglgraphics/procedural/noise.hpp>
+#include <fuhglgraphics/render/hair_cloth.hpp>
 
 #include "human_appearance_internal.hpp"
 
@@ -107,7 +108,7 @@ void ribbon(fuhgl::render::MeshData& m, const Strand& s, const Vec3& hc) {
         for (int k = 0; k < 2; ++k) {
             const Vec3 v = p + side * ((k == 0 ? -0.5f : 0.5f) * w);
             m.vertices.insert(m.vertices.end(), {v.x, v.y, v.z, normal.x, normal.y, normal.z, col.x, col.y, col.z,
-                                                  static_cast<float>(k), u});
+                                                  static_cast<float>(k) + render::kHairUvTag, u}); // P6 tag
         }
     }
     for (std::size_t i = 0; i + 1 < n; ++i) {
