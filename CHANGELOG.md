@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (tech demo "Am Milmesgrund", Plauen)
+
+- `examples/milmesgrund_demo` (`fuhglgraphics_milmesgrund_demo`): a street in Plauen running down to the Milmesbach valley, the allotment gardens beside it and a zombie horde, over a whole day. G38 weather at Plauen's latitude (sunrise/sunset from the sun path, rain, thunderstorm with lightning), night lighting (street lamps switched at dusk, lit windows, shed candles, police blue lights, hazard lights, headlights, fires), wet asphalt with puddles and SSR. Six shots (`--only`) or a day as a timelapse (`--timelapse N`). Docs: `docs/de/tutorials/techdemo_milmesgrund.md`.
+
 ### Added (geo import: realistic towns)
 
 - `procedural/footprint_building.hpp`: `buildFootprintBuilding()` extrudes any outline into walls with window rows (frames, glass, sills), plinth, string course, cornice, front door and shop windows, with a pitched roof from weighted edge offsets (party walls end in a vertical gable) or a flat roof with parapet. Helpers `cleanFootprint()`, `offsetFootprint()`, `footprintSignedArea()`.

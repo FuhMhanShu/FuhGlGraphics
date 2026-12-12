@@ -298,3 +298,7 @@ target_link_libraries(fuhglgraphics_voxel_gi_screenshot PRIVATE fuhglgraphics)
 # P8: photogrammetry-style scan assets, Effect::ScanMaterials off vs on (docs/images/p8_scan_compare.png)
 add_executable(fuhglgraphics_scan_asset_screenshot scan_asset_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_scan_asset_screenshot PRIVATE fuhglgraphics)
+
+# Tech demo "Am Milmesgrund" (Plauen): street, allotments, weather, day/night, zombies
+add_executable(fuhglgraphics_milmesgrund_demo milmesgrund_demo/main.cpp)
+target_link_libraries(fuhglgraphics_milmesgrund_demo PRIVATE fuhglgraphics)
