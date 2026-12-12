@@ -7,6 +7,21 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (P8: photogrammetry assets)
+
+- `procedural::makeScanRock` (`procedural/scan_asset.hpp`): a scan-to-game-asset pipeline on a procedural "scan".
+  - A high-poly radial field with fracture planes, cracks, strata and a flat base.
+  - QEM low poly and LOD chain.
+  - Two-chart octahedral unwrap shared by all LODs.
+  - Radial-cage bake: tangent-space normal in the G-buffer frame, ray-marched AO, albedo, roughness; gutter dilation.
+  - Simulated capture light and `delightAlbedo` (AO divide plus low-frequency luminance removal).
+  - Helpers: `scanUnwrap`, `scanChartUv`, `dilateImage`, `makeDetailNormal`, `makeDetailAlbedo`.
+- `Effect::ScanMaterials` ("scan materials"): an ORM map and a close-range triplanar detail normal and albedo for materials registered with `DeferredRenderer::setScanMaterial` / `clearScanMaterial` (`render/scan_material.hpp`, `uploadScanImage`).
+  - Works for plain items and instance batches. The G-buffer layout is unchanged.
+  - Off by default; with the effect off the frame is byte-identical to before. `kEffectCount` 48 → 49.
+- Tests: `test_scan_asset.cpp` and the new `fuhglgraphics_gl_smoke_scan_asset`.
+- Screenshot tool `fuhglgraphics_scan_asset_screenshot`, images `docs/images/p8_scan_compare.png` and `p8_scan_maps.png`, docs `docs/rendering/photogrammetry.md`.
+
 ### Added (P7: dynamic global illumination)
 
 - `Effect::VoxelGi` ("voxel GI"): voxel cone tracing around the camera (`render::VoxelGi`, `render/voxel_gi.hpp`). Each frame the draw items are voxelized (three axis passes with image stores). A compute pass lights the voxels with direct light (CSM-shadowed), emission, open-sky ambient and the previous frame's bounce (multi-bounce), and the result is mipmapped. In the lighting pass, 6 diffuse cones add bounce light and darken the ambient where geometry occludes the sky; an optional glossy cone adds indirect reflections.

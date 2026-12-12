@@ -37,6 +37,7 @@
 #include "impostor.hpp"
 #include "hair_cloth.hpp"
 #include "voxel_gi.hpp"
+#include "scan_material.hpp"
 #include "vegetation_wind.hpp"
 #include "surface_layers.hpp"
 #include "tonemap.hpp"
@@ -565,6 +566,17 @@ public:
     /// @brief P6 cloth (Effect::ClothShading, off by default): tagged garments and the material IDs of
     /// `clothShading.materialMask` get a weave normal and sheen/wrap fabric lighting.
     ClothShadingSettings clothShading;
+    /// @brief P8 photogrammetry materials (Effect::ScanMaterials, off by default): registers the
+    /// ORM + detail maps of `material` (items drawing with it, plain and batched). The textures
+    /// must outlive the registration. A ScanMaterial without maps removes the entry.
+    void setScanMaterial(const fuhgl::render::Material* material, const ScanMaterial& scan);
+    /// @brief Removes the P8 entry of `material` (no-op when absent).
+    void clearScanMaterial(const fuhgl::render::Material* material) { scanMaterials_.erase(material); }
+    /// @brief The P8 entry of `material`, nullptr when none.
+    const ScanMaterial* scanMaterial(const fuhgl::render::Material* material) const {
+        auto it = scanMaterials_.find(material);
+        return it == scanMaterials_.end() ? nullptr : &it->second;
+    }
     /// @brief P4: wind clock in seconds (advanced by the frame time; set it for reproducible frames).
     float windTime = 0.f;
 
@@ -804,6 +816,8 @@ private:
     bool shadowCullingEnabled_ = false;  ///< Effect::ShadowCulling (off by default)
     bool hairShadingEnabled_ = false;    ///< Effect::HairShading (off by default)
     bool voxelGiEnabled_ = false;        ///< Effect::VoxelGi (off by default)
+    bool scanMaterialsEnabled_ = false;  ///< Effect::ScanMaterials (off by default)
+    std::unordered_map<const fuhgl::render::Material*, ScanMaterial> scanMaterials_; ///< P8 registry
     bool vxLightingOn_ = false;          ///< P7: this frame's lighting pass samples the voxel volume
     int vxUnit_ = 30;                    ///< P7: texture unit of uVxRadiance in the lighting pass
     bool clothShadingEnabled_ = false;   ///< Effect::ClothShading (off by default)
