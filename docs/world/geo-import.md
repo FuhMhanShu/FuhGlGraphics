@@ -162,6 +162,16 @@ Screenshot tool: `--osm file --world-size real --settlements 0 --trees 4000` als
 
 ![Synthetic test valley: OSM houses along fixed roads](../images/geo/synthetic_town.png)
 
+Real example, Plauen (Vogtland), 12.115..12.155 E, 50.485..50.505 N: heightmap at zoom 15
+(3 m/px) in `geo-data/plauen.png`, OSM features in `geo-data/plauen_osm.json` (5661 buildings,
+3367 roads, the Weiße Elster and Mühlgraben, 1120 land-use areas; the raw Overpass response is in
+`geo-data/plauen_overpass_raw.json`):
+
+![Plauen overview](../images/geo/plauen_terrain.png)
+![Plauen town close-up](../images/geo/plauen_town.png)
+
+Terrain: AWS Terrain Tiles (Mapzen/Tilezen). Map data (c) OpenStreetMap contributors, ODbL.
+
 ## Limits
 
 - **Scale:** a 7.8 km region in a 200-unit world is about 39 m per world unit. Houses and trees are
