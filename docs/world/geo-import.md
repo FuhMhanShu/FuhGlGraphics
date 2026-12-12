@@ -100,7 +100,7 @@ python3 tools/geo_prep/fetch_osm.py --heightmap geo/garmisch.json --out geo/garm
 | --- | --- |
 | `waterway=river/stream/canal/brook/ditch/drain` | traced along the OSM course (OSM draws waterways in flow direction): the surface follows the terrain but never rises, width from `width` or the class (river 20 m, canal 10, stream 4, brook 2.5, ditch 1.5), bed carved with `water::RiverCarver`, flowing-water ribbon in `GeneratedWorld::geoRivers` |
 | `natural=water`, `landuse=reservoir/basin` (ways and multipolygons) | flat surface at the measured shore level, carved basin, surface mesh in `GeneratedWorld::geoLakes` |
-| `highway=*` | `RoadGenerator` fixed roads, kept as drawn; `bridge=yes` becomes a bridge deck; class from the tag (motorway..secondary = highway, tertiary..track = country road, the rest = trail). Tunnels, sidewalks and crossings are skipped. The procedural settlement roads merge into this network. |
+| `highway=*` | `RoadGenerator` fixed roads, kept as drawn; `bridge=yes` becomes a bridge deck; class from the tag (motorway..secondary = highway, tertiary..track = country road, the rest = trail). Paved streets (`surface`, else everything but track/path/bridleway, `geoRoadPaved()`) get asphalt with a crowned profile and no wheel ruts; width from `width`, else `lanes` x 3 m, else per type (residential 5.5 m, service 3.5 m, footway 2 m, `geoRoadWidthMeters()`). Tunnels, sidewalks and crossings are skipped. The procedural settlement roads merge into this network. |
 
 Rivers and lakes mark `GeneratedWorld::waterMask` (and the flow map): biomes there are water, roads
 cross only as bridges, settlements and vegetation keep off.

@@ -159,6 +159,11 @@ float halfWidth(const RoadGenParams& p, RoadClass cls) {
     return p.trailWidth * 0.5f;
 }
 
+/// @brief Width override of a Country/Trail path (geo import), else 0.
+float widthOverride(RoadClass cls, float width) {
+    return (cls != RoadClass::Highway && width > 0.f) ? width * 0.5f : 0.f;
+}
+
 /// @brief Carriageway half width (profile extrusion) of a road class.
 float roadHalfWidth(const RoadGenParams& p, RoadClass cls) {
     switch (cls) {
@@ -234,7 +239,14 @@ int biomeAt(const RoadInput& in, float x, float z) {
 /// (mountains -> stone slabs, forest -> dirt, rich flatland highway -> asphalt/cobble).
 /// `rut` darkens the wheel-rut vertices (wet mud / puddles after rain).
 void roadClassStyle(RoadClass cls, int biome, bool rut, fuhgl::math::Vec3& color, float& uvScale,
-                    Era era = Era::Modern) {
+                    Era era = Era::Modern, bool paved = false) {
+    if (paved && cls != RoadClass::Highway) {
+        // paved street: asphalt (modern), cobble (medieval), stone slabs (antique)
+        if (era == Era::Modern)        { color = {0.13f, 0.13f, 0.14f}; uvScale = 0.25f; }
+        else if (era == Era::Medieval) { color = {0.40f, 0.38f, 0.34f}; uvScale = 0.6f; }
+        else                           { color = {0.58f, 0.55f, 0.48f}; uvScale = 0.35f; }
+        return;
+    }
     if (cls == RoadClass::Highway && era != Era::Modern) {
         // medieval: cobbled stone; antique: Roman via of large pale stone slabs
         if (era == Era::Medieval) { color = {0.40f, 0.38f, 0.34f}; uvScale = 0.6f; }
@@ -261,6 +273,16 @@ void roadClassStyle(RoadClass cls, int biome, bool rut, fuhgl::math::Vec3& color
 }
 
 } // namespace
+
+float roadPathHalfWidth(const RoadGenParams& p, const RoadPath& path) {
+    const float o = widthOverride(path.cls, path.width);
+    return o > 0.f ? o : roadHalfWidth(p, path.cls);
+}
+
+float roadCorridorHalfWidth(const RoadGenParams& p, const RoadPath& path) {
+    const float o = widthOverride(path.cls, path.width);
+    return o > 0.f ? o : halfWidth(p, path.cls);
+}
 
 float RoadPath::length() const {
     float len = 0.f;
@@ -462,10 +484,13 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
     // world polyline, `rawBridge` its per-point bridge flags; `ravine` enables the dry-ravine
     // bridge detection (routed roads only — a given road keeps its own bridge flags)
     auto stampPath = [&](const std::vector<fuhgl::math::Vec2>& raw, const std::vector<char>& rawBridge,
-                         RoadClass cls, int fromId, int toId, float curveRadius, bool ravine) -> RoadPath& {
+                         RoadClass cls, int fromId, int toId, float curveRadius, bool ravine,
+                         bool paved, float width) -> RoadPath& {
         const auto smooth = smoothPath(raw, step, curveRadius);
         RoadPath path;
         path.cls = cls;
+        path.paved = paved;
+        path.width = width;
         path.fromSite = fromId;
         path.toSite = toId;
         path.points.reserve(smooth.size());
@@ -482,7 +507,7 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
         }
         // road mask: full strength on the corridor, noise-frayed at the rim (organic edges
         // for the terrain shader's edge blending + scatter suppression)
-        const float hw = halfWidth(p, cls);
+        const float hw = roadCorridorHalfWidth(p, path);
         const float radius = hw + p.blendMargin;
         const int cr = static_cast<int>(std::ceil(radius / cell)) + 1;
         for (const auto& pt : path.points) {
@@ -506,7 +531,7 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
                 }
         }
         // rut mask: two strips at +-rutOffset of the centerline (country road / trail)
-        if (cls != RoadClass::Highway) {
+        if (cls != RoadClass::Highway && !paved) {
             const float rutOff = p.rutOffset * roadHalfWidth(p, cls);
             const float rutR = 0.45f;
             const int rr = static_cast<int>(std::ceil((rutOff + rutR) / cell)) + 1;
@@ -612,7 +637,7 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
             raw.push_back(gridToWorld(in, c % in.gridW, c / in.gridW));
             rawBridge.push_back(isBridgeCell(c) ? 1 : 0);
         }
-        stampPath(raw, rawBridge, cls, fromId, toId, minRadius(p, cls), true);
+        stampPath(raw, rawBridge, cls, fromId, toId, minRadius(p, cls), true, false, 0.f);
         markBuilt(cells);
     };
 
@@ -637,7 +662,7 @@ RoadNetwork RoadGenerator::generate(const RoadInput& in, const RoadGenParams& p)
                 rawBridge.push_back(fi && fb ? 1 : (t < 0.5f ? fi : fb));
             }
         }
-        const RoadPath& path = stampPath(raw, rawBridge, fr.cls, -1, -1, 0.f, false);
+        const RoadPath& path = stampPath(raw, rawBridge, fr.cls, -1, -1, 0.f, false, fr.paved, fr.width);
         std::vector<int> cells;
         for (const auto& pt : path.points) {
             const fuhgl::math::Vec2 gc = worldToGrid(in, pt.x, pt.z);
@@ -762,7 +787,7 @@ void RoadGenerator::carveTerrain(std::vector<float>& heightmap, const RoadNetwor
     const float cx = net.sizeX / (gw - 1), cz = net.sizeZ / (gh - 1);
     const float cell = (cx + cz) * 0.5f;
     for (const RoadPath& path : net.paths) {
-        const float hw = halfWidth(p, path.cls);
+        const float hw = roadCorridorHalfWidth(p, path);
         const float radius = hw + p.blendMargin;
         const int cr = static_cast<int>(std::ceil(radius / cell)) + 1;
         const float roadNorm = 1.f / net.heightScale; // world y -> normalized sample
@@ -814,9 +839,14 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
 
     // cross-section profiles per class: (t in [-1,1] across the half width, y offset, isRut)
     struct ProfPt { float t, y; bool rut; };
-    auto profileOf = [&](RoadClass cls) {
+    auto profileOf = [&](RoadClass cls, bool paved) {
         std::vector<ProfPt> prof;
-        if (cls == RoadClass::Highway) {
+        if (paved && cls != RoadClass::Highway) {
+            // paved street: crowned surface edge to edge (no shoulders, no ruts)
+            const float ts[5] = {-1.f, -0.5f, 0.f, 0.5f, 1.f};
+            const float ys[5] = {-0.01f, p.crownHeight * 0.75f, p.crownHeight, p.crownHeight * 0.75f, -0.01f};
+            for (int i = 0; i < 5; ++i) prof.push_back({ts[i], ys[i], false});
+        } else if (cls == RoadClass::Highway) {
             // crowned carriageway (rain runs off) + shoulders + drainage ditches
             const float car = p.highwayWidth * 0.5f / halfWidth(p, cls); // carriageway fraction of t
             const float pts[7] = {-1.f, -car, -car * 0.5f, 0.f, car * 0.5f, car, 1.f};
@@ -841,8 +871,8 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
 
     for (RoadPath& path : net.paths) {
         if (path.points.size() < 2) continue;
-        const std::vector<ProfPt> prof = profileOf(path.cls);
-        const float hw = halfWidth(p, path.cls); // highway: carriageway + shoulders (profile fractions)
+        const std::vector<ProfPt> prof = profileOf(path.cls, path.paved);
+        const float hw = roadCorridorHalfWidth(p, path); // highway: carriageway + shoulders (profile fractions)
         // refresh the path heights to the (possibly carved) terrain so the road sits on the bench
         for (auto& pt : path.points) pt.y = heightWorld(in, pt.x, pt.z) + 0.07f; // ribbon rides above the terrain mesh (no z-fighting)
         // points inside an analyzed bridge span [first..last] are built by BridgeGenerator
@@ -922,7 +952,7 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
             for (const Col& cc : cols) {
                 fuhgl::math::Vec3 col;
                 float uvScale = 0.4f;
-                roadClassStyle(path.cls, b, cc.rut, col, uvScale, p.era);
+                roadClassStyle(path.cls, b, cc.rut, col, uvScale, p.era, path.paved);
                 // highway shoulders (beyond the carriageway): gravel
                 if (path.cls == RoadClass::Highway && std::fabs(cc.t) > p.highwayWidth * 0.5f / hw + 1e-3f && !cc.skirt)
                     col = {0.36f, 0.34f, 0.30f};
@@ -1007,10 +1037,10 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                 in.sites.begin(), in.sites.end(), [&](const RoadSite& s) {
                     return dmath::hypot(s.pos.x - c.x, s.pos.y - c.z) < p.lanternRadius;
                 });
-            const float hwFull = halfWidth(p, path.cls);
+            const float hwFull = roadCorridorHalfWidth(p, path);
             const bool onBridge = inSpan[i] != 0; // bridge entrances get their own props (buildSpan)
             // milestone (Meilenstein) every milestoneEvery on highway/country
-            if (path.cls != RoadClass::Trail && !onBridge) {
+            if (path.cls != RoadClass::Trail && !path.paved && !onBridge) {
                 sinceMilestone += segLen;
                 if (sinceMilestone >= p.milestoneEvery) {
                     sinceMilestone = 0.f;

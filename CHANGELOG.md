@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (geo import: paved streets)
+
+- `FixedRoad::paved` and `FixedRoad::width` (echoed in `RoadPath`): paved streets get asphalt (cobble or slabs before the modern era), a crowned profile edge to edge, no wheel ruts and no milestones; `width` sets the road width of country roads and trails. `roadPathHalfWidth()` and `roadCorridorHalfWidth()` give a path's widths; bridges use them too. Procedural roads are unchanged.
+- OSM roads use `surface`, `width` and `lanes` (`geoRoadPaved()`, `geoRoadWidthMeters()`, `GeoLine::surface`): town streets are now asphalt at their real width instead of rutted dirt tracks.
+- `fetch_osm.py`: fixed the Overpass query (one bbox argument too many broke every live download). Real example data for Plauen (Vogtland) in `geo-data/`.
+
 ### Added (geo import, step 3: buildings and land use from OpenStreetMap)
 
 - `GeoFeatures::buildings` (`GeoBuilding`) and `GeoFeatures::landuse` with `GeoLanduse` (forest, scrub, meadow, farmland, built, rock, glacier, wetland). `applyGeoLanduse()` rasterizes the land use into `GeneratedWorld::landuse`, and splat, biome, tree and bush density follow it.

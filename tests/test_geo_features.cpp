@@ -101,6 +101,25 @@ void testParse() {
     CHECK(!procedural::skipGeoRoad(g.roads[0]));
     CHECK(procedural::skipGeoRoad(g.roads[4])); // sidewalk
     CHECK(procedural::skipGeoRoad(g.roads[5])); // tunnel
+    // paving and width
+    procedural::GeoLine gl;
+    gl.type = "residential";
+    CHECK(procedural::geoRoadPaved(gl));
+    CHECK_NEAR(procedural::geoRoadWidthMeters(gl), 5.5f, 1e-6);
+    gl.surface = "gravel";
+    CHECK(!procedural::geoRoadPaved(gl));
+    gl.type = "track";
+    gl.surface.clear();
+    CHECK(!procedural::geoRoadPaved(gl));
+    gl.type = "footway";
+    CHECK(procedural::geoRoadPaved(gl));
+    gl.type = "path";
+    gl.surface = "asphalt";
+    CHECK(procedural::geoRoadPaved(gl));
+    gl.lanes = 2;
+    CHECK_NEAR(procedural::geoRoadWidthMeters(gl), 6.f, 1e-6);
+    gl.widthMeters = 40.f;
+    CHECK_NEAR(procedural::geoRoadWidthMeters(gl), 25.f, 1e-6);
     CHECK_NEAR(procedural::defaultWaterwayWidth("river"), 20.f, 1e-6);
     CHECK_NEAR(procedural::defaultWaterwayWidth("ditch"), 1.5f, 1e-6);
 }
@@ -307,9 +326,65 @@ void testSnowline() {
 
 } // namespace
 
+void testPavedFixedRoad() {
+    // flat 129x129 terrain (0.5 m cells), 64 x 64 world units: one paved 6 m street, one track
+    const int n = 129;
+    std::vector<float> hm(static_cast<std::size_t>(n) * n, 0.5f);
+    procedural::RoadInput in;
+    in.heightmap = &hm;
+    in.gridW = in.gridH = n;
+    in.sizeX = in.sizeZ = 64.f;
+    in.heightScale = 10.f;
+    in.waterLevel = 0.f;
+    procedural::FixedRoad street;
+    street.points = {{-30.f, -10.f}, {30.f, -10.f}};
+    street.paved = true;
+    street.width = 6.f;
+    procedural::FixedRoad track;
+    track.points = {{-30.f, 12.f}, {30.f, 12.f}};
+    in.fixedRoads = {street, track};
+    procedural::RoadGenParams rp;
+    procedural::RoadGenerator gen;
+    procedural::RoadNetwork net = gen.generate(in, rp);
+    CHECK(net.paths.size() == 2u);
+    if (net.paths.size() != 2u) return;
+    CHECK(net.paths[0].paved && !net.paths[1].paved);
+    CHECK_NEAR(procedural::roadPathHalfWidth(rp, net.paths[0]), 3.f, 1e-6);
+    CHECK_NEAR(procedural::roadPathHalfWidth(rp, net.paths[1]), rp.countryWidth * 0.5f, 1e-6);
+    auto at = [&](const std::vector<float>& m, float x, float z) {
+        const int gx = static_cast<int>((x / 64.f + 0.5f) * (n - 1) + 0.5f);
+        const int gz = static_cast<int>((z / 64.f + 0.5f) * (n - 1) + 0.5f);
+        return m[static_cast<std::size_t>(gx) + static_cast<std::size_t>(n) * gz];
+    };
+    // no wheel ruts on the paved street, ruts on the track
+    float rutStreet = 0.f, rutTrack = 0.f;
+    for (int z = 0; z < n; ++z)
+        for (int x = 0; x < n; ++x) {
+            const float wz = (static_cast<float>(z) / (n - 1) - 0.5f) * 64.f;
+            const float r = net.rutMask[static_cast<std::size_t>(x) + static_cast<std::size_t>(n) * z];
+            if (std::fabs(wz + 10.f) < 5.f) rutStreet = std::max(rutStreet, r);
+            if (std::fabs(wz - 12.f) < 5.f) rutTrack = std::max(rutTrack, r);
+        }
+    CHECK(rutStreet == 0.f);
+    CHECK(rutTrack > 0.5f);
+    // the 6 m street covers 2.5 m off its center, the 3.6 m track does not
+    CHECK(at(net.mask, 0.f, -10.f + 2.5f) > 0.9f);
+    CHECK(at(net.mask, 0.f, 12.f + 2.5f) < 0.9f);
+    gen.buildGeometry(net, in, rp);
+    CHECK(net.roadMesh.vertexCount() > 0u);
+    // the street ribbon is dark asphalt (modern era)
+    float darkest = 1.f;
+    for (std::size_t i = 0; i < net.roadMesh.vertexCount(); ++i) {
+        const float* v = &net.roadMesh.vertices[i * fuhgl::render::MeshData::kFloatsPerVertex];
+        if (std::fabs(v[2] + 10.f) < 1.f) darkest = std::min(darkest, v[6]); // z, red
+    }
+    CHECK(darkest < 0.2f);
+}
+
 void runGeoFeaturesTests() {
     testParse();
     testMappingAndClip();
     testGeoWorld();
     testSnowline();
+    testPavedFixedRoad();
 }

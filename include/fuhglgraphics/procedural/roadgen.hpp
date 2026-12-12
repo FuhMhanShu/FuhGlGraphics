@@ -69,6 +69,11 @@ struct FixedRoad {
     std::vector<fuhgl::math::Vec2> points; ///< world XZ polyline
     /// Optional, aligned with `points`: 1 = the road is a bridge there (deck over water/valley).
     std::vector<char> bridge;
+    /// Paved street (asphalt in the modern era, cobble/slabs before): crowned profile, no
+    /// wheel ruts, no milestones. Highways are always paved.
+    bool paved = false;
+    /// Full road width in world units for Country/Trail roads (0 = the class width).
+    float width = 0.f;
 };
 
 /// @brief Terrain input for the road generator. Heightmap is normalized [0,1], row-major
@@ -228,8 +233,15 @@ struct RoadPath {
     std::vector<char> bridge;              ///< aligned with `points`
     std::vector<BridgeSpan> spans;         ///< analyzed bridge runs (anchors, span, type) — see
                                            ///< BridgeGenerator::analyzeRuns(), filled by generate()
+    bool paved = false;                    ///< see FixedRoad::paved (procedural roads: false)
+    float width = 0.f;                     ///< see FixedRoad::width (0 = class width)
     float length() const;
 };
+
+/// @brief Half width of a path's carriageway (class width, or RoadPath::width for
+/// Country/Trail roads) and of its corridor incl. highway shoulders.
+float roadPathHalfWidth(const RoadGenParams& p, const RoadPath& path);
+float roadCorridorHalfWidth(const RoadGenParams& p, const RoadPath& path);
 
 /// @brief A prop placed along a road (milestone / lantern / sign / guard wall / bridge
 /// entrance props) as local mesh + placement; the caller wraps it into a scene PlacedMesh.

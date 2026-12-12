@@ -47,6 +47,7 @@ struct GeoLine {
     std::string type;          ///< OSM waterway / highway value ("river", "primary", ...)
     std::string name;
     std::string footway;       ///< roads: OSM footway tag ("sidewalk", "crossing", ...)
+    std::string surface;       ///< roads: OSM surface tag ("asphalt", "gravel", ...; empty = unknown)
     float widthMeters = 0.f;   ///< OSM width tag (0 = unknown)
     bool bridge = false;
     bool tunnel = false;
@@ -101,6 +102,14 @@ RoadClass roadClassOfHighway(const std::string& highway);
 /// @brief True for OSM ways that are not drawn as roads: tunnels, sidewalks/crossings
 /// (the carriageway already carries them), steps, and non-road highway values.
 bool skipGeoRoad(const GeoLine& road);
+
+/// @brief True if an OSM road is paved: from `surface`, else from the highway type (tracks,
+/// paths and bridleways are unpaved, everything else is paved).
+bool geoRoadPaved(const GeoLine& road);
+
+/// @brief Road width in meters: OSM `width`, else `lanes` x 3 m, else a default per highway type
+/// (residential 5.5 m, service 3.5 m, footway 2 m, ...). Clamped to 1..25 m.
+float geoRoadWidthMeters(const GeoLine& road);
 /// @brief Typical surface width in meters of an OSM waterway class (river 20, canal 10,
 /// stream 4, brook 2.5, ditch/drain 1.5) when the way carries no width tag.
 float defaultWaterwayWidth(const std::string& waterway);

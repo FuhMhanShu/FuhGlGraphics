@@ -10,6 +10,7 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <utility>
 
 namespace fuhglgraphics::procedural {
 
@@ -41,6 +42,7 @@ bool readLine(const io::Json& j, const char* typeKey, GeoLine& out) {
     if (const io::Json* v = j.find(typeKey)) out.type = v->asString();
     if (const io::Json* v = j.find("name")) out.name = v->asString();
     if (const io::Json* v = j.find("footway")) out.footway = v->asString();
+    if (const io::Json* v = j.find("surface")) out.surface = v->asString();
     if (const io::Json* v = j.find("width")) out.widthMeters = static_cast<float>(v->asNumber());
     if (const io::Json* v = j.find("bridge")) out.bridge = v->asBool();
     if (const io::Json* v = j.find("tunnel")) out.tunnel = v->asBool();
@@ -197,6 +199,34 @@ bool skipGeoRoad(const GeoLine& r) {
     for (const char* s : skip)
         if (r.type == s) return true;
     return false;
+}
+
+bool geoRoadPaved(const GeoLine& r) {
+    if (!r.surface.empty()) {
+        static const char* unpaved[] = {"unpaved", "gravel", "fine_gravel", "dirt", "earth", "ground",
+                                        "grass", "sand", "mud", "compacted", "pebblestone", "woodchips",
+                                        "grass_paver", "rock"};
+        for (const char* u : unpaved)
+            if (r.surface == u) return false;
+        return true;
+    }
+    return !(r.type == "track" || r.type == "path" || r.type == "bridleway");
+}
+
+float geoRoadWidthMeters(const GeoLine& r) {
+    float w = r.widthMeters;
+    if (w <= 0.f && r.lanes > 0) w = 3.f * static_cast<float>(r.lanes);
+    if (w <= 0.f) {
+        static const std::pair<const char*, float> defaults[] = {
+            {"motorway", 11.f}, {"trunk", 9.f}, {"primary", 7.5f}, {"secondary", 7.f},
+            {"tertiary", 6.5f}, {"unclassified", 5.5f}, {"residential", 5.5f}, {"road", 5.f},
+            {"living_street", 4.5f}, {"pedestrian", 5.f}, {"service", 3.5f}, {"track", 3.f},
+            {"cycleway", 2.5f}, {"footway", 2.f}, {"bridleway", 1.5f}, {"path", 1.3f}};
+        w = 4.f;
+        for (const auto& d : defaults)
+            if (r.type.compare(0, std::string(d.first).size(), d.first) == 0) { w = d.second; break; }
+    }
+    return std::min(25.f, std::max(1.f, w));
 }
 
 float defaultWaterwayWidth(const std::string& w) {
@@ -524,6 +554,10 @@ void applyGeoWater(const GeoFeatures& f, const ImportedHeightmap& hm, float unit
 std::vector<FixedRoad> geoFixedRoads(const GeoFeatures& f, const ImportedHeightmap& hm, float worldSize) {
     std::vector<FixedRoad> roads;
     const float half = 0.5f * worldSize;
+    const int side = std::max(2, std::min(hm.width, hm.height));
+    const float upm = hm.metersPerPixel > 0.f
+                          ? worldSize / (hm.metersPerPixel * static_cast<float>(side - 1))
+                          : 1.f;
     for (const GeoLine& r : f.roads) {
         if (skipGeoRoad(r)) continue;
         std::vector<Vec2> world;
@@ -538,6 +572,8 @@ std::vector<FixedRoad> geoFixedRoads(const GeoFeatures& f, const ImportedHeightm
             fr.cls = roadClassOfHighway(r.type);
             fr.points = pieces[k];
             fr.bridge = pieceFlags[k];
+            fr.paved = geoRoadPaved(r);
+            fr.width = std::max(1.f, geoRoadWidthMeters(r) * upm); // stays visible in scaled-down worlds
             roads.push_back(std::move(fr));
         }
     }
