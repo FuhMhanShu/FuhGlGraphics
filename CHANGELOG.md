@@ -7,6 +7,24 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (P7: dynamic global illumination)
+
+- `Effect::VoxelGi` ("voxel GI"): voxel cone tracing around the camera (`render::VoxelGi`, `render/voxel_gi.hpp`). Each frame the draw items are voxelized (three axis passes with image stores). A compute pass lights the voxels with direct light (CSM-shadowed), emission, open-sky ambient and the previous frame's bounce (multi-bounce), and the result is mipmapped. In the lighting pass, 6 diffuse cones add bounce light and darken the ambient where geometry occludes the sky; an optional glossy cone adds indirect reflections.
+- The grid snaps to whole voxels and fades out at its edges. Settings are in `DeferredRenderer::voxelGi` (`resolution`, `extent`, `intensity`, `occlusion`, `bounce`, `specular`, cone parameters, `updateInterval`).
+- Off by default; needs GL 4.3; not allowed on the Low tier; `kEffectCount` 47 → 48.
+- Tests: `test_voxel_gi.cpp` (CPU twins) and the new `fuhglgraphics_gl_smoke_voxel_gi`. Screenshot tool `fuhglgraphics_voxel_gi_screenshot`, image `docs/images/p7_voxel_gi_compare.png`, docs `docs/rendering/voxel-gi.md`.
+
+### Added (P6: characters, strand hair and cloth)
+
+- `Effect::HairShading` ("hair shading"): tagged hair ribbons (`uv.x` + `render::kHairUvTag`, written by `procedural::generateHair`) are split into tapered fibres in the G-buffer and lit with a Marschner R/TT/TRT model plus multiple-scatter diffuse along the strand tangent. Settings `DeferredRenderer::hairShading`.
+- `Effect::ClothShading` ("cloth shading"): wrapped diffuse, damped GGX and Charlie sheen, plus a procedural plain weave that fades below one pixel per thread. Applies to tagged garments (`uv.x` + `render::kClothUvTag`) and to the material IDs in `clothShading.materialMask`.
+- The shading model travels in the emissive alpha of the G-buffer (layout unchanged). With both effects off, the frames are identical to before. CPU twins are in `render/hair_cloth.hpp`.
+- `anim::ClothSim` (`anim/cloth.hpp`): PBD cloth with structural, shear and bend constraints, collision against an SDF and capsules with friction, wind with gusts, and a double-sided mesh output with a seam column. `anim::ClothSdfGrid` bakes an expensive SDF into a trilinear grid.
+- `procedural::generateGarment` (`procedural/garment.hpp`): a skirt pinned at the waist and a cloak pinned at the shoulders, fitted to the skin and draped at generation; `Garment::update(dt)` animates them. `procedural::bodyCapsules` gives cheap colliders.
+- Both effects are off by default; `kEffectCount` 45 → 47.
+- Tests: `test_hair_cloth.cpp` and the new `fuhglgraphics_gl_smoke_hair_cloth`. Screenshot tool `fuhglgraphics_character_cloth_screenshot`, images `docs/images/p6_character_compare.png` and `p6_closeup_compare.png`, docs `docs/rendering/characters.md`.
+- The character baker strips the hair UV tag (its own skin shader expects 0..1).
+
 ### Added (P5: GPU culling with indirect draw)
 
 - `render::GpuInstanceCuller` (`render/gpu_culling.hpp`): own compute culler for `InstanceBatch` (frustum, LOD and impostor distance bands, compaction into the instance buffer, one `glDraw*Indirect` per level). Same results as FuhGLCore's `GpuCuller`; no newer FuhGLCore needed.

@@ -1,0 +1,78 @@
+#version 430 core
+// P7 light injection (render/voxel_gi.hpp): outgoing radiance of every filled voxel =
+// albedo / pi * (direct light [shadowed for the CSM light] + bounce of the previous frame +
+// open-sky ambient) + emission. Written premultiplied by coverage (a = 1 filled, 0 empty).
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+#include "lighting/voxel_gi.glsl" // uVxRadiance (= previous frame), vxDiffuse
+uniform float uVoxRes;
+uniform float uBounce;
+uniform vec3 uAmbientInject;
+uniform int uLightCount;
+uniform vec4 uLightPI[16];    // position, intensity
+uniform vec4 uLightColor[16];
+uniform vec4 uLightDT[16];    // direction, type (0 point, 1 directional, 2 spot)
+uniform vec4 uLightP0[16];    // attenuation c, l, q, range
+uniform vec4 uLightP1[16];    // cos inner, cos outer
+uniform int uShadowLight;
+uniform sampler2DArray uShadowMapArray;
+uniform int uCascadeCount;
+uniform mat4 uLightVPs[4];
+layout(rgba8, binding = 0) readonly uniform image3D uVoxAlbedo;
+layout(rgba8, binding = 1) readonly uniform image3D uVoxNormal;
+layout(rgba16f, binding = 2) readonly uniform image3D uVoxEmissive;
+layout(rgba16f, binding = 3) writeonly uniform image3D uVoxOut;
+
+float vxShadow(vec3 wp) {
+    for (int c = 0; c < uCascadeCount; ++c) {
+        vec4 q = uLightVPs[c] * vec4(wp, 1.0);
+        vec3 p = q.xyz / q.w * 0.5 + 0.5;
+        if (all(greaterThanEqual(p, vec3(0.0))) && all(lessThanEqual(p, vec3(1.0)))) {
+            float d = texture(uShadowMapArray, vec3(p.xy, float(c))).r;
+            return p.z - 0.002 <= d ? 1.0 : 0.0;
+        }
+    }
+    return 1.0;
+}
+
+void main() {
+    ivec3 p = ivec3(gl_GlobalInvocationID);
+    int res = int(uVoxRes);
+    if (any(greaterThanEqual(p, ivec3(res)))) return;
+    vec4 albedo = imageLoad(uVoxAlbedo, p);
+    if (albedo.a < 0.5) {
+        imageStore(uVoxOut, p, vec4(0.0));
+        return;
+    }
+    vec3 n = imageLoad(uVoxNormal, p).xyz * 2.0 - 1.0;
+    float nl = length(n);
+    bool hasN = nl > 0.1;
+    n = hasN ? n / nl : vec3(0.0, 1.0, 0.0);
+    float vs = uVxParams.x;
+    vec3 wp = uVxGrid.xyz + (vec3(p) + 0.5) * vs;
+    vec3 E = vec3(0.0);
+    for (int i = 0; i < uLightCount; ++i) {
+        int t = int(uLightDT[i].w + 0.5);
+        vec3 L;
+        float atten;
+        if (t == 1) {
+            L = normalize(-uLightDT[i].xyz);
+            atten = uLightPI[i].w;
+        } else {
+            vec3 toL = uLightPI[i].xyz - wp;
+            float d = length(toL);
+            L = toL / max(d, 1e-5);
+            vec4 pa = uLightP0[i];
+            atten = uLightPI[i].w / max(pa.x + pa.y * d + pa.z * d * d, 1e-5);
+            if (pa.w > 0.0) atten *= clamp(1.0 - pow(clamp(d / pa.w, 0.0, 1.0), 4.0), 0.0, 1.0);
+            if (t == 2) atten *= smoothstep(uLightP1[i].y, uLightP1[i].x, dot(-L, normalize(uLightDT[i].xyz)));
+        }
+        float ndl = hasN ? max(dot(n, L), 0.0) : 0.5;
+        if (i == uShadowLight && ndl > 0.0) ndl *= vxShadow(wp + n * (0.75 * vs) + L * (0.5 * vs));
+        E += uLightColor[i].rgb * atten * ndl;
+    }
+    // previous frame: indirect light arriving here (multi-bounce) and how open the sky is
+    vec4 g = vxDiffuse(wp + n * vs, n);
+    E += g.rgb * uBounce + uAmbientInject * 3.14159265 * (1.0 - g.a);
+    vec3 Lo = albedo.rgb * 0.31830989 * E + imageLoad(uVoxEmissive, p).rgb;
+    imageStore(uVoxOut, p, vec4(Lo, 1.0));
+}

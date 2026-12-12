@@ -27,7 +27,19 @@ void main() {
     vec3 worldPos = wp.xyz / wp.w;
     vec3 N = normalize(texture(uGNormal, vUV).rgb * 2.0 - 1.0);
     vec3 albedo = texture(uGAlbedo, vUV).rgb;
-    vec3 emissive = texture(uGEmissive, vUV).rgb;
+    vec4 emTag = texture(uGEmissive, vUV);
+    vec3 emissive = emTag.rgb;
+    // P6: hair / cloth pixels carry their shading model in the emissive alpha (never emissive)
+    if (emTag.a < -1.5) {
+        emissive = vec3(0.0);
+        if (uClothShadingEnabled == 1) gShadeModel = 2;
+    } else if (emTag.a < -0.5) {
+        emissive = vec3(0.0);
+        if (uHairShadingEnabled == 1 && dot(emTag.rgb, emTag.rgb) > 1e-6) {
+            gShadeModel = 1;
+            gHairT = normalize(emTag.rgb);
+        }
+    }
     vec4 pbr = texture(uGPbr, vUV);
     vec3 V = normalize(uCamPos - worldPos);
     // G22: wetness/rain film modulates albedo + roughness before shading

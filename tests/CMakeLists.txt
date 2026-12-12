@@ -28,6 +28,8 @@ add_executable(fuhglgraphics_tests
     test_atmosphere.cpp
     test_vegetation_wind.cpp
     test_gpu_culling.cpp
+    test_hair_cloth.cpp
+    test_voxel_gi.cpp
     test_parallax.cpp
     test_hbao.cpp
     test_procedural_noise.cpp
@@ -250,6 +252,18 @@ add_executable(fuhglgraphics_gl_smoke_wetness gl_smoke_wetness.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_wetness PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_wetness COMMAND fuhglgraphics_gl_smoke_wetness)
 set_tests_properties(fuhglgraphics_gl_smoke_wetness PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# P6: hair / cloth shading smoke test (tagged ribbons + garment + cloth-masked box, toggles).
+add_executable(fuhglgraphics_gl_smoke_hair_cloth gl_smoke_hair_cloth.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_hair_cloth PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_hair_cloth COMMAND fuhglgraphics_gl_smoke_hair_cloth)
+set_tests_properties(fuhglgraphics_gl_smoke_hair_cloth PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# P7: voxel GI smoke test (red bounce, occlusion under a table, toggle reproduces the baseline).
+add_executable(fuhglgraphics_gl_smoke_voxel_gi gl_smoke_voxel_gi.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_voxel_gi PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_voxel_gi COMMAND fuhglgraphics_gl_smoke_voxel_gi)
+set_tests_properties(fuhglgraphics_gl_smoke_voxel_gi PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 
 # G23: tonemap-operator smoke test (ACES/Reinhard/Uncharted2/linear/AgX frames differ) + P1 camera post.
 add_executable(fuhglgraphics_gl_smoke_tonemap gl_smoke_tonemap.cpp)

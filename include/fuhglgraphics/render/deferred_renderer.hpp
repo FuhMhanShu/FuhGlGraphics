@@ -35,6 +35,8 @@
 #include "camera_exposure.hpp"
 #include "atmosphere.hpp"
 #include "impostor.hpp"
+#include "hair_cloth.hpp"
+#include "voxel_gi.hpp"
 #include "vegetation_wind.hpp"
 #include "surface_layers.hpp"
 #include "tonemap.hpp"
@@ -92,6 +94,9 @@ inline constexpr int kTextureUnitSkyCube = 16;
 /// in that pass (materials sit on 3/4/5; the shadow units are lighting-pass-only), so no
 /// GL 3.3-max combined-unit budget is exceeded.
 inline constexpr int kTextureUnitSimFields = 2;
+
+/// @brief P7: lighting-pass unit of the voxel GI radiance volume (above the wetness atlas, 29).
+inline constexpr int kVoxelGiUnit = 30;
 
 /// @brief G3 deferred renderer. Usage: create(w, h) once with a current GL context,
 /// then per frame fill a fuhgl::render::SceneView and call render(scene).
@@ -552,6 +557,14 @@ public:
     /// @brief P4 impostors (Effect::Impostors, off by default): batches with an impostor
     /// (InstanceBatch::setImpostor) draw far instances as baked quads.
     ImpostorSettings impostors;
+    /// @brief P6 strand hair (Effect::HairShading, off by default): ribbons tagged by
+    /// procedural::generateHair are split into fibres and lit with a Marschner hair BSDF.
+    HairShadingSettings hairShading;
+    /// @brief P7 voxel cone traced GI (Effect::VoxelGi): volume size, strengths, bounce.
+    VoxelGiSettings voxelGi;
+    /// @brief P6 cloth (Effect::ClothShading, off by default): tagged garments and the material IDs of
+    /// `clothShading.materialMask` get a weave normal and sheen/wrap fabric lighting.
+    ClothShadingSettings clothShading;
     /// @brief P4: wind clock in seconds (advanced by the frame time; set it for reproducible frames).
     float windTime = 0.f;
 
@@ -789,6 +802,11 @@ private:
     bool impostorsEnabled_ = false;      ///< Effect::Impostors (off by default)
     bool occlusionCullingEnabled_ = false; ///< Effect::OcclusionCulling (off by default)
     bool shadowCullingEnabled_ = false;  ///< Effect::ShadowCulling (off by default)
+    bool hairShadingEnabled_ = false;    ///< Effect::HairShading (off by default)
+    bool voxelGiEnabled_ = false;        ///< Effect::VoxelGi (off by default)
+    bool vxLightingOn_ = false;          ///< P7: this frame's lighting pass samples the voxel volume
+    int vxUnit_ = 30;                    ///< P7: texture unit of uVxRadiance in the lighting pass
+    bool clothShadingEnabled_ = false;   ///< Effect::ClothShading (off by default)
     float windPrevTime_ = 0.f;           ///< P4: wind clock of the previous frame (motion vectors)
     fuhgl::math::Vec3 atmCloudLit_{1.f, 1.f, 1.f};   ///< P3: per-frame cloud colours (CPU, render())
     fuhgl::math::Vec3 atmCloudShade_{0.3f, 0.33f, 0.4f};

@@ -1,0 +1,17 @@
+#version 430 core
+// P7: clears the voxel attributes (uMode 0) or one radiance level bound to unit 2 (uMode 1).
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+uniform float uRes;
+uniform int uMode;
+layout(rgba8, binding = 0) writeonly uniform image3D uVoxAlbedo;
+layout(rgba8, binding = 1) writeonly uniform image3D uVoxNormal;
+layout(rgba16f, binding = 2) writeonly uniform image3D uVoxHalf;
+void main() {
+    ivec3 p = ivec3(gl_GlobalInvocationID);
+    if (any(greaterThanEqual(p, ivec3(int(uRes))))) return;
+    if (uMode == 0) {
+        imageStore(uVoxAlbedo, p, vec4(0.0));
+        imageStore(uVoxNormal, p, vec4(0.0));
+    }
+    imageStore(uVoxHalf, p, vec4(0.0));
+}

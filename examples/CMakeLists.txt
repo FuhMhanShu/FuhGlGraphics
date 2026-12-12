@@ -286,3 +286,11 @@ target_link_libraries(fuhglgraphics_apocalypse_showcase PRIVATE fuhglgraphics)
 # sky reflection, absorption, foam), planar lake, spray/mist particles — headless to PNG.
 add_executable(fuhglgraphics_river_screenshot river_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_river_screenshot PRIVATE fuhglgraphics)
+
+# P6: strand hair + simulated garments, hair/cloth shading off vs on (docs/images/p6_character_*.png)
+add_executable(fuhglgraphics_character_cloth_screenshot character_cloth_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_character_cloth_screenshot PRIVATE fuhglgraphics)
+
+# P7: voxel cone traced GI off vs on (docs/images/p7_voxel_gi_compare.png)
+add_executable(fuhglgraphics_voxel_gi_screenshot voxel_gi_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_voxel_gi_screenshot PRIVATE fuhglgraphics)

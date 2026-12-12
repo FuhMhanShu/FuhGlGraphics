@@ -99,7 +99,7 @@ int main() {
     expect(s0.builds >= 23 && s0.failures == 0, "all renderer programs built");
     expect(lib.hasSource("deferred/lighting/pbr.glsl") && lib.hasSource("fuhgl/shadow_kit_funcs.glsl"), "sources registered");
     const std::vector<std::string> deps = lib.dependenciesOf("lighting");
-    expect(deps.size() == 15, "lighting = fullscreen.vert + composer + 13 includes");
+    expect(deps.size() == 17, "lighting = fullscreen.vert + composer + 15 includes"); // + P6 hair_cloth, P7 voxel_gi
 
     // --- resize reuses the programs (no build), image unchanged ---
     renderer.resize(W + 32, H);
