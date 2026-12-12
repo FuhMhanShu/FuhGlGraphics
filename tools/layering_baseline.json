@@ -10,6 +10,7 @@
     "character": [
       "anim",
       "procedural",
+      "render",
       "shader"
     ],
     "command": [
@@ -54,7 +55,9 @@
     "procedural": [
       "anim",
       "io",
-      "math"
+      "math",
+      "render",
+      "water"
     ],
     "render": [
       "anim",

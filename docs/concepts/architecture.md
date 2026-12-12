@@ -66,20 +66,20 @@ Application layer           command/ (undo/redo)   mcp/ (JSON-RPC, tool catalog,
 
 ## Measured dependencies
 
-Module → module edges from `#include` (64 edges; `--public` restricts the scan to public headers):
+Module → module edges from `#include` (69 edges; `--public` restricts the scan to public headers):
 
 | module | depends on (public headers **and** sources) |
 | --- | --- |
 | anim | scene *(src)* |
 | assets | anim, io |
-| character | anim, procedural, shader *(src)* |
+| character | anim, procedural, render *(src)*, shader *(src)* |
 | command | io, render, scene |
 | editor | anim, command, io, mcp, scene |
 | gpu | anim, assets, render *(src)*, world *(src)* |
 | io | anim, math, scene |
 | mcp | assets, command, io, math, procedural, render, scene, water, weather, world |
 | particles | render *(src)*, shader *(src)* |
-| procedural | anim, io, math |
+| procedural | anim, io, math, render *(src)*, water |
 | render | anim, gpu, math, particles, probes, shader, water, weather |
 | scene | anim, io, particles, probes, render, water, weather |
 | shader | assets *(src)* |
@@ -102,6 +102,14 @@ Module → module edges from `#include` (64 edges; `--public` restricts the scan
 | `gpu ↔ world` | `gpu/sim_fields.cpp` reads `world/simulation.hpp` |
 | `particles ↔ render` | `particles/particle_system.cpp` uses `render/fire.hpp` |
 | `scene ↔ weather` | `weather/weather.cpp` maps the weather state onto `scene/effects.hpp` (`EffectParams`) |
+
+Intended edges added later (each one-way, no new cycle):
+
+| Edge | Why |
+| --- | --- |
+| `procedural → water` | the worldgen geo import (`worldgen.hpp`, `geo_features.cpp`) traces and carves OSM rivers with `water::River`, `RiverCarver` and `buildRiverMeshes()`; `GeneratedWorld::geoRivers` holds `water::River` data. `water` does not include `procedural`. |
+| `procedural → render` *(src)* | `procedural/garment.cpp` builds draped garments with the cloth types of `render/hair_cloth.hpp` (P6). |
+| `character → render` *(src)* | `character/character_bake.cpp` bakes strand hair and cloth with `render/hair_cloth.hpp` (P6). |
 
 Because everything is one static library there is no link-level problem, but logically eleven
 modules (`anim assets gpu io particles procedural render scene shader weather world`) form one
