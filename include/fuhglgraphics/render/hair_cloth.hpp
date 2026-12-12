@@ -29,6 +29,8 @@
 /// "Charlie" sheen lobe (Estevez & Kulla 2017, Neubelt visibility) — the bright rim of fuzz
 /// fibres at grazing angles.
 
+#include "../math/vertex_tags.hpp"
+
 #include <fuhgl/math.hpp>
 
 #include <cmath>
@@ -36,13 +38,11 @@
 
 namespace fuhglgraphics::render {
 
-/// @brief uv.x offset of hair ribbon vertices (uv.x in [kHairUvTag, kHairUvTag + 1]).
-constexpr float kHairUvTag = -8.f;
-/// @brief uv.x offset of garment vertices (uv.x in [kClothUvTag, kClothUvTag + 32)).
-constexpr float kClothUvTag = -64.f;
-
-inline bool isHairUv(float u) { return u >= kHairUvTag - 0.25f && u <= kHairUvTag + 1.25f; }
-inline bool isClothUv(float u) { return u >= kClothUvTag - 0.25f && u < kClothUvTag + 32.f; }
+// vertex tags (math/vertex_tags.hpp), re-exported under their render:: names
+using math::isClothUv;
+using math::isHairUv;
+using math::kClothUvTag;
+using math::kHairUvTag;
 
 /// @brief Effect::HairShading settings (DeferredRenderer::hairShading).
 struct HairShadingSettings {

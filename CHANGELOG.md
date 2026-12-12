@@ -15,6 +15,16 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - The new kinds are appended (`kMedievalPropKindCount`, `kAntiquePropKindCount`, `kModernPropKindCount` are now 30); existing kinds, their geometry and the generator versions are unchanged. Documentation images regenerated.
 - The new kinds are used by the level generators: dungeon era catalogs (medieval lectern, cauldron, scythe, grindstone, pricket stand; antique marble table, krater, balance on tables, lamp bracket as the antique wall light; modern filing cabinet, plastic crate, fire extinguisher, wheelbarrow), cave props (pricket stand, cauldron, scythe, krater, plastic crate, wheelbarrow) and village squares (cauldron, grindstone, krater, marble table, altar, plastic crate; modern villages light the square with a street light). Generated dungeons, caves and villages therefore differ from earlier versions for the same seed; the world generator hash is unchanged.
 
+### Fixed
+
+- `Effect::Hbao` turned rooms, corners and surfaces next to walls black. The per-direction horizon visibilities were multiplied: 8 directions at 0.7 gave 0.06. They are now averaged, as in a slice integral, and occluders fade out with distance (`render::hbaoFalloff`: full up to 0.75 × `hbaoRadius`, gone at 1.5 ×). The shader (`hbao.frag`) and its CPU twin (`hbaoFactor`) are updated together.
+- New checks in `test_hbao.cpp`: a room is the mean, not the product; a far wall has no effect.
+- `fuhglgraphics_voxel_gi_screenshot --hbao` shows the room case.
+- CI on `main` (red since the P1–P5 merge), three fixes:
+  - **Layering:** the P6 vertex tags moved to `math/vertex_tags.hpp`. `render::kHairUvTag`, `kClothUvTag`, `isHairUv` and `isClothUv` still work as re-exports. `procedural/` and `character/` no longer include `render/`.
+  - **Scan upload:** `render::uploadScanImage` now takes raw RGBA8 (`width, height, pixels`) instead of `procedural::ScanImage`, so `render/` no longer depends on `procedural/`. The layering check passes with the unchanged baseline.
+  - **Worldgen hash and screenshots:** the pinned hash (`ci.yml`, `raspberry-pi-5.yml`) is now `cd91ff0589c0d077`, and the 8 references affected by the P4 vegetation rework are updated (`g31_worldgen_*`, `g37_vegetation_wide`, `g37_vegetation_driptip_closeup`). Both changes come from the intended vegetation rework.
+
 ### Added (geo import: realistic towns)
 
 - `procedural/footprint_building.hpp`: `buildFootprintBuilding()` extrudes any outline into walls with window rows (frames, glass, sills), plinth, string course, cornice, front door and shop windows, with a pitched roof from weighted edge offsets (party walls end in a vertical gable) or a flat roof with parapet. Helpers `cleanFootprint()`, `offsetFootprint()`, `footprintSignedArea()`.

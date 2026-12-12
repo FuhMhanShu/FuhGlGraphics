@@ -1,7 +1,7 @@
 // P6 garments: skirt and cloak grids fitted to the skin SDF, draped by anim::ClothSim.
 
 #include <fuhglgraphics/procedural/garment.hpp>
-#include <fuhglgraphics/render/hair_cloth.hpp>
+#include <fuhglgraphics/math/vertex_tags.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -143,7 +143,7 @@ Garment generateGarment(const Skeleton& skel, const HumanBlueprint& bp, const An
                 pos.push_back(p);
                 pinned.push_back(r == 0 ? 1 : 0);
                 // material coordinates of the waist row for every row (threads keep their place)
-                g.uvs.push_back({arc0[static_cast<std::size_t>(k)] + render::kClothUvTag, static_cast<float>(r) * sp});
+                g.uvs.push_back({arc0[static_cast<std::size_t>(k)] + math::kClothUvTag, static_cast<float>(r) * sp});
             }
             if (r == 0) g.seamU = arc + fuhgl::math::length(pos[0] - prevP);
             rPrev = rr;
@@ -190,7 +190,7 @@ Garment generateGarment(const Skeleton& skel, const HumanBlueprint& bp, const An
                 if (r > 0) pushOut(field, p, gp.ease + gp.cloth.thickness);
                 pos.push_back(p);
                 pinned.push_back(r == 0 ? 1 : 0);
-                g.uvs.push_back({topArc[static_cast<std::size_t>(k)] + render::kClothUvTag, drop});
+                g.uvs.push_back({topArc[static_cast<std::size_t>(k)] + math::kClothUvTag, drop});
             }
     }
     g.sim.params = gp.cloth;
