@@ -13,6 +13,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - Antique props: `cartibulum` (marble side table with carved supports and meander inlay), `ara` (Roman altar with bolsters, garland and patera), `libra` (standing bronze balance), `krater` (volute krater with black-glaze bands) and `lamp_bracket` (wall bracket with a hanging lucerna).
 - Modern props: `filing_cabinet` (top drawer slides along +Z), `fire_extinguisher`, `wheelbarrow`, `plastic_crate` (stackable bottle crate) and `street_light` (LED street light, steady electric light hint).
 - The new kinds are appended (`kMedievalPropKindCount`, `kAntiquePropKindCount`, `kModernPropKindCount` are now 30); existing kinds, their geometry and the generator versions are unchanged. Documentation images regenerated.
+- The new kinds are used by the level generators: dungeon era catalogs (medieval lectern, cauldron, scythe, grindstone, pricket stand; antique marble table, krater, balance on tables, lamp bracket as the antique wall light; modern filing cabinet, plastic crate, fire extinguisher, wheelbarrow), cave props (pricket stand, cauldron, scythe, krater, plastic crate, wheelbarrow) and village squares (cauldron, grindstone, krater, marble table, altar, plastic crate; modern villages light the square with a street light). Generated dungeons, caves and villages therefore differ from earlier versions for the same seed; the world generator hash is unchanged.
 
 ### Added (geo import: realistic towns)
 

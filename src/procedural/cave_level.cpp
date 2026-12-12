@@ -259,17 +259,17 @@ std::vector<int> kindsFor(Era era, int role) {
     auto I = [](auto k) { return static_cast<int>(k); };
     if (era == Era::Antique) {
         if (role == 0) return {I(AK::TripodBrazier), I(AK::Candelabrum)};
-        if (role == 1) return {I(AK::Amphora), I(AK::Pithos), I(AK::Basket), I(AK::Arca), I(AK::Hydria)};
+        if (role == 1) return {I(AK::Amphora), I(AK::Pithos), I(AK::Basket), I(AK::Arca), I(AK::Hydria), I(AK::Krater)};
         return {I(AK::Hoe), I(AK::Dolabra)};
     }
     if (era == Era::Modern) {
         if (role == 0) return {I(OK::WorkLight)};
-        if (role == 1) return {I(OK::OilDrum), I(OK::Jerrycan), I(OK::CardboardBox), I(OK::Toolbox)};
-        return {I(OK::ClawHammer), I(OK::Wrench)};
+        if (role == 1) return {I(OK::OilDrum), I(OK::Jerrycan), I(OK::CardboardBox), I(OK::Toolbox), I(OK::PlasticCrate)};
+        return {I(OK::ClawHammer), I(OK::Wrench), I(OK::Wheelbarrow)};
     }
-    if (role == 0) return {I(MK::Brazier), I(MK::Lantern)};
-    if (role == 1) return {I(MK::Barrel), I(MK::Crate), I(MK::Sack), I(MK::Chest), I(MK::Bucket)};
-    return {I(MK::Shovel), I(MK::Pitchfork)};
+    if (role == 0) return {I(MK::Brazier), I(MK::Lantern), I(MK::PricketStand)};
+    if (role == 1) return {I(MK::Barrel), I(MK::Crate), I(MK::Sack), I(MK::Chest), I(MK::Bucket), I(MK::Cauldron)};
+    return {I(MK::Shovel), I(MK::Pitchfork), I(MK::Scythe)};
 }
 bool validParams(const CaveLevelParams& p) {
     if (!inRange(p.crystals, 0, 1) || !inRange(p.mushrooms, 0, 1) || !inRange(p.drips, 0, 1) || !inRange(p.fog, 0, 1)) return false;

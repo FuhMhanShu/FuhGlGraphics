@@ -1363,7 +1363,7 @@ void cartibulum(Builder& b) {
     b.box(M::Marble, {0, H - t * .5f, 0}, {W * .5f, t * .5f, D * .5f}, 8);
     if (b.mid()) b.box(M::Marble, {0, H - t - .01f, 0}, {W * .5f - .03f, .012f, D * .5f - .03f}, 9);
     meander(b, M::Bronze, {-W * .5f + .05f, H - t * .5f, D * .5f}, W - .1f, t * .7f, 1.f, 10);
-    b.socket("top", {0, H, 0}, {0, 1, 0});
+    b.socket("surface", {0, H, 0}, {0, 1, 0});
 }
 
 void ara(Builder& b) {
