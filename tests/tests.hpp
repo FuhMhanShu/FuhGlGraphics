@@ -39,6 +39,7 @@ void runProceduralCreaturegenTests();
 void runCharacterTests();
 void runProceduralWorldgenTests();
 void runHeightmapImportTests();
+void runGeoFeaturesTests();
 void runProceduralRoadgenTests();
 void runProceduralClutterTests();
 void runProceduralLifegenTests();

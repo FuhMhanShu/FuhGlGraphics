@@ -7,6 +7,15 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (geo import, step 2: rivers, lakes and roads from OpenStreetMap)
+
+- `procedural/geo_features.hpp`: `loadGeoFeatures()` reads OSM rivers, lakes and roads in heightmap pixel coordinates. `applyGeoWater()` traces each river along its OSM course with a surface that never rises, carves the bed and builds the flowing-water ribbon (`GeneratedWorld::geoRivers`). Lakes get a flat surface at the shore level, a carved basin and a surface mesh (`GeneratedWorld::geoLakes`). Both mark `GeneratedWorld::waterMask`. `geoFixedRoads()` turns the roads into fixed roads with OSM bridges.
+- `WorldGenParams::geoFeatures` with the switches `geoRivers`, `geoLakes` and `geoRoads`, and `importedSnowlineMeters`: the snowline of imported terrain is a real altitude.
+- `RoadInput::fixedRoads` (`FixedRoad`): roads with a given course, kept as drawn and routed before the hierarchy, which merges into them. `RoadInput::waterMask`: water above the water level is crossed only by bridges. Without them, networks and hashes are unchanged.
+- Vegetation and biomes keep off the OSM water. Imported terrain without water gets no shore sand band.
+- `tools/geo_prep/fetch_osm.py` (Overpass API, Python standard library only). `fetch_terrarium.py` writes the Web-Mercator georeference (`projection`, `pixelOrigin`).
+- `fuhglgraphics_worldgen_screenshot --osm file [--world-size N|real] [--grid N] [--settlements N]` draws the OSM rivers and lakes as flowing water and thins the fog for large worlds. Unit tests in `tests/test_geo_features.cpp`. Docs in `docs/world/geo-import.md`.
+
 ### Added (geo import, step 1: real terrain)
 
 - `procedural/heightmap_import.hpp`: `loadHeightmapFile()` and `decodeHeightmap()` read measured elevation data in meters: 16-bit and 8-bit gray PNG, Terrarium and Terrain-RGB tiles, and raw float32. An optional sidecar JSON gives the encoding, height range and `metersPerPixel`. No-data samples are filled. `fitImportedTerrain()` crops the data to a square, resamples it and normalizes it.

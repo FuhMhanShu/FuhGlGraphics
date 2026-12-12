@@ -91,6 +91,7 @@
 #include <fuhglgraphics/procedural/creature.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
 #include <fuhglgraphics/procedural/heightmap_import.hpp>
+#include <fuhglgraphics/procedural/geo_features.hpp>
 #include <fuhglgraphics/procedural/house.hpp>
 #include <fuhglgraphics/procedural/citygen.hpp>
 

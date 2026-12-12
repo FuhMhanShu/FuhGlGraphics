@@ -185,7 +185,11 @@ def main():
         "width": width,
         "height": height,
         "bbox": [lon0, lat0, lon1, lat1],
+        "projection": "webmercator",
         "zoom": z,
+        # global Web-Mercator pixel (at `zoom`) of the top-left sample's cell corner: sample (i, j)
+        # covers global pixel (pixelOrigin[0] + i, pixelOrigin[1] + j); fetch_osm.py uses this
+        "pixelOrigin": [ix0, iy0],
         "source": "terrarium",
         "attribution": ATTRIBUTION,
     }

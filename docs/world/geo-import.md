@@ -10,8 +10,9 @@ procedural and are built on the real terrain.
 961..2954 m). Command below. Elevation data: Terrain Tiles (AWS Open Data, Mapzen/Tilezen), see
 [attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).</sub>
 
-This is step 1 of the geo import (elevation only). Planned next steps: rivers, lakes, roads,
-land use and building footprints from OpenStreetMap.
+Step 1 is the elevation (this page up to "Limits"); step 2 adds rivers, lakes and roads from
+OpenStreetMap ([below](#step-2-rivers-lakes-and-roads-from-openstreetmap)). Planned next: land use
+and building footprints.
 
 ## 1. Get the data
 
@@ -82,12 +83,54 @@ FUHGL_BACKEND=surfaceless fuhglgraphics_worldgen_screenshot --mode landscape \
 # writes zug_terrain.png (overview of the whole relief) plus the usual landscape shots
 ```
 
+## Step 2: rivers, lakes and roads from OpenStreetMap
+
+`procedural/geo_features.hpp` adds the OSM water and road network of the heightmap's area.
+`tools/geo_prep/fetch_osm.py` (Python standard library only) reads the heightmap sidecar (bbox and
+Web-Mercator georeference written by `fetch_terrarium.py`), downloads the features from the Overpass
+API and writes them in **heightmap pixel coordinates**, so the engine needs no map projection:
+
+```sh
+python3 tools/geo_prep/fetch_terrarium.py --bbox 11.075 47.482 11.115 47.505 --zoom 15 --out geo/garmisch
+python3 tools/geo_prep/fetch_osm.py --heightmap geo/garmisch.json --out geo/garmisch_osm
+# --input saved.json  reads a saved Overpass response instead of downloading (--save-raw writes one)
+```
+
+| OSM | In the world |
+| --- | --- |
+| `waterway=river/stream/canal/brook/ditch/drain` | traced along the OSM course (OSM draws waterways in flow direction): the surface follows the terrain but never rises, width from `width` or the class (river 20 m, canal 10, stream 4, brook 2.5, ditch 1.5), bed carved with `water::RiverCarver`, flowing-water ribbon in `GeneratedWorld::geoRivers` |
+| `natural=water`, `landuse=reservoir/basin` (ways and multipolygons) | flat surface at the measured shore level, carved basin, surface mesh in `GeneratedWorld::geoLakes` |
+| `highway=*` | `RoadGenerator` fixed roads, kept as drawn; `bridge=yes` becomes a bridge deck; class from the tag (motorway..secondary = highway, tertiary..track = country road, the rest = trail). Tunnels, sidewalks and crossings are skipped. The procedural settlement roads merge into this network. |
+
+Rivers and lakes mark `GeneratedWorld::waterMask` (and the flow map): biomes there are water, roads
+cross only as bridges, settlements and vegetation keep off.
+
+```cpp
+auto features = std::make_shared<procedural::GeoFeatures>();
+if (!procedural::loadGeoFeatures("geo/garmisch_osm.json", *features, &err)) fail(err);
+procedural::WorldGenParams p = procedural::importedTerrainParams(hm, 7);
+p.worldSize = hm->metersPerPixel * (std::min(hm->width, hm->height) - 1); // 1 unit = 1 m
+p.terrainGrid = 513;
+p.geoFeatures = features;   // p.geoRivers / geoLakes / geoRoads switch the parts
+p.settlementCount = 0;      // a real town: no procedural hamlets on top
+procedural::GeneratedWorld world = procedural::generateWorld(p);
+// draw world.geoRivers[i].surface and world.geoLakes[i].surface with scene::FlowWaterComponent
+```
+
+Screenshot tool: `--osm geo/garmisch_osm.json --world-size real --grid 513 --settlements 0`.
+`--world-size real` uses 1 world unit per meter, the scale houses, trees and roads are modeled in.
+
+Credit the data when you publish results: (c) OpenStreetMap contributors, ODbL.
+
 ## Limits
 
 - **Scale:** a 7.8 km region in a 200-unit world is about 39 m per world unit. Houses and trees are
-  modeled in meters, so they look huge there. For true-to-scale objects, set `worldSize` close to the
-  real extent and use the streamer for large areas.
+  modeled in meters, so they look huge there. For true-to-scale objects, set `worldSize` to the real
+  extent (`--world-size real`); keep such areas to a few kilometers (grid cells of a few meters).
 - **Resolution:** the grid is resampled to `terrainGrid` (default 129, preview 193). A finer DEM keeps
   more detail only with a larger grid.
-- Snow, rock and biomes are still derived from the normalized height and slope, not from the real
-  altitude or land use.
+- Snow starts at `importedSnowlineMeters` (default 2300 m). Rock and biomes still come from slope and
+  climate noise, not from the land use.
+- A lake polygon whose DEM area is not flat (a coarse DEM, or a reservoir drawn larger than its water)
+  gets a basin with steep edges on the higher side.
+- Rivers narrower than about one grid cell are widened to 1.2 cells so the grid can carve them.

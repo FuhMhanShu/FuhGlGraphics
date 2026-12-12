@@ -24,6 +24,8 @@
 #include "voronoi.hpp"
 #include "wfc.hpp"
 
+#include <fuhglgraphics/water/river.hpp>
+
 #include <fuhgl/math.hpp>
 #include <fuhgl/render/mesh.hpp>
 
@@ -46,6 +48,7 @@ enum class RoadSurface { Asphalt = 0, Cobble = 1, Paving = 2, Dirt = 3 };
 /// all other members are plain knobs with sensible defaults.
 struct GeneratedWorld;
 struct ImportedHeightmap;
+struct GeoFeatures;
 
 /// @brief Phase 11: the stages of the world-generation pipeline, in execution order. Every
 /// stage reads and writes the shared GeneratedWorld; later stages consume what earlier ones
@@ -161,6 +164,15 @@ struct WorldGenParams {
     float importedVerticalExaggeration = 1.f;
     /// Water surface of the imported terrain in meters (sea level 0); water only where the terrain is lower.
     float importedWaterMeters = 0.f;
+    /// Imported terrain: snow starts at this altitude in meters (full snow ~400 m higher) instead
+    /// of the relative snowline of the procedural terrain.
+    float importedSnowlineMeters = 2300.f;
+    /// Geo import step 2 (geo_features.hpp): OpenStreetMap rivers, lakes and roads in the
+    /// pixels of `importedTerrain` (ignored without it). Runtime-only, not serialized.
+    std::shared_ptr<const GeoFeatures> geoFeatures;
+    bool geoRivers = true;        ///< trace + carve the OSM rivers (GeneratedWorld::geoRivers)
+    bool geoLakes = true;         ///< flat lake surfaces + basins (GeneratedWorld::geoLakes)
+    bool geoRoads = true;         ///< OSM roads as fixed roads of the road network
     int rockCount = 40;           ///< scattered rocks on steep/rocky splatmask areas (0 = off)
     int grassBlades = 4000;       ///< hint for the app: instanced grass blades over the terrain (scene-side)
     float treeMinDist = 6.f;      ///< min distance between scatter points (poisson disk)
@@ -311,6 +323,16 @@ struct PlacedCity {
     bool wetRoads = false;
 };
 
+/// @brief A lake of the geo import: flat water surface over a carved basin.
+struct GeoLakeSurface {
+    std::string name;
+    float level = 0.f;                       ///< water surface (world y)
+    std::vector<fuhgl::math::Vec2> ring;     ///< shoreline (world XZ, CCW, clipped to the world)
+    /// Surface triangles (MeshData layout of the flowing-water pass: color = flow velocity 0,
+    /// uv.x = foam 0, uv.y = water depth) — draw with a water::FlowWaterItem / FlowWaterComponent.
+    fuhgl::render::MeshData surface;
+};
+
 /// @brief Result of generateWorld(): plain CPU data, no GL objects.
 struct GeneratedWorld {
     WorldGenParams::Mode mode = WorldGenParams::Mode::Landscape;
@@ -392,6 +414,13 @@ struct GeneratedWorld {
     /// @brief gridW*gridH pond mask: 1 = mountain-lake cell (a river sink filled to its spill
     /// point). Render as wet mud / place small water discs app-side. Landscape only.
     std::vector<unsigned char> pondMask;
+    /// @brief Geo import: gridW*gridH, 1 = river or lake water of the OSM features (above the
+    /// global water level). Empty without geo features.
+    std::vector<unsigned char> waterMask;
+    /// @brief Geo import: the OSM rivers (course, hydraulics, flowing-water ribbon `surface`).
+    std::vector<fuhglgraphics::water::River> geoRivers;
+    /// @brief Geo import: the OSM lakes.
+    std::vector<GeoLakeSurface> geoLakes;
 
     // --- landscape settlements & roads (mode == Landscape, settlementCount > 0) ---
     std::vector<Settlement> settlements; ///< placed settlements (hamlet/village houses are in `buildings`)

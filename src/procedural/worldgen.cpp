@@ -9,6 +9,7 @@
 
 #include <fuhglgraphics/procedural/worldgen.hpp>
 #include <fuhglgraphics/procedural/heightmap_import.hpp>
+#include <fuhglgraphics/procedural/geo_features.hpp>
 #include <fuhglgraphics/procedural/landmarks.hpp>
 
 #include <fuhglgraphics/procedural/plant.hpp>
@@ -571,7 +572,8 @@ struct StageRunner {
 };
 
 void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& stages,
-                       const std::vector<float>* imported = nullptr) {
+                       const ImportedTerrainFit* importFit = nullptr) {
+    const std::vector<float>* imported = importFit ? &importFit->normalized : nullptr;
     Noise noise(p.seed);
     const int g = std::max(2, p.terrainGrid);
     w.gridW = g;
@@ -679,6 +681,13 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
     // 2c. rivers: gradient descent from mountain sources carves V channels into the heightmap
     //     and the flow map; sinks above the water level become filled ponds (mountain lakes)
     carveRivers(w.heightmap, g, p, rng, w.flowmap, w.pondMask);
+    // geo import step 2: OSM lakes + rivers (flat lake surfaces, traced/carved river beds)
+    if (importFit && p.geoFeatures && p.importedTerrain && (p.geoRivers || p.geoLakes)) {
+        GeoFeatures water;
+        if (p.geoRivers) water.rivers = p.geoFeatures->rivers;
+        if (p.geoLakes) water.lakes = p.geoFeatures->lakes;
+        applyGeoWater(water, *p.importedTerrain, importFit->unitsPerMeter, w);
+    }
     if (!stages.stage(WorldStage::Hydrology)) return;
 
     // 3. splatmap: per-cell material weights from height, slope and the erosion flow map.
@@ -719,8 +728,14 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
     rockHi = maxSlope * 0.95f;
     // snowline relative to the land above the water level (only the upper ~40 % of the land
     // relief carries snow; at waterLevel 0 this is the classic 0.58..0.8 band)
-    const float snowLo = 0.58f + 0.42f * std::min(0.9f, std::max(0.f, waterN)) * 0.5f;
-    const float snowHi = std::min(0.97f, snowLo + 0.22f);
+    float snowLo = 0.58f + 0.42f * std::min(0.9f, std::max(0.f, waterN)) * 0.5f;
+    float snowHi = std::min(0.97f, snowLo + 0.22f);
+    if (importFit) { // imported terrain: snowline at a real altitude (meters)
+        const float range = std::max(1e-3f, importFit->maxMeters - importFit->minMeters);
+        snowLo = (p.importedSnowlineMeters - importFit->minMeters) / range;
+        snowHi = (p.importedSnowlineMeters + 400.f - importFit->minMeters) / range;
+    }
+    const bool geoWater = w.waterMask.size() == static_cast<std::size_t>(g) * g;
     for (int j = 0; j < g; ++j)
         for (int i = 0; i < g; ++i) {
             const float h = hAt(i, j);
@@ -730,10 +745,16 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             float snow = smoothstep(snowLo, snowHi, h); // altitude-based snowline (heightmap is [0,1])
             // shore band + riverbeds; flow enters squared so only real channels turn sandy
             // (the normalized droplet flow is > 0 almost everywhere)
-            float sand = smoothstep(0.035f, 0.f, std::fabs(h - waterN)) + flow * flow * 0.6f;
+            // (imported terrain without water: no shore band along the lowest ground)
+            float sand = (importFit && waterN <= 0.f ? 0.f : smoothstep(0.035f, 0.f, std::fabs(h - waterN))) +
+                         flow * flow * 0.6f;
             sand = std::min(1.f, sand);
             float grass = std::min(1.f, std::max(0.f, 1.f - rock - snow - sand));
             if (h < waterN) grass *= 0.15f; // lake bed
+            if (geoWater && w.waterMask[static_cast<std::size_t>(i) + g * j]) { // OSM river / lake bed
+                grass = 0.f;
+                sand = 1.f;
+            }
             const std::size_t idx = (static_cast<std::size_t>(i) + g * j) * 4;
             w.splatmap[idx + 0] = static_cast<unsigned char>(grass * 255.f);
             w.splatmap[idx + 1] = static_cast<unsigned char>(std::min(1.f, rock) * 255.f);
@@ -778,6 +799,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 // overrides: steep slopes = rock, high altitude = snow
                 if (slopeMap[idx] > rockHi) b = Biome::Rock;
                 else if (h > snowHi) b = Biome::Snow;
+                if (geoWater && w.waterMask[idx]) b = Biome::Ocean; // OSM river / lake: open water
                 w.biome[idx] = static_cast<unsigned char>(b);
             }
     } else {
@@ -1163,7 +1185,11 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         }
     }
 
-    if (!specs.empty()) {
+    // geo import step 2: the OSM roads, kept as drawn; the settlement roads merge into them
+    std::vector<FixedRoad> geoRoads;
+    if (importFit && p.geoFeatures && p.importedTerrain && p.geoRoads)
+        geoRoads = geoFixedRoads(*p.geoFeatures, *p.importedTerrain, p.worldSize);
+    if (!specs.empty() || !geoRoads.empty()) {
         std::vector<RoadSite> sites;
         for (std::size_t i = 0; i < specs.size(); ++i)
             sites.push_back({specs[i].hub, specs[i].importance, static_cast<int>(i)});
@@ -1179,12 +1205,14 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         rin.biome = w.biome.empty() ? nullptr : &w.biome;
         rin.keepOut = keepOut.empty() ? nullptr : &keepOut;
         rin.sites = sites;
+        rin.fixedRoads = std::move(geoRoads);
+        rin.waterMask = w.waterMask.empty() ? nullptr : &w.waterMask;
         // Wohlstand/Tech-Level der Brücken = mittlere Siedlungs-Importance (reichere
         // Siedlungen -> Steinbogen/Fachwerk statt Holzsteg)
         RoadGenParams roadParams = p.roads;
         float techSum = 0.f;
         for (const RoadSite& rs : sites) techSum += rs.importance;
-        roadParams.bridges.techLevel = std::min(1.f, std::max(0.f, techSum / sites.size()));
+        if (!sites.empty()) roadParams.bridges.techLevel = std::min(1.f, std::max(0.f, techSum / sites.size()));
         RoadGenerator roadGen;
         RoadNetwork net = roadGen.generate(rin, roadParams);
         roadGen.carveTerrain(w.heightmap, net, roadParams); // bench + embankment into the terrain
@@ -1489,8 +1517,22 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             if (b.contains(x, z, margin)) return true;
         return false;
     };
+    // geo import: any of the 4 cells around (x, z) is OSM river / lake water
+    auto geoWet = [&](float x, float z) {
+        if (w.waterMask.empty()) return false;
+        const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
+        const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
+        const int i0 = static_cast<int>(u), j0 = static_cast<int>(v);
+        for (int dj = 0; dj <= 1; ++dj)
+            for (int di = 0; di <= 1; ++di) {
+                const int i = std::min(g - 1, i0 + di), j = std::min(g - 1, j0 + dj);
+                if (w.waterMask[static_cast<std::size_t>(i) + g * static_cast<std::size_t>(j)]) return true;
+            }
+        return false;
+    };
     auto grassWeight = [&](float x, float z) {
         if (w.heightAt(x, z) < w.waterLevelWorld + 0.3f) return 0.f;
+        if (geoWet(x, z)) return 0.f;
         const float u = std::min(1.f, std::max(0.f, x / w.sizeX + 0.5f)) * (g - 1);
         const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
         const std::size_t idx = (static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v)) * 4;
@@ -1512,6 +1554,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         const float v = std::min(1.f, std::max(0.f, z / w.sizeZ + 0.5f)) * (g - 1);
         const std::size_t idx = (static_cast<std::size_t>(u) + g * static_cast<std::size_t>(v)) * 4;
         if (blocked(x, z, 1.f)) return 0.f;
+        if (geoWet(x, z)) return 0.f;
         const float road = roadMaskAt(x, z);
         if (road >= GeneratedWorld::kVegetationRoadMaskLimit) return 0.f; // never on the road
         return w.splatmap[idx + 1] / 255.f * (1.f - road);
@@ -2484,7 +2527,7 @@ GeneratedWorld generateWorld(const WorldGenParams& paramsIn, WorldGenReport* rep
         generateCity(params, w);
         stages.stage(WorldStage::City);
     } else {
-        generateLandscape(params, w, stages, useImport ? &fit.normalized : nullptr);
+        generateLandscape(params, w, stages, useImport ? &fit : nullptr);
     }
     return w;
 }
