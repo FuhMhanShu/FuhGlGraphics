@@ -8,6 +8,7 @@ die Toten kamen. Ein Programm, eine Szene, ein ganzer Tag:
 ./build/examples/fuhglgraphics_milmesgrund_demo --prefix milmesgrund --width 1280 --height 720
 # einzelne Aufnahme:  --only sonnenaufgang|vormittag|regen|sonnenuntergang|nacht|gewitter
 # Zeitraffer (05:00 -> 05:00): --timelapse 48 --width 640 --height 360 --res 0.6
+# laufende Zombies (12 Bilder/s): --walk 36 --width 640 --height 360 --frames 3 --res 0.6
 ```
 
 | Sonnenaufgang | Vormittag | Regen |
@@ -17,6 +18,8 @@ die Toten kamen. Ein Programm, eine Szene, ein ganzer Tag:
 | ![](../../images/milmesgrund/milmesgrund_sonnenuntergang.png) | ![](../../images/milmesgrund/milmesgrund_nacht.png) | ![](../../images/milmesgrund/milmesgrund_gewitter.png) |
 
 ![Zeitraffer eines Tages](../../images/milmesgrund/milmesgrund_tag.gif)
+
+![Die Zombies schlurfen die Straße herauf](../../images/milmesgrund/milmesgrund_walk.gif)
 
 ## Was die Demo zeigt
 
@@ -50,9 +53,18 @@ die Toten kamen. Ein Programm, eine Szene, ein ganzer Tag:
 - **Kleingartenanlage „KGV Milmesgrund e.V.“:** Tor mit Schild, 18 Parzellen mit Lauben,
   Lattenzäunen, Hochbeeten, Gewächshäusern, Regentonnen, Wäscheleinen, Gartenzwergen und
   Obstbäumen.
-- **Zombies (G32):** 14 prozedurale Varianten (Mensch → `zombify` → Gangpose, teils mit
-  ausgestreckten Armen), 60 Stück: auf der Straße, am Unfallwagen, an der Haltestelle, in den
-  Gärten und vor den Häusern.
+- **Zombies (G32), die laufen und schlurfen:** 14 prozedurale Varianten (Mensch → `zombify`),
+  60 Stück: auf der Straße, am Unfallwagen, an der Haltestelle, in den Gärten und vor den
+  Häusern. Jede Variante wird **einmal** in der Ruhepose vernetzt und dann geriggt
+  (`procedural/creature_rig.hpp`: `buildRig`, `computeSkinWeights`). Pro Bild:
+  - `creatureGaitPose` liefert die Gelenkpositionen des zombifizierten Gangs
+    (`zombifyGait`: langsam, hinkend); einige Varianten strecken dabei die Arme nach vorn;
+  - `solveRigPose` + `rigPalette` machen daraus Gelenkmatrizen;
+  - `anim::skinMeshCpu` verformt das Mesh (Linear Blend Skinning, ~40 ms für alle 35 Gruppen).
+  Zombies, die zur Kamera schauen, laufen mit ihrer Schrittgeschwindigkeit
+  (`strideLength · cycleHz`) die Straße herauf. Die übrigen (an den Autos, in den Gärten)
+  schlurfen auf der Stelle. Zombies einer Variante teilen sich ein Mesh in drei Schrittphasen,
+  damit sie nicht im Gleichschritt gehen. Schatten bewegen sich mit.
 
 ## Assets in der Bibliothek
 

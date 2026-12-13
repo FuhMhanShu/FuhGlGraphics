@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (Milmesgrund demo: walking zombies)
+
+- The zombies of `examples/milmesgrund_demo` now walk and shuffle. Each variant is meshed once in the rest pose and rigged (`buildRig`, `computeSkinWeights`). Every frame the zombified gait pose (`creatureGaitPose`, arms reaching forward for some variants) is solved into joint rotations (`solveRigPose`, `rigPalette`) and the mesh is skinned on the CPU (`anim::skinMeshCpu`). Zombies facing the camera walk up the street at their stride speed; the others shuffle on the spot. New `--walk N` mode (12 fps frames) and `docs/images/milmesgrund/milmesgrund_walk.gif`.
+
 ### Added (street asset kit + street POM materials)
 
 - `procedural/street_assets.hpp`: modern street and allotment assets as `StreetAsset` (one mesh per material slot plus light hints for lamps, headlights, hazards, beacons, windows). Cars (`generateCar`: 5 bodies, open doors, crumple, burnt, police), street lamp, bus shelter, sign posts, advertising pillar, recycling containers, bench, bollard, hydrant, bike stand, construction barrier, barricade, mailbox, garden shed, greenhouse, raised bed, rain barrel, garden gnome, compost bin, picket fence. Sign textures from the embedded 8x8 font (`makeTextSign`, `makeRoundSign`, `makeTriangleSign`, `makeBusStopSign`). `appendStreetAsset()` batches assets.
