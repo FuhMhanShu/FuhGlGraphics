@@ -56,3 +56,7 @@ _deps/
 
 __pycache__/
 *.pyc
+
+# Render output of tools/render_demos.sh and tools/render_showcase.sh
+demo_out/
+showcase_out/

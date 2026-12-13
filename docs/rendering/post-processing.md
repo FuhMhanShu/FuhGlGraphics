@@ -53,6 +53,13 @@ renderer.addPostPass(p);
 
 ## Example
 
+| Lens flare + anamorphic streaks (G30) | Chromatic aberration (G32) |
+| --- | --- |
+| ![Lens flare, ghosts and anamorphic streaks into a low sun](../images/postfx_flare.png) | ![Radial R/B split at high-contrast edges](../images/postfx2_ca.png) |
+| `fuhglgraphics_postfx_screenshot --prefix postfx` (also `_noflare`, `_hbao`, `_ssao`) | `fuhglgraphics_postfx2_screenshot --prefix postfx2` (also `_ca_off`, `_sss`, `_gi`) |
+
+All post effects with their demos: [tech demos → post-processing](../demos.md#post-processing).
+
 [G17 bloom](../en/tutorials/g17_bloom.md) · [G23 tonemap](../en/tutorials/g23_tonemap.md) ·
 [G10 DoF + HUD](../en/tutorials/g10_upgrades.md) · [G40 custom passes](../en/tutorials/g40_custom_post_passes.md).
 

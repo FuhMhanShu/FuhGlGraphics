@@ -23,7 +23,9 @@ const Vec3 kBlack{.14f, .14f, .15f};
 const Vec3 kGraphite{.38f, .39f, .42f};
 
 /// Four-sided frustum (y up) from y0 to y0 + h with half sizes at the bottom and top.
-void frustum(Builder& b, M m, Vec3 c, float h, Vec2 lo, Vec2 hi, unsigned salt, bool capBottom = true, bool capTop = true) {
+/// `inward` flips every face (inside surface of an open tray).
+void frustum(Builder& b, M m, Vec3 c, float h, Vec2 lo, Vec2 hi, unsigned salt, bool capBottom = true, bool capTop = true,
+             bool inward = false) {
     const Vec3 col = b.color(m, salt);
     const Vec3 B[4] = {c + Vec3{-lo.x, 0, -lo.y}, c + Vec3{lo.x, 0, -lo.y}, c + Vec3{lo.x, 0, lo.y}, c + Vec3{-lo.x, 0, lo.y}};
     const Vec3 T[4] = {c + Vec3{-hi.x, h, -hi.y}, c + Vec3{hi.x, h, -hi.y}, c + Vec3{hi.x, h, hi.y}, c + Vec3{-hi.x, h, hi.y}};
@@ -32,11 +34,12 @@ void frustum(Builder& b, M m, Vec3 c, float h, Vec2 lo, Vec2 hi, unsigned salt, 
         const int j = (i + 1) % 4;
         Vec3 n = fuhgl::math::normalize(fuhgl::math::cross(B[j] - B[i], T[i] - B[i]));
         const Vec3 fc = (B[i] + B[j] + T[i] + T[j]) * .25f;
-        if (fuhgl::math::dot(n, fc - mid) < 0) n = n * -1.f;
+        if ((fuhgl::math::dot(n, fc - mid) < 0) != inward) n = n * -1.f;
         b.face(m, {B[i], B[j], T[j], T[i]}, n, col);
     }
-    if (capBottom) b.face(m, {B[0], B[1], B[2], B[3]}, {0, -1, 0}, col);
-    if (capTop) b.face(m, {T[0], T[1], T[2], T[3]}, {0, 1, 0}, col);
+    const float out = inward ? -1.f : 1.f;
+    if (capBottom) b.face(m, {B[0], B[1], B[2], B[3]}, {0, -out, 0}, col);
+    if (capTop) b.face(m, {T[0], T[1], T[2], T[3]}, {0, out, 0}, col);
 }
 
 float mixf(float a, float b, float t) { return a + (b - a) * t; }
@@ -1234,6 +1237,231 @@ void workLight(Builder& b) {
     b.socket("grip", {0, hub + .41f, 0}, {0, 1, 0});
 }
 
+// ---------------------------------------------------------------- PA-2d additions
+void filingCabinet(Builder& b) {
+    const float W = b.v(.47f, .05f), D = b.v(.62f, .05f), H = b.v(1.32f, .06f), t = .008f;
+    const Vec3 paint = b.hashUnit(1) < .5f ? kGraphite : Vec3{1.05f, 1.06f, 1.02f};
+    const int n = 4;
+    const float y0 = .05f, dh = (H - y0 - t) / n;
+    // Steel carcass, open at the front, on a recessed plinth.
+    b.dye = paint;
+    for (float sx : {-1.f, 1.f}) b.box(M::Steel, {sx * (W * .5f - t * .5f), H * .5f, 0}, {t * .5f, H * .5f, D * .5f}, 1);
+    b.box(M::Steel, {0, H - t * .5f, 0}, {W * .5f, t * .5f, D * .5f}, 1);
+    b.box(M::Steel, {0, H * .5f, -D * .5f + t * .5f}, {W * .5f - t, H * .5f, t * .5f}, 1);
+    b.box(M::Steel, {0, y0 * .5f, -.01f}, {W * .5f - t, y0 * .5f, D * .5f - .02f}, 2);
+    auto front = [&](float yc, float z, unsigned salt) {
+        b.dye = paint;
+        b.box(M::Steel, {0, yc, z}, {W * .5f - t - .002f, dh * .5f - .004f, .01f}, salt);
+        b.dye = {1, 1, 1};
+        if (b.mid()) b.box(M::Aluminum, {0, yc + dh * .22f, z + .02f}, {.07f, .008f, .01f}, salt + 1);
+        if (b.fine()) {
+            // Recessed grip, label holder with a paper card, lock on the top drawer.
+            b.dye = kBlack;
+            b.box(M::Plastic, {0, yc + dh * .22f - .012f, z + .011f}, {.065f, .004f, .002f}, salt + 2);
+            b.dye = {1, 1, 1};
+            b.box(M::Aluminum, {0, yc + dh * .05f, z + .012f}, {.045f, .018f, .002f}, salt + 3);
+            b.box(M::Cardboard, {0, yc + dh * .05f, z + .0135f}, {.04f, .014f, .0006f}, salt + 4);
+        }
+    };
+    // Lower drawers are fixed fronts; the top drawer slides out along +z.
+    for (int i = 0; i < n - 1; ++i) front(y0 + dh * (i + .5f), D * .5f - .01f, 10 + static_cast<unsigned>(i) * 8u);
+    if (b.fine()) {
+        b.dye = kBlack;
+        b.cyl(M::Plastic, {W * .3f, H - .04f, D * .5f}, {W * .3f, H - .04f, D * .5f + .012f}, .012f, .012f, 10, 5);
+        b.dye = {1, 1, 1};
+    }
+    b.socket("top", {0, H, 0}, {0, 1, 0});
+    const float yc = y0 + dh * (n - .5f);
+    b.part("drawer", PropJoint::Slide, {0, yc, D * .5f}, {0, 0, 1}, 0, D * .75f);
+    front(yc, D * .5f - .01f, 60);
+    b.dye = paint;
+    const float dw = W * .5f - t - .01f, dd = D - .06f, dz = D * .5f - .02f - dd * .5f, dy = dh * .5f - .03f;
+    for (float sx : {-1.f, 1.f}) b.box(M::Steel, {sx * (dw - .003f), yc - .01f, dz}, {.003f, dy, dd * .5f}, 70);
+    b.box(M::Steel, {0, yc - .01f - dy + .003f, dz}, {dw, .003f, dd * .5f}, 70);
+    b.box(M::Steel, {0, yc - .01f, dz - dd * .5f + .003f}, {dw - .006f, dy, .003f}, 70);
+    b.dye = {1, 1, 1};
+    if (b.fine()) for (int k = 0; k < 6; ++k) {
+        // Hanging folders.
+        b.dye = k % 2 ? Vec3{.7f, .85f, .7f} : Vec3{1.f, 1.f, .9f};
+        b.box(M::Cardboard, {0, yc - .03f, dz - dd * .4f + k * dd * .14f}, {dw - .02f, dy * .8f, .003f}, 71 + static_cast<unsigned>(k));
+    }
+    b.dye = {1, 1, 1};
+    b.socket("handle", {0, yc + dh * .22f, D * .5f + .03f}, {0, 0, 1});
+}
+
+void fireExtinguisher(Builder& b) {
+    const float R = b.v(.08f, .08f), H = b.v(.5f, .06f);
+    const Vec3 red{1.15f, .14f, .1f};
+    Builder::LatheOpts o; o.capStart = o.capEnd = true;
+    b.dye = red;
+    b.lathe(M::Steel, at({}), b.mid() ? std::vector<Vec2>{{R * .9f, 0}, {R, .012f}, {R, H - .07f}, {R * .9f, H - .035f},
+                                                          {R * .6f, H - .008f}, {.022f, H}}
+                                       : std::vector<Vec2>{{R, 0}, {R, H - .05f}, {.022f, H}}, b.rs(), 1, o);
+    b.dye = kBlack;
+    b.cyl(M::Plastic, {0, 0, 0}, {0, .028f, 0}, R * 1.04f, R * 1.04f, b.rs(), 2);
+    b.dye = {1, 1, 1};
+    if (b.fine()) {
+        // Instruction label wrapped around the front half.
+        Builder::LatheOpts l; l.a0 = kPi * .1f; l.a1 = kPi * .9f;
+        b.dye = kWhite;
+        b.lathe(M::Plastic, at({}), {{R * 1.003f, H * .3f}, {R * 1.003f, H * .7f}}, b.rs(), 3, l);
+        b.dye = {1, 1, 1};
+    }
+    // Brass valve, steel levers, gauge, safety pin.
+    b.cyl(M::Bronze, {0, H - .004f, 0}, {0, H + .04f, 0}, .018f, .018f, b.rs(2), 4);
+    b.box(M::Bronze, {0, H + .055f, 0}, {.018f, .02f, .026f}, 5);
+    b.dye = kBlack;
+    b.beam(M::Steel, {0, H + .06f, -.02f}, {0, H + .055f, -.13f}, .012f, .004f, 6, {1, 0, 0});
+    b.beam(M::Steel, {0, H + .075f, -.02f}, {0, H + .11f, -.12f}, .012f, .004f, 6, {1, 0, 0});
+    b.dye = {1, 1, 1};
+    if (b.mid()) {
+        b.cyl(M::Steel, {0, H + .055f, .026f}, {0, H + .055f, .04f}, .02f, .02f, b.rs(3), 7);
+        if (b.fine()) {
+            b.dye = kWhite;
+            b.cyl(M::Plastic, {0, H + .055f, .04f}, {0, H + .055f, .041f}, .017f, .017f, 10, 8);
+            b.dye = {1, 1, 1};
+            b.cyl(M::Glass, {0, H + .055f, .041f}, {0, H + .055f, .043f}, .017f, .017f, 10, 9);
+            b.torus(M::Steel, rotZ({.03f, H + .07f, 0}, kPi * .5f), .012f, .002f, 10, 4, 10);
+        }
+    }
+    // Hose from the valve down the side to a nozzle clipped near the foot.
+    std::vector<Vec3> hose{{.018f, H + .045f, .0f}, {.05f, H + .03f, .01f}, {R + .016f, H - .05f, .02f},
+                           {R + .016f, H * .5f, .02f}, {R + .016f, H * .25f, .02f}};
+    b.tube(M::Rubber, hose, {.007f}, b.mid() ? 6 : 4, 11);
+    b.dye = kBlack;
+    b.cyl(M::Plastic, hose.back(), hose.back() - Vec3{0, .05f, 0}, .011f, .008f, b.rs(3), 12);
+    b.dye = {1, 1, 1};
+    b.cylindrical = true;
+    b.socket("grip", {0, H + .09f, -.08f}, {0, 1, 0});
+    b.socket("nozzle", hose.back() - Vec3{0, .05f, 0}, {0, -1, 0});
+}
+
+void wheelbarrow(Builder& b) {
+    const float L = b.v(1.45f, .06f), Rw = b.v(.2f, .08f), Tw = b.v(.34f, .08f);
+    const Vec3 paint = b.hashUnit(1) < .5f ? Vec3{.25f, .6f, .3f} : Vec3{1.2f, .55f, .12f};
+    // Pressed steel tray (outside and inside surfaces) with a rolled rim.
+    const float yb = .36f, th = .26f, zt = -.02f;
+    const Vec2 lo{Tw * .55f, .28f}, hi{Tw, .42f};
+    b.dye = paint;
+    frustum(b, M::Steel, {0, yb, zt}, th, lo, hi, 1, true, false);
+    frustum(b, M::Steel, {0, yb + .006f, zt}, th - .006f, lo - Vec2{.006f, .006f}, hi - Vec2{.006f, .006f}, 1, true, false, true);
+    if (b.mid()) {
+        const float yr = yb + th;
+        for (float s : {-1.f, 1.f}) {
+            b.cyl(M::Steel, {-hi.x, yr, zt + s * hi.y}, {hi.x, yr, zt + s * hi.y}, .01f, .01f, b.rs(3), 2);
+            b.cyl(M::Steel, {s * hi.x, yr, zt - hi.y}, {s * hi.x, yr, zt + hi.y}, .01f, .01f, b.rs(3), 2);
+        }
+    }
+    b.dye = kGraphite;
+    // Tubular frame: rails from the axle under the tray to the handles, two legs.
+    const Vec3 wc{0, Rw, L * .5f - Rw};
+    for (float s : {-1.f, 1.f}) {
+        std::vector<Vec3> rail{{s * .07f, Rw, wc.z}, {s * .14f, yb - .03f, zt + lo.y}, {s * .2f, yb - .02f, zt - lo.y},
+                               {s * .27f, .58f, -L * .5f + .05f}};
+        b.tube(M::Steel, rail, {.016f}, b.rs(3), 3);
+        b.beam(M::Steel, {s * .18f, yb - .03f, zt - lo.y + .05f}, {s * .2f, .03f, zt - lo.y - .02f}, .014f, .014f, 4, {1, 0, 0});
+        b.dye = kBlack;
+        b.box(M::Rubber, {s * .2f, .015f, zt - lo.y - .02f}, {.025f, .015f, .03f}, 5);
+        b.cyl(M::Rubber, {s * .262f, .565f, -L * .5f + .1f}, {s * .275f, .585f, -L * .5f - .02f}, .02f, .02f, b.rs(3), 6);
+        b.dye = kGraphite;
+    }
+    if (b.mid()) b.cyl(M::Steel, {-.2f, yb - .025f, zt - lo.y + .03f}, {.2f, yb - .025f, zt - lo.y + .03f}, .012f, .012f, b.rs(3), 7);
+    // Wheel: pneumatic tire, steel rim, hub on the axle.
+    b.dye = {1, 1, 1};
+    b.cyl(M::Steel, wc - Vec3{.09f, 0, 0}, wc + Vec3{.09f, 0, 0}, .012f, .012f, b.rs(3), 8);
+    b.torus(M::Rubber, rotZ(wc, kPi * .5f), Rw - .045f, .045f, b.fine() ? b.rs() * 2 : b.rs(), b.mid() ? 8 : 4, 9);
+    b.cyl(M::Steel, wc - Vec3{.03f, 0, 0}, wc + Vec3{.03f, 0, 0}, Rw - .06f, Rw - .06f, b.rs(), 10);
+    if (b.fine()) {
+        b.cyl(M::Steel, wc - Vec3{.05f, 0, 0}, wc + Vec3{.05f, 0, 0}, .03f, .03f, 12, 11);
+        for (int k = 0; k < 16; ++k) {
+            const float a = kTwoPi * k / 16.f;
+            for (float sx : {-1.f, 1.f})
+                b.box(M::Rubber, wc + Vec3{sx * .03f, dm::sin(a) * (Rw - .007f), dm::cos(a) * (Rw - .007f)}, {.012f, .006f, .006f}, 12);
+        }
+    }
+    b.socket("grip_left", {-.27f, .58f, -L * .5f + .05f}, {0, 0, -1});
+    b.socket("grip_right", {.27f, .58f, -L * .5f + .05f}, {0, 0, -1});
+    b.socket("load", {0, yb + .02f, zt}, {0, 1, 0});
+}
+
+void plasticCrate(Builder& b) {
+    const float W = b.v(.4f, .06f), D = b.v(.3f, .06f), H = b.v(.3f, .08f), t = .007f;
+    static const Vec3 kColors[4] = {{1.1f, .2f, .15f}, {.2f, .4f, 1.05f}, {.25f, .7f, .3f}, {1.2f, 1.f, .2f}};
+    const Vec3 paint = kColors[static_cast<int>(b.hashUnit(1) * 4.f) & 3];
+    b.dye = paint;
+    b.box(M::Plastic, {0, .012f, 0}, {W * .5f - .01f, .006f, D * .5f - .01f}, 1);
+    for (float s : {-1.f, 1.f}) {
+        b.box(M::Plastic, {0, H * .5f + .003f, s * (D * .5f - t)}, {W * .5f, H * .5f - .003f, t}, 2);
+        b.box(M::Plastic, {s * (W * .5f - t), H * .5f + .003f, 0}, {t, H * .5f - .003f, D * .5f - 2.f * t}, 2);
+    }
+    if (b.mid()) for (float s : {-1.f, 1.f}) {
+        // Rolled rim and stacking feet.
+        b.box(M::Plastic, {0, H - .008f, s * (D * .5f + .002f)}, {W * .5f + .004f, .008f, .004f}, 3);
+        b.box(M::Plastic, {s * (W * .5f + .002f), H - .008f, 0}, {.004f, .008f, D * .5f}, 3);
+        for (float sz : {-1.f, 1.f}) b.box(M::Plastic, {s * (W * .5f - .03f), .003f, sz * (D * .5f - .03f)}, {.025f, .003f, .025f}, 4);
+    }
+    if (b.fine()) {
+        // Hand-hold slots, outside ribs and a bottle grid (3 x 4).
+        b.dye = paint * .35f;
+        for (float s : {-1.f, 1.f}) b.box(M::Plastic, {s * (W * .5f + .0005f), H - .045f, 0}, {.0015f, .015f, D * .2f}, 5);
+        b.dye = paint;
+        for (float s : {-1.f, 1.f}) for (int k = -3; k <= 3; ++k)
+            b.box(M::Plastic, {k * W * .13f, H * .45f, s * (D * .5f + .003f)}, {.006f, H * .42f, .003f}, 6);
+        for (int i = 1; i < 4; ++i) b.box(M::Plastic, {-W * .5f + W * i / 4.f, H * .32f, 0}, {.003f, H * .28f, D * .5f - 2.f * t}, 7);
+        for (int i = 1; i < 3; ++i) b.box(M::Plastic, {0, H * .32f, -D * .5f + D * i / 3.f}, {W * .5f - 2.f * t, H * .28f, .003f}, 7);
+    }
+    b.dye = {1, 1, 1};
+    b.socket("stack", {0, H, 0}, {0, 1, 0});
+    b.socket("grip_left", {-W * .5f, H - .045f, 0}, {-1, 0, 0});
+    b.socket("grip_right", {W * .5f, H - .045f, 0}, {1, 0, 0});
+}
+
+void streetLight(Builder& b) {
+    const float H = b.v(5.f, .06f), reach = b.v(1.1f, .12f);
+    b.dye = kGraphite;
+    Builder::LatheOpts o; o.capStart = o.capEnd = true;
+    b.lathe(M::Steel, at({}), b.mid() ? std::vector<Vec2>{{.2f, 0}, {.2f, .02f}, {.13f, .035f}, {.11f, .06f}, {.1f, .62f}, {.085f, .7f}}
+                                      : std::vector<Vec2>{{.2f, 0}, {.11f, .05f}, {.085f, .7f}}, b.rs(), 1, o);
+    if (b.fine()) {
+        // Anchor bolts on the flange and a service door on the base.
+        for (int k = 0; k < 4; ++k) {
+            const float a = kTwoPi * (k + .5f) / 4.f;
+            b.cyl(M::Steel, {.17f * dm::cos(a), .02f, .17f * dm::sin(a)}, {.17f * dm::cos(a), .045f, .17f * dm::sin(a)}, .012f, .012f, 6, 2);
+        }
+        b.box(M::Steel, {0, .38f, .101f}, {.045f, .12f, .004f}, 3);
+        b.box(M::Steel, {0, .45f, .107f}, {.008f, .008f, .003f}, 3);
+    }
+    b.cyl(M::Steel, {0, .69f, 0}, {0, H - .15f, 0}, .085f, .055f, b.rs(), 4);
+    // Arm: quarter bend into a slightly rising outreach.
+    std::vector<Vec3> arm;
+    const int n = b.fine() ? 10 : b.mid() ? 4 : 2;
+    const float ra = .35f;
+    for (int i = 0; i <= n; ++i) {
+        const float a = kPi * .5f * i / n;
+        arm.push_back({0, H - .2f + ra * dm::sin(a), ra * (1.f - dm::cos(a))});
+    }
+    arm.push_back({0, H + .2f, reach});
+    b.tube(M::Steel, arm, {.04f}, b.rs(2), 5);
+    // Luminaire head: aluminium housing with an LED panel facing down.
+    const Vec3 hc{0, H + .2f, reach + .2f};
+    b.dye = {1, 1, 1};
+    const Frame hf = rotX(hc, .06f);
+    b.obox(M::Aluminum, hf, {.14f, .04f, .3f}, 6);
+    if (b.mid()) {
+        b.dye = kGraphite;
+        b.obox(M::Aluminum, Frame{hf.point({0, .045f, -.05f}), hf.x, hf.y, hf.z}, {.11f, .012f, .2f}, 7);
+        b.dye = {1, 1, 1};
+        if (b.fine()) for (int k = 0; k < 5; ++k)
+            b.obox(M::Aluminum, Frame{hf.point({-.08f + k * .04f, .06f, -.05f}), hf.x, hf.y, hf.z}, {.004f, .008f, .17f}, 8);
+    }
+    b.obox(M::Lamp, Frame{hf.point({0, -.042f, .02f}), hf.x, hf.y, hf.z}, {.11f, .003f, .24f}, 9);
+    if (b.fine()) b.obox(M::Glass, Frame{hf.point({0, -.047f, .02f}), hf.x, hf.y, hf.z}, {.115f, .002f, .245f}, 10);
+    const Vec3 lp = hf.point({0, -.2f, .02f});
+    electricLight(b, lp, 3.f, 16.f);
+    b.socket("light", lp, {0, -1, 0});
+    b.socket("base", {0, 0, 0}, {0, 1, 0});
+}
+
 void build(Builder& b, K kind) {
     switch (kind) {
     case K::Desk: desk(b); break;
@@ -1261,6 +1489,11 @@ void build(Builder& b, K kind) {
     case K::PendantLamp: pendantLamp(b); break;
     case K::WallSconce: wallSconce(b); break;
     case K::WorkLight: workLight(b); break;
+    case K::FilingCabinet: filingCabinet(b); break;
+    case K::FireExtinguisher: fireExtinguisher(b); break;
+    case K::Wheelbarrow: wheelbarrow(b); break;
+    case K::PlasticCrate: plasticCrate(b); break;
+    case K::StreetLight: streetLight(b); break;
     }
 }
 
@@ -1275,6 +1508,9 @@ const KindEntry kKinds[kModernPropKindCount] = {
     {"cardboard_box", PropFamily::Container}, {"toolbox", PropFamily::Container},
     {"desk_lamp", PropFamily::Lighting}, {"floor_lamp", PropFamily::Lighting}, {"pendant_lamp", PropFamily::Lighting},
     {"wall_sconce", PropFamily::Lighting}, {"work_light", PropFamily::Lighting},
+    {"filing_cabinet", PropFamily::Furniture}, {"fire_extinguisher", PropFamily::Tool},
+    {"wheelbarrow", PropFamily::Tool}, {"plastic_crate", PropFamily::Container},
+    {"street_light", PropFamily::Lighting},
 };
 } // namespace
 

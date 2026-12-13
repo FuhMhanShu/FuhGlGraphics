@@ -38,8 +38,10 @@ enum class MedievalPropKind {
     Barrel, Chest, Crate, Bucket, Sack,
     // lighting
     Candlestick, Lantern, WallTorch, Brazier, Chandelier,
+    // PA-2d additions (appended; families: furniture, tool, tool, container, lighting)
+    Lectern, Grindstone, Scythe, Cauldron, PricketStand,
 };
-inline constexpr int kMedievalPropKindCount = 25;
+inline constexpr int kMedievalPropKindCount = 30;
 
 /// "trestle_table", "plank_door", ... (stable keys; nullptr for invalid values).
 const char* medievalPropKindName(MedievalPropKind kind);

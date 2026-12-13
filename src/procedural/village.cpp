@@ -147,17 +147,17 @@ std::vector<int> propKinds(Era era, int role) {
     auto I = [](auto k) { return static_cast<int>(k); };
     if (era == Era::Antique) {
         if (role == 0) return {I(AK::TripodBrazier)};
-        if (role == 1) return {I(AK::Amphora), I(AK::Pithos), I(AK::Basket), I(AK::Hydria)};
-        return {I(AK::Klismos), I(AK::TripodTable)};
+        if (role == 1) return {I(AK::Amphora), I(AK::Pithos), I(AK::Basket), I(AK::Hydria), I(AK::Krater)};
+        return {I(AK::Klismos), I(AK::TripodTable), I(AK::Cartibulum), I(AK::Ara)};
     }
     if (era == Era::Modern) {
-        if (role == 0) return {I(OK::WorkLight)};
-        if (role == 1) return {I(OK::WheelieBin), I(OK::OilDrum), I(OK::CardboardBox)};
+        if (role == 0) return {I(OK::StreetLight)};
+        if (role == 1) return {I(OK::WheelieBin), I(OK::OilDrum), I(OK::CardboardBox), I(OK::PlasticCrate)};
         return {I(OK::BarStool)};
     }
     if (role == 0) return {I(MK::Brazier)};
-    if (role == 1) return {I(MK::Barrel), I(MK::Crate), I(MK::Sack), I(MK::Bucket)};
-    return {I(MK::Bench), I(MK::TrestleTable)};
+    if (role == 1) return {I(MK::Barrel), I(MK::Crate), I(MK::Sack), I(MK::Bucket), I(MK::Cauldron)};
+    return {I(MK::Bench), I(MK::TrestleTable), I(MK::Grindstone)};
 }
 
 WeatherSurface facadeSurface(FacadeMaterial f) {

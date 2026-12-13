@@ -1,5 +1,8 @@
 # Feature index (G-numbers)
 
+Every feature below also has a runnable demo with picture, command and measured run time in the
+[tech-demo gallery](../demos.md).
+
 The G-numbers are the historical names of requirements and tutorials (see [requirements](requirements.md) and
 the [changelog](../../CHANGELOG.md)). The documentation is organised by topic; this table maps each
 G-number to its topic page and its original tutorial. Where the code reuses a number for two features
@@ -23,8 +26,26 @@ G-number to its topic page and its original tutorial. Where the code reuses a nu
 | G23 | Tonemapping operators | [post-processing](../rendering/post-processing.md) | [en](../en/tutorials/g23_tonemap.md) |
 | G30 | Lens flare, anamorphic streaks | [post-processing](../rendering/post-processing.md) | — |
 | G32 | Chromatic aberration | [post-processing](../rendering/post-processing.md) | — |
+| G31 | HBAO (horizon-based AO) | [lighting](../rendering/lighting.md) | [demo](../demos.md#lens-flare) |
+| G33 | Subsurface scattering | [lighting](../rendering/lighting.md) | [demo](../demos.md#screen-space-gi) |
+| G34 | Screen-space GI | [lighting](../rendering/lighting.md) | [demo](../demos.md#screen-space-gi) |
+| G35 | Realistic flame particles | [fire](../rendering/fire.md) | [demo](../demos.md#ice-cave) |
+| G36 | Ice-cave showcase (SDF rock, fire, crystals, puddle) | [fire](../rendering/fire.md), [volumetrics](../rendering/volumetrics.md) | [demo](../demos.md#ice-cave) |
 | G40 | Custom post passes, comic look | [post-processing](../rendering/post-processing.md) | [en](../en/tutorials/g40_custom_post_passes.md) |
 | G43–G45 | Sea state, fire, glass | [water](../rendering/water.md), [fire](../rendering/fire.md), [glass](../rendering/glass.md) | [en](../en/tutorials/g43_g45_sea_fire_glass.md) |
+
+### P-numbers (rendering and content milestones)
+
+| P | Feature | Topic page | Demo |
+| --- | --- | --- | --- |
+| P1 | Auto exposure, vignette, film grain | [post-processing](../rendering/post-processing.md) | — |
+| P2 | Terrain material layers + surface wear | [lighting](../rendering/lighting.md) | [demo](../demos.md#surface-layers) |
+| P3 | Physical atmosphere + cloud shadows | [lighting](../rendering/lighting.md) | [demo](../demos.md#atmosphere) |
+| P4 | Vegetation wind + impostors | [vegetation](../world/vegetation.md) | [demo](../demos.md#impostors) |
+| P5 | GPU culling + indirect draw | [gpu-culling](../rendering/gpu-culling.md) | — |
+| P6 | Strand hair + simulated garments | [characters](../rendering/characters.md) | [demo](../demos.md#hair-cloth) |
+| P7 | Voxel cone traced GI | [voxel-gi](../rendering/voxel-gi.md) | [demo](../demos.md#voxel-gi) |
+| P8 | Photogrammetry-style scan assets | [photogrammetry](../rendering/photogrammetry.md) | [demo](../demos.md#scan-assets) |
 
 Shadows and temporal effects (TAA, upscaling) have no own G-tutorial: [shadows](../rendering/shadows.md),
 [temporal-effects](../rendering/temporal-effects.md).
@@ -58,10 +79,12 @@ Shadows and temporal effects (TAA, upscaling) have no own G-tutorial: [shadows](
 | G38 | Roads and bridges | [roads](../world/roads.md) | [en](../en/tutorials/g38_roads.md) |
 | G38 | Weather system | [weather](../world/weather.md) | [en](../en/tutorials/g38_weather.md) |
 | G39 | Ambient life, clutter | [ambient-life](../world/ambient-life.md) | [en](../en/tutorials/g39_ambient_life.md) |
+| G46 | Wildfire (fire spread on the world) | [simulation](../concepts/simulation.md), [fire](../rendering/fire.md) | [image](../images/g46_wildfire.png) |
+| G47 | Eras and landmarks in the composed world | [eras](../world/eras.md) | [image](../images/g47_medieval_world_castle.png) |
 | G42 | World streaming | [streaming](../world/streaming.md) | — |
 | PA-1/PA-2 | Modular dungeons and independent era objects | [game-assets](../world/game-assets.md) | — |
 | PA-2b | Standalone medieval props: furniture, doors, tools, containers, lighting (material slots, LODs, hinged/sliding parts, sockets, collider and light hints) | [medieval-props](../world/medieval-props.md) | [lineup](../images/pa2b_medieval_lineup.png) |
-| PA-2c | Standalone antique and modern props (25 kinds each, same families and outputs as PA-2b; period material profiles, electric lamps) | [period-props](../world/period-props.md) | [antique](../images/pa2c_antique_lineup.png), [modern](../images/pa2c_modern_lineup.png) |
+| PA-2c | Standalone antique and modern props (30 kinds each since PA-2d, same families and outputs as PA-2b; period material profiles, electric lamps) | [period-props](../world/period-props.md) | [antique](../images/pa2c_antique_lineup.png), [modern](../images/pa2c_modern_lineup.png) |
 | PA-1b | Furnished period dungeon levels: 1×1–2×2 rooms with roles (entrance, exit, hall, chamber, storage, vault, workshop), era architecture (flagstones/masonry, marble/stucco/frescoes, tiles/plaster/concrete), stairs, door props in passages, placed period props and lights | [dungeon-levels](../world/dungeon-levels.md) | [medieval](../images/pa1b_medieval_level.png), [antique room](../images/pa1b_antique_room.png), [modern](../images/pa1b_modern_level.png) |
 | PA-1c | Grown cave levels: SDF chambers and winding tunnels, floor height steps and ledges, puddles and pools, slick stones, dripstone formations, wet shading, period lights and props | [cave-levels](../world/cave-levels.md) | [medieval](../images/pa1c_medieval_level.png), [pool](../images/pa1c_pool_chamber.png), [hall](../images/pa1c_hall_chamber.png) |
 | PA-3a | Weathering pass: edge wear, grime, moss and lichen, damp streaks, rust, silvering, soot, optional refinement; for any mesh or prop | [weathering](../world/weathering.md) | [props](../images/pa3_weathering.png) |
@@ -73,7 +96,6 @@ Shadows and temporal effects (TAA, upscaling) have no own G-tutorial: [shadows](
 | PA-3 | Tutorial: grow a world (village → ruin → cave → fauna) | [08-grow-a-world](../tutorials/08-grow-a-world.md), [de](../de/tutorials/pa3_gewachsene_welt.md) | [hero](../images/pa3_hero.png) |
 | W2 | Water 2.0: rivers traced down any terrain (meander, Manning hydraulics, rapids), waterfalls with ballistic curtains and plunge pools, a terrain carver, and a flow-water pass (flow-mapped ripples, SSR, Beer-Lambert refraction, white water); lake reflection fix | [rivers](../world/rivers.md), [water](../rendering/water.md) | [valley](../images/water2/river_wide.png), [falls](../images/water2/river_falls.png), [rapids](../images/water2/river_rapids.png) |
 | — | Showcase: apocalypse in a mountain valley (sun, clouds, god rays, lake, vegetation, burning village, zombie horde) | [showcase](../showcase.md#the-end-of-the-valley) | [image](../images/showcase/apocalypse.png) |
-| — | Eras, landmarks | [eras](../world/eras.md) | — |
 | 12e | Coupled simulation | [simulation](../concepts/simulation.md) | — |
 
 ## Editor and automation

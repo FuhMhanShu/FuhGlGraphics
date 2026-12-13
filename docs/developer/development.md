@@ -172,6 +172,7 @@ works for consumers.
   headless to PNG
   (all used for the reference images in `docs/images/`, locally and by the CI
   `docs-screenshots` job, which also runs `docs/screenshot_diff.py` over them).
+  The complete list of demos, with command and measured run time: [tech demos](../demos.md).
 
   Milestone A: `test_profiler.cpp` (unit: CPU profiler path, windowed averages, graph
   snapshot + DOT/JSON) and `gl_smoke_profiler.cpp` (GL: profiler scopes incl. GPU

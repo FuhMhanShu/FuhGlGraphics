@@ -2,7 +2,7 @@
 
 `fuhglgraphics/procedural/period_props.hpp` adds the antique (Greco-Roman) and
 modern counterparts of the [medieval props](medieval-props.md): the same five
-families with 25 kinds each. They share the output types of
+families with 30 kinds each. They share the output types of
 `prop_asset.hpp` (`PropAsset`), the LOD chain, the articulated parts, the
 sockets, and the collider and light hints. The generators are CPU only: no
 GL context and no engine, ECS, prefab or editor types.
@@ -37,11 +37,17 @@ generator versions are `kAntiquePropGeneratorVersion` and
 
 | Family | Antique (`antique/<family>/<kind>`) | Modern (`modern/<family>/<kind>`) |
 | --- | --- | --- |
-| Furniture | `klismos`, `sella_curulis`, `kline`, `tripod_table`, `throne`, `armarium` | `desk`, `office_chair`, `sofa`, `bed`, `bookcase`, `bar_stool` |
+| Furniture | `klismos`, `sella_curulis`, `kline`, `tripod_table`, `throne`, `armarium`, `cartibulum`, `ara` | `desk`, `office_chair`, `sofa`, `bed`, `bookcase`, `bar_stool`, `filing_cabinet` |
 | Door | `panel_door`, `temple_door`, `hatch`, `lattice_gate` | `flush_door`, `glass_door`, `sliding_door`, `floor_hatch` |
-| Tool | `sickle`, `dolabra`, `hoe`, `trident`, `quern` | `claw_hammer`, `wrench`, `screwdriver`, `cordless_drill`, `step_ladder` |
-| Container | `amphora`, `pithos`, `hydria`, `arca`, `basket` | `wheelie_bin`, `oil_drum`, `jerrycan`, `cardboard_box`, `toolbox` |
-| Lighting | `oil_lamp`, `candelabrum`, `laterna`, `tripod_brazier`, `polycandelon` | `desk_lamp`, `floor_lamp`, `pendant_lamp`, `wall_sconce`, `work_light` |
+| Tool | `sickle`, `dolabra`, `hoe`, `trident`, `quern`, `libra` | `claw_hammer`, `wrench`, `screwdriver`, `cordless_drill`, `step_ladder`, `fire_extinguisher`, `wheelbarrow` |
+| Container | `amphora`, `pithos`, `hydria`, `arca`, `basket`, `krater` | `wheelie_bin`, `oil_drum`, `jerrycan`, `cardboard_box`, `toolbox`, `plastic_crate` |
+| Lighting | `oil_lamp`, `candelabrum`, `laterna`, `tripod_brazier`, `polycandelon`, `lamp_bracket` | `desk_lamp`, `floor_lamp`, `pendant_lamp`, `wall_sconce`, `work_light`, `street_light` |
+
+The last five kinds of each period were added later (PA-2d): the antique
+marble side table (`cartibulum`), altar (`ara`), standing balance (`libra`),
+volute krater and a wall bracket with a hanging lucerna; the modern filing
+cabinet, fire extinguisher, wheelbarrow, stacking crate and an LED street
+light (about 5 m).
 
 Moving parts:
 
@@ -50,10 +56,11 @@ Moving parts:
 - **Hinged lids (`lid`):** hatch and arca; floor hatch, wheelie bin and toolbox.
 - **Sliding leaf:** the modern sliding door's `leaf` slides along +X on its
   track, in front of the wall.
+- **Sliding drawer:** the filing cabinet's top `drawer` slides out along +Z.
 
 Hand tools lie on the ground along +X. The cordless drill stands on its
-battery, and the step ladder and the quern stand upright. The wall sconce is
-mounted on the wall plane z = 0. The polycandelon and the pendant lamp hang
+battery, and the step ladder and the quern stand upright. The wall sconce and the
+antique lamp bracket are mounted on the wall plane z = 0. The polycandelon and the pendant lamp hang
 from their `hang` socket.
 
 ![Antique furniture](../images/pa2c_antique_furniture.png)

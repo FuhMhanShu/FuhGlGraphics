@@ -103,22 +103,23 @@ const EraCatalog& catalog(Era era) {
 #define I(x) static_cast<int>(x)
     static const EraCatalog medieval{
         L({I(MK::TrestleTable)}), L({I(MK::Chair), I(MK::Stool)}), L({I(MK::Bench)}), L({I(MK::Bed)}),
-        L({I(MK::Shelf)}), L({I(MK::Chest)}), L({I(MK::Barrel), I(MK::Crate), I(MK::Sack)}), L({I(MK::Bucket)}),
-        L({I(MK::Hammer), I(MK::Axe), I(MK::Pitchfork), I(MK::Shovel)}), L({I(MK::Anvil)}),
-        L({I(MK::Candlestick), I(MK::Lantern)}), L({I(MK::Brazier)}), L({I(MK::WallTorch)}), L({I(MK::Chandelier)}),
+        L({I(MK::Shelf), I(MK::Lectern)}), L({I(MK::Chest)}), L({I(MK::Barrel), I(MK::Crate), I(MK::Sack), I(MK::Cauldron)}),
+        L({I(MK::Bucket)}), L({I(MK::Hammer), I(MK::Axe), I(MK::Pitchfork), I(MK::Shovel), I(MK::Scythe)}),
+        L({I(MK::Anvil), I(MK::Grindstone)}), L({I(MK::Candlestick), I(MK::Lantern)}), L({I(MK::Brazier), I(MK::PricketStand)}), L({I(MK::WallTorch)}), L({I(MK::Chandelier)}),
         L({I(MK::PlankDoor), I(MK::ArchedDoor), I(MK::Portcullis)}), L({I(MK::Trapdoor)}), L({})};
     static const EraCatalog antique{
-        L({I(AK::TripodTable)}), L({I(AK::Klismos), I(AK::SellaCurulis)}), L({I(AK::Kline)}), L({I(AK::Kline)}),
-        L({I(AK::Armarium)}), L({I(AK::Arca)}), L({I(AK::Pithos), I(AK::Amphora), I(AK::Basket)}), L({I(AK::Hydria)}),
-        L({I(AK::Sickle), I(AK::Dolabra), I(AK::Hoe), I(AK::Trident)}), L({I(AK::Quern)}),
-        L({I(AK::OilLamp), I(AK::Laterna)}), L({I(AK::Candelabrum), I(AK::TripodBrazier)}), L({}),
+        L({I(AK::TripodTable), I(AK::Cartibulum)}), L({I(AK::Klismos), I(AK::SellaCurulis)}), L({I(AK::Kline)}), L({I(AK::Kline)}),
+        L({I(AK::Armarium)}), L({I(AK::Arca)}), L({I(AK::Pithos), I(AK::Amphora), I(AK::Basket), I(AK::Krater)}),
+        L({I(AK::Hydria), I(AK::Libra)}), L({I(AK::Sickle), I(AK::Dolabra), I(AK::Hoe), I(AK::Trident)}), L({I(AK::Quern)}),
+        L({I(AK::OilLamp), I(AK::Laterna)}), L({I(AK::Candelabrum), I(AK::TripodBrazier)}), L({I(AK::LampBracket)}),
         L({I(AK::Polycandelon)}), L({I(AK::PanelDoor), I(AK::LatticeGate), I(AK::TempleDoor)}), L({I(AK::Hatch)}),
         L({I(AK::Throne)})};
     static const EraCatalog modern{
         L({I(OK::Desk)}), L({I(OK::OfficeChair), I(OK::BarStool)}), L({I(OK::Sofa)}), L({I(OK::Bed)}),
-        L({I(OK::Bookcase)}), L({I(OK::Toolbox)}), L({I(OK::OilDrum), I(OK::CardboardBox), I(OK::WheelieBin)}),
-        L({I(OK::Jerrycan), I(OK::Toolbox)}),
-        L({I(OK::ClawHammer), I(OK::Wrench), I(OK::Screwdriver), I(OK::CordlessDrill)}), L({I(OK::StepLadder)}),
+        L({I(OK::Bookcase), I(OK::FilingCabinet)}), L({I(OK::Toolbox)}),
+        L({I(OK::OilDrum), I(OK::CardboardBox), I(OK::WheelieBin), I(OK::PlasticCrate)}), L({I(OK::Jerrycan), I(OK::Toolbox)}),
+        L({I(OK::ClawHammer), I(OK::Wrench), I(OK::Screwdriver), I(OK::CordlessDrill), I(OK::FireExtinguisher)}),
+        L({I(OK::StepLadder), I(OK::Wheelbarrow)}),
         L({I(OK::DeskLamp)}), L({I(OK::FloorLamp), I(OK::WorkLight)}), L({I(OK::WallSconce)}),
         L({I(OK::PendantLamp)}), L({I(OK::FlushDoor), I(OK::GlassDoor), I(OK::SlidingDoor)}), L({I(OK::FloorHatch)}),
         L({})};
