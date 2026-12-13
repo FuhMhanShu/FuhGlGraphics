@@ -1476,6 +1476,17 @@ bool generateDungeonLevel(const DungeonLevelParams& params, DungeonLevel& result
             else if (area == 1 && adj[i].size() == 1 && room.depth >= 2 && vaults < 2) { room.type = DungeonRoomType::Vault; ++vaults; }
             else if (area == 2) room.type = roll < .55f ? DungeonRoomType::Hall : DungeonRoomType::Workshop;
             else room.type = roll < .4f ? DungeonRoomType::Chamber : roll < .7f ? DungeonRoomType::Storage : DungeonRoomType::Workshop;
+            room.generatedType = room.type;
+        }
+        std::vector<bool> overridden(n, false);
+        for (const auto& o : p.roomTypes) {
+            const bool structural = o.type == DungeonRoomType::Entrance || o.type == DungeonRoomType::Exit ||
+                                    static_cast<int>(o.type) < 0 || static_cast<int>(o.type) >= kDungeonRoomTypeCount;
+            if (o.room >= n || overridden[o.room] || structural || o.room == c.out.entrance || o.room == c.out.exit)
+                return fail(error, ("Invalid room type override for room " + std::to_string(o.room) +
+                                    " (unknown or repeated room, entrance/exit, or structural type)").c_str());
+            overridden[o.room] = true;
+            c.rooms[o.room].room.type = o.type;
         }
     }
     planDoors(c, plans);
@@ -1670,9 +1681,11 @@ bool generateDungeonLevel(const DungeonLevelParams& params, DungeonLevel& result
                             static_cast<unsigned>(d.rooms.size()), static_cast<unsigned>(d.portals.size()), d.entrance, d.exit})
         h = fnvU(h, w);
     for (const auto& r : d.rooms)
-        for (int w : {r.cellX, r.cellZ, r.cellsX, r.cellsZ, static_cast<int>(r.type)}) h = fnvU(h, static_cast<std::uint32_t>(w));
+        for (int w : {r.cellX, r.cellZ, r.cellsX, r.cellsZ, static_cast<int>(r.generatedType)}) h = fnvU(h, static_cast<std::uint32_t>(w));
     for (const auto& e : d.portals) { h = fnvU(h, e.roomA); h = fnvU(h, e.roomB); h = fnvF(h, e.position.x); h = fnvF(h, e.position.z); }
     d.topologyHash = h;
+    for (const auto& r : d.rooms) // overrides change the content hash
+        if (r.type != r.generatedType) { h = fnvU(h, r.id); h = fnvU(h, static_cast<std::uint32_t>(r.type)); }
     for (const MeshData* m : {&d.floors, &d.walls, &d.trim, &d.ceilings}) {
         h = fnv(h, m->vertices.data(), m->vertices.size() * sizeof(float));
         h = fnv(h, m->indices.data(), m->indices.size() * sizeof(unsigned));

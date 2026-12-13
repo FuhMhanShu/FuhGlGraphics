@@ -30,6 +30,14 @@ inline constexpr int kDungeonRoomTypeCount = 7;
 /// "entrance", "exit", "hall", "chamber", "storage", "vault", "workshop".
 const char* dungeonRoomTypeName(DungeonRoomType type);
 
+/// Replaces the generated role of one room (furnishing, lights, trim and door
+/// rules follow it). Entrance and exit are structural: they can be neither the
+/// target nor the new type.
+struct DungeonRoomTypeOverride {
+    unsigned room = 0;
+    DungeonRoomType type = DungeonRoomType::Chamber;
+};
+
 struct DungeonLevelParams {
     unsigned seed = 42;
     Era era = Era::Medieval;
@@ -47,11 +55,16 @@ struct DungeonLevelParams {
     bool ornate = true;                 ///< tiles, masonry courses, pilasters, cornices, frames
     bool furnish = true;                ///< place furniture, containers, tools and lights
     bool ceilings = false;              ///< omit for isometric previews
+    /// Room role overrides by room id (unique, at most one per room). They keep
+    /// the room/portal graph and topologyHash; an id beyond the generated rooms
+    /// fails the generation.
+    std::vector<DungeonRoomTypeOverride> roomTypes;
 };
 
 struct DungeonLevelRoom {
     unsigned id = 0;
     DungeonRoomType type = DungeonRoomType::Chamber;
+    DungeonRoomType generatedType = DungeonRoomType::Chamber; ///< role before DungeonLevelParams::roomTypes
     int cellX = 0, cellZ = 0, cellsX = 1, cellsZ = 1; ///< grid footprint
     fuhgl::math::Vec3 center{};         ///< floor center (y = 0)
     fuhgl::math::Vec3 halfInterior{};   ///< x/z: half clear size between inner wall faces; y: wall height
@@ -102,7 +115,7 @@ struct DungeonLevel {
     fuhgl::render::MeshData floors, walls, trim, ceilings; ///< world-space semantic parts
     std::vector<AssetSocket> sockets;   ///< entrance, exit, room/<id>/center, room/<id>/spawn_<n>, portal/<id>
     AssetBounds bounds;                 ///< architecture (floors, walls, trim, ceilings)
-    std::uint64_t topologyHash = 0;     ///< version + room/portal graph
+    std::uint64_t topologyHash = 0;     ///< version + room/portal graph (generated room types, before overrides)
     std::uint64_t contentHash = 0;      ///< topology + meshes + placements
 };
 

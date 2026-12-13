@@ -44,7 +44,8 @@ if (pg::generateDungeonLevel(params, level, &error)) {
 2. **Roles.** A BFS from the entrance gives each room its `depth`. The exit is
    the deepest room. Rooms of 2×2 cells become halls. Up to two 1×1 dead ends
    at depth ≥ 2 become vaults. The other rooms become halls, workshops,
-   chambers or storage rooms, chosen by a hashed roll.
+   chambers or storage rooms, chosen by a hashed roll. `roomTypes` then
+   replaces the role of single rooms (see below).
 3. **Doors.** A passage gets a period door prop with probability `doorChance`.
    Passages into vaults and the exit always get one. The door sits in the wall
    of the deeper room, faces the corridor, and the wall opening is cut to the
@@ -91,8 +92,8 @@ if (pg::generateDungeonLevel(params, level, &error)) {
    opening, the stairs and the columns. Larger rooms get one extra round per
    additional cell. Every room gets at least one light. The props' light
    hints become `level.lights` in world space.
-7. **Output.** Sockets, bounds, `topologyHash` (version, grid, room types and
-   the portal graph) and `contentHash` (topology, meshes and placements).
+7. **Output.** Sockets, bounds, `topologyHash` (version, grid, generated room
+   types and the portal graph; role overrides do not change it) and `contentHash` (topology, meshes and placements).
 
 ![Antique hall](../images/pa1b_antique_room.png)
 
@@ -114,6 +115,19 @@ if (pg::generateDungeonLevel(params, level, &error)) {
 | `ornate` | bool | Tiles, masonry, trims (false: plain slabs, about half the triangles) |
 | `furnish` | bool | Props and lights (false: architecture only) |
 | `ceilings` | bool | Ceiling slabs and hanging lights |
+| `roomTypes` | ≤ 1 per room | Role overrides `{room, type}` |
+
+### Room type overrides
+
+`roomTypes` sets the role of single rooms after the generator chose one, e.g.
+`{{3, DungeonRoomType::Vault}}`. Doors, furniture, lights and trim then follow
+the new role (a vault's entry passages always get a door). The room graph
+stays the same, so `topologyHash` does not change; `contentHash` does, and
+each room keeps its first role in `generatedType`. The entrance and the exit
+are structural: they cannot be overridden, and no room can become one. An
+unknown or repeated room id fails the generation with an error and leaves the
+output unchanged. Room sizes come from the room graph and cannot be
+overridden.
 
 The interior of a single-cell room must be at least 4 m
 (`cellSize − corridorLength − 2·wallThickness`), and the corridor must leave
