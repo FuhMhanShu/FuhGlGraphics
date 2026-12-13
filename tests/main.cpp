@@ -53,6 +53,7 @@ int main() {
     runProceduralClutterTests();
     runProceduralLifegenTests();
     runProceduralHouseTests();
+    runStreetAssetTests();
     runProceduralCitygenTests();
     runProceduralPlantTests();
     runMcpTests();

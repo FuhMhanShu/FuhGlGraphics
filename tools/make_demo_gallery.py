@@ -291,6 +291,11 @@ DEMOS = [
              what="Sun in a mountain notch, volumetric light, cumulus sky, a lake, 60 000 grass tufts, a burning village, 90 zombies.",
              sys="atmosphere, vegetation, fire, particles, characters, volumetrics", cmd="--out apocalypse.png --width 1920 --height 1080",
              run="apocalypse", docs=[("Showcase", "showcase.md#the-end-of-the-valley")]),
+        dict(id="milmesgrund", exe="milmesgrund_demo", title="\"Am Milmesgrund\" (Plauen): a day with zombies", img="milmesgrund/milmesgrund_nacht.png",
+             what="A street in Plauen over a whole day: weather, sunrise/sunset, night lights, allotment gardens, cars, 60 zombies; POM asphalt, setts, slabs, pavers, gravel, facades.",
+             sys="`weather::WeatherSystem`, `procedural/street_assets`, `procedural/street_materials` (POM), fire, rain, wetness, humangen + zombify",
+             cmd="--prefix milmesgrund --only nacht --width 1280 --height 720 --frames 10", run="milmesgrund",
+             docs=[("Tech-Demo (de)", "de/tutorials/techdemo_milmesgrund.md")]),
     ]),
     ("Editor and AI control", [
         dict(id="editor-console", exe=None, title="Editor console = MCP tool calls", img="showcase/editor_console.png",

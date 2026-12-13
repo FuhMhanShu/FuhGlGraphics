@@ -106,6 +106,7 @@ run creature_showcase   "${E}_creature_showcase" --prefix "$O/g32_creature_showc
 run creature_lineup     "${E}_creature_lineup" --prefix "$O/g32_lineup"
 # --- Everything at once ---------------------------------------------------------------------------
 run apocalypse          "${E}_apocalypse_showcase" --out "$O/apocalypse.png" --width 1920 --height 1080
+run milmesgrund         "${E}_milmesgrund_demo" --prefix "$O/milmesgrund" --only nacht --width 1280 --height 720 --frames 10
 # --- Editor (console session = the tool calls an MCP client makes) ---------------------------------
 run editor              "$BUILD/tools/editor/fuhglgraphics_editor" --screenshot "$O/editor_console.png" $HD --frames 12 --tab 5 \
     --console 'scene_add_shape {"shape":"sphere","name":"ball","radius":0.8,"translation":[0,0.9,2]}' \

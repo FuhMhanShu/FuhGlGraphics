@@ -1,10 +1,10 @@
 # Tech demos
 
-**Every system of the engine, each with a demo you can run.** 60 demos from 55 example programs in [`examples/`](../examples/) (plus the editor), grouped by system. Every picture is real engine output; click it for the full image. Under each: what it shows, the engine systems it uses, the exact command and how long the run took.
+**Every system of the engine, each with a demo you can run.** 61 demos from 56 example programs in [`examples/`](../examples/) (plus the editor), grouped by system. Every picture is real engine output; click it for the full image. Under each: what it shows, the engine systems it uses, the exact command and how long the run took.
 
 > **Timings** are wall-clock seconds for the whole process — scene/world generation, baking, rendering all of its shots and writing the PNGs — measured by [`tools/render_demos.sh`](../tools/render_demos.sh) with **software rendering (Mesa llvmpipe) on a 4-core cloud VM without a GPU** ([raw data](demo_timings.tsv)). On a real GPU the rendering part is much faster; the CPU generation part is the same. Every demo prints its own line, e.g. `[demo] wrote g17_bloom_on.png  1280x720  59 KB  after 2.80 s`.
 
-Build first ([installation](getting-started/installation.md)); headless on Linux: `-DFUHGL_LINUX_BACKEND=EGL` and `FUHGL_BACKEND=surfaceless`. Render all of them: `tools/render_demos.sh build demo_out` (about 20.1 min in total on that VM).
+Build first ([installation](getting-started/installation.md)); headless on Linux: `-DFUHGL_LINUX_BACKEND=EGL` and `FUHGL_BACKEND=surfaceless`. Render all of them: `tools/render_demos.sh build demo_out` (about 22.3 min in total on that VM).
 
 ## Contents
 
@@ -16,7 +16,7 @@ Build first ([installation](getting-started/installation.md)); headless on Linux
 - [Worlds](#worlds) — [A whole world from a seed](#world), [The six generator stages](#world-stages), [Simulation: a storm becomes a wildfire](#wildfire), [Day cycle and rain over the world](#day-cycle), [Grown village](#grown-village), [Cave with a stream and its fauna](#grown-cave)
 - [Game content: levels and props](#game-content-levels-and-props) — [Furnished dungeon levels](#dungeon-levels), [Grown cave levels](#cave-levels), [Modular dungeon + era objects](#modular-dungeon), [Period props (medieval, antique, modern)](#props)
 - [Characters and creatures](#characters-and-creatures) — [Character pipeline](#characters), [Strand hair + simulated garments](#hair-cloth), [Procedural creatures](#creatures), [Creature showcase](#creature-showcase), [Humans, zombies, creatures: line-ups](#lineups)
-- [Everything at once](#everything-at-once) — [The end of the valley](#apocalypse)
+- [Everything at once](#everything-at-once) — [The end of the valley](#apocalypse), ["Am Milmesgrund" (Plauen): a day with zombies](#milmesgrund)
 - [Editor and AI control](#editor-and-ai-control) — [Editor console = MCP tool calls](#editor-console)
 
 ## Renderer: lighting, shadows, global illumination
@@ -861,6 +861,20 @@ Sun in a mountain notch, volumetric light, cumulus sky, a lake, 60 000 grass tuf
 
 ```sh
 ./build/examples/fuhglgraphics_apocalypse_showcase --out apocalypse.png --width 1920 --height 1080
+```
+
+<a id="milmesgrund"></a>
+
+### "Am Milmesgrund" (Plauen): a day with zombies
+
+[!["Am Milmesgrund" (Plauen): a day with zombies](images/demos/milmesgrund.png)](images/milmesgrund/milmesgrund_nacht.png)
+
+A street in Plauen over a whole day: weather, sunrise/sunset, night lights, allotment gardens, cars, 60 zombies; POM asphalt, setts, slabs, pavers, gravel, facades.  
+**Systems:** `weather::WeatherSystem`, `procedural/street_assets`, `procedural/street_materials` (POM), fire, rain, wetness, humangen + zombify  
+**Time:** 2.2 min · **Read:** [Tech-Demo (de)](de/tutorials/techdemo_milmesgrund.md)
+
+```sh
+./build/examples/fuhglgraphics_milmesgrund_demo --prefix milmesgrund --only nacht --width 1280 --height 720 --frames 10
 ```
 
 ## Editor and AI control
