@@ -81,13 +81,23 @@ def write_png_rgba(path, w, h, rgba, level=9):
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def ci_reference_names():
-    """Names of the PNGs the CI docs-screenshots job compares against docs/images/."""
+def ci_reference_patterns():
+    """(exact names, name prefixes) of the PNGs the CI docs-screenshots job renders into
+    docs/images/ci/ and compares against docs/images/: `--out docs/images/ci/<name>.png`
+    and `--prefix docs/images/ci/[sub/]<p>` (the tool writes <p>_<shot>.png)."""
     try:
         with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
-            return set(re.findall(r"docs/images/ci/([\w.-]+\.png)", fh.read()))
+            text = fh.read()
     except OSError:
-        return set()
+        return set(), set()
+    names = set(re.findall(r"docs/images/ci/(?:[\w.-]+/)*([\w.-]+\.png)", text))
+    prefixes = {p + "_" for p in re.findall(r"--prefix\s+docs/images/ci/(?:[\w.-]+/)*([\w.-]+)", text)}
+    return names, prefixes
+
+
+def is_ci_reference(name, patterns):
+    names, prefixes = patterns
+    return name in names or any(name.startswith(p) for p in prefixes)
 
 
 def _pil_encode(im, **kw):
@@ -109,7 +119,7 @@ def compress_file_pil(path, lossy, protected):
         im = im.convert("RGB")  # fully opaque: drop the alpha channel
     candidates = [_pil_encode(im)]
     kind = "lossless"
-    if lossy and os.path.basename(path) not in protected and im.mode in ("RGB", "RGBA"):
+    if lossy and not is_ci_reference(os.path.basename(path), protected) and im.mode in ("RGB", "RGBA"):
         q = im.convert("RGB").quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG)
         pal = _pil_encode(q)
         if len(pal) < 0.75 * len(candidates[0]):
@@ -147,7 +157,7 @@ def main(argv):
         have_pil = False
         if lossy:
             print("--lossy needs Pillow (pip install pillow); falling back to lossless")
-    protected = ci_reference_names()
+    protected = ci_reference_patterns()
     paths = []
     for a in args:
         if os.path.isdir(a):
