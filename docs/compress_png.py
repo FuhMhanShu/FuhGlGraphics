@@ -81,13 +81,30 @@ def write_png_rgba(path, w, h, rgba, level=9):
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+class _CiReferences:
+    """Names (and --prefix stems) the CI docs-screenshots job renders into docs/images/ci/.
+
+    Most steps write `--out docs/images/ci/<name>.png`; multi-shot examples write
+    `--prefix docs/images/ci/<stem>` and produce `<stem>_*.png`, which are references too.
+    """
+
+    def __init__(self, names, stems):
+        self.names, self.stems = names, stems
+
+    def __contains__(self, name):
+        return name in self.names or any(name.startswith(s + "_") for s in self.stems)
+
+
 def ci_reference_names():
     """Names of the PNGs the CI docs-screenshots job compares against docs/images/."""
     try:
         with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
-            return set(re.findall(r"docs/images/ci/([\w.-]+\.png)", fh.read()))
+            text = fh.read()
     except OSError:
-        return set()
+        return _CiReferences(set(), set())
+    names = set(re.findall(r"docs/images/ci/([\w.-]+\.png)", text))
+    stems = {m for m in re.findall(r"docs/images/ci/([\w-]+)(?![\w./-])", text) if m != "manual"}
+    return _CiReferences(names, stems)
 
 
 def _pil_encode(im, **kw):
