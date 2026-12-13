@@ -142,7 +142,7 @@ void GlassComponent::fill(const Node& node, FrameData& frame) const {
 
 void FlowWaterComponent::fill(const Node& node, FrameData& frame) const {
     if (!mesh) return;
-    frame.flowWater.push_back(water::FlowWaterItem{mesh, node.worldMatrix() * localOffset, material, time});
+    frame.flowWater.push_back(water::FlowWaterItem{mesh, node.worldMatrix() * localOffset, material, time, anim});
 }
 
 void WaterComponent::fill(const Node& node, FrameData& frame) const {

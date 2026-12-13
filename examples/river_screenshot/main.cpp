@@ -13,6 +13,9 @@
 //
 // Usage: fuhglgraphics_river_screenshot --prefix water2 [--shot wide|falls|rapids|all]
 //          [--width 1280] [--height 720] [--frames 16] [--scale 1.0] [--res 1.0]
+//          [--flow 1.0] [--curtain-age <s>]
+//   --flow scales the discharge (water::updateRiverFlow: drought < 1 < flood),
+//   --curtain-age shows the waterfalls that many seconds after they started to fall.
 // Exit code 2 when no headless GL context is available.
 
 #include <fuhglgraphics/graphics.hpp>
@@ -49,6 +52,7 @@ struct Args {
     std::string shot = "all";
     int width = 1280, height = 720, frames = 16;
     float scale = 1.f, res = 1.f;
+    float flow = 1.f, curtainAge = -1.f;
 };
 
 Args parseArgs(int argc, char** argv) {
@@ -61,6 +65,8 @@ Args parseArgs(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) a.frames = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--scale") == 0 && i + 1 < argc) a.scale = std::atof(argv[++i]);
         else if (std::strcmp(argv[i], "--res") == 0 && i + 1 < argc) a.res = std::atof(argv[++i]);
+        else if (std::strcmp(argv[i], "--flow") == 0 && i + 1 < argc) a.flow = std::atof(argv[++i]);
+        else if (std::strcmp(argv[i], "--curtain-age") == 0 && i + 1 < argc) a.curtainAge = std::atof(argv[++i]);
     }
     return a;
 }
@@ -233,13 +239,18 @@ int main(int argc, char** argv) {
     rp.fallMaxRun = 6.f;
     rp.meander = 0.4f;
     rp.seed = 3u;
-    const wt::River river = wt::traceRiver(H0, rp);
+    wt::River river = wt::traceRiver(H0, rp);
     std::fprintf(stderr, "river: %zu samples, %.0f m long, %.1f m drop, %zu falls, sink=%d\n", river.path.size(),
                  river.length, river.drop, river.falls.size(), river.reachedSink ? 1 : 0);
     for (const wt::Waterfall& wf : river.falls)
         std::fprintf(stderr, "river:   fall at (%.1f, %.1f, %.1f): %.1f m high, %.1f m wide, v0 %.1f m/s, throw %.1f m, impact %.1f m/s\n",
                      wf.lip.x, wf.lip.y, wf.lip.z, wf.height, wf.width, wf.speed, wf.throwDistance, wf.impactSpeed);
-    const wt::RiverCarver carver(river);
+    const wt::RiverCarver carver(river); // the bed is carved for the reference flow
+    if (args.flow != 1.f) {             // then the flow is animated over the fixed bed
+        wt::RiverFlowState st;
+        st.dischargeScale = std::max(args.flow, 0.05f);
+        wt::updateRiverFlow(river, rp, st);
+    }
     auto H = [&](float x, float z) { return carver.carve(x, z, V.height(x, z)); };
 
     scene::Scene scene;
@@ -264,6 +275,8 @@ int main(int argc, char** argv) {
         fc.mesh = &curtainMesh;
         fc.material = riverMat;
         fc.material.foamStrength = 1.1f;
+        fc.anim.curtain = true; // fall-time encoding: curtain wobble (+ start/stop front)
+        if (args.curtainAge >= 0.f) wt::animateCurtain(fc.anim, args.curtainAge, 0.f);
     }
     {
         scene::Node& wn = scene.root().createChild("lake");

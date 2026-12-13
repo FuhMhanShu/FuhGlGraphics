@@ -17,6 +17,21 @@
 ///   ribbon is cut at the lip and a free-falling **curtain** (ballistic sheet, v0 from the
 ///   river speed) drops into a carved **plunge pool** with foam and spray;
 /// - **foam** — rapids, the plunge pool (decaying downstream) and the waterfall curtain.
+/// - **brink drawdown** — the water accelerates toward a waterfall lip: the surface sags to
+///   the brink depth (~0.715 of the normal depth) and the launch speed follows by continuity;
+/// - **curtain** — a ballistic sheet that thins as it accelerates (thickness ~ q / v) and
+///   aerates / breaks up after a breakup length that grows with the unit discharge; the pool
+///   below boils outward from the impact.
+///
+/// **Animation.** The traced course (`River::path`, `RiverPoint::baseSurface`) is kept apart
+/// from the flow state: `updateRiverFlow()` recomputes discharge, depth, speed, width, foam,
+/// water level and the waterfall launch from a time-varying `RiverFlowState` (flood, drought,
+/// a dam opening) and rebuilds the meshes. The mesh *topology* never changes for a traced
+/// river (same vertex and index counts for every state), so an animated river only
+/// re-uploads its vertex buffers (`Mesh::setMeshData(..., Buffer::Usage::DynamicDraw)`).
+/// Per-frame motion that needs no CPU work (flowing ripples, standing waves, curtain wobble,
+/// a curtain starting / stopping to fall) lives in the flow-water pass
+/// (`water::FlowWaterAnimation`).
 ///
 /// The result carries render-ready meshes (11 floats/vertex, `MeshData` layout) for the
 /// flowing-water pass (`water::FlowWaterItem`, `scene::FlowWaterComponent`):
@@ -59,6 +74,9 @@ struct RiverParams {
     float fallMaxRun = 4.5f;       ///< ... measured over at most this horizontal run (m)
     float sinkLevel = -1e9f;       ///< the river ends when its surface reaches this level (lake)
     float plungeDepth = 1.6f;      ///< extra pool depth below a waterfall (m)
+    float brinkRun = 3.f;          ///< drawdown length before a lip, in water depths (0 = off)
+    float poolBoil = 0.35f;        ///< outward (radial) surface speed below a fall, fraction of the pool speed
+    float curtainRowsPerMeter = 1.5f; ///< curtain tessellation along the fall (fixed at trace time)
     fuhgl::math::Vec2 boundsMin{-1e9f, -1e9f}; ///< the course stops at these world bounds
     fuhgl::math::Vec2 boundsMax{1e9f, 1e9f};
     int crossSegments = 8;         ///< ribbon vertices across = crossSegments + 1
@@ -68,10 +86,12 @@ struct RiverParams {
 
 /// @brief One sample of the river course.
 struct RiverPoint {
-    fuhgl::math::Vec3 pos;       ///< centerline at the water surface (world)
+    fuhgl::math::Vec3 pos;       ///< centerline at the water surface (world, current flow state)
     fuhgl::math::Vec2 dir{0.f, 1.f}; ///< horizontal flow direction (normalized)
     float distance = 0.f;        ///< course length from the spring (m)
     float terrain = 0.f;         ///< original terrain height at the centerline
+    float baseSurface = 0.f;     ///< traced water surface at the reference flow (dischargeScale 1, no offset)
+    float baseDepth = 0.f;       ///< depth at the reference flow (anchors the level when the flow changes)
     float discharge = 0.f;       ///< Q in m^3/s
     float width = 0.f;           ///< surface width (m)
     float depth = 0.f;           ///< water depth at the centerline (m)
@@ -92,6 +112,21 @@ struct Waterfall {
     float impactSpeed = 0.f;     ///< speed at the pool (m/s): sqrt(v0^2 + 2 g h)
     float throwDistance = 0.f;   ///< horizontal distance of the ballistic sheet (m)
     int pathIndex = 0;           ///< index of the lip sample in River::path
+    int baseIndex = 0;           ///< index of the first path sample at the pool (below the curtain)
+    int curtainRows = 0;         ///< curtain tessellation (fixed at trace time -> stable topology)
+    float brinkDepth = 0.f;      ///< water depth at the lip (critical-flow drawdown, m)
+    float unitDischarge = 0.f;   ///< q = Q / width over the lip (m^2/s)
+    float sheetThickness = 0.f;  ///< curtain thickness at the lip (m); thins as q / v(t) on the fall
+    float breakupLength = 0.f;   ///< fall distance (m) after which the sheet is fully aerated
+    float power = 0.f;           ///< falling-water power rho g Q h (W): drives spray, mist, sound
+    float sprayRadius = 0.f;     ///< radius of the impact spray around `base` (m)
+    float mistHeight = 0.f;      ///< height the mist cloud rises above the pool (m)
+};
+
+/// @brief Time-varying flow of a traced river (animate it and call updateRiverFlow()).
+struct RiverFlowState {
+    float dischargeScale = 1.f; ///< multiplies the discharge (0.2 = drought, 3 = flood); > 0
+    float levelOffset = 0.f;    ///< extra water level (m), added on top of the depth change
 };
 
 /// @brief A traced river: course, waterfalls and render meshes.
@@ -105,6 +140,7 @@ struct River {
     float drop = 0.f;                 ///< total surface fall spring -> mouth (m)
     bool reachedSink = false;         ///< ended in the lake (sinkLevel)
     fuhgl::math::Vec3 mouth;          ///< last surface point
+    RiverFlowState flow;              ///< flow state the hydraulics / meshes were built for
 };
 
 /// @brief Traces a river down `height` from `p.source` and builds its meshes (see file doc).
@@ -113,7 +149,19 @@ River traceRiver(const HeightFn& height, const RiverParams& p);
 
 /// @brief Builds the ribbon + curtain meshes of an already traced (or hand-edited) course:
 /// call it after changing `river.path` / `river.falls`. traceRiver() calls it itself.
+/// Topology (vertex / index counts) depends only on the course, never on the flow state.
 void buildRiverMeshes(River& river, const RiverParams& p);
+
+/// @brief Recomputes the hydraulics of a traced river for `flow` (discharge, depth, speed,
+/// width, foam, water level, brink drawdown, waterfall launch / throw / pool position, spray)
+/// without re-tracing the course; with `rebuildMeshes` the meshes follow (same topology, so
+/// the GL buffers can be updated in place). Deterministic; `updateRiverFlow(r, p, {})` after
+/// traceRiver() reproduces the traced state exactly.
+void updateRiverFlow(River& river, const RiverParams& p, const RiverFlowState& flow, bool rebuildMeshes = true);
+
+/// @brief Brink depth at a free overfall: the flow passes critical depth just upstream and
+/// the edge depth is ~0.715 of the critical depth (Rouse). For unit discharge `q` (m^2/s).
+float brinkDepth(float q);
 
 /// @brief Flow speed (m/s) of a wide channel from Manning's equation
 /// v = (1/n) R^(2/3) S^(1/2) with hydraulic radius R ~ depth, clamped to [minV, maxV].

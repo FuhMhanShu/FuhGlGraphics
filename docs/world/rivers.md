@@ -164,6 +164,54 @@ Mist and spray are ordinary particle emitters at `Waterfall::base`. Size the
 mist rate by `height` and the spray speed by `impactSpeed`; see
 `examples/river_screenshot/main.cpp`.
 
+## Animation
+
+The system separates the traced *course* from the *flow state*, so rivers and
+waterfalls can be animated without re-tracing:
+
+- **Slow changes (CPU)** — flood, drought, a dam opening. Animate a
+  `water::RiverFlowState` (`dischargeScale`, `levelOffset`) and call
+  `water::updateRiverFlow(river, params, state)`. Discharge, depth, Manning
+  speed, width, foam, water level, brink drawdown and the waterfall launch
+  (throw, impact, spray radius, mist height, power) are recomputed. The vertex
+  and index counts never change, so only the vertex buffers are re-uploaded:
+
+  ```cpp
+  water::RiverFlowState st;
+  st.dischargeScale = 1.f + 2.f * floodCurve(t);   // 1 -> 3x
+  water::updateRiverFlow(river, params, st);
+  riverMesh.setMeshData(river.surface, fuhgl::Buffer::Usage::DynamicDraw);
+  curtainMesh.setMeshData(river.curtains, fuhgl::Buffer::Usage::DynamicDraw);
+  ```
+
+- **Per frame (GPU)** — `FlowWaterComponent::anim` (`water::FlowWaterAnimation`):
+  `flowRate` scales flow speed, ripples and foam (0 = still water),
+  `standingWaves` lifts standing waves in foamy rapids, `curtainWobble` sends
+  disturbances down a curtain together with the water. Set `anim.curtain = true`
+  on the component that draws `River::curtains`.
+- **Waterfall start / stop** — curtain vertices store their fall time since the
+  lip (`velocity.y = -g t`). `water::animateCurtain(anim, t, startTime, stopTime)`
+  sets `curtainFront` / `curtainTail`: new water drops ballistically from the
+  lip with a ragged, white leading edge; after a stop the lip runs dry and the
+  last water falls into the pool.
+
+CPU twins of the shader math (`flowDisplacement()`, `curtainCoverage()`,
+`curtainFallTime()`) are pure and tested, e.g. for buoyancy or for timing a
+splash emitter to the moment the front reaches the pool.
+
+### Waterfall physics
+
+- **Brink drawdown**: over `brinkRun` water depths before a lip the surface sags
+  to the brink depth `0.715 * yc` (critical depth `yc = (q^2/g)^(1/3)`); the
+  speed follows by continuity (clamped to `maxSpeed`), which sets the launch.
+- **Curtain**: the sheet thins as it accelerates (thickness `q / |v|`, stored in
+  `uv.y`), is glassy at the lip and fully aerated after `breakupLength`
+  (heuristic `1.5 + 8 yc` m).
+- **Pool boil**: below the impact the ribbon wells up slightly and streams
+  outward (`poolBoil`).
+- `Waterfall` also carries `power` (rho g Q h), `sprayRadius` and `mistHeight` to
+  drive particle emitters and audio.
+
 ## Tuning
 
 | Goal | Parameter |
@@ -201,8 +249,9 @@ to 0 for sky-only reflections.
   second `traceRiver` call.
 - A hollow on the way fills only along the course. It does not become a real
   lake polygon; use a `WaterComponent` for that, as the example does.
-- The hydraulics are steady-state (no floods, no erosion over time), and the
-  curtain is a mesh, not a fluid simulation.
+- The hydraulics are quasi-steady: `updateRiverFlow()` jumps to a new flow
+  state (no flood wave travelling downstream, no erosion), and the curtain is a
+  mesh, not a fluid simulation.
 - Flow water is drawn after the lit scene and does not cast shadows or write
   depth.
 

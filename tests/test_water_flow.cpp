@@ -197,6 +197,118 @@ void runWaterFlowTests() {
         CHECK_NEAR(water::flowPhase(1.f, 2.f).offset1, 0.f, 1e-6f); // phase 1 wraps half a cycle later
     }
 
+    // --- brink drawdown + physical curtain ------------------------------------------------
+    if (!r.falls.empty()) {
+        const water::Waterfall& wf = r.falls.front();
+        const water::RiverPoint& lip = r.path[static_cast<std::size_t>(wf.pathIndex)];
+        CHECK(wf.baseIndex > wf.pathIndex);
+        // this steep valley is supercritical (Fr > 1): no drawdown, the depth is unchanged
+        CHECK(lip.depth <= lip.baseDepth + 1e-5f);
+        CHECK_NEAR(wf.brinkDepth, lip.depth, 1e-6f);
+        CHECK(wf.breakupLength > 1.5f);
+        CHECK(wf.power > 0.f && wf.sprayRadius > wf.width * 0.5f && wf.mistHeight > 0.f);
+        CHECK(wf.curtainRows >= 8);
+        // brink depth = 0.715 * critical depth (q = 1 m^2/s -> yc = 0.4672 m)
+        CHECK_NEAR(water::brinkDepth(1.f), 0.715f * std::cbrt(1.f / 9.81f), 1e-5f);
+        // the sheet thins as it accelerates; fall time is decodable from the velocity
+        const water::FlowVertex top = water::flowVertex(r.curtains, static_cast<std::size_t>(cols / 2));
+        const water::FlowVertex bot = water::flowVertex(r.curtains, r.curtains.vertexCount() - 1 - static_cast<std::size_t>(cols / 2));
+        CHECK(bot.depth < top.depth);
+        CHECK_NEAR(water::curtainFallTime(top.velocity), 0.f, 1e-6f);
+        CHECK(water::curtainFallTime(bot.velocity) > 1.f);
+    }
+
+    // --- brink drawdown on a mild (subcritical) river before a 6 m step -----------------
+    {
+        auto mild = [](float x, float z) {
+            const float side = std::max(std::fabs(x) - 8.f, 0.f);
+            return 20.f - 0.004f * (z + 100.f) - 6.f * sstep(-1.f, 1.f, z) + 0.3f * std::pow(side, 1.3f);
+        };
+        water::RiverParams mp;
+        mp.source = {0.f, -100.f};
+        mp.initialDir = {0.f, 1.f};
+        mp.step = 1.f;
+        mp.sourceDischarge = 6.f;
+        mp.fallMinHeight = 3.f;
+        mp.meander = 0.f;
+        mp.boundsMin = {-50.f, -110.f};
+        mp.boundsMax = {50.f, 40.f};
+        const water::River m = water::traceRiver(mild, mp);
+        CHECK(m.falls.size() == 1);
+        if (!m.falls.empty()) {
+            const water::Waterfall& wf = m.falls.front();
+            const water::RiverPoint& lip = m.path[static_cast<std::size_t>(wf.pathIndex)];
+            const water::RiverPoint& up = m.path[static_cast<std::size_t>(std::max(wf.pathIndex - 8, 0))];
+            CHECK_NEAR(lip.depth, water::brinkDepth(wf.unitDischarge), 1e-3f); // brink depth at the edge
+            CHECK(lip.depth < up.depth * 0.7f);   // the surface sags toward the edge ...
+            CHECK(lip.speed > up.speed * 1.5f);   // ... and the water accelerates
+            CHECK_NEAR(wf.speed, lip.speed, 1e-5f);
+        }
+    }
+
+    // --- flow state animation: re-hydraulics without re-tracing, stable topology ---------
+    {
+        water::River a = water::traceRiver(valley, rp);
+        const std::size_t vs = a.surface.vertices.size(), is = a.surface.indices.size();
+        const std::size_t vc = a.curtains.vertices.size(), ic = a.curtains.indices.size();
+        // the reference state reproduces the traced river exactly
+        water::updateRiverFlow(a, rp, water::RiverFlowState{});
+        CHECK(a.surface.vertices == r.surface.vertices);
+        CHECK(a.curtains.vertices == r.curtains.vertices);
+        const water::RiverPoint m0 = a.path[a.path.size() / 3];
+        const float throw0 = a.falls.empty() ? 0.f : a.falls.front().throwDistance;
+        water::RiverFlowState flood;
+        flood.dischargeScale = 3.f;
+        water::updateRiverFlow(a, rp, flood);
+        const water::RiverPoint& m1 = a.path[a.path.size() / 3];
+        CHECK(m1.discharge > m0.discharge * 2.9f);
+        CHECK(m1.depth > m0.depth && m1.pos.y > m0.pos.y); // higher water
+        CHECK(m1.width > m0.width);
+        CHECK(a.surface.vertices.size() == vs && a.surface.indices == r.surface.indices && is == r.surface.indices.size());
+        CHECK(a.curtains.vertices.size() == vc && a.curtains.indices.size() == ic);
+        if (!a.falls.empty()) CHECK(a.falls.front().power > r.falls.front().power * 2.f);
+        bool mono = true;
+        for (std::size_t i = 1; i < a.path.size(); ++i) mono = mono && a.path[i].pos.y <= a.path[i - 1].pos.y + 1e-4f;
+        CHECK(mono);
+        water::RiverFlowState dry;
+        dry.dischargeScale = 0.2f;
+        dry.levelOffset = -0.1f;
+        water::updateRiverFlow(a, rp, dry);
+        CHECK(a.path[a.path.size() / 3].pos.y < m0.pos.y - 0.1f);
+        CHECK(a.surface.vertices.size() == vs && a.curtains.vertices.size() == vc);
+        if (!a.falls.empty()) CHECK(a.falls.front().throwDistance < throw0 + 1e-4f);
+        CHECK(a.flow.dischargeScale == 0.2f);
+    }
+
+    // --- curtain start / stop + vertex animation twins ---------------------------------
+    {
+        water::FlowWaterAnimation an;
+        an.curtain = true;
+        CHECK_NEAR(water::curtainCoverage(an, 1.f), 1.f, 1e-6f); // default: everything falls
+        water::animateCurtain(an, 0.5f, 1.f);                     // before the start
+        CHECK(water::curtainCoverage(an, 0.f) < 0.01f);
+        water::animateCurtain(an, 2.f, 1.f);                      // 1 s after the start
+        CHECK_NEAR(an.curtainFront, 1.f, 1e-6f);
+        CHECK(water::curtainCoverage(an, 0.5f) > 0.99f);
+        CHECK(water::curtainCoverage(an, 1.5f) < 0.01f);
+        water::animateCurtain(an, 5.f, 1.f, 4.f);                 // stopped 1 s ago
+        CHECK_NEAR(an.curtainTail, 1.f, 1e-6f);
+        CHECK(water::curtainCoverage(an, 0.5f) < 0.01f);          // the lip has run dry
+        CHECK(water::curtainCoverage(an, 2.f) > 0.99f);           // the last water still falls
+        // displacement: bounded, animated, zero without flow
+        const Vec3 pos{3.f, 1.f, 2.f}, vel{0.f, -9.81f, 2.f};
+        const float d0 = water::flowDisplacement(an, pos, vel, 0.5f, 0.f);
+        const float d1 = water::flowDisplacement(an, pos, vel, 0.5f, 0.3f);
+        CHECK(std::fabs(d0 - d1) > 1e-4f);
+        CHECK(std::fabs(d0) <= an.curtainWobble * 2.f + 1e-5f);
+        water::FlowWaterAnimation still;
+        still.flowRate = 0.f;
+        CHECK_NEAR(water::flowDisplacement(still, pos, Vec3{1.f, 0.f, 0.f}, 1.f, 0.7f), 0.f, 1e-6f);
+        water::FlowWaterAnimation rap;
+        CHECK_NEAR(water::flowDisplacement(rap, pos, Vec3{1.f, 0.f, 0.f}, 0.f, 0.7f), 0.f, 1e-6f); // calm water
+        CHECK(std::fabs(water::flowDisplacement(rap, pos, Vec3{1.f, 0.f, 0.f}, 1.f, 0.7f)) <= rap.standingWaves + 1e-6f);
+    }
+
     // --- scene: FlowWaterComponent fills FrameData::flowWater only ------------------------
     {
         scene::Scene scene;
@@ -206,6 +318,7 @@ void runWaterFlowTests() {
         auto& fw = n.attach<scene::FlowWaterComponent>();
         fw.mesh = &mesh;
         fw.material.foamStrength = 0.5f;
+        fw.anim.flowRate = 0.4f;
         fw.update(0.25f);
         fw.update(0.25f);
         scene::FrameData frame;
@@ -216,6 +329,7 @@ void runWaterFlowTests() {
             CHECK(frame.flowWater[0].mesh == &mesh);
             CHECK_NEAR(frame.flowWater[0].time, 0.5f, 1e-6f);
             CHECK_NEAR(frame.flowWater[0].material.foamStrength, 0.5f, 1e-6f);
+            CHECK_NEAR(frame.flowWater[0].anim.flowRate, 0.4f, 1e-6f);
             CHECK_NEAR(frame.flowWater[0].model(3, 1), 2.f, 1e-6f);
         }
         fw.mesh = nullptr;

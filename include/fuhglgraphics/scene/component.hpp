@@ -225,12 +225,14 @@ public:
 /// whose vertices carry the flow (water::FlowWaterItem layout: color = velocity m/s,
 /// uv.x = foam, uv.y = depth). fill() appends a water::FlowWaterItem to FrameData::flowWater
 /// (pass it with DeferredRenderer::setFlowWater(); shaded with render::Effect::Water). The
-/// mesh is not drawn into the G-buffer and casts no shadow. Advance with update(dt).
+/// mesh is not drawn into the G-buffer and casts no shadow. Advance with update(dt); animate
+/// `anim` (set `anim.curtain` for River::curtains meshes).
 class FlowWaterComponent : public Component {
 public:
     const fuhgl::render::Mesh* mesh = nullptr;
     fuhgl::math::Mat4 localOffset{};
     water::FlowWaterMaterial material;
+    water::FlowWaterAnimation anim; ///< per-frame animation (flow rate, waves, curtain start/stop)
     float time = 0.f;
 
     void update(float dt) { time += dt; }
