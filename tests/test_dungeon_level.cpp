@@ -311,6 +311,52 @@ void options() {
     checkLevel(tiny, d, false);
 }
 
+void roomTypeOverrides() {
+    DungeonLevelParams p;
+    p.seed = 7;
+    DungeonLevel base;
+    CHECK(generateDungeonLevel(p, base));
+    unsigned target = 0;
+    while (target == base.entrance || target == base.exit || base.rooms[target].type == DungeonRoomType::Vault) ++target;
+    const auto before = base.rooms[target].type;
+    p.roomTypes = {{target, DungeonRoomType::Vault}};
+    DungeonLevel d;
+    std::string error;
+    CHECK(generateDungeonLevel(p, d, &error));
+    checkLevel(p, d, true);
+    CHECK(d.topologyHash == base.topologyHash && d.contentHash != base.contentHash);
+    CHECK(d.rooms[target].type == DungeonRoomType::Vault && d.rooms[target].generatedType == before);
+    for (const auto& r : d.rooms)
+        if (r.id != target) CHECK(r.type == base.rooms[r.id].type && r.generatedType == r.type);
+    // A vault's entry portals (from shallower rooms) always get a door.
+    for (unsigned e : d.rooms[target].portals) {
+        const auto& portal = d.portals[e];
+        const unsigned other = portal.roomA == target ? portal.roomB : portal.roomA;
+        if (d.rooms[other].depth < d.rooms[target].depth) CHECK(portal.door >= 0);
+    }
+    // Furnishing follows the new role: the room's props change.
+    std::size_t baseProps = 0, newProps = 0;
+    for (const auto& pl : base.props) baseProps += pl.room == target;
+    for (const auto& pl : d.props) newProps += pl.room == target;
+    bool changed = baseProps != newProps;
+    for (std::size_t i = 0, j = 0; !changed && i < base.props.size() && j < d.props.size(); ++i, ++j)
+        changed = base.props[i].assetId != d.props[j].assetId;
+    CHECK(changed);
+    // Rejected: entrance or exit as target or type, unknown or repeated rooms.
+    const auto rejected = [&](std::vector<DungeonRoomTypeOverride> overrides) {
+        auto q = p; q.roomTypes = std::move(overrides);
+        DungeonLevel out;
+        std::string message;
+        CHECK(!generateDungeonLevel(q, out, &message) && !message.empty());
+    };
+    rejected({{base.entrance, DungeonRoomType::Hall}});
+    rejected({{base.exit, DungeonRoomType::Hall}});
+    rejected({{target, DungeonRoomType::Exit}});
+    rejected({{target, DungeonRoomType::Entrance}});
+    rejected({{static_cast<unsigned>(base.rooms.size()), DungeonRoomType::Hall}});
+    rejected({{target, DungeonRoomType::Hall}, {target, DungeonRoomType::Storage}});
+    rejected({{target, static_cast<DungeonRoomType>(42)}});
+}
 void invalid() {
     DungeonLevelParams ok;
     DungeonLevel d;
@@ -354,6 +400,7 @@ int main() {
     levels();
     eraIsASkin();
     options();
+    roomTypeOverrides();
     invalid();
     std::printf("dungeon_level: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
     return fuhglgraphicstest::failures() ? 1 : 0;
