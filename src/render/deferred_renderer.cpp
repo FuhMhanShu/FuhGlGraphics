@@ -1989,6 +1989,14 @@ void DeferredRenderer::drawFlowWater(fuhgl::render::RenderGraph::PassContext& ct
         p.setUniform("uRefractionDistortion", m.refractionDistortion);
         p.setUniform("uGlintPower", m.glintPower);
         p.setUniform(p.uniformLocation("uSsrSteps"), std::clamp(m.ssrSteps, 0, 64));
+        const water::FlowWaterAnimation& an = it->anim;
+        p.setUniform(p.uniformLocation("uIsCurtain"), an.curtain ? 1 : 0);
+        p.setUniform("uFlowRate", an.flowRate);
+        p.setUniform("uStandingWaves", an.standingWaves);
+        p.setUniform("uCurtainWobble", an.curtainWobble);
+        p.setUniform("uCurtainFront", std::min(an.curtainFront, 1e6f));
+        p.setUniform("uCurtainTail", an.curtainTail);
+        p.setUniform("uFrontRagged", an.frontRagged);
         it->mesh->draw();
     }
 }

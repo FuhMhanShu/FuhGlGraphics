@@ -5,11 +5,21 @@
 // (Beer-Lambert), foam from the vertex foam (rapids / plunge pool / curtain) broken up by
 // advected foam cells, contact foam at thin water, soft banks. Manual depth test against
 // the G-buffer depth (the post FBO has no depth attachment).
+// Animation (water::FlowWaterAnimation): uFlowRate scales speed / ripples / foam; curtains
+// are masked by their fall time (uCurtainFront / uCurtainTail, ragged edge, aerated leading
+// edge) so a waterfall can start and stop. CPU twin of the mask: water::curtainCoverage().
 in vec3 vWorldPos;
 in vec3 vNormal;
 in vec3 vVel;
 in float vFoam;
 in float vDepth;
+in float vFallTime;
+in float vAcross;
+uniform int uIsCurtain;
+uniform float uFlowRate;
+uniform float uCurtainFront;
+uniform float uCurtainTail;
+uniform float uFrontRagged;
 uniform sampler2D uSceneHdr;   // unit 0: lit scene + planar water (refraction / SSR source)
 uniform sampler2D uGDepth;     // unit 1: G-buffer depth
 uniform samplerCube uSkyCube;  // unit 16
@@ -76,6 +86,18 @@ vec3 skyColor(vec3 dir) {
 }
 
 void main() {
+    // --- curtain start / stop: only water between tail and front (in fall time) --------
+    float lead = 0.0;
+    if (uIsCurtain == 1) {
+        float r = max(uFrontRagged, 1e-3);
+        float tfn = vFallTime + (vnoise(vec2(vAcross * 1.3, uTime * 0.7)) - 0.5) * r * 1.6;
+        float cov = 1.0 - smoothstep(uCurtainFront - r, uCurtainFront, tfn);
+        if (uCurtainTail > 0.0) cov *= smoothstep(uCurtainTail, uCurtainTail + r, tfn);
+        if (cov < 0.5) discard;
+        lead = 1.0 - smoothstep(0.0, 0.35, uCurtainFront - vFallTime); // the leading edge is white
+        if (uCurtainTail > 0.0) lead = max(lead, 1.0 - smoothstep(0.0, 0.25, vFallTime - uCurtainTail));
+    }
+    float rate = clamp(uFlowRate, 0.0, 2.0);
     vec2 uv = gl_FragCoord.xy / uResolution;
     vec3 sceneCol = texture(uSceneHdr, uv).rgb;
     float sceneDepth = texture(uGDepth, uv).r;
@@ -95,7 +117,7 @@ void main() {
     vec3 refAxis = abs(N0.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     vec3 T = normalize(cross(refAxis, N0));
     vec3 B = cross(N0, T);
-    vec3 vel = vVel * uSpeedScale;
+    vec3 vel = vVel * uSpeedScale * rate;
     float speed = length(vel);
     vec2 P2 = vec2(dot(vWorldPos, T), dot(vWorldPos, B)) * uRippleScale;
     vec2 V2 = vec2(dot(vel, T), dot(vel, B)) * uRippleScale;
@@ -158,7 +180,7 @@ void main() {
     float cells = w0 * vnoise(S0 * 2.7) + w1 * vnoise(S1 * 2.7 + 5.3);
     cells = cells * 0.7 + 0.3 * (w0 * vnoise(S0 * 7.1 + 1.3) + w1 * vnoise(S1 * 7.1 - 2.9));
     float contact = hasScene ? (1.0 - smoothstep(0.0, 0.35, thickness)) * smoothstep(0.4, 2.5, speed) * 0.7 : 0.0;
-    float fa = clamp(max(vFoam, contact) * uFoamStrength, 0.0, 1.0);
+    float fa = clamp(max(max(vFoam * min(rate, 1.4), contact), lead) * uFoamStrength, 0.0, 1.0);
     float th = 1.0 - fa;
     float foam = fa > 0.001 ? smoothstep(th - 0.18, th + 0.08, cells + 0.15 * fa) : 0.0;
     vec3 skyAmb = (uSkyTop + uSkyBottom) * 0.5 * uSkyScale + uAmbient;
@@ -171,7 +193,7 @@ void main() {
         vec2 A0 = vec2(S0.x * 0.22, S0.y * 3.2), A1 = vec2(S1.x * 0.22, S1.y * 3.2 + 7.7);
         float st = w0 * vnoise(A0) + w1 * vnoise(A1);
         st = st * 0.7 + 0.3 * (w0 * vnoise(A0 * vec2(1.7, 2.9) + 3.1) + w1 * vnoise(A1 * vec2(1.7, 2.9) - 1.9));
-        float aer = clamp(vFoam, 0.0, 1.0);
+        float aer = clamp(max(vFoam * min(rate, 1.4), lead), 0.0, 1.0);
         float white = smoothstep(0.7 - 0.4 * aer, 0.9 - 0.22 * aer, st + 0.12 * cells);
         vec3 glass = mix(col, refr * 0.55 + body * 0.25 * uFoamLight, 0.35);
         col = mix(glass, foamRad * (0.72 + 0.42 * st), white);

@@ -33,6 +33,24 @@ void pushVertex(fuhgl::render::MeshData& m, const Vec3& p, const Vec3& n, const 
     m.vertices.insert(m.vertices.end(), {p.x, p.y, p.z, n.x, n.y, n.z, vel.x, vel.y, vel.z, foam, depth});
 }
 
+// samples strictly between a lip and its pool sample (not drawn as ribbon, no bed)
+std::vector<char> fallMask(const River& r) {
+    const std::size_t n = r.path.size();
+    std::vector<char> m(n, 0);
+    for (const Waterfall& wf : r.falls) {
+        const std::size_t li = static_cast<std::size_t>(std::max(wf.pathIndex, 0));
+        const std::size_t bi = std::min(static_cast<std::size_t>(std::max(wf.baseIndex, 0)), n);
+        for (std::size_t j = li + 1; j < bi; ++j) m[j] = 1;
+    }
+    return m;
+}
+
+bool isLipIndex(const River& r, std::size_t i) {
+    for (const Waterfall& wf : r.falls)
+        if (static_cast<std::size_t>(wf.pathIndex) == i) return true;
+    return false;
+}
+
 } // namespace
 
 float manningSpeed(float depth, float slope, float roughness, float minV, float maxV) {
@@ -166,22 +184,21 @@ River traceRiver(const HeightFn& height, const RiverParams& p) {
         wf.dir = r.path[i].dir;
         wf.height = r.path[i].pos.y - r.path[k].pos.y;
         wf.base = {0.f, r.path[k].pos.y, 0.f}; // xz after the speeds are known
+        wf.baseIndex = static_cast<int>(k);
         r.path[i].lip = true;
         for (std::size_t j = i + 1; j < k; ++j) inFall[j] = 1;
         r.falls.push_back(wf);
         i = k - 1; // resume scanning at the base
     }
 
-    // --- 4. hydraulics: discharge, depth, slope, Manning speed, width by continuity ------
+    // --- 4. reach geometry: surface slope per sample (7-sample mean, falls excluded) -----
     std::vector<float> slope(n, p.minSurfaceSlope);
-    for (std::size_t i = 0; i < n; ++i) {
-        if (r.path[i].lip || inFall[i]) continue;
-        const std::size_t b = std::min(n - 1, i + 1);
-        const float run = std::max(r.path[b].distance - r.path[i].distance, 1e-3f);
-        if (b + 1 <= n && !inFall[b] && !r.path[i].lip) slope[i] = std::max((r.path[i].pos.y - r.path[b].pos.y) / run, 0.f);
+    for (std::size_t i = 0; i + 1 < n; ++i) {
+        if (r.path[i].lip || inFall[i] || inFall[i + 1]) continue;
+        const float run = std::max(r.path[i + 1].distance - r.path[i].distance, 1e-3f);
+        slope[i] = std::max((r.path[i].pos.y - r.path[i + 1].pos.y) / run, 0.f);
     }
-    std::vector<float> sm(n);
-    for (std::size_t i = 0; i < n; ++i) { // a 7-sample mean keeps single bumps out of the speed
+    for (std::size_t i = 0; i < n; ++i) { // the mean keeps single bumps out of the speed
         float s = 0.f, w = 0.f;
         for (int o = -3; o <= 3; ++o) {
             const long j = static_cast<long>(i) + o;
@@ -189,32 +206,105 @@ River traceRiver(const HeightFn& height, const RiverParams& p) {
             s += slope[static_cast<std::size_t>(j)];
             w += 1.f;
         }
-        sm[i] = w > 0.f ? s / w : slope[i];
+        RiverPoint& rp = r.path[i];
+        rp.slope = std::max(w > 0.f ? s / w : slope[i], p.minSurfaceSlope);
+        rp.baseSurface = rp.pos.y;
     }
+    for (Waterfall& wf : r.falls) // fixed tessellation: the topology never depends on the flow
+        wf.curtainRows = std::clamp(static_cast<int>(wf.height * std::max(p.curtainRowsPerMeter, 0.1f)) + 6, 8, 96);
+
+    // --- 5. flow state: hydraulics, level, waterfalls, meshes ----------------------------
+    updateRiverFlow(r, p, RiverFlowState{}, true);
+    return r;
+}
+
+float brinkDepth(float q) {
+    const float yc = std::cbrt(std::max(q, 0.f) * std::max(q, 0.f) / kG);
+    return 0.715f * yc;
+}
+
+void updateRiverFlow(River& r, const RiverParams& p, const RiverFlowState& flow, bool rebuildMeshes) {
+    r.flow = flow;
+    r.sprayPoints.clear();
+    const std::size_t n = r.path.size();
+    if (n < 2) {
+        if (rebuildMeshes) buildRiverMeshes(r, p);
+        return;
+    }
+    const float scale = std::max(flow.dischargeScale, 1e-3f);
+    const std::vector<char> inFall = fallMask(r);
+
+    // --- hydraulics: discharge, depth, Manning speed, width by continuity, rapids foam ---
     for (std::size_t i = 0; i < n; ++i) {
         RiverPoint& rp = r.path[i];
-        rp.discharge = p.sourceDischarge + p.dischargeGrowth * rp.distance;
-        rp.depth = p.depthPerDischarge * std::pow(rp.discharge, 0.4f);
-        rp.slope = std::max(sm[i], p.minSurfaceSlope);
+        const float q0 = p.sourceDischarge + p.dischargeGrowth * rp.distance;
+        rp.baseDepth = p.depthPerDischarge * std::pow(std::max(q0, 1e-4f), 0.4f);
+        rp.discharge = q0 * scale;
+        rp.depth = p.depthPerDischarge * std::pow(std::max(rp.discharge, 1e-4f), 0.4f);
         rp.speed = manningSpeed(rp.depth, rp.slope, p.roughness, p.minSpeed, p.maxSpeed);
         rp.width = std::clamp(rp.discharge / std::max(rp.depth * rp.speed, 1e-3f), 1.2f, 90.f);
         rp.foam = sstep(p.rapidsSlope, p.rapidsSlope * 3.f, rp.slope);
+        // more (less) water raises (lowers) the surface over the fixed bed
+        rp.pos.y = rp.baseSurface + (rp.depth - rp.baseDepth) + flow.levelOffset;
     }
-    // the curtain launches with the lip speed; the plunge pool sits where the sheet lands
+
+    // --- brink drawdown: the surface sags toward the lip, the water accelerates ----------
+    if (p.brinkRun > 0.f) {
+        for (const Waterfall& wf : r.falls) {
+            const std::size_t li = static_cast<std::size_t>(wf.pathIndex);
+            if (li >= n) continue;
+            const RiverPoint lip = r.path[li];
+            const float q = lip.discharge / std::max(lip.width, 1e-3f);
+            const float yb = std::min(lip.depth, brinkDepth(q));
+            const float run = std::max(p.brinkRun * lip.depth, p.step);
+            for (std::size_t j = li + 1; j-- > 0;) {
+                const float d = lip.distance - r.path[j].distance;
+                if (d > run || inFall[j]) break;
+                RiverPoint& rp = r.path[j];
+                const float s = sstep(0.f, 1.f, 1.f - d / run);
+                const float nd = rp.depth + (yb - rp.depth) * s * s;
+                rp.pos.y -= rp.depth - nd;
+                rp.speed = std::clamp(rp.discharge / std::max(rp.width * nd, 1e-3f), p.minSpeed, p.maxSpeed);
+                rp.depth = nd;
+                rp.foam = std::max(rp.foam, 0.12f * s);
+            }
+        }
+    }
+    // water never flows uphill (a level change or the drawdown must not break that)
+    for (std::size_t i = 1; i < n; ++i) r.path[i].pos.y = std::min(r.path[i].pos.y, r.path[i - 1].pos.y);
+
+    // --- waterfalls: launch at the brink, ballistic throw, impact, pool, spray ----------
+    for (RiverPoint& q : r.path) q.lip = false;
     for (Waterfall& wf : r.falls) {
-        const RiverPoint& lip = r.path[static_cast<std::size_t>(wf.pathIndex)];
+        const std::size_t li = static_cast<std::size_t>(wf.pathIndex);
+        const std::size_t bi = std::min(static_cast<std::size_t>(std::max(wf.baseIndex, 0)), n - 1);
+        if (li >= n) continue;
+        RiverPoint& lip = r.path[li];
+        lip.lip = true;
+        wf.lip = lip.pos;
+        wf.dir = lip.dir;
         wf.width = lip.width;
+        wf.brinkDepth = lip.depth;
+        wf.unitDischarge = lip.discharge / std::max(lip.width, 1e-3f);
+        wf.sheetThickness = lip.depth;
         wf.speed = std::max(lip.speed, 0.8f);
+        wf.height = std::max(lip.pos.y - r.path[bi].pos.y, 0.f);
         wf.throwDistance = waterfallThrow(wf.speed, wf.height);
         wf.impactSpeed = std::sqrt(wf.speed * wf.speed + 2.f * kG * wf.height);
-        wf.base.x = wf.lip.x + wf.dir.x * wf.throwDistance;
-        wf.base.z = wf.lip.z + wf.dir.y * wf.throwDistance;
+        wf.base = {wf.lip.x + wf.dir.x * wf.throwDistance, r.path[bi].pos.y, wf.lip.z + wf.dir.y * wf.throwDistance};
+        // heuristic breakup length: thin sheets (small q) tear up after a short fall
+        wf.breakupLength = 1.5f + 8.f * std::cbrt(wf.unitDischarge * wf.unitDischarge / kG);
+        wf.power = 1000.f * kG * lip.discharge * wf.height;
+        wf.sprayRadius = wf.width * 0.5f + 0.6f + 0.12f * wf.impactSpeed;
+        wf.mistHeight = 0.3f * std::cbrt(wf.power / 1000.f);
         // plunge-pool foam decays downstream over a run that grows with the fall energy
         const float baseDist = lip.distance + wf.throwDistance;
         const float decay = 5.f + 0.9f * wf.height;
-        for (RiverPoint& q : r.path)
-            if (q.distance > baseDist - 1.f)
-                q.foam = std::max(q.foam, std::exp(-std::max(q.distance - baseDist, 0.f) / decay) * std::min(1.f, 0.4f + wf.height * 0.08f));
+        const float amount = std::min(1.f, 0.4f + wf.height * 0.08f) * std::min(1.f, 0.35f + 0.65f * std::sqrt(scale));
+        for (std::size_t j = bi; j < n; ++j) {
+            RiverPoint& q = r.path[j];
+            q.foam = std::max(q.foam, std::exp(-std::max(q.distance - baseDist, 0.f) / decay) * amount);
+        }
         for (int s = -1; s <= 1; ++s)
             r.sprayPoints.push_back({wf.base.x - wf.dir.y * wf.width * 0.3f * s, wf.base.y + 0.3f,
                                      wf.base.z + wf.dir.x * wf.width * 0.3f * s});
@@ -229,8 +319,7 @@ River traceRiver(const HeightFn& height, const RiverParams& p) {
         }
     r.mouth = r.path.back().pos;
     r.drop = r.path.front().pos.y - r.path.back().pos.y;
-    buildRiverMeshes(r, p);
-    return r;
+    if (rebuildMeshes) buildRiverMeshes(r, p);
 }
 
 void buildRiverMeshes(River& r, const RiverParams& p) {
@@ -240,11 +329,24 @@ void buildRiverMeshes(River& r, const RiverParams& p) {
     if (n < 2) return;
     const int segs = std::max(2, p.crossSegments);
     const int cols = segs + 1;
-    // which samples lie inside a waterfall (between a lip and its base sample)
-    std::vector<char> skip(n, 0);
+    // samples inside a waterfall are skipped by index (not by height): stable topology
+    const std::vector<char> skip = fallMask(r);
+    // pool boil: below a fall the surface wells up and streams outward from the impact
+    std::vector<float> boil(n, 0.f), boilSpeed(n, 0.f);
     for (const Waterfall& wf : r.falls) {
-        const std::size_t i = static_cast<std::size_t>(wf.pathIndex);
-        for (std::size_t j = i + 1; j < n && r.path[j].pos.y > wf.base.y + 1e-4f; ++j) skip[j] = 1;
+        const std::size_t bi = static_cast<std::size_t>(std::max(wf.baseIndex, 0));
+        if (bi >= n || static_cast<std::size_t>(wf.pathIndex) >= n) continue;
+        const float baseDist = r.path[static_cast<std::size_t>(wf.pathIndex)].distance + wf.throwDistance;
+        const float rad = std::max(wf.sprayRadius, 1.f);
+        for (std::size_t j = bi; j < n; ++j) {
+            const float d = std::fabs(r.path[j].distance - baseDist);
+            if (d > rad * 3.f) break;
+            const float b = std::exp(-d / rad);
+            if (b > boil[j]) {
+                boil[j] = b;
+                boilSpeed[j] = p.poolBoil * std::max(r.path[j].speed, 0.15f * wf.impactSpeed);
+            }
+        }
     }
     // --- ribbons: one strip per reach (cut at every lip, restarting at the base) ----------
     std::vector<int> rowStart(n, -1);
@@ -257,13 +359,19 @@ void buildRiverMeshes(River& r, const RiverParams& p) {
         const Vec3 nrm = fuhgl::math::normalize(Vec3{rp.dir.x * rp.slope, 1.f, rp.dir.y * rp.slope});
         rowStart[i] = static_cast<int>(r.surface.vertexCount());
         for (int c = 0; c < cols; ++c) {
-            const float o = (2.f * static_cast<float>(c) / static_cast<float>(segs) - 1.f) * reach;
+            const float u = 2.f * static_cast<float>(c) / static_cast<float>(segs) - 1.f; // -1..1 across
+            const float o = u * reach;
             const float q = std::min(std::fabs(o) / std::max(hw, 1e-3f), 1.f);
             const float profile = std::max(0.25f, 1.f - 0.65f * q * q); // slower near the banks
             Vec3 vel{rp.dir.x * rp.speed * profile, -rp.slope * rp.speed * profile, rp.dir.y * rp.speed * profile};
             const float depth = std::max(rp.depth * (1.f - q * q), 0.f);
             Vec3 pos{rp.pos.x + perp.x * o, rp.pos.y, rp.pos.z + perp.y * o};
             float foam = rp.foam * (0.75f + 0.25f * q);
+            if (boil[i] > 0.f) { // outward boil + a low dome over the impact
+                const float side = std::clamp(u * 1.4f, -1.f, 1.f) * boilSpeed[i] * boil[i];
+                vel = vel + Vec3{perp.x * side, 0.f, perp.y * side};
+                pos.y += 0.02f * boil[i] * (1.f - q * q) * std::min(boilSpeed[i] * 4.f, 3.f);
+            }
             if (rp.lip) { // stretch the last row to the edge so the curtain attaches
                 pos.x += rp.dir.x * 0.15f;
                 pos.z += rp.dir.y * 0.15f;
@@ -273,7 +381,7 @@ void buildRiverMeshes(River& r, const RiverParams& p) {
         }
     }
     for (std::size_t i = 0; i + 1 < n; ++i) {
-        if (rowStart[i] < 0 || rowStart[i + 1] < 0 || r.path[i].lip) continue;
+        if (rowStart[i] < 0 || rowStart[i + 1] < 0 || isLipIndex(r, i)) continue;
         const unsigned a0 = static_cast<unsigned>(rowStart[i]), b0 = static_cast<unsigned>(rowStart[i + 1]);
         for (int c = 0; c < segs; ++c) {
             const unsigned a = a0 + c, b = b0 + c;
@@ -282,11 +390,16 @@ void buildRiverMeshes(River& r, const RiverParams& p) {
         }
     }
     // --- waterfall curtains: ballistic sheets from the lip to the pool surface ----------
+    // Vertex encoding (read by the flow-water pass): velocity.y = -g * t is the fall time
+    // t since the lip (the shader animates the wobble / start / stop front with it),
+    // uv.x = aeration (white water), uv.y = sheet thickness (m, continuity q / |v|).
     for (const Waterfall& wf : r.falls) {
         const Vec2 perp{-wf.dir.y, wf.dir.x};
         const float v0 = wf.speed;
         const float tEnd = std::sqrt(2.f * (wf.height + 0.4f) / kG); // a little below the pool surface
-        const int rows = std::clamp(static_cast<int>(wf.height * 1.5f) + 6, 8, 64);
+        const int rows = wf.curtainRows > 0 ? wf.curtainRows : std::clamp(static_cast<int>(wf.height * 1.5f) + 6, 8, 64);
+        const float lb = std::max(wf.breakupLength, 0.5f);
+        const float th0 = wf.sheetThickness > 0.f ? wf.sheetThickness : 0.25f;
         const unsigned base = static_cast<unsigned>(r.curtains.vertexCount());
         for (int rI = 0; rI <= rows; ++rI) {
             const float t = tEnd * static_cast<float>(rI) / static_cast<float>(rows);
@@ -294,7 +407,10 @@ void buildRiverMeshes(River& r, const RiverParams& p) {
             const float spread = 1.f + 0.18f * (fall / std::max(wf.height, 1e-3f)); // the sheet fans out
             const Vec3 nrm = fuhgl::math::normalize(Vec3{wf.dir.x * kG * t, v0, wf.dir.y * kG * t});
             const Vec3 vel{wf.dir.x * v0, -kG * t, wf.dir.y * v0};
-            const float foam = 0.3f + 0.7f * sstep(0.f, tEnd * 0.55f, t);
+            const float vAbs = std::sqrt(v0 * v0 + kG * kG * t * t);
+            const float thick = std::max(th0 * v0 / std::max(vAbs, 1e-3f) / spread, 0.02f);
+            // glassy at the lip, aerated after the breakup length, white at the impact
+            const float aer = 0.12f + 0.88f * sstep(0.f, lb, fall);
             for (int c = 0; c < cols; ++c) {
                 const float o = (2.f * static_cast<float>(c) / static_cast<float>(segs) - 1.f) * wf.width * 0.5f * spread;
                 // the sheet is thinner at the sides: a slight curl back at the edges
@@ -302,7 +418,7 @@ void buildRiverMeshes(River& r, const RiverParams& p) {
                 const float curl = -0.25f * edge * edge * std::min(1.f, t * 2.f);
                 const Vec3 pos{wf.lip.x + wf.dir.x * (v0 * t + curl) + perp.x * o, wf.lip.y - fall,
                                wf.lip.z + wf.dir.y * (v0 * t + curl) + perp.y * o};
-                pushVertex(r.curtains, pos, nrm, vel, std::clamp(foam + 0.2f * edge, 0.f, 1.f), 0.25f * (1.f - 0.6f * edge));
+                pushVertex(r.curtains, pos, nrm, vel, std::clamp(aer + 0.2f * edge, 0.f, 1.f), thick * (1.f - 0.6f * edge));
             }
         }
         for (int rI = 0; rI < rows; ++rI)
@@ -328,11 +444,7 @@ void RiverCarver::build(const std::vector<const River*>& rivers) {
         if (!rv || rv->path.size() < 2) continue;
         const auto& path = rv->path;
         // samples inside a fall: the cliff keeps its rock (no bed segment through the curtain)
-        std::vector<char> inFall(path.size(), 0);
-        for (const Waterfall& wf : rv->falls)
-            for (std::size_t j = static_cast<std::size_t>(wf.pathIndex) + 1;
-                 j < path.size() && path[j].pos.y > wf.base.y + 1e-4f; ++j)
-                inFall[j] = 1;
+        const std::vector<char> inFall = fallMask(*rv);
         for (std::size_t i = 0; i + 1 < path.size(); ++i) {
             if (path[i].lip || inFall[i] || inFall[i + 1]) continue;
             const RiverPoint &a = path[i], &b = path[i + 1];
