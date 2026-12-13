@@ -23,14 +23,14 @@ command that makes it.
 world from one fixed camera. The tool also prints the stage fingerprints; these are the real values for seed
 1337 / medieval:
 
-| Stage | Hash | Time (2-core VM, CPU) |
+| Stage | Hash | Time (4-core VM, CPU) |
 | --- | --- | --- |
-| Terrain | `99a6e5ce158ba312` | 37 ms |
+| Terrain | `99a6e5ce158ba312` | 39 ms |
 | Hydrology | `31707412cfeffffc` | 6 ms |
-| Climate | `feb5b81b5fa47cf8` | 10 ms |
-| Settlements | `09f552595f7a24b4` | 331 ms |
-| Vegetation | `9c669934ccbcd368` | 328 ms |
-| Life | `3bbea46700bc1d72` | 29 ms |
+| Climate | `feb5b81b5fa47cf8` | 9 ms |
+| Settlements | `09f552595f7a24b4` | 366 ms |
+| Vegetation | `e0ad68c3af81b1f7` | 283 ms |
+| Life | `d2ad4f0dfc1c87cd` | 27 ms |
 
 The last row is the hash of the finished world. Same seed, parameters and engine version → same hashes; if one
 differs, the first differing row names the stage that diverged.
@@ -216,13 +216,15 @@ python3 tools/make_showcase_media.py showcase_out          # picks, compresses, 
 ```
 
 `render_showcase.sh` writes one log per tool into the output directory; a failing tool does not stop the rest.
-`make_showcase_media.py` only copies, losslessly recompresses and sequences real frames; the GIFs are
+`make_showcase_media.py` only copies, recompresses (`docs/compress_png.py --lossy`) and sequences real frames; the GIFs are
 slideshows of the PNGs above (Pillow needed, otherwise they are skipped). Linux headless needs an EGL build
 and Mesa: [installation](getting-started/installation.md). Absolute timings depend on the machine; the
 stage hashes do not.
 
 ## Where the other images went
 
-The per-feature reference images (SSAO on/off, bloom, probes, decals, …) are not part of this story. They
-live next to the pages that explain the effect, for example [post-processing](rendering/post-processing.md)
-and [lighting](rendering/lighting.md), and are rendered by the `docs-screenshots` CI job.
+The per-feature images (SSAO on/off, bloom, probes, decals, lens flare, …) are not part of this story. Every
+system has its own entry with picture, command and measured run time in the [tech-demo gallery](demos.md);
+the comparison shots live next to the pages that explain the effect, for example
+[post-processing](rendering/post-processing.md) and [lighting](rendering/lighting.md). The CI reference
+images are rendered by the `docs-screenshots` CI job.

@@ -4,7 +4,7 @@
     python3 tools/make_showcase_media.py [raw-dir] [dest-dir]      (defaults: showcase_out, docs/images/showcase)
 
 * copies the frames used by README.md / docs/showcase.md under stable names,
-* re-compresses every PNG losslessly (docs/compress_png.py),
+* re-compresses every PNG (docs/compress_png.py --lossy: 256-colour palette; showcase images are no CI references),
 * builds two GIFs from the real frames (needs Pillow: pip install pillow; skipped without it):
   generate.gif (the six pipeline stages) and wildfire.gif (the five fire frames).
 No frame is synthesized: a GIF is a slideshow of the PNGs that the tools rendered.
@@ -56,7 +56,7 @@ if missing:
     sys.exit("missing raw images: " + ", ".join(missing))
 for name, src in PICK.items():
     shutil.copyfile(raw / src, dest / name)
-subprocess.check_call([sys.executable, str(ROOT / "docs/compress_png.py"), str(dest)])
+subprocess.check_call([sys.executable, str(ROOT / "docs/compress_png.py"), "--lossy", str(dest)])
 
 try:
     from PIL import Image

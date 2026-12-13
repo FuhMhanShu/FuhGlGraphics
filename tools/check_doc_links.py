@@ -20,6 +20,8 @@ def anchors(path, cache={}):
             if FENCE.match(line): fence = not fence; continue
             if not fence and line.startswith('#'):
                 out.add(slug(line.lstrip('#')))
+            if not fence:
+                out.update(re.findall(r'<a id="([^"]+)"', line))  # explicit HTML anchors
         cache[path] = out
     return cache[path]
 

@@ -60,6 +60,13 @@ scene.root().effects.params.atmosphereAerialScale = 4.f;  // air metres per worl
 
 ![P3: gradient sky (left), atmosphere + cloud shadows at noon (middle), evening (right)](../images/p3_atmosphere_compare.png)
 
+| HBAO (G31) | Screen-space GI (G34) | Subsurface (G33) |
+| --- | --- | --- |
+| ![HBAO in a courtyard of crates](../images/postfx_hbao.png) | ![Red bounce light from a sunlit wall on a white box](../images/postfx2_gi.png) | ![A thin backlit panel glows on the camera side](../images/postfx2_sss.png) |
+
+Rendered by `fuhglgraphics_postfx_screenshot --prefix postfx` and `fuhglgraphics_postfx2_screenshot --prefix postfx2`
+(each also writes the effect-off shot). All lighting demos: [tech demos](../demos.md#renderer-lighting-shadows-global-illumination).
+
 ## Example
 
 [G15 SSAO](../en/tutorials/g15_ssao.md) · [G22 wetness](../en/tutorials/g22_wetness.md) ·
