@@ -16,20 +16,23 @@
 // (HouseGenerator, modern era), Plattenbau blocks on the far hill, 16 allotment parcels with
 // garden sheds, fences, hedges, raised beds, greenhouses, rain barrels and garden gnomes,
 // G37 trees in autumn colors and instanced grass, cars (parked, crashed, police, burnt out),
-// wheelie bins, a barricade, blood - and a horde of G32 procedural zombies.
+// wheelie bins, a barricade, blood - and a horde of G32 procedural zombies that walk and shuffle
+// (meshed once, rigged with procedural/creature_rig, skinned every frame from the zombie gait).
 //
 // Usage: fuhglgraphics_milmesgrund_demo [--prefix milmesgrund] [--width 1280] [--height 720]
 //          [--frames 10] [--scale 0.75] [--res 1.0] [--zombies 60] [--only <shot>]
-//          [--timelapse N] [--doy 288]
+//          [--timelapse N] [--walk N] [--doy 288]
 //   shots: sonnenaufgang, vormittag, regen, sonnenuntergang, nacht, gewitter
 //   --timelapse N: N frames of one day (05:00 -> 05:00 the next morning) from the street camera
 //                  with a weather schedule, written as <prefix>_tl_###.png
+//   --walk N: N frames (12 fps) of the zombies walking toward the camera, <prefix>_walk_###.png
 // Headless (surfaceless EGL) -> PNG. Exit code 2 when no headless GL context is available.
 
 #include <fuhglgraphics/graphics.hpp>
 #include <fuhglgraphics/procedural/grass.hpp>
 #include <fuhglgraphics/procedural/hairgen.hpp>
 #include <fuhglgraphics/procedural/building_materials.hpp>
+#include <fuhglgraphics/procedural/creature_rig.hpp>
 #include <fuhglgraphics/procedural/house.hpp>
 #include <fuhglgraphics/procedural/mesh_builder.hpp>
 #include <fuhglgraphics/procedural/humangen.hpp>
@@ -70,6 +73,7 @@ namespace fm = fuhgl::math;
 struct Args {
     std::string prefix = "milmesgrund";
     std::string only;
+    int walk = 0; // > 0: N frames of the zombies walking (12 fps), <prefix>_walk_###.png
     int width = 1280, height = 720, frames = 10;
     float scale = 0.75f, res = 1.f;
     int zombies = 60;
@@ -83,6 +87,7 @@ Args parseArgs(int argc, char** argv) {
         auto is = [&](const char* s) { return std::strcmp(argv[i], s) == 0 && i + 1 < argc; };
         if (is("--prefix")) a.prefix = argv[++i];
         else if (is("--only")) a.only = argv[++i];
+        else if (is("--walk")) a.walk = std::atoi(argv[++i]);
         else if (is("--width")) a.width = std::atoi(argv[++i]);
         else if (is("--height")) a.height = std::atoi(argv[++i]);
         else if (is("--frames")) a.frames = std::atoi(argv[++i]);
@@ -221,9 +226,21 @@ void applySet(fuhglgraphics::scene::MeshEntry& e, const TexSet& s) {
 }
 
 // =========================================================================================
-// Zombie: human blueprint -> zombify -> walk pose (optionally reaching arms)
+// Zombie: human blueprint -> zombify -> surface ONCE in the rest pose -> rig (creature_rig):
+// skin weights + the zombified gait; every frame the gait pose (optionally with arms
+// reaching forward) is solved into joint rotations and the mesh is skinned (linear blend).
 // =========================================================================================
-MD zombieMesh(unsigned seed, pg::Sex sex, float age, int res, float walkT, bool reach) {
+struct ZombieRig {
+    pg::Skeleton skel;
+    pg::CreatureRig rig;
+    pg::Gait gait;
+    MD bind;
+    fuhglgraphics::anim::SkinWeights skin;
+    bool reach = false;
+    int arm[2][4] = {{-1, -1, -1, -1}, {-1, -1, -1, -1}}; // shoulder, elbow, wrist, hand (L, R)
+};
+
+std::unique_ptr<ZombieRig> makeZombie(unsigned seed, pg::Sex sex, float age, int res, bool reach) {
     pg::HumanTraits t;
     t.sex = sex;
     t.ageYears = age;
@@ -231,44 +248,62 @@ MD zombieMesh(unsigned seed, pg::Sex sex, float age, int res, float walkT, bool 
     t.hairTone = 0.1f + 0.2f * static_cast<float>(seed % 4);
     t.bodyFat = 0.12f + 0.12f * static_cast<float>(seed % 4);
     pg::HumanBlueprint bp = pg::deriveHumanBlueprint(t, seed);
-    pg::Skeleton skel = pg::buildHumanSkeleton(bp);
+    auto z = std::make_unique<ZombieRig>();
+    z->skel = pg::buildHumanSkeleton(bp);
     pg::Anatomy an = pg::deriveHumanAnatomy(bp);
     pg::HumanLook look = pg::deriveHumanLook(t, seed);
-    pg::Gait gait = pg::deriveHumanGait(bp);
+    z->gait = pg::deriveHumanGait(bp);
     pg::ZombieParams zp;
     zp.seed = seed;
     zp.decay = 0.7f + 0.3f * static_cast<float>(seed % 5) / 4.f;
-    pg::zombifySkeleton(skel, zp);
-    an = pg::zombifyAnatomy(an, skel, zp);
+    pg::zombifySkeleton(z->skel, zp);
+    an = pg::zombifyAnatomy(an, z->skel, zp);
     look = pg::zombifyLook(look, zp);
-    gait = pg::zombifyGait(gait, zp);
-    std::vector<Vec3> pose = pg::creatureGaitPose(skel, gait, walkT, {});
-    if (reach) { // arms stretched forward (+z): they have seen someone
-        auto idx = [&](const std::string& n) {
-            for (int i = 0; i < static_cast<int>(skel.nodes.size()); ++i)
-                if (skel.nodes[i].name == n) return i;
-            return -1;
-        };
-        for (int sd = 0; sd < 2; ++sd) {
-            const std::string suf = sd == 0 ? "L" : "R";
-            const float sx = sd == 0 ? -1.f : 1.f;
-            const int s = idx("shoulder" + suf), e = idx("elbow" + suf), w = idx("wrist" + suf), h = idx("hand" + suf);
-            if (s < 0 || e < 0 || w < 0 || h < 0) continue;
-            const float lu = fm::length(pose[e] - pose[s]);
-            const float lf = fm::length(pose[w] - pose[e]);
-            const float lh = fm::length(pose[h] - pose[w]);
-            const Vec3 up = fm::normalize(Vec3{sx * 0.15f, sd == 0 ? 0.05f : 0.2f, 1.f});
-            const Vec3 fo = fm::normalize(Vec3{-sx * 0.1f, sd == 0 ? -0.1f : 0.05f, 1.f});
-            pose[e] = pose[s] + up * lu;
-            pose[w] = pose[e] + fo * lf;
-            pose[h] = pose[w] + fm::normalize(Vec3{0.f, -1.f, 0.7f}) * lh;
-        }
+    z->gait = pg::zombifyGait(z->gait, zp);
+    pg::SurfaceMasks surf = pg::extractSurface(z->skel, an, res, {1.f, 1.f, 1.f});
+    pg::paintHuman(surf, z->skel, bp, look, an);
+    pg::appendMesh(surf.mesh, pg::generateHair(z->skel, bp, look, an, {}, seed));
+    z->bind = std::move(surf.mesh);
+    z->rig = pg::buildRig(z->skel);
+    z->skin = pg::computeSkinWeights(z->bind, z->skel, 0.35f * an.skinBlendK);
+    z->reach = reach;
+    auto idx = [&](const std::string& n) {
+        for (int i = 0; i < static_cast<int>(z->skel.nodes.size()); ++i)
+            if (z->skel.nodes[i].name == n) return i;
+        return -1;
+    };
+    for (int sd = 0; sd < 2; ++sd) {
+        const std::string suf = sd == 0 ? "L" : "R";
+        z->arm[sd][0] = idx("shoulder" + suf);
+        z->arm[sd][1] = idx("elbow" + suf);
+        z->arm[sd][2] = idx("wrist" + suf);
+        z->arm[sd][3] = idx("hand" + suf);
     }
-    skel = pg::applyPose(skel, pose);
-    pg::SurfaceMasks surf = pg::extractSurface(skel, an, res, {1.f, 1.f, 1.f});
-    pg::paintHuman(surf, skel, bp, look, an);
-    pg::appendMesh(surf.mesh, pg::generateHair(skel, bp, look, an, {}, seed));
-    return surf.mesh;
+    return z;
+}
+
+// joint positions at time t: the zombified gait (in place, +z = forward); `stride` scales the
+// steps (1 = walking, small = shuffling on the spot); reaching zombies hold their arms forward
+std::vector<Vec3> zombiePose(const ZombieRig& z, float t, float stride) {
+    pg::Gait g = z.gait;
+    g.strideLength *= stride;
+    std::vector<Vec3> pose = pg::creatureGaitPose(z.skel, g, t, {});
+    if (!z.reach) return pose;
+    for (int sd = 0; sd < 2; ++sd) {
+        const int s = z.arm[sd][0], e = z.arm[sd][1], w = z.arm[sd][2], h = z.arm[sd][3];
+        if (s < 0 || e < 0 || w < 0 || h < 0) continue;
+        const float sx = sd == 0 ? -1.f : 1.f;
+        const float lu = fm::length(pose[e] - pose[s]);
+        const float lf = fm::length(pose[w] - pose[e]);
+        const float lh = fm::length(pose[h] - pose[w]);
+        const float sway = 0.08f * std::sin(6.2831853f * g.cycleHz * t + sd * 1.7f); // the arms bob with the steps
+        const Vec3 up = fm::normalize(Vec3{sx * 0.15f, (sd == 0 ? 0.05f : 0.2f) + sway, 1.f});
+        const Vec3 fo = fm::normalize(Vec3{-sx * 0.1f, (sd == 0 ? -0.1f : 0.05f) - sway, 1.f});
+        pose[e] = pose[s] + up * lu;
+        pose[w] = pose[e] + fo * lf;
+        pose[h] = pose[w] + fm::normalize(Vec3{0.f, -1.f, 0.7f}) * lh;
+    }
+    return pose;
 }
 
 // =========================================================================================
@@ -1285,16 +1320,46 @@ int main(int argc, char** argv) {
     }
 
     // --- the dead -------------------------------------------------------------------------------------
-    std::vector<std::unique_ptr<fuhgl::render::Mesh>> zombieMeshes;
+    std::vector<std::unique_ptr<ZombieRig>> zombieRigs;
+    // one skinned mesh per (variant, step phase, walking/shuffling): zombies of a group share it
+    struct ZGroup {
+        int variant;
+        float phase;  // offset in gait cycles
+        float stride; // 1 walking, 0.15 shuffling on the spot
+        std::unique_ptr<fuhgl::render::Mesh> mesh;
+        MD skinned;
+        float lastT = -1.f;
+    };
+    std::vector<ZGroup> zGroups;
+    struct Walker { scene::Node* node; float x0, z0, yaw, speed; };
+    std::vector<Walker> walkers;
+    auto groundY = [&](float x, float z) {
+        const float u = std::fabs(x - streetX(z));
+        return u < 3.1f ? streetY(z) : u < 5.4f ? streetY(z) + 0.14f : L.height(x, z);
+    };
+    auto animateZombies = [&](float t) {
+        for (ZGroup& g : zGroups) {
+            if (g.lastT == t) continue;
+            g.lastT = t;
+            const ZombieRig& z = *zombieRigs[static_cast<std::size_t>(g.variant)];
+            const float tt = t + g.phase / std::max(0.05f, z.gait.cycleHz);
+            const std::vector<Mat4> pal = pg::rigPalette(z.rig, pg::solveRigPose(z.rig, zombiePose(z, tt, g.stride)));
+            fuhglgraphics::anim::skinMeshCpu(z.bind, z.skin, pal, g.skinned);
+            g.mesh->setMeshData(g.skinned);
+        }
+        for (Walker& w : walkers) { // they shuffle on (a few meters at most, then the shot is over)
+            const float d = std::min(w.speed * t, 8.f);
+            const float x = w.x0 + std::sin(w.yaw) * d, z = w.z0 + std::cos(w.yaw) * d;
+            w.node->translation = {x, groundY(x, z) - 0.03f, z};
+        }
+    };
     int zombieCount = 0;
     if (args.zombies > 0) {
         const int variants = std::min(args.zombies, 14);
         for (int v = 0; v < variants; ++v) {
             const int res = static_cast<int>((v < 5 ? 200.f : 120.f) * args.res);
-            auto m = std::make_unique<fuhgl::render::Mesh>();
-            m->setMeshData(zombieMesh(1200u + 41u * v, v % 3 == 1 ? pg::Sex::Female : pg::Sex::Male, 19.f + 5.f * v,
-                                      std::max(res, 40), 0.13f * v, v % 3 == 0 || v == 4));
-            zombieMeshes.push_back(std::move(m));
+            zombieRigs.push_back(makeZombie(1200u + 41u * v, v % 3 == 1 ? pg::Sex::Female : pg::Sex::Male, 19.f + 5.f * v,
+                                            std::max(res, 40), v % 3 == 0 || v == 4));
         }
         std::fprintf(stderr, "milmesgrund: %d zombie variants %.0f ms\n", variants, ms());
         struct Z { float u, v; int variant; float yaw; bool face; };
@@ -1328,17 +1393,33 @@ int main(int argc, char** argv) {
             const Z& z = zs[i];
             const float x = z.u + streetX(z.v);
             float yaw = z.face ? std::atan2(1.0f - x, 14.f - z.v) + (uni(rng) - 0.5f) * 0.5f : z.yaw;
-            const float y = std::fabs(z.u) < 3.1f ? streetY(z.v) : std::fabs(z.u) < 5.4f ? streetY(z.v) + 0.14f : L.height(x, z.v);
             const float s = 0.93f + 0.12f * uni(rng);
+            const int variant = z.variant % static_cast<int>(zombieRigs.size());
+            // the ones facing the camera walk, the others (at the cars, in the gardens) shuffle
+            const float stride = z.face ? 1.f : 0.15f;
+            const float phase = static_cast<float>(i % 3) / 3.f;
+            std::size_t gi = 0;
+            while (gi < zGroups.size() && !(zGroups[gi].variant == variant && zGroups[gi].phase == phase && zGroups[gi].stride == stride)) ++gi;
+            if (gi == zGroups.size()) zGroups.push_back({variant, phase, stride, std::make_unique<fuhgl::render::Mesh>(), MD{}});
             scene::Node& n = world.createChild("zombie" + std::to_string(i));
-            n.translation = {x, y - 0.03f, z.v};
+            n.translation = {x, groundY(x, z.v) - 0.03f, z.v};
             n.scale = {s, s, s};
             n.rotation = fm::fromAxisAngle(yaw, {0.f, 1.f, 0.f});
-            scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(zombieMeshes[z.variant % zombieMeshes.size()].get());
+            scene::MeshEntry& e = n.attach<scene::MeshComponent>().addMesh(zGroups[gi].mesh.get());
             e.roughness = 0.55f;
             e.subsurface = 0.15f;
             e.materialId = 20;
+            if (z.face) {
+                const pg::Gait& g = zombieRigs[static_cast<std::size_t>(variant)]->gait;
+                walkers.push_back({&n, x, z.v, yaw, g.strideLength * g.cycleHz * s});
+            }
         }
+        const double ta = ms();
+        animateZombies(0.f);
+        std::size_t verts = 0;
+        for (const ZGroup& g : zGroups) verts += g.skinned.vertices.size() / 11;
+        std::fprintf(stderr, "milmesgrund: %zu skinned zombie groups (%zu verts, %.0f ms per pose), %zu walking\n", zGroups.size(),
+                     verts, ms() - ta, walkers.size());
         zombieCount = static_cast<int>(zs.size());
         std::fprintf(stderr, "milmesgrund: %d zombies\n", zombieCount);
     }
@@ -1561,6 +1642,7 @@ int main(int argc, char** argv) {
             (void)rainOn;
             rainComp.system.setEmitter(weather::rainVolumeConfig(wcomp.system.params(), cam.position - Vec3{0.f, 6.f, 0.f}, 16.f));
             rainComp.system.update(dt > 0.f ? dt : 1.f / 60.f);
+            animateZombies(animT);
             setLights(wcomp.system.nightFactor(), animT);
             scene::FrameData frame;
             scene.fillFrame(frame, &cam, args.width, args.height);
@@ -1600,6 +1682,28 @@ int main(int argc, char** argv) {
     // camera presets (local coordinates)
     const float ys = streetY(14.f);
     auto camStreet = [&] { aim({1.1f, ys + 1.75f, 15.f}, {-0.3f, streetY(-70.f) + 2.2f, -70.f}); };
+
+    if (args.walk > 0) {
+        // the horde shuffling up the street: 12 frames per second, each frame converged on its own
+        // (TAA history reset), so the skinned meshes do not smear
+        wcomp.system.setTimeOfDay(sunrise + 1.2f);
+        setWeather(weather::WeatherType::PartlyCloudy, 0.2f, 0.004f);
+        aim({1.4f, streetY(12.f) + 1.7f, 12.f}, {-0.2f, streetY(-40.f) + 1.4f, -40.f});
+        for (int i = 0; i < 90; ++i) {
+            rainComp.system.setEmitter(weather::rainVolumeConfig(weather::presetFor(weather::WeatherType::Clear), cam.position, 16.f));
+            rainComp.system.update(1.f / 30.f);
+        }
+        for (int f = 0; f < args.walk; ++f) {
+            renderer.resetTemporalHistory();
+            renderFrames(1, 1.f / 12.f, false);
+            renderFrames(std::max(1, args.frames - 1), 0.f, false);
+            char path[512];
+            std::snprintf(path, sizeof(path), "%s_walk_%03d.png", args.prefix.c_str(), f);
+            if (!save(path)) return 1;
+            std::fprintf(stderr, "milmesgrund: %s (t %.2f s)\n", path, animT);
+        }
+        return 0;
+    }
 
     if (args.timelapse > 0) {
         // one day in N frames: 05:00 -> 05:00, weather schedule by the hour
