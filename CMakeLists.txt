@@ -158,6 +158,9 @@ add_library(fuhglgraphics STATIC
     src/procedural/house.cpp
     src/procedural/landmarks.cpp
     src/procedural/building_materials.cpp
+    src/procedural/street_materials.cpp
+    src/procedural/mesh_builder.cpp
+    src/procedural/street_assets.cpp
     src/procedural/citygen.cpp
     src/procedural/plant.cpp
     src/procedural/vegetation.cpp

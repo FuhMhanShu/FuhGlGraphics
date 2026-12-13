@@ -1,9 +1,29 @@
-# Procedural game assets and dungeons (planned)
+# Procedural game assets and dungeons (content track)
 
-Status: **roadmap, not implemented functionality**. This content track supports
+This page is the **plan** of the game-content track (PA). It supports
 [FuhGameEngine](https://github.com/FuhMhanShu/FuhGameEngine) and standalone graphics
 applications. Existing world generation remains supported; there is no requirement
 to generate an outdoor world before creating a dungeon or a single object.
+
+## Status (what already ships)
+
+Large parts of the plan are implemented; the sections below keep the original plan text.
+
+| Item | Status | Where |
+| --- | --- | --- |
+| PA-1 modular dungeon geometry (room graph, portals, sockets) | **implemented** | [game assets](game-assets.md) |
+| PA-1b furnished period dungeon levels | **implemented** | [dungeon levels](dungeon-levels.md) |
+| PA-1c grown cave levels | **implemented** | [cave levels](cave-levels.md) |
+| PA-2 era objects (first families) | **implemented** | [game assets](game-assets.md) |
+| PA-2b standalone medieval props | **implemented** | [medieval props](medieval-props.md) |
+| PA-2c/PA-2d standalone antique and modern props (30 kinds per era) | **implemented** | [period props](period-props.md) |
+| PA-3 content catalog, editor integration, export (plan section below) | **open** | — |
+| PA-4 performance, determinism and compatibility measurements | partly (GL-free tests, GL 3.1 previews) | — |
+
+Naming note: the shipped "PA-3a … PA-3f" features (weathering, overgrowth, ruins, cave streams,
+cave fauna, grown villages; see the [changelog](../../CHANGELOG.md) and
+[Tutorial 8](../tutorials/08-grow-a-world.md)) reused the PA-3 number for "the grown world". They are
+*not* the catalog/editing/export work that the PA-3 section of this plan describes, which is still open.
 
 ## Responsibilities
 
@@ -66,7 +86,8 @@ goal, not a claim of archaeological precision.
 | Illumination and street props | oil lamps, braziers, milestones | lanterns, torches, wells, signs | streetlights, bins, benches, signs |
 | Workshop / decorative objects | vessels, tools, masonry ornaments | pottery, tools, racks, carved ornaments | workbench, machine housing, shelves |
 
-These are initial **planned** families, not a list of existing generators.
+These were the initial planned families; the shipped generators are listed in
+[medieval props](medieval-props.md) and [period props](period-props.md).
 Keep object generation independent of terrain and the world generator.
 Inputs include size, material/style profile, seed, wear, shape variation
 and quality level. Output reusable MeshData/material slots, pivot, bounds,

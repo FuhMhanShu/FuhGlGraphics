@@ -53,9 +53,10 @@ openings, civic buildings of every kind and era, city integration).
 | ![antique gate](../images/g47_antique_world_gate.png) Roman wall | ![palace](../images/g47_modern_world_castle.png) modern palace |
 | ![night water](../images/g47_night_water.png) night: the lake mirrors the dark sky | |
 
-## Planned standalone era assets
+## Standalone era assets
 
-The current era rule layer remains intact. A new [procedural game asset track](procedural-game-assets.md)
-will expose reusable era-specific furniture, containers, street props, building pieces and workshop
-objects independent of world generation. First use the existing Antique, Medieval and Modern rules;
-later themes and additional periods are versioned separately. This is a plan, not an available API.
+The era rule layer above remains intact. Era-specific objects independent of world generation now ship
+as their own generators: [medieval props](medieval-props.md) (PA-2b) and
+[antique and modern props](period-props.md) (PA-2c/PA-2d, 30 kinds per era), plus furnished
+[dungeon levels](dungeon-levels.md) and [cave levels](cave-levels.md) per era. The remaining plan
+(catalog, editor integration, export) is in the [game-content track](procedural-game-assets.md).

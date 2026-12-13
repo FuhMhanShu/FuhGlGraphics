@@ -11,15 +11,102 @@ Render everything in real time. Edit the world by hand — or drive it through M
 <sub>Seed 1337 · one `generateWorld()` call · rendered headless by `fuhglgraphics_worldgen_screenshot`
 (software rendering, no GPU). Qt-free, no third-party dependencies, built on
 [FuhGLCore](https://github.com/FuhMhanShu/FuhGLCore). Every image in this repository is real engine output —
-[how to reproduce it](docs/showcase.md#run-the-complete-showcase).</sub>
+[how to reproduce it](docs/demos.md#keeping-this-page-true).</sub>
 
 > 🇩🇪 **Deutsche Version:** [README.de.md](README.de.md) · Deutsche Tutorials: [docs/de/tutorials/](docs/de/tutorials/README.md)
 
-**Generate it. Stream it. Simulate it. Render it. Edit it. Control it with AI.**
-[Showcase](docs/showcase.md) · [30 seconds to your first world](#30-seconds-to-your-first-world) · [Documentation](docs/README.md)
+**[What you get, and how fast](#what-you-get-and-how-fast) · [What the engine can do](#what-the-engine-can-do) ·
+[First world in 30 seconds](#30-seconds-to-your-first-world) · [All tech demos](docs/demos.md) ·
+[Showcase](docs/showcase.md) · [Documentation](docs/README.md)**
 
+---
 
-**Planned content expansion:** reusable, seeded dungeon/room modules and standalone historical-era objects for independent game projects, with shared content authoring and export. See the [game-content roadmap](docs/world/procedural-game-assets.md).
+## What you get, and how fast
+
+One command each. The times are measured wall-clock seconds for the whole run — generation, baking,
+rendering every shot, writing the PNGs — **with software rendering on a 4-core cloud VM without a GPU**
+(Mesa llvmpipe). A GPU makes the rendering part much faster; the CPU generation part stays the same.
+
+| You want … | You run | Takes | You get |
+| --- | --- | --- | --- |
+| **a whole world as data** | `generateWorld(worldPresetParams(1337))` — pure CPU, no GL | **0.73 s** | terrain, rivers, biomes, a walled city with castle, villages, one road network, ~107 houses, trees, life — reproducible down to a [hash](#deterministic-worlds) |
+| **that world rendered** | `fuhglgraphics_worldgen_screenshot --mode world --seed 1337` | 2.6 min | [map, panorama and five ground views](docs/demos.md#world) |
+| **a lit PBR scene** | `fuhglgraphics_scene_screenshot` | 3.1 s | [deferred PBR, cascaded shadows, IBL, TAA](docs/demos.md#scene-graph) |
+| **a storm that becomes a wildfire** | `fuhglgraphics_worldgen_screenshot --mode firestory` | 1.2 min | [five frames of a simulated fire](docs/demos.md#wildfire) |
+| **a grown village** | `fuhglgraphics_grown_world_screenshot --scene village` | 1.9 s | [square, well, roads, aged houses with ivy](docs/demos.md#grown-village) |
+| **a cave with a stream and fauna** | `fuhglgraphics_grown_world_screenshot --scene cave` | 3.6 s | [crystals, glowing fungi, bats, olms, fish](docs/demos.md#grown-cave) |
+| **a furnished dungeon level** | `fuhglgraphics_dungeon_level_screenshot --era medieval` | 0.7 s | [rooms with roles, doors, props, lights](docs/demos.md#dungeon-levels) |
+| **30 game props per era** | `fuhglgraphics_medieval_props_screenshot --mode lineup` | 0.3 s | [furniture, doors, tools, containers, lamps with LODs](docs/demos.md#props) |
+| **characters and creatures** | `fuhglgraphics_creature_lineup` | 2.7 min | [humans, zombies, creatures, walk poses](docs/demos.md#lineups) |
+| **rivers and waterfalls** | `fuhglgraphics_river_screenshot --shot all` | 48 s | [a river finds its way down a valley](docs/demos.md#rivers) |
+| **everything in one frame** | `fuhglgraphics_apocalypse_showcase` | 1.4 min | [a burning village, 90 zombies, 60 000 grass tufts](docs/demos.md#apocalypse) |
+| **an AI editing the scene** | MCP `tools/call` → `fuhglgraphics_mcp_server` / editor console | 1.2 s | [undoable, logged edits](#the-engine-can-be-driven-by-ai) |
+| **every demo, from scratch** | `cmake --build build -j` then `tools/render_demos.sh` | build about 3 min, demos 20.1 min | [all 60 tech demos](docs/demos.md) |
+
+The building blocks are just as direct: one call to `generateVillage`, `generateDungeonLevel`,
+`generateCaveLevel`, `generateMedievalProp`, `VegetationGenerator`, `generateCaveCreature`, … returns plain
+mesh and placement data you can render, stream, export or hand to a game engine.
+
+### What can you build?
+
+| | |
+| --- | --- |
+| **Procedural worlds** | Generate a reproducible world containing terrain, rivers, roads, settlements and vegetation — in three eras. ([tutorial](docs/tutorials/04-generate-a-world.md)) |
+| **Living environments** | Simulate weather, moisture, vegetation and fire on the same world state. ([tutorial](docs/tutorials/05-simulate-the-world.md)) |
+| **Real-time scenes** | Render the generated world with the full deferred PBR pipeline. ([tutorial](docs/tutorials/01-first-scene.md)) |
+| **Game content** | Furnished dungeons, caves, ruins, villages and period props for your own game. ([tutorial](docs/tutorials/08-grow-a-world.md)) |
+| **Tools and editors** | Inspect and modify the world through the built-in, Qt-free editor. ([tutorial](docs/tutorials/07-editor.md)) |
+| **AI-driven worlds** | Expose engine operations through MCP and drive the same systems programmatically. ([tutorial](docs/tutorials/06-control-with-ai.md)) |
+
+---
+
+## What the engine can do
+
+60 tech demos, one per system — click a picture for its command, systems and run time.
+
+| | | | |
+| --- | --- | --- | --- |
+| [![Deferred PBR renderer](docs/images/demos/deferred.png)](docs/demos.md#deferred)<br>**Deferred PBR renderer** | [![Landscape, sky, god rays, shadow kit](docs/images/demos/landscape.png)](docs/demos.md#landscape)<br>**Landscape, sky, god rays, shadow kit** | [![Voxel cone traced GI](docs/images/demos/voxel-gi.png)](docs/demos.md#voxel-gi)<br>**Voxel cone traced GI** | [![Parallax occlusion mapping](docs/images/demos/parallax.png)](docs/demos.md#parallax)<br>**Parallax occlusion mapping** |
+| [![Lens flare, anamorphic streaks, HBAO](docs/images/demos/lens-flare.png)](docs/demos.md#lens-flare)<br>**Lens flare, anamorphic streaks, HBAO** | [![Volumetric fog and clouds](docs/images/demos/volumetric-fog.png)](docs/demos.md#volumetric-fog)<br>**Volumetric fog and clouds** | [![Weather system](docs/images/demos/weather.png)](docs/demos.md#weather)<br>**Weather system** | [![Water](docs/images/demos/water.png)](docs/demos.md#water)<br>**Water** |
+| [![Rivers and waterfalls](docs/images/demos/rivers.png)](docs/demos.md#rivers)<br>**Rivers and waterfalls** | [![Fire, heat haze and glass](docs/images/demos/fire-glass.png)](docs/demos.md#fire-glass)<br>**Fire, heat haze and glass** | [![Ice cave](docs/images/demos/ice-cave.png)](docs/demos.md#ice-cave)<br>**Ice cave** | [![Sunrise: every effect at once](docs/images/demos/sunrise.png)](docs/demos.md#sunrise)<br>**Sunrise: every effect at once** |
+| [![2D UI layer](docs/images/demos/ui.png)](docs/demos.md#ui)<br>**2D UI layer** | [![Photogrammetry-style scan assets](docs/images/demos/scan-assets.png)](docs/demos.md#scan-assets)<br>**Photogrammetry-style scan assets** | [![SDF and fractals](docs/images/demos/mandelbulb.png)](docs/demos.md#mandelbulb)<br>**SDF and fractals** | [![Ecophysiological vegetation](docs/images/demos/vegetation.png)](docs/demos.md#vegetation)<br>**Ecophysiological vegetation** |
+| [![A whole world from a seed](docs/images/demos/world.png)](docs/demos.md#world)<br>**A whole world from a seed** | [![Simulation: a storm becomes a wildfire](docs/images/demos/wildfire.png)](docs/demos.md#wildfire)<br>**Simulation: a storm becomes a wildfire** | [![Grown village](docs/images/demos/grown-village.png)](docs/demos.md#grown-village)<br>**Grown village** | [![Cave with a stream and its fauna](docs/images/demos/grown-cave.png)](docs/demos.md#grown-cave)<br>**Cave with a stream and its fauna** |
+| [![Furnished dungeon levels](docs/images/demos/dungeon-levels.png)](docs/demos.md#dungeon-levels)<br>**Furnished dungeon levels** | [![Period props (medieval, antique, modern)](docs/images/demos/props.png)](docs/demos.md#props)<br>**Period props (medieval, antique, modern)** | [![Character pipeline](docs/images/demos/characters.png)](docs/demos.md#characters)<br>**Character pipeline** | [![Strand hair + simulated garments](docs/images/demos/hair-cloth.png)](docs/demos.md#hair-cloth)<br>**Strand hair + simulated garments** |
+| [![Procedural creatures](docs/images/demos/creatures.png)](docs/demos.md#creatures)<br>**Procedural creatures** | [![Humans, zombies, creatures: line-ups](docs/images/demos/lineups.png)](docs/demos.md#lineups)<br>**Humans, zombies, creatures: line-ups** | [![The end of the valley](docs/images/demos/apocalypse.png)](docs/demos.md#apocalypse)<br>**The end of the valley** | [![Editor console = MCP tool calls](docs/images/demos/editor-console.png)](docs/demos.md#editor-console)<br>**Editor console = MCP tool calls** |
+
+| Area | Systems | Demos |
+| --- | --- | --- |
+| **Renderer** | deferred PBR, IBL, cascaded / point / contact shadows (PCF, PCSS, VSM), SSAO / HBAO, SSR, light probes, screen-space GI, voxel cone traced GI, decals, parallax occlusion mapping, subsurface, physical atmosphere, cloud shadows, terrain layers, render graph with per-pass timing, GPU culling + indirect draw | [renderer](docs/demos.md#renderer-lighting-shadows-global-illumination) |
+| **Post-processing** | bloom, lens flare, anamorphic streaks, chromatic aberration, DoF (hex bokeh), TAA, FSR1-style upscaling, 4 tonemappers, vignette / grain, custom post passes, comic look, debug HUD | [post](docs/demos.md#post-processing) |
+| **Atmosphere and elements** | volumetric fog and clouds, weather state machine with day cycle and lightning, wetness and puddles, GPU particles, Gerstner water, sea state from wind / fetch / depth, rivers and waterfalls, blackbody fire, heat haze, glass | [elements](docs/demos.md#atmosphere-weather-water-fire-glass) |
+| **Scene and assets** | scene graph, glTF 2.0 import, `.fasset` / JSON serialisation, picking, CPU and GPU skinning, animation clips, 2D UI layer (world-space and HUD), photogrammetry-style scan assets | [scene](docs/demos.md#scene-assets-animation-ui) |
+| **Procedural building blocks** | noise, marching cubes, L-systems, wave function collapse, Voronoi, SDF / fractals, terrain + LOD, ecophysiological vegetation, impostors | [blocks](docs/demos.md#procedural-building-blocks) |
+| **Worlds** | six-stage world generator (terrain → hydrology → climate → settlements → vegetation → life), three eras, roads and bridges, cities, houses, landmarks, real-terrain geo import, chunked streaming, coupled weather / moisture / fire simulation | [worlds](docs/demos.md#worlds) |
+| **Game content** | modular dungeons, furnished dungeon levels, grown caves with streams, grown villages, ruins, weathering, overgrowth, 30 period props per era (medieval, antique, modern) | [content](docs/demos.md#game-content-levels-and-props) |
+| **Characters** | joints-first anatomy (bones → muscles → skin → hair), DQS / PSD skinning, SSSS skin, strand hair, cloth simulation, procedural creatures, zombies, cave fauna | [characters](docs/demos.md#characters-and-creatures) |
+| **Editor and AI** | Qt-free editor on one undoable command stack, 50 MCP tools over JSON-RPC, console = MCP calls | [editor](docs/demos.md#editor-and-ai-control) |
+
+What is still open is listed honestly in the [roadmap](docs/project/roadmap.md) and the
+[game-content plan](docs/world/procedural-game-assets.md#status-what-already-ships).
+
+---
+
+## 30 Seconds to Your First World
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+./build/examples/fuhglgraphics_worldgen_screenshot --prefix my_world --mode world --seed 1337 --era medieval
+```
+
+You just generated a world from a seed — `my_world_world_castle.png`, `my_world_panorama.png` and five more
+views. The build takes about 3 min on 4 cores; the world run takes 2.6 min with software rendering
+and seconds on a GPU. Headless on Linux: `-DFUHGL_LINUX_BACKEND=EGL` and `FUHGL_BACKEND=surfaceless`, Mesa
+llvmpipe is enough. Requirements: a C++17 compiler, CMake ≥ 3.20, OpenGL ≥ 3.3 (GL 4.3 enables GPU
+particles, skinning and culling). FuhGLCore is fetched automatically.
+
+**Want to understand how it works? →** [Engine overview](docs/concepts/engine-overview.md) ·
+[Full installation](docs/getting-started/installation.md)
 
 ---
 
@@ -50,8 +137,8 @@ GeneratedWorld   plain CPU data — the same data the renderer, streamer and sim
 ![The same seed after each of the six stages](docs/images/showcase/generate.gif)
 
 <sub>Seed 1337 after Terrain → Hydrology → Climate → Settlements → Vegetation → Life, always the same camera
-(`--mode stages`). Measured on a 2-core cloud VM, the whole pipeline takes about 0.75 s on the CPU
-(37 + 6 + 10 + 331 + 328 + 29 ms).</sub>
+(`--mode stages`). Measured on a 4-core cloud VM, the whole pipeline takes about 0.73 s on one CPU thread
+(39 + 6 + 9 + 366 + 283 + 27 ms).</sub>
 
 → [World generation architecture](docs/concepts/procedural-worlds.md) · [Terrain](docs/world/terrain.md) ·
 [Roads](docs/world/roads.md) · [Cities](docs/world/cities.md) · [Eras](docs/world/eras.md)
@@ -69,8 +156,8 @@ Engine:      this version
     hydrology    31707412cfeffffc       so a mismatch names the stage
     climate      feb5b81b5fa47cf8       that diverged
     settlements  09f552595f7a24b4
-    vegetation   9c669934ccbcd368
-    life         3bbea46700bc1d72   =   worldHash(world).hex()
+    vegetation   e0ad68c3af81b1f7
+    life         d2ad4f0dfc1c87cd   =   worldHash(world).hex()
 ```
 
 *The same seed, parameters and engine version produce the same world.* These are real values from
@@ -88,7 +175,7 @@ using namespace fuhglgraphics::procedural;
 WorldGenParams p = worldPresetParams(1337);
 p.era = Era::Medieval;
 GeneratedWorld world = generateWorld(p);          // pure CPU, no GL context
-std::string fingerprint = worldHash(world).hex(); // "3bbea46700bc1d72" for the line above
+std::string fingerprint = worldHash(world).hex(); // "d2ad4f0dfc1c87cd" for the line above
 ```
 
 ---
@@ -242,43 +329,12 @@ Code → Dependency analysis → Layering baseline → CI → a new dependency v
 ```
 
 ```sh
-python3 tools/check_layering.py            # layering ok: 66 module edges, all in the baseline
+python3 tools/check_layering.py            # layering ok: 67 module edges, all in the baseline
 python3 tools/check_layering.py --report   # the measured graph, including the 2-cycles that still exist
 ```
 
 The known exceptions are written down with their causes instead of hidden.
 → [Architecture](docs/concepts/architecture.md) · [Engine overview](docs/concepts/engine-overview.md)
-
----
-
-## What can you build?
-
-| | |
-| --- | --- |
-| **Procedural worlds** | Generate a reproducible world containing terrain, rivers, roads, settlements and vegetation — in three eras. ([tutorial](docs/tutorials/04-generate-a-world.md)) |
-| **Living environments** | Simulate weather, moisture, vegetation and fire on the same world state. ([tutorial](docs/tutorials/05-simulate-the-world.md)) |
-| **Real-time scenes** | Render the generated world with the full deferred PBR pipeline. ([tutorial](docs/tutorials/01-first-scene.md)) |
-| **Tools and editors** | Inspect and modify the world through the built-in, Qt-free editor. ([tutorial](docs/tutorials/07-editor.md)) |
-| **AI-driven worlds** | Expose engine operations through MCP and drive the same systems programmatically. ([tutorial](docs/tutorials/06-control-with-ai.md)) |
-
----
-
-## 30 Seconds to Your First World
-
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
-./build/examples/fuhglgraphics_worldgen_screenshot --prefix my_world --mode world --seed 1337 --era medieval
-```
-
-You just generated a world from a seed — `my_world_world_castle.png`, `my_world_panorama.png` and five more
-views. (The build itself takes a few minutes; the render takes seconds on a GPU. Headless on Linux:
-`-DFUHGL_LINUX_BACKEND=EGL` and `FUHGL_BACKEND=surfaceless`, Mesa llvmpipe is enough, about two minutes.)
-Requirements: a C++17 compiler, CMake ≥ 3.20, OpenGL ≥ 3.3 (GL 4.3 enables GPU particles, skinning and
-culling). FuhGLCore is fetched automatically.
-
-**Want to understand how it works? →** [Engine overview](docs/concepts/engine-overview.md) ·
-[Full installation](docs/getting-started/installation.md)
 
 ---
 
@@ -297,8 +353,9 @@ culling). FuhGLCore is fetched automatically.
 
 ---
 
-## Showcase
+## Showcase and tech demos
 
+[docs/demos.md](docs/demos.md) shows every system with a picture, the command and its measured run time.
 [docs/showcase.md](docs/showcase.md) walks through the engine as one story — Generate, Simulate, Render,
 Water, Edit, Control — with the exact command behind every image.
 
@@ -307,8 +364,8 @@ Water, Edit, Control — with the exact command behind every image.
 | I want to … | Read |
 | --- | --- |
 | install and render something | [Getting started](docs/getting-started/installation.md) |
-| see what it makes | [Showcase](docs/showcase.md) |
-| follow a guided path | [Tutorials](docs/tutorials/README.md) (7 steps, scene → world → simulation → AI → editor) |
+| see what it makes | [Tech demos](docs/demos.md) · [Showcase](docs/showcase.md) |
+| follow a guided path | [Tutorials](docs/tutorials/README.md) (8 steps, scene → world → simulation → AI → editor → grown world) |
 | understand the engine | [Concepts](docs/concepts/engine-overview.md) · [Architecture](docs/concepts/architecture.md) |
 | look up a rendering effect | [Rendering](docs/rendering/deferred-renderer.md) |
 | look up a world generator | [World](docs/world/world-generation.md) |

@@ -51,6 +51,7 @@ void runProceduralRoadgenTests();
 void runProceduralClutterTests();
 void runProceduralLifegenTests();
 void runProceduralHouseTests();
+void runStreetAssetTests();
 void runProceduralCitygenTests();
 void runProceduralPlantTests();
 void runMcpTests();

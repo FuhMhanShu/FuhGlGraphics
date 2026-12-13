@@ -105,7 +105,8 @@ struct Args {
     int vegetationVariants = 0; ///< C3b: --vegetation-variants N (shared vegetation prototypes)
     int cityHouseVariants = 0;  ///< C5: --city-house-variants N (shared city-house prototypes)
     fuhglgraphics::procedural::Era era = fuhglgraphics::procedural::Era::Modern; ///< --era modern|medieval|antique
-    std::string mode = "both"; // both | landscape | city | pipeline | village | world (= panorama) | tropical
+    std::string mode = "both"; // both | landscape | city | pipeline | houses | village | world (= panorama) | tropical |
+                               // stages | daycycle | rain | wildfire | firestory (see docs/demos.md)
     std::string style = "town"; // village | town | highrise (city house style)
     std::string surface = "asphalt"; // asphalt | cobble | paving | dirt (city road surface)
     std::string fx = "all"; // village extra effects: all | none | comma list (hbao,ssr,bloom,volumetric,wetness)

@@ -19,7 +19,7 @@ their code (steps 1–3 and the screenshots do).
 
 ## Where the feature tutorials fit
 
-The 36 feature tutorials ([English](../en/tutorials/README.md), [Deutsch](../de/tutorials/README.md)) go deep
+The 35 feature tutorials ([English](../en/tutorials/README.md), [Deutsch](../de/tutorials/README.md)) go deep
 on one feature each and are numbered by the historical G-numbers. Use them after the journey:
 
 | Journey step | Deeper tutorials |
