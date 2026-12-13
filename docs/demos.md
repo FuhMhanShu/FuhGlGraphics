@@ -869,8 +869,8 @@ Sun in a mountain notch, volumetric light, cumulus sky, a lake, 60 000 grass tuf
 
 [!["Am Milmesgrund" (Plauen): a day with zombies](images/demos/milmesgrund.png)](images/milmesgrund/milmesgrund_nacht.png)
 
-A street in Plauen over a whole day: weather, sunrise/sunset, night lights, allotment gardens, cars, 60 zombies; POM asphalt, setts, slabs, pavers, gravel, facades.  
-**Systems:** `weather::WeatherSystem`, `procedural/street_assets`, `procedural/street_materials` (POM), fire, rain, wetness, humangen + zombify  
+A street in Plauen over a whole day: weather, sunrise/sunset, night lights, allotment gardens, cars, 60 walking and shuffling zombies (rigged, skinned every frame); POM asphalt, setts, slabs, pavers, gravel, facades.  
+**Systems:** `weather::WeatherSystem`, `procedural/street_assets`, `procedural/street_materials` (POM), fire, rain, wetness, humangen + zombify, `creature_rig` + CPU skinning  
 **Time:** 2.2 min · **Read:** [Tech-Demo (de)](de/tutorials/techdemo_milmesgrund.md)
 
 ```sh
