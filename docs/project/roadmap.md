@@ -7,8 +7,10 @@ topic pages.
 
 ## Not planned
 
-No second renderer or graphics API (Vulkan, DirectX), no audio, no physics or networking engine, no
-new effect "because it exists elsewhere" ([requirements](requirements.md), non-goals). A new feature needs a concrete use case, including authoring content for independent game projects.
+No independent second renderer or graphics API such as Vulkan/DirectX, no audio, no physics or networking engine, no
+new effect "because it exists elsewhere" ([requirements](requirements.md), non-goals).
+The planned WebGL 2 / optional WebGPU platform track below is a scoped exception for
+browser portability through shared FuhGLCore abstractions, not a separate engine. A new feature needs a concrete use case, including authoring content for independent game projects.
 
 ## Phases
 
@@ -41,6 +43,36 @@ generation must also work.
 See [procedural game assets](../world/procedural-game-assets.md) for precise
 responsibilities, proposed data contracts and test gates. Original roadmap
 phases remain valid; work is sliced to avoid destabilizing existing generators.
+
+## Complementary web-platform track (planned, 2026-12-15)
+
+Support the browser as an additional target, from the existing C++17 code via
+Emscripten/WebAssembly and the shared [FuhGLCore web roadmap](https://github.com/FuhMhanShu/FuhGLCore/blob/main/docs/ROADMAP.md).
+This is a parallel portability track, not a replacement for the integration, world,
+simulation or AI phases above. Continue the existing content work; start a small
+graphics/browser spike after Core W0–W2; keep native builds and Pi support intact.
+FuhGlGraphics owns scene/generator/render/editor integration, not the browser
+window or GPU loader and not gameplay. No second scene graph or JavaScript rewrite.
+
+| Increment | Planned goal | Acceptance |
+| --- | --- | --- |
+| WG0 | Build pure CPU generators, scene data, serialization and commands for WASM; reuse deterministic math and platform-independent tests | Browser and native reference seeds reproduce the pinned world hash where covered by the existing determinism contract; validate mesh data, JSON/glTF round-trips and command undo |
+| WG1 | WebGL 2 forward baseline; compact/capability-gated deferred G-buffer (current renderer has six color attachments; only four are guaranteed by the baseline), texture/float-target checks, CPU culling/skinning/particles where necessary | Lit reference terrain, dungeon, animated character and props rendered in-browser; fallback paths tested with missing features; native tests unchanged |
+| WG2 | Port effects incrementally (PBR, shadows, water, sky, fire, weather, post-processing, then hair/cloth/volumetrics); budgeted streaming and generation | Browser screenshots and per-effect tests, frame-time/memory/download budgets and responsive UI; scalable quality, no claim of full parity before measurements |
+| WG3 | Reuse Qt-free editor, viewport, shared undoable commands and file formats; browser-backed project/asset I/O, touch and keyboard, secure MCP transport integration via validated commands | Create/edit scene → save/export → reopen in native and web editors; undo/redo and resize/HiDPI tests; no API secrets in browser assets |
+| WG4 (after WG1 and Core W4 feasibility) | Evaluate WebGPU high-end path for compute, GPU culling/indirect draws, particles, skinning and voxel GI | Matching reference scenes and capability-gated advanced effects; feature matrix and automatic or explicit fallback to WebGL 2 |
+
+Start with a cooperative single-thread path for streaming; subsequently evaluate
+Web Workers/pthreads with the necessary cross-origin isolation, bounded queues and
+no blocking browser main thread. A browser cannot directly run the existing
+stdio MCP server or native Python tooling: use browser adapters/explicit services
+rather than bypassing the sandbox. Server-side AI/geo services are optional;
+offline authoring of local assets and ordinary play remain feasible targets.
+Both editors must retain user-facing state, data and Commands across platforms.
+All stages are planned, with no measured browser support yet. Deliver small PRs,
+unit and browser integration tests, updated tutorials and real screenshots.
+
+Downstream coordination: [FuhGameEngine roadmap](https://github.com/FuhMhanShu/FuhGameEngine/blob/main/docs/roadmap.md).
 
 ## Source of truth
 
