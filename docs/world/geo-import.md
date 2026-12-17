@@ -28,6 +28,22 @@ python3 tools/geo_prep/fetch_terrarium.py --bbox 10.93 47.38 11.05 47.45 --zoom 
 Zoom 12 gives ~30 m per pixel, zoom 13 ~15 m, zoom 14 ~7.5 m (at 45° latitude). `--max-tiles`
 (default 64) limits the download; `--cache dir` keeps the tiles.
 
+Two more helpers in `tools/geo_prep` make picking the area easier (used by the FuhGameEngine
+editor's "Orte" tab, usable standalone):
+
+```sh
+python3 tools/geo_prep/geocode.py --query "Plauen, Germany"
+# -> {"displayName": ..., "center": [lon, lat], "bbox": [lonMin, latMin, lonMax, latMax]} on stdout
+
+python3 tools/geo_prep/map_preview.py --center 12.135,50.495 --zoom 13 --size 512 --out geo/preview
+# -> geo/preview.png (stitched OSM raster tiles) + geo/preview.json (webmercator sidecar:
+#    zoom, pixelOrigin, width, height, center — pixel<->lon/lat without a projection library)
+```
+
+`geocode.py` resolves a place name via the Nominatim API (exit 1 when nothing is found).
+`map_preview.py` downloads the standard slippy-map tiles of tile.openstreetmap.org and stitches a
+square around `--center` (or covers `--bbox`). Both use only the Python standard library.
+
 Other sources work as well, for example the 1 m DGM of the German states or Copernicus GLO-30. Convert
 them with GDAL to one of the supported formats:
 
