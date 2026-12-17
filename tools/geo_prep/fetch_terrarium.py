@@ -44,23 +44,28 @@ def lonlat_to_pixel(lon, lat, zoom):
 
 
 def decode_png_rgb8(data):
-    """Minimal PNG decoder for 8-bit RGB / RGBA, non-interlaced (the Terrarium tile format)."""
+    """Minimal PNG decoder for 8-bit RGB / RGBA / palette, non-interlaced (Terrarium and OSM tiles)."""
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("not a PNG")
     pos, idat, width, height, ctype = 8, b"", 0, 0, 0
+    palette, trns = b"", b""
     while pos < len(data):
         length, kind = struct.unpack(">I4s", data[pos:pos + 8])
         body = data[pos + 8:pos + 8 + length]
         pos += 12 + length
         if kind == b"IHDR":
             width, height, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", body)
-            if depth != 8 or ctype not in (2, 6) or interlace:
+            if depth != 8 or ctype not in (2, 3, 6) or interlace:
                 raise ValueError("unsupported PNG (depth %d, color type %d, interlace %d)" % (depth, ctype, interlace))
+        elif kind == b"PLTE":
+            palette = body
+        elif kind == b"tRNS":
+            trns = body
         elif kind == b"IDAT":
             idat += body
         elif kind == b"IEND":
             break
-    bpp = 3 if ctype == 2 else 4
+    bpp = {2: 3, 3: 1, 6: 4}[ctype]
     raw = zlib.decompress(idat)
     stride = width * bpp
     rows, prev = [], bytearray(stride)
@@ -83,6 +88,20 @@ def decode_png_rgb8(data):
                 line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
         rows.append(line)
         prev = line
+    if ctype == 3:  # expand palette indices to RGB(A)
+        if len(palette) % 3:
+            raise ValueError("bad PLTE chunk")
+        out = []
+        for line in rows:
+            row = bytearray(width * (4 if trns else 3))
+            for i, idx in enumerate(line):
+                row[i * (4 if trns else 3)] = palette[idx * 3]
+                row[i * (4 if trns else 3) + 1] = palette[idx * 3 + 1]
+                row[i * (4 if trns else 3) + 2] = palette[idx * 3 + 2]
+                if trns:
+                    row[i * 4 + 3] = trns[idx] if idx < len(trns) else 255
+            out.append(row)
+        return width, height, 4 if trns else 3, out
     return width, height, bpp, rows
 
 
