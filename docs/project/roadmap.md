@@ -49,6 +49,8 @@ phases remain valid; work is sliced to avoid destabilizing existing generators.
 
 ## Complementary web-platform track (planned, 2026-12-15)
 
+**Status 2026-12-18:** first browser spike (W3b) done — the G3 demo scene renders in Chromium with WebGL 2 on FuhGLCore's web SDK, incl. TAA, IBL and CSM ([web demo](../en/tutorials/web-demo.md)). This covers parts of WG1/WG2 for one scene; the increments below stay open.
+
 Support the browser as an additional target, from the existing C++17 code via
 Emscripten/WebAssembly and the shared [FuhGLCore web roadmap](https://github.com/FuhMhanShu/FuhGLCore/blob/main/docs/ROADMAP.md).
 This is a parallel portability track, not a replacement for the integration, world,

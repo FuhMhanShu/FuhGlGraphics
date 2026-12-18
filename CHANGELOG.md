@@ -7,6 +7,18 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (W3b: web demo with WebGL 2)
+
+- `examples/web_demo`: the G3 demo scene (deferred renderer, TAA, tonemapping, IBL, CSM) in the browser via Emscripten and FuhGLCore's web SDK. The scene code moved to `examples/screenshot/demo_scene.hpp` and is shared with the screenshot tool.
+- Emscripten build: library + web demo only; FuhGLCore pinned via `FUHGLGRAPHICS_FUHGLCORE_WEB_GIT_TAG`. Browser smoke test `tests/web/demo-smoke.mjs` and workflow `web.yml`. Tutorial: `docs/en/tutorials/web-demo.md`.
+
+### Fixed (WebGL compatibility, all platforms)
+
+- `DeferredRenderer`: 2D texture units are released before the G-buffer pass (no feedback loop with the G-buffer FBO).
+- Effect gating: `effectGlLevel()` treats ES 3.0+ / WebGL 2 as GL 3.3 instead of 0.0; `effectSupported(e, DeviceInfo)` uses the API on ES.
+- Dummy shadow cube map uploads `DEPTH_COMPONENT24` with `GL_UNSIGNED_INT` instead of `GL_FLOAT`.
+- `voxel_gi.hpp` forward-declares `Light` as `class` (matches the definition).
+
 ### Changed (Milmesgrund demo: walking zombies)
 
 - The zombies of `examples/milmesgrund_demo` now walk and shuffle. Each variant is meshed once in the rest pose and rigged (`buildRig`, `computeSkinWeights`). Every frame the zombified gait pose (`creatureGaitPose`, arms reaching forward for some variants) is solved into joint rotations (`solveRigPose`, `rigPalette`) and the mesh is skinned on the CPU (`anim::skinMeshCpu`). Zombies facing the camera walk up the street at their stride speed; the others shuffle on the spot. New `--walk N` mode (12 fps frames) and `docs/images/milmesgrund/milmesgrund_walk.gif`.

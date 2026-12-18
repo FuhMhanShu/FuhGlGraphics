@@ -30,6 +30,23 @@
 #include <cstdlib>
 #include <string>
 
+namespace {
+// W3b: unbind GL_TEXTURE_2D on every sampler unit the renderer uses (0..kVoxelGiUnit+1)
+void releaseTextureUnits2D() {
+    static int units = -1;
+    if (units < 0) {
+        fuhgl::gl::GLint maxUnits = 0;
+        fuhgl::gl::functions().glGetIntegerv(fuhgl::gl::GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &maxUnits);
+        units = maxUnits < 32 ? maxUnits : 32;
+    }
+    for (int unit = 0; unit < units; ++unit) {
+        fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + static_cast<fuhgl::gl::GLenum>(unit));
+        fuhgl::gl::functions().glBindTexture(fuhgl::gl::GL_TEXTURE_2D, 0);
+    }
+    fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0);
+}
+} // namespace
+
 namespace fuhglgraphics::render {
 namespace {
 /// rendering 2.0: G-buffer normals as GL_RGB10_A2 (10 bit per axis; RGBA8 banded smooth highlights)
@@ -165,9 +182,7 @@ bool DeferredRenderer::create(int width, int height, int msaaSamples) {
     width_ = width;
     height_ = height;
     msaa_ = msaaSamples > 0 ? msaaSamples : 0;
-    const fuhgl::gl::Version v = fuhgl::gl::version();
-    glMajor_ = v.major;
-    glMinor_ = v.minor;
+    effectGlLevel(glMajor_, glMinor_); // W3b: WebGL 2 / GLES 3.0 count as GL 3.3
     temporal_.reset(TemporalReset::Resize);
     profiler_.create(/*useGl=*/true); // Milestone A: GPU timestamps when available
     shaderGeneration_ = shaderLib_->generation();
@@ -457,7 +472,7 @@ bool DeferredRenderer::createInternal() {
     for (int face = 0; face < 6; ++face)
         im.dummyShadowCubeTex.setImageCubeFace(cubeFaces[face], 0,
                                                fuhgl::gl::GL_DEPTH_COMPONENT24, 1, fuhgl::gl::GL_DEPTH_COMPONENT,
-                                               fuhgl::gl::GL_FLOAT, nullptr);
+                                               fuhgl::gl::GL_UNSIGNED_INT, nullptr); // W3b: FLOAT is invalid for DEPTH24 on GLES/WebGL
     im.dummyShadowCubeTex.setParameteri(fuhgl::gl::GL_TEXTURE_MIN_FILTER, fuhgl::gl::GL_NEAREST);
     im.dummyShadowCubeTex.setParameteri(fuhgl::gl::GL_TEXTURE_MAG_FILTER, fuhgl::gl::GL_NEAREST);
     im.dummyCubeMomentsTex.bind();
@@ -876,6 +891,11 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     im.lightsUbo.upload(block);
     im.lightsUbo.bindBase(0);
 
+    // W3b: the previous frame's lighting/post passes leave G-buffer textures bound on sampler
+    // units the G-buffer shaders still declare (units up to kVoxelGiUnit). WebGL drops every
+    // draw while a bound texture is also attached to the target ("feedback loop"); desktop GL
+    // only misbehaves when it is actually sampled. Release the 2D units first.
+    releaseTextureUnits2D();
     im.gbuffer.bind();
     const fuhgl::gl::GLenum drawBufs[6] = {fuhgl::gl::GL_COLOR_ATTACHMENT0, fuhgl::gl::GL_COLOR_ATTACHMENT1,
                                             fuhgl::gl::GL_COLOR_ATTACHMENT2, fuhgl::gl::GL_COLOR_ATTACHMENT3,

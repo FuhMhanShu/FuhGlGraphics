@@ -7,6 +7,7 @@
 /// so it is unit-testable without a GL context.
 
 #include <fuhgl/gl/info.hpp>
+#include <fuhgl/gl/loader.hpp>
 #include <fuhgl/math/func.hpp>
 #include <fuhgl/math/vec.hpp>
 
@@ -152,8 +153,39 @@ inline bool effectSupported(Effect e, int glMajor, int glMinor) {
     return glMajor > 3 || (glMajor == 3 && glMinor >= 3);
 }
 
+/// @brief W3b: the desktop-GL level the effect mapping uses for an API. Desktop GL is taken as
+/// is; GLES 3.0+ / WebGL 2 count as GL 3.3 (FuhGLCore converts the GLSL 330 shaders to
+/// GLSL ES 3.00 and gates float targets separately), so compute-based effects (GL 4.3) stay
+/// off there. `gl::version()` reports 0.0 on ES and must not be used for this.
+#if defined(FUHGL_GL_API_FAMILY_W2A)
+inline void effectGlLevel(const fuhgl::gl::Api& api, int& glMajor, int& glMinor) {
+    if (!api.es()) {
+        glMajor = api.version.major;
+        glMinor = api.version.minor;
+        return;
+    }
+    const bool es30 = api.version.atLeast(3, 0);
+    glMajor = es30 ? 3 : 0;
+    glMinor = es30 ? 3 : 0;
+}
+inline void effectGlLevel(int& glMajor, int& glMinor) { effectGlLevel(fuhgl::gl::api(), glMajor, glMinor); }
+#else // FuhGLCore before W2a: desktop GL only
+inline void effectGlLevel(int& glMajor, int& glMinor) {
+    const fuhgl::gl::Version v = fuhgl::gl::version();
+    glMajor = v.major;
+    glMinor = v.minor;
+}
+#endif
+
 /// @brief Same mapping from a queried DeviceInfo (call with a current GL context).
 inline bool effectSupported(Effect e, const fuhgl::gl::DeviceInfo& info) {
+#if defined(FUHGL_GL_API_FAMILY_W2A)
+    if (info.api.es()) {
+        int major = 0, minor = 0;
+        effectGlLevel(info.api, major, minor);
+        return effectSupported(e, major, minor);
+    }
+#endif
     return effectSupported(e, info.version.major, info.version.minor);
 }
 

@@ -60,6 +60,22 @@ void testEffectGating() {
     CHECK(!effectSupported(Effect::GpuSkinning, info, HardwareTier::High)); // needs GL 4.3
     info.version = Version{3, 1};
     CHECK(!effectSupported(Effect::Tonemap, info, HardwareTier::Low)); // shaders are 330; 3.1 uses the GLSL variants
+#if defined(FUHGL_GL_API_FAMILY_W2A)
+    // W3b: WebGL 2 / GLES 3.0 report version() 0.0 but count as GL 3.3 (no compute effects)
+    int major = -1, minor = -1;
+    effectGlLevel(fuhgl::gl::Api{fuhgl::gl::ApiFamily::WebGL, {3, 0}}, major, minor);
+    CHECK(major == 3 && minor == 3);
+    effectGlLevel(fuhgl::gl::Api{fuhgl::gl::ApiFamily::GLES, {2, 0}}, major, minor);
+    CHECK(major == 0 && minor == 0);
+    effectGlLevel(fuhgl::gl::Api{fuhgl::gl::ApiFamily::DesktopGL, {4, 6}}, major, minor);
+    CHECK(major == 4 && minor == 6);
+    fuhgl::gl::DeviceInfo web;
+    web.api = fuhgl::gl::Api{fuhgl::gl::ApiFamily::WebGL, {3, 0}};
+    CHECK(effectSupported(Effect::Taa, web));
+    CHECK(effectSupported(Effect::Ibl, web, HardwareTier::High));
+    CHECK(!effectSupported(Effect::GpuSkinning, web));
+    CHECK(!effectSupported(Effect::VoxelGi, web));
+#endif
 }
 
 void testInterface() {
