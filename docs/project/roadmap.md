@@ -24,6 +24,9 @@ browser portability through shared FuhGLCore abstractions, not a separate engine
 
 Each item is small enough to land with a test; none changes the public API without a compatibility header.
 
+**ARM priority (2026-12-18):** the Raspberry Pi 5 is the ARM reference for the low tier. Raspberry Pi 4 work
+(measurements, Pi-4-specific tuning, acceptance) has **very low priority**, blocks nothing and may be dropped.
+
 ## Complementary game-content track (planned, 2026-12-10)
 
 The [FuhGameEngine](https://github.com/FuhMhanShu/FuhGameEngine) M3 editor

@@ -76,7 +76,7 @@ New IDs are independent of historical G-numbers; none implies a shipped feature.
 | PA-1 | Standalone seeded dungeon/room/corridor layout and modular geometry; portal compatibility, connectivity, authored overrides, mesh/material outputs and sockets | Connected valid layout for a seed corpus; deterministic hash, bounded failure on impossible constraints, independent headless preview |
 | PA-2 | Reusable standalone object families for existing Antique/Medieval/Modern profiles; extensible future era/style profiles, materials, dimensions, variants, sockets, LODs | Finite/valid mesh, era rule tests, original world behavior unchanged, representative preview lineup |
 | PA-3 | Shared AssetDatabase catalog, parameter schema/version, preview controls, commands, serialization and supported export/import | Definition round-trip, validation, stable IDs and cache invalidation; same data in graphics host and game editor |
-| PA-4 | CPU generation without GL, bounded budgets, portable deterministic paths, low-tier meshes, GL-thread publishing | GL-free tests, GL smoke, x86-64/ARM64 hashes and Pi 5 measurements; Pi 4 pending |
+| PA-4 | CPU generation without GL, bounded budgets, portable deterministic paths, low-tier meshes, GL-thread publishing | GL-free tests, GL smoke, x86-64/ARM64 hashes and Pi 5 measurements; Pi 4 optional (very low priority) |
 
 Detailed scope, staged implementation and ownership boundaries:
 [procedural game assets](../world/procedural-game-assets.md).
