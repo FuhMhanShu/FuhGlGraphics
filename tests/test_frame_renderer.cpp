@@ -5,6 +5,7 @@
 #include "test_framework.hpp"
 #include "tests.hpp"
 
+#include <fuhglgraphics/render/deferred_renderer.hpp> // WG1: gBufferPassesFor
 #include <fuhglgraphics/render/frame_renderer.hpp>
 
 #include <type_traits>
@@ -60,6 +61,13 @@ void testEffectGating() {
     CHECK(!effectSupported(Effect::GpuSkinning, info, HardwareTier::High)); // needs GL 4.3
     info.version = Version{3, 1};
     CHECK(!effectSupported(Effect::Tonemap, info, HardwareTier::Low)); // shaders are 330; 3.1 uses the GLSL variants
+    // WG1: six G-buffer targets need six draw buffers and colour attachments, else two passes
+    CHECK(gBufferPassesFor(8, 8) == 1);
+    CHECK(gBufferPassesFor(6, 8) == 1);
+    CHECK(gBufferPassesFor(4, 4) == 2);   // WebGL 2 / GLES 3.0 minimum
+    CHECK(gBufferPassesFor(8, 4) == 2);   // attachments limit too
+    CHECK(gBufferPassesFor(8, 8, 4) == 2); // forced fallback
+    CHECK(gBufferPassesFor(8, 8, 6) == 1);
 #if defined(FUHGL_GL_API_FAMILY_W2A)
     // W3b: WebGL 2 / GLES 3.0 report version() 0.0 but count as GL 3.3 (no compute effects)
     int major = -1, minor = -1;

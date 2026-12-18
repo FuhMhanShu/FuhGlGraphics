@@ -38,7 +38,28 @@ once the web SDK is on `main`.
 
 At frame 16 the demo checks the image: mean luminance > 40, less than 10 % black pixels, and sky
 present. It writes the result to `document.documentElement.dataset` (`result`, `api`, `glError`,
-`meanLum`, `sky`, `firstImageMs`, `frames`). After that the camera orbits the scene.
+`meanLum`, `sky`, `firstImageMs`, `frames`, `gbufferPasses`, `decalPixels`). After that the camera
+orbits the scene. A red decal on the terrain checks the decal pass (`decalPixels` counts its
+colour in the G-buffer albedo).
+
+## WG1: devices with four draw buffers
+
+The G-buffer has six colour targets. WebGL 2 only guarantees four draw buffers and colour
+attachments. When the device reports fewer than six (`GL_MAX_DRAW_BUFFERS`,
+`GL_MAX_COLOR_ATTACHMENTS`), the renderer draws the geometry twice: pass 0 writes albedo, normal,
+PBR and emissive; pass 1 writes motion and material ID into a second framebuffer, with the depth
+test against pass 0 and no depth writes. MSAA is off on this path. All later passes read the same
+textures as before, so the image is identical (`tests/gl_smoke_gbuffer_split.cpp` compares both
+paths: image, material IDs and motion match exactly).
+
+- Force the fallback: `renderer.setMaxGBufferDrawBuffers(4)` before `create()`, or `?gbuffer=4`
+  in the web demo URL. `renderer.gBufferPasses()` reports 1 or 2.
+- Cost: the fallback draws the geometry twice (vertex work and fragment shading of pass 1).
+- Float render targets: GLES / WebGL 2 need `EXT_color_buffer_float`. Without it `create()` fails
+  and `createError()` says why; the web demo then shows "unsupported".
+- Decals read albedo, normal and depth while writing albedo and normal. On GLES / WebGL and on the
+  fallback they read copies (`glBlitFramebuffer`) instead, because WebGL drops draws that read and
+  write the same texture.
 
 Local result in headless Chromium (SwiftShader): mean luminance 179, sky RGB 111/165/211, first
 checked image after about 9 s, no WebGL errors. On a real GPU the first image is much faster.
@@ -53,5 +74,6 @@ for all platforms:
 | G-buffer pass drew nothing: textures from the previous frame were still bound to sampler units while attached to the G-buffer FBO (WebGL feedback loop) | `releaseTextureUnits2D()` unbinds the 2D units before the G-buffer pass |
 | All effects were off: `gl::version()` is 0.0 on ES/WebGL | `effectGlLevel()` treats ES 3.0+ (WebGL 2) as GL 3.3 for effect gating; `effectSupported(e, DeviceInfo)` uses the API when it is ES |
 | Dummy shadow cube map rejected: `DEPTH_COMPONENT24` with `GL_FLOAT` | upload type `GL_UNSIGNED_INT` |
+| Decals sampled the G-buffer they wrote to (WebGL feedback loop) | read copies on GLES / WebGL (WG1) |
 
 GPU skinning (needs GL 4.3) stays off in the browser; the renderer prints one warning for it.

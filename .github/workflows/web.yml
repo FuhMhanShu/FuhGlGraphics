@@ -50,6 +50,9 @@ jobs:
             sleep 1
           done
           node tests/web/demo-smoke.mjs
+          # WG1: the same scene on the G-buffer fallback for four draw buffers (two passes)
+          node tests/web/demo-smoke.mjs 'http://127.0.0.1:8000/fuhglgraphics_web_demo.html?gbuffer=4' \
+            build-web/artifacts 2 web-demo-gbuffer4.png
       - name: Upload web build and real screenshot
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -55,12 +55,7 @@ float p6Weave(float s, float t) { // CPU twin: weaveHeight()
 #define USE_HEIGHT (uUseHeightMap == 1)
 #define USE_SIMTINT (uSimTint == 1)
 #endif
-layout(location = 0) out vec4 oAlbedo;
-layout(location = 1) out vec4 oNormal;
-layout(location = 2) out vec4 oPbr;
-layout(location = 3) out vec4 oEmissive;
-layout(location = 4) out vec2 oMotion;
-layout(location = 5) out vec4 oMatId;
+#include "gbuffer_out.glsl" // six targets, or two passes with GBUFFER_SPLIT (WG1)
 void main() {
     vec2 uv = vUV;
     vec3 N = normalize(vNormal);

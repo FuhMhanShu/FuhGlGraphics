@@ -45,6 +45,35 @@ void releaseTextureUnits2D() {
     }
     fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0);
 }
+
+// WG1: true when the device (or the cap set by setMaxGBufferDrawBuffers) cannot bind six
+// colour targets at once -> the G-buffer is drawn in two passes
+bool gbufferNeedsSplit(int cap) {
+    fuhgl::gl::GLint drawBuffers = 0, attachments = 0;
+    fuhgl::gl::functions().glGetIntegerv(fuhgl::gl::GL_MAX_DRAW_BUFFERS, &drawBuffers);
+    fuhgl::gl::functions().glGetIntegerv(fuhgl::gl::GL_MAX_COLOR_ATTACHMENTS, &attachments);
+    return fuhglgraphics::render::gBufferPassesFor(drawBuffers, attachments, cap) == 2;
+}
+
+bool isGles() {
+#if defined(FUHGL_GL_API_FAMILY_W2A)
+    return fuhgl::gl::api().es();
+#else
+    return false;
+#endif
+}
+
+// WG1: RGBA16F / RG16F colour targets — core on desktop GL 3.0+, an extension on GLES 3.0 /
+// WebGL 2 (EXT_color_buffer_float; Emscripten enables it when the browser offers it)
+bool floatTargetsRenderable() {
+#if defined(FUHGL_GL_API_FAMILY_W2A)
+    if (!fuhgl::gl::api().es()) return true;
+    return fuhgl::gl::hasExtension("GL_EXT_color_buffer_float") ||
+           fuhgl::gl::hasExtension("EXT_color_buffer_float");
+#else
+    return true; // older FuhGLCore: desktop GL only
+#endif
+}
 } // namespace
 
 namespace fuhglgraphics::render {
@@ -107,6 +136,14 @@ void registerDeferredShaderSources(fuhglgraphics::shader::ShaderLibrary& lib) {
 
 struct DeferredRenderer::Impl {
     fuhgl::Framebuffer gbuffer, resolve, output;
+    fuhgl::Framebuffer gbufferB;   ///< WG1 split fallback: motion + material ID (second geometry pass)
+    bool gbufferSplit = false;     ///< the programs below were built with GBUFFER_SPLIT
+    // WG1: decals read albedo/normal/depth while writing albedo/normal. WebGL drops such draws
+    // (feedback loop), so on GLES/WebGL and on the split fallback they read copies instead.
+    bool decalCopy = false;
+    fuhgl::Framebuffer decalFbo, decalCopyFbo;
+    fuhgl::Texture decalSrcAlbedo{fuhgl::Texture::Target::Tex2D}, decalSrcNormal{fuhgl::Texture::Target::Tex2D},
+        decalSrcDepth{fuhgl::Texture::Target::Tex2D};
     fuhgl::Renderbuffer depthMsaa;
     fuhgl::Texture texAlbedo{fuhgl::Texture::Target::Tex2D}, texNormal{fuhgl::Texture::Target::Tex2D},
         texPbr{fuhgl::Texture::Target::Tex2D}, texEmissive{fuhgl::Texture::Target::Tex2D},
@@ -181,7 +218,8 @@ DeferredRenderer& DeferredRenderer::operator=(DeferredRenderer&&) noexcept = def
 bool DeferredRenderer::create(int width, int height, int msaaSamples) {
     width_ = width;
     height_ = height;
-    msaa_ = msaaSamples > 0 ? msaaSamples : 0;
+    requestedMsaa_ = msaaSamples > 0 ? msaaSamples : 0;
+    msaa_ = requestedMsaa_;
     effectGlLevel(glMajor_, glMinor_); // W3b: WebGL 2 / GLES 3.0 count as GL 3.3
     temporal_.reset(TemporalReset::Resize);
     profiler_.create(/*useGl=*/true); // Milestone A: GPU timestamps when available
@@ -222,8 +260,9 @@ bool DeferredRenderer::createInternal() {
     constexpr std::size_t kProgramCount = sizeof(kPrograms) / sizeof(kPrograms[0]);
     std::vector<fuhgl::render::Material> keptPrograms;
     bool keptSkin = false, keptImpostor = false;
+    const bool split = gbufferNeedsSplit(maxGBufferDrawBuffers_);
     if (impl_ && impl_->programsBuilt && impl_->programLib == shaderLib_ &&
-        impl_->programGeneration == shaderLib_->generation()) {
+        impl_->programGeneration == shaderLib_->generation() && impl_->gbufferSplit == split) {
         keptPrograms.reserve(kProgramCount);
         for (ImplMaterial m : kPrograms) keptPrograms.push_back(std::move((*impl_).*m));
         keptSkin = impl_->skinProgramReady;
@@ -232,6 +271,21 @@ bool DeferredRenderer::createInternal() {
     impl_.reset();
     impl_ = std::make_unique<Impl>();
     Impl& im = *impl_;
+    createError_.clear();
+    // WG1: float render targets (emissive, motion, HDR chain) need EXT_color_buffer_float on
+    // GLES / WebGL 2; without it every RGBA16F/RG16F framebuffer is incomplete.
+    if (!floatTargetsRenderable()) {
+        createError_ = "float render targets unsupported (GLES / WebGL 2 needs EXT_color_buffer_float)";
+        std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: %s\n", createError_.c_str());
+        return false;
+    }
+    // WG1: fewer than six draw buffers -> two geometry passes; multisampled textures are not
+    // part of that path (GLES 3.0 / WebGL 2 have none), so MSAA is off there
+    gBufferSplit_ = split;
+    im.gbufferSplit = split;
+    msaa_ = split ? 0 : requestedMsaa_;
+    if (split && requestedMsaa_ > 0)
+        std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: MSAA off (G-buffer split into two passes)\n");
     internalSize(width_, height_, renderScale_, internalWidth_, internalHeight_);
     if (internalWidth_ <= 0 || internalHeight_ <= 0 || width_ <= 0 || height_ <= 0) return false;
     const int iw = internalWidth_, ih = internalHeight_;
@@ -260,7 +314,8 @@ bool DeferredRenderer::createInternal() {
         // left the MSAA G-buffer without colour attachments (found by the A4 GPU registry test)
         const fuhgl::Texture* colour[6] = {&im.texAlbedo, &im.texNormal, &im.texPbr,
                                            &im.texEmissive, &im.texMotion, &im.texMatId};
-        for (unsigned i = 0; i < 6; ++i) {
+        const unsigned count = split ? 4u : 6u; // WG1: motion + material ID go to gbufferB
+        for (unsigned i = 0; i < count; ++i) {
             if (msaa_ > 0)
                 im.gbuffer.attachTexture(static_cast<fuhgl::Framebuffer::Attachment>(fuhgl::gl::GL_COLOR_ATTACHMENT0 + i),
                                          *colour[i]);
@@ -276,7 +331,53 @@ bool DeferredRenderer::createInternal() {
     } else {
         im.gbuffer.attachTexture2D(fuhgl::Framebuffer::Attachment::Depth, im.texDepth);
     }
+    if (split) {
+        im.gbufferB.create();
+        im.gbufferB.setSize(iw, ih);
+        im.gbufferB.bind();
+        im.gbufferB.attachTexture2D(0, im.texMotion);
+        im.gbufferB.attachTexture2D(1, im.texMatId);
+        im.gbufferB.attachTexture2D(fuhgl::Framebuffer::Attachment::Depth, im.texDepth);
+        if (!im.gbufferB.isComplete()) {
+            createError_ = "second G-buffer framebuffer incomplete";
+            std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: G-buffer B incomplete (0x%x)\n", im.gbufferB.status());
+            return false;
+        }
+        im.gbuffer.bind();
+    }
+    // WG1: decal source copies (see Impl::decalCopy)
+    im.decalCopy = false;
+    if (msaa_ == 0 && (split || isGles())) {
+        auto depthTex = [&](fuhgl::Texture& t) {
+            t = fuhgl::Texture(fuhgl::Texture::Target::Tex2D);
+            t.bind();
+            t.texStorage2D(1, fuhgl::gl::GL_DEPTH_COMPONENT24, iw, ih);
+            t.setParameteri(fuhgl::gl::GL_TEXTURE_MIN_FILTER, fuhgl::gl::GL_NEAREST);
+            t.setParameteri(fuhgl::gl::GL_TEXTURE_MAG_FILTER, fuhgl::gl::GL_NEAREST);
+            t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_S, fuhgl::gl::GL_CLAMP_TO_EDGE);
+            t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_T, fuhgl::gl::GL_CLAMP_TO_EDGE);
+        };
+        makeTarget(im.decalSrcAlbedo, fuhgl::gl::GL_RGBA8, iw, ih, 0);
+        makeTarget(im.decalSrcNormal, kNormalFormat, iw, ih, 0);
+        depthTex(im.decalSrcDepth);
+        im.decalCopyFbo.create();
+        im.decalCopyFbo.setSize(iw, ih);
+        im.decalCopyFbo.bind();
+        im.decalCopyFbo.attachTexture2D(0, im.decalSrcAlbedo);
+        im.decalCopyFbo.attachTexture2D(1, im.decalSrcNormal);
+        im.decalCopyFbo.attachTexture2D(fuhgl::Framebuffer::Attachment::Depth, im.decalSrcDepth);
+        im.decalFbo.create();
+        im.decalFbo.setSize(iw, ih);
+        im.decalFbo.bind();
+        im.decalFbo.attachTexture2D(0, im.texAlbedo);
+        im.decalFbo.attachTexture2D(1, im.texNormal);
+        im.decalFbo.attachTexture2D(fuhgl::Framebuffer::Attachment::Depth, im.texDepth);
+        im.decalCopy = im.decalCopyFbo.isComplete() && im.decalFbo.isComplete();
+        if (!im.decalCopy) std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: decal copy targets incomplete\n");
+        im.gbuffer.bind();
+    }
     if (!im.gbuffer.isComplete()) {
+        createError_ = "G-buffer framebuffer incomplete";
         std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: G-buffer incomplete (0x%x)\n", im.gbuffer.status());
         return false;
     }
@@ -350,26 +451,27 @@ bool DeferredRenderer::createInternal() {
         im.impostorProgramReady = keptImpostor;
     }
     auto build = [&](fuhgl::render::Material& mat, const char* name, const char* vs, const char* fs,
-                     bool required = true) {
+                     bool required = true, bool gbufferOut = false) {
         if (!mat.create()) return false;
         fuhglgraphics::shader::ProgramDesc d;
         d.name = name;
         d.stages.push_back({fuhglgraphics::shader::Stage::Vertex, shaderLib_->source(vs), vs});
         d.stages.push_back({fuhglgraphics::shader::Stage::Fragment, shaderLib_->source(fs), fs});
+        if (split && gbufferOut) d.defines.push_back({"GBUFFER_SPLIT", ""}); // WG1
         const bool ok = shaderLib_->build(mat.program(), d);
         if (!ok && required) std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: shader '%s' failed\n", name);
         return ok;
     };
     if (!reuse) {
-    if (!build(im.gbufferMat, "gbuffer", "deferred/gbuffer.vert", "deferred/gbuffer.frag")) return false;
+    if (!build(im.gbufferMat, "gbuffer", "deferred/gbuffer.vert", "deferred/gbuffer.frag", true, true)) return false;
     // G14: skinning variant of the G-buffer pass (GLSL 430 SSBO palette) on GL >= 4.3;
     // when it fails to compile the renderer silently falls back to CPU skinning (G6)
     im.skinProgramReady = false;
     if (glMajor_ > 4 || (glMajor_ == 4 && glMinor_ >= 3))
         im.skinProgramReady = build(im.gbufferSkinMat, "gbuffer skin", "deferred/gbuffer_skin.vert",
-                                    "deferred/gbuffer.frag", false);
+                                    "deferred/gbuffer.frag", false, true);
     // P4 impostor quads (G-buffer pass); optional — without it impostor batches draw meshes
-    im.impostorProgramReady = build(im.impostorMat, "impostor", "deferred/impostor.vert", "deferred/impostor.frag", false);
+    im.impostorProgramReady = build(im.impostorMat, "impostor", "deferred/impostor.vert", "deferred/impostor.frag", false, true);
     if (im.impostorProgramReady) im.impostorMat.program().bindUniformBlock("MaterialBlock", kMaterialBlockBinding);
     // G8 decal pass (projects into gAlbedo/gNormal between geometry and lighting)
     if (!build(im.decalMat, "decal", "deferred/decal.vert", "deferred/decal.frag")) return false;
@@ -523,6 +625,11 @@ void DeferredRenderer::registerGpuResources() {
         tex(im.rEmissive, "gbuffer.resolve.emissive", C::GBuffer, g::GL_RGBA16F, iw, ih);
         tex(im.rMotion, "gbuffer.resolve.motion", C::GBuffer, g::GL_RG16F, iw, ih);
         tex(im.rMatId, "gbuffer.resolve.matid", C::GBuffer, g::GL_RGBA8, iw, ih);
+    }
+    if (im.decalCopy) { // WG1
+        tex(im.decalSrcAlbedo, "gbuffer.decal_src.albedo", C::GBuffer, g::GL_RGBA8, iw, ih);
+        tex(im.decalSrcNormal, "gbuffer.decal_src.normal", C::GBuffer, kNormalFormat, iw, ih);
+        tex(im.decalSrcDepth, "gbuffer.decal_src.depth", C::GBuffer, g::GL_DEPTH_COMPONENT24, iw, ih);
     }
     tex(im.reflColor, "reflection.color", C::Reflection, g::GL_RGBA16F, im.reflW, im.reflH);
     tex(im.reflDepth, "reflection.depth", C::Reflection, g::GL_DEPTH_COMPONENT24, im.reflW, im.reflH);
@@ -900,12 +1007,13 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     const fuhgl::gl::GLenum drawBufs[6] = {fuhgl::gl::GL_COLOR_ATTACHMENT0, fuhgl::gl::GL_COLOR_ATTACHMENT1,
                                             fuhgl::gl::GL_COLOR_ATTACHMENT2, fuhgl::gl::GL_COLOR_ATTACHMENT3,
                                             fuhgl::gl::GL_COLOR_ATTACHMENT4, fuhgl::gl::GL_COLOR_ATTACHMENT5};
-    fuhgl::gl::drawBuffers(6, drawBufs);
+    const int targetCount = gBufferSplit_ ? 4 : 6; // WG1: motion + material ID in pass 1
+    fuhgl::gl::drawBuffers(targetCount, drawBufs);
     fuhgl::gl::viewport(0, 0, internalWidth_, internalHeight_);
     const float clearZero[4] = {0.f, 0.f, 0.f, 0.f};
     const float clearAlbedo[4] = {scene.clearColor.x, scene.clearColor.y, scene.clearColor.z, 1.f};
     fuhgl::gl::clearBufferfv(fuhgl::gl::GL_COLOR, 0, clearAlbedo);
-    for (int i = 1; i < 6; ++i) fuhgl::gl::clearBufferfv(fuhgl::gl::GL_COLOR, i, clearZero);
+    for (int i = 1; i < targetCount; ++i) fuhgl::gl::clearBufferfv(fuhgl::gl::GL_COLOR, i, clearZero);
     fuhgl::gl::clear(fuhgl::gl::ClearBit::Depth);
 
     const fuhgl::math::Mat4 viewProj =
@@ -1035,6 +1143,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
                              {"MAT_NORMAL", (mask & 2u) ? "1" : "0"},
                              {"MAT_HEIGHT", (mask & 4u) ? "1" : "0"},
                              {"MAT_SIMTINT", (mask & 8u) ? "1" : "0"}};
+                if (gBufferSplit_) d.defines.push_back({"GBUFFER_SPLIT", ""}); // WG1
                 if (shaderLib_->build(v.mat.program(), d)) {
                     v.mat.program().bindUniformBlock("MaterialBlock", kMaterialBlockBinding);
                     v.state = 1;
@@ -1107,57 +1216,60 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         }
         applyScan(p, l, item.material); // P8
     };
-    for (std::size_t i = 0; i < scene.items.size(); ++i) {
-        const fuhgl::render::DrawItem& item = scene.items[i];
-        if (curWater_ && item.mesh == &curWater_->mesh()) continue; // G13: water leaves the G-buffer
-        int lodLevel = -1;
-        const fuhgl::render::Mesh* mesh =
-            fuhgl::render::resolveLodMesh(item, scene.camera->eye(), scene.lodEnabled, &lodLevel);
-        if (!mesh) continue;
-        if (lodLevel >= 0) scene.lastLodLevel = lodLevel;
-        // G14: skinned item -> skinning program (GLSL 430 palette SSBO) when enabled+supported
-        const anim::GpuSkinner* skin =
-            (skins && i < skins->size()) ? (*skins)[i] : nullptr;
-        if (skin && skin->isReady() && skinAvailable) {
-            fuhgl::Program& sp = im.gbufferSkinMat.program();
-            sp.use();
-            sp.setUniform("uViewProj", viewProj);
-            sp.setUniform("uPrevViewProj", prevViewProj);
-            sp.setUniform("uCamPos", scene.camera->eye()); // POM view ray
-            sp.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
-                                                           static_cast<float>(internalHeight_)));
-            setSpecAA(sp);
-            setItemUniforms(sp, skinLocs, item, i, 0);
-            skin->bindPalette();
-            skin->draw();
-            ++profiler_.counters().drawCalls;
-            ++profiler_.counters().instances;
-            curProg = &sp; // the plain item below re-selects its program
-            continue;
+    auto drawItems = [&]() {
+        for (std::size_t i = 0; i < scene.items.size(); ++i) {
+            const fuhgl::render::DrawItem& item = scene.items[i];
+            if (curWater_ && item.mesh == &curWater_->mesh()) continue; // G13: water leaves the G-buffer
+            int lodLevel = -1;
+            const fuhgl::render::Mesh* mesh =
+                fuhgl::render::resolveLodMesh(item, scene.camera->eye(), scene.lodEnabled, &lodLevel);
+            if (!mesh) continue;
+            if (lodLevel >= 0) scene.lastLodLevel = lodLevel;
+            // G14: skinned item -> skinning program (GLSL 430 palette SSBO) when enabled+supported
+            const anim::GpuSkinner* skin =
+                (skins && i < skins->size()) ? (*skins)[i] : nullptr;
+            if (skin && skin->isReady() && skinAvailable) {
+                fuhgl::Program& sp = im.gbufferSkinMat.program();
+                sp.use();
+                sp.setUniform("uViewProj", viewProj);
+                sp.setUniform("uPrevViewProj", prevViewProj);
+                sp.setUniform("uCamPos", scene.camera->eye()); // POM view ray
+                sp.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
+                                                               static_cast<float>(internalHeight_)));
+                setSpecAA(sp);
+                setItemUniforms(sp, skinLocs, item, i, 0);
+                skin->bindPalette();
+                skin->draw();
+                ++profiler_.counters().drawCalls;
+                ++profiler_.counters().instances;
+                curProg = &sp; // the plain item below re-selects its program
+                continue;
+            }
+            const ItemLocs* locs = nullptr;
+            fuhgl::Program& pp = plainFor(
+                featureMask(item.material, simBound && simTint && i < simTint->size() && (*simTint)[i]), locs);
+            if (curProg != &pp) {
+                pp.use();
+                curProg = &pp;
+            }
+            setItemUniforms(pp, *locs, item, i, mesh->instanceCount() > 0 ? 1 : 0);
+            mesh->draw();
+            {   // Milestone A counters (triangle estimate: indexed or plain triangle lists)
+                FrameCounters& c = profiler_.counters();
+                const std::uint64_t inst = mesh->instanceCount() > 0 ? static_cast<std::uint64_t>(mesh->instanceCount()) : 1u;
+                const std::uint64_t prims = static_cast<std::uint64_t>(mesh->indexCount() > 0 ? mesh->indexCount() : mesh->vertexCount()) / 3u;
+                ++c.drawCalls;
+                c.instances += static_cast<std::uint32_t>(inst);
+                c.triangles += prims * inst;
+            }
         }
-        const ItemLocs* locs = nullptr;
-        fuhgl::Program& pp = plainFor(
-            featureMask(item.material, simBound && simTint && i < simTint->size() && (*simTint)[i]), locs);
-        if (curProg != &pp) {
-            pp.use();
-            curProg = &pp;
-        }
-        setItemUniforms(pp, *locs, item, i, mesh->instanceCount() > 0 ? 1 : 0);
-        mesh->draw();
-        {   // Milestone A counters (triangle estimate: indexed or plain triangle lists)
-            FrameCounters& c = profiler_.counters();
-            const std::uint64_t inst = mesh->instanceCount() > 0 ? static_cast<std::uint64_t>(mesh->instanceCount()) : 1u;
-            const std::uint64_t prims = static_cast<std::uint64_t>(mesh->indexCount() > 0 ? mesh->indexCount() : mesh->vertexCount()) / 3u;
-            ++c.drawCalls;
-            c.instances += static_cast<std::uint32_t>(inst);
-            c.triangles += prims * inst;
-        }
-    }
 
+    };
+    const bool haveBatches = instanceBatches_ && !instanceBatches_->empty();
+    const bool impostorsOn = effectEnabled(Effect::Impostors) && im.impostorProgramReady;
     // --- C1: instance batches — culled per frame, one (indirect) instanced draw each ---
-    if (instanceBatches_ && !instanceBatches_->empty()) {
+    auto cullBatches = [&]() {
         // cull first: the GPU path dispatches a compute program (changes the current program)
-        const bool impostorsOn = effectEnabled(Effect::Impostors) && im.impostorProgramReady;
         // P5: Hi-Z pyramid of the occluders drawn so far (regular items) for the GPU-path batches
         const HiZPyramid* occlusion = nullptr;
         if (occlusionCullingEnabled_ && msaa_ == 0) {
@@ -1174,6 +1286,8 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
                 batch->setImpostorsActive(impostorsOn, impostors.distanceScale); // P4
                 batch->cull(viewProj, scene.camera->eye(), occlusion);
             }
+    };
+    auto drawBatches = [&]() {
         prog.use();
         curProg = &prog;
         const fuhgl::math::Mat4 identity{};
@@ -1242,6 +1356,49 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             ++c.drawCalls;
         }
         if (impBound) fuhgl::gl::enable(fuhgl::gl::Cap::CullFace);
+    };
+
+    // WG1: pass 0 writes all six targets (or albedo/normal/pbr/emissive on the split fallback)
+    drawItems();
+    if (haveBatches) {
+        cullBatches(); // once per frame: pass 1 draws the same visible set
+        drawBatches();
+    }
+    if (gBufferSplit_) {
+        // WG1 pass 1: motion + material ID into gbufferB, depth-tested against pass 0 (equal
+        // geometry and shaders -> equal depth), no depth writes
+        auto passUniform = [&](fuhgl::Program& p) {
+            p.use();
+            p.setUniform(p.uniformLocation("uGBufferPass"), 1);
+        };
+        passUniform(prog);
+        for (Impl::GbufferVariant& v : im.gbufferVariants)
+            if (v.state == 1) passUniform(v.mat.program());
+        if (skinAvailable) passUniform(im.gbufferSkinMat.program());
+        if (im.impostorProgramReady) passUniform(im.impostorMat.program());
+        curProg = nullptr;
+        im.gbufferB.bind();
+        const fuhgl::gl::GLenum bufsB[2] = {fuhgl::gl::GL_COLOR_ATTACHMENT0, fuhgl::gl::GL_COLOR_ATTACHMENT1};
+        fuhgl::gl::drawBuffers(2, bufsB);
+        fuhgl::gl::clearBufferfv(fuhgl::gl::GL_COLOR, 0, clearZero);
+        fuhgl::gl::clearBufferfv(fuhgl::gl::GL_COLOR, 1, clearZero);
+        fuhgl::gl::depthFunc(fuhgl::gl::CompareFunc::LessEqual);
+        fuhgl::gl::depthMask(false);
+        drawItems();
+        if (haveBatches) drawBatches();
+        fuhgl::gl::depthMask(true);
+        fuhgl::gl::depthFunc(fuhgl::gl::CompareFunc::Less);
+        for (fuhgl::Program* p : {&prog, skinAvailable ? &im.gbufferSkinMat.program() : &prog,
+                                  im.impostorProgramReady ? &im.impostorMat.program() : &prog}) {
+            p->use();
+            p->setUniform(p->uniformLocation("uGBufferPass"), 0);
+        }
+        for (Impl::GbufferVariant& v : im.gbufferVariants)
+            if (v.state == 1) {
+                v.mat.program().use();
+                v.mat.program().setUniform(v.mat.program().uniformLocation("uGBufferPass"), 0);
+            }
+        im.gbuffer.bind();
     }
 
     // --- P7 voxel GI: voxelize the draw items around the camera, then light the voxels ---
@@ -1343,10 +1500,30 @@ void DeferredRenderer::drawDecals(const fuhgl::render::SceneView& scene) {
 
 
     // target: the resolved FBO when MSAA (samplers need non-multisample textures), else the G-buffer
-    fuhgl::Framebuffer& target = msaa_ > 0 ? im.resolve : im.gbuffer;
-    const fuhgl::Texture& gAlbedo = msaa_ > 0 ? im.rAlbedo : im.texAlbedo;
-    const fuhgl::Texture& gNormal = msaa_ > 0 ? im.rNormal : im.texNormal;
+    fuhgl::Framebuffer& target = im.decalCopy ? im.decalFbo : msaa_ > 0 ? im.resolve : im.gbuffer;
+    const fuhgl::Texture& gAlbedo = im.decalCopy ? im.decalSrcAlbedo : msaa_ > 0 ? im.rAlbedo : im.texAlbedo;
+    const fuhgl::Texture& gNormal = im.decalCopy ? im.decalSrcNormal : msaa_ > 0 ? im.rNormal : im.texNormal;
     const fuhgl::Texture& gMatId = msaa_ > 0 ? im.rMatId : im.texMatId;
+    const fuhgl::Texture& gDepth = im.decalCopy ? im.decalSrcDepth : im.texDepth;
+    if (im.decalCopy) {
+        // WG1: copy albedo, normal and depth first; the decal pass samples the copies and writes
+        // albedo/normal through decalFbo (material ID is not attached there)
+        f.glBindFramebuffer(fuhgl::gl::GL_READ_FRAMEBUFFER, im.gbuffer.id());
+        f.glBindFramebuffer(fuhgl::gl::GL_DRAW_FRAMEBUFFER, im.decalCopyFbo.id());
+        for (int i = 0; i < 2; ++i) {
+            const fuhgl::gl::GLenum att = fuhgl::gl::GL_COLOR_ATTACHMENT0 + static_cast<fuhgl::gl::GLenum>(i);
+            f.glReadBuffer(att);
+            const fuhgl::gl::GLenum dst[2] = {i == 0 ? att : fuhgl::gl::GL_NONE, i == 1 ? att : fuhgl::gl::GL_NONE};
+            fuhgl::gl::drawBuffers(2, dst);
+            f.glBlitFramebuffer(0, 0, internalWidth_, internalHeight_, 0, 0, internalWidth_, internalHeight_,
+                                fuhgl::gl::GL_COLOR_BUFFER_BIT, fuhgl::gl::GL_NEAREST);
+        }
+        f.glBlitFramebuffer(0, 0, internalWidth_, internalHeight_, 0, 0, internalWidth_, internalHeight_,
+                            fuhgl::gl::GL_DEPTH_BUFFER_BIT, fuhgl::gl::GL_NEAREST);
+        f.glReadBuffer(fuhgl::gl::GL_COLOR_ATTACHMENT0);
+        f.glBindFramebuffer(fuhgl::gl::GL_READ_FRAMEBUFFER, 0);
+        f.glBindFramebuffer(fuhgl::gl::GL_DRAW_FRAMEBUFFER, 0);
+    }
     target.bind();
     const fuhgl::gl::GLenum decalBufs[2] = {fuhgl::gl::GL_COLOR_ATTACHMENT0, fuhgl::gl::GL_COLOR_ATTACHMENT1};
     fuhgl::gl::drawBuffers(2, decalBufs);
@@ -1360,7 +1537,7 @@ void DeferredRenderer::drawDecals(const fuhgl::render::SceneView& scene) {
     fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + 1);
     f.glBindTexture(fuhgl::gl::GL_TEXTURE_2D, gNormal.id());
     fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + 5);
-    f.glBindTexture(fuhgl::gl::GL_TEXTURE_2D, im.texDepth.id());
+    f.glBindTexture(fuhgl::gl::GL_TEXTURE_2D, gDepth.id());
     fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + 6);
     f.glBindTexture(fuhgl::gl::GL_TEXTURE_2D, gMatId.id());
 
@@ -1396,11 +1573,11 @@ void DeferredRenderer::drawDecals(const fuhgl::render::SceneView& scene) {
         im.decalBox.draw();
     }
 
-    // restore the G-buffer state (all 6 attachments + depth writes) for the next passes
+    // restore the G-buffer state (all attachments + depth writes) for the next passes
     const fuhgl::gl::GLenum allBufs[6] = {fuhgl::gl::GL_COLOR_ATTACHMENT0, fuhgl::gl::GL_COLOR_ATTACHMENT1,
                                            fuhgl::gl::GL_COLOR_ATTACHMENT2, fuhgl::gl::GL_COLOR_ATTACHMENT3,
                                            fuhgl::gl::GL_COLOR_ATTACHMENT4, fuhgl::gl::GL_COLOR_ATTACHMENT5};
-    fuhgl::gl::drawBuffers(6, allBufs);
+    if (!im.decalCopy) fuhgl::gl::drawBuffers(gBufferSplit_ ? 4 : 6, allBufs); // decalFbo has two
     fuhgl::gl::depthMask(true);
     fuhgl::Framebuffer::unbind();
 }

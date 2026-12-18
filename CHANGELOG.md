@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (WG1a: WebGL 2 baseline for the G-buffer)
+
+- `DeferredRenderer`: G-buffer fallback for devices with fewer than six draw buffers / colour attachments (WebGL 2 guarantees four): two geometry passes (albedo/normal/pbr/emissive, then motion/material ID into a second framebuffer; MSAA off). Same image as the one-pass path. `setMaxGBufferDrawBuffers()`, `gBufferPasses()`, pure `gBufferPassesFor()`; shaders share `deferred/gbuffer_out.glsl` (`GBUFFER_SPLIT`).
+- `create()` checks float render targets on GLES / WebGL 2 (`EXT_color_buffer_float`) and reports the reason in `createError()`.
+- Decals read copies of albedo/normal/depth on GLES / WebGL and on the fallback (no feedback loop).
+- Tests: `gl_smoke_gbuffer_split` (both paths match exactly), unit test for `gBufferPassesFor`; the web demo has a decal and `?gbuffer=4`, the browser smoke runs both paths.
+
 ### Added (W3b: web demo with WebGL 2)
 
 - `examples/web_demo`: the G3 demo scene (deferred renderer, TAA, tonemapping, IBL, CSM) in the browser via Emscripten and FuhGLCore's web SDK. The scene code moved to `examples/screenshot/demo_scene.hpp` and is shared with the screenshot tool.
