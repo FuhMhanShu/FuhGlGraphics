@@ -69,6 +69,14 @@ float vnoise(vec2 p) { // smooth value noise 0..1
     float c = hash12(i + vec2(0.0, 1.0)), d = hash12(i + vec2(1.0, 1.0));
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
+// Foam patches: domain-warped and with a rotated second octave, so the cells are round and
+// organic instead of the axis-aligned blocks that plain value noise gives (visible where the
+// flow axes stretch the coordinates, e.g. at a waterfall's brink).
+float foamField(vec2 S, float o) {
+    const mat2 R = mat2(0.80, -0.60, 0.60, 0.80);
+    vec2 wp = S + (vec2(vnoise(S * 1.3 + 11.0 + o), vnoise(S * 1.3 - 7.0 + o)) - 0.5) * 1.1;
+    return vnoise(wp * 2.7 + o) * 0.7 + vnoise(R * wp * 7.1 + 1.3 + o) * 0.3;
+}
 float rippleH(vec2 p) {
     return vnoise(p) * 0.55 + vnoise(p * 2.3 + 17.1) * 0.3 + vnoise(p * 5.1 - 3.7) * 0.15;
 }
@@ -187,8 +195,7 @@ void main() {
     col += uSunColor * pow(max(dot(R, uSunDir), 0.0), uGlintPower) * 1.5 * (1.0 - float(sheet) * 0.7);
 
     // --- foam / white water --------------------------------------------------------------
-    float cells = w0 * vnoise(S0 * 2.7) + w1 * vnoise(S1 * 2.7 + 5.3);
-    cells = cells * 0.7 + 0.3 * (w0 * vnoise(S0 * 7.1 + 1.3) + w1 * vnoise(S1 * 7.1 - 2.9));
+    float cells = w0 * foamField(S0, 0.0) + w1 * foamField(S1, 5.3);
     float contact = hasScene ? (1.0 - smoothstep(0.0, 0.35, thickness)) * smoothstep(0.4, 2.5, speed) * 0.7 : 0.0;
     float fa = clamp(max(max(vFoam * min(rate, 1.4), contact), lead) * uFoamStrength, 0.0, 1.0);
     float sheetA = 1.0;

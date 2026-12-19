@@ -17,6 +17,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `command::AttachSubtreeCommand` (`attachSubtree`): attaches a finished node subtree under a parent, one undo step.
 - `asset_generate` with `attach: true` now builds **one group node** (`name`, children `mesh` / `floors`, `walls`, ...) and attaches it as one undoable command; answer fields `node`, `undoable`. **Changed:** the node names of attached dungeons/caves are no longer `<name>_walls` but `<name>/walls`.
 
+### Changed (waterfall lip foam)
+
+- `flow_water.frag`: foam patches use a domain-warped field with a rotated second octave (`foamField`), so the foam at a waterfall's brink is round and flowing instead of axis-aligned blocks.
+
 ### Added (generated assets in the asset pipeline, roadmap increment PA-3b)
 
 - New module `content` (`content/generated_asset.hpp`): a `.fgasset` file (asset definition of the generator catalog) is imported by `registerGeneratedAssetImporter()` into the AssetDatabase cache as a binary glTF; `buildGeneratedAssetGlb()` makes the same bytes without a project, `readGeneratedAssetInfo()` reads typeId, instanceKey, contentHash and the complete definition back from `asset.extras.fuhglgraphics`. The importer version contains every generator version, so a generator change re-imports exactly the generated assets.
