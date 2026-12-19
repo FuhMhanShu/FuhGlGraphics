@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (effect looks / presets)
+
+- `scene/looks.hpp`: nine named looks (Clean, Cinematic, Comic, Dreamy, Rainy day, Foggy morning, Golden hour, Horror night, Retro) as a table of effect switches and parameter values. `applyLook` first resets everything any look can touch, then sets the look's values, so looks never pile up; other effects stay untouched.
+- `command::ApplyLookCommand` (one undo step, replay record `applyLook`). MCP tools `scene_apply_look` and `render_list_looks` (the catalog now has 54 tools). Editor: **Look (preset)** row at the top of the Effects tab.
+
 ### Added (Effects tab in the editor)
 
 - New **Effects** tab (index 8, `Add > Effects...`): switches for the renderer effects of the root effect stack, grouped (Look, Light and shadows, Air and weather, World and surfaces, Quality and speed) with the main parameters under each effect. Every edit is one undo step through `SetEffectEnabledCommand` / `SetEffectParamCommand` (the commands of `scene_set_effect` / `scene_set_effect_param`); the rows follow undo, redo and console changes; effects the GL version cannot run are not listed. New `tools/editor/effects_panel.*`.

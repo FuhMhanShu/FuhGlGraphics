@@ -254,6 +254,13 @@ Switches for the renderer effects of the scene (the effect stack of the root nod
 parameters of that effect (for example Bloom: threshold, strength, radius). Effects that the graphics driver cannot
 run (they need OpenGL 4.3) are not listed; *Msaa* is fixed when the window is created and has no switch.
 
+The first row, **Look (preset)**, applies a ready-made combination in one step: Clean, Cinematic, Comic, Dreamy,
+Rainy day, Foggy morning, Golden hour, Horror night, Retro. A look first resets everything that looks can touch (the
+switches and values of the look effects: tonemap, bloom, comic, fog, wetness, atmosphere ...) and then sets its own, so
+you can try one look after another without them piling up. Shadow quality, anti-aliasing, water and the other effects
+stay as they are. Fine-tune with the rows below afterwards. The list comes from the engine
+(`render_list_looks`), see [Looks](../world/effect-looks.md).
+
 Every switch and every value is one undoable command, the same as `scene_set_effect` / `scene_set_effect_param`:
 `Ctrl+Z` takes it back, the rows follow undo, redo and console changes. `Add > Effects...` opens the tab. It is
 index 8 for `--tab`.
@@ -316,7 +323,7 @@ real hardware values.
 
 ![Console tab](../images/editor/editor_console.png)
 
-A command line on the **in-process MCP catalog**: the same 50 tools an external AI client sees, running
+A command line on the **in-process MCP catalog**: the same 54 tools an external AI client sees, running
 on your document.
 
 ```text

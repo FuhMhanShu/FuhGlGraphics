@@ -5,6 +5,7 @@
 
 #include <fuhgl/math/quat.hpp>
 
+#include <fuhglgraphics/scene/looks.hpp>
 #include <fuhglgraphics/scene/serialize.hpp>
 
 namespace fuhglgraphics::command {
@@ -373,6 +374,11 @@ std::unique_ptr<Command> createSceneCommand(scene::Scene& scene, const io::Json&
             return fail("setEffectParam: missing 'name'/'value'");
         return std::make_unique<SetEffectParamCommand>(scene, node, paramName, spec.at("value"));
     }
+    if (cmd == "applyLook") {
+        scene::Node* node = findNodeByPath(scene, path);
+        if (node == nullptr) return fail("applyLook: node path '" + path + "' not found");
+        return std::make_unique<ApplyLookCommand>(scene, node, spec.find("look") ? spec.at("look").asString() : "");
+    }
     return fail("unknown command '" + cmd + "'");
 }
 
@@ -542,6 +548,51 @@ bool SetEffectParamCommand::toJson(io::Json& out) const {
     out.obj["path"] = stringJson(nodePath_);
     out.obj["name"] = stringJson(paramName_);
     out.obj["value"] = value_;
+    return true;
+}
+
+// --- ApplyLookCommand ------------------------------------------------------------------------
+
+ApplyLookCommand::ApplyLookCommand(const scene::Scene& scene, scene::Node* node, std::string lookName)
+    : scene_(&scene), node_(node), look_(std::move(lookName)) {
+    if (node != nullptr) {
+        nodePath_ = nodePath(scene, node);
+        before_ = node->effects;
+    }
+}
+
+bool ApplyLookCommand::validate(std::string* err) const {
+    if (node_ == nullptr) {
+        if (err) *err = "applyLook: no node";
+        return false;
+    }
+    if (scene::findLook(look_) == nullptr) {
+        if (err) *err = "applyLook: unknown look '" + look_ + "'";
+        return false;
+    }
+    return true;
+}
+
+bool ApplyLookCommand::execute(std::string* err) {
+    if (!validate(err)) return false;
+    if (!scene::applyLook(node_->effects, *scene::findLook(look_), err)) return false;
+    applied_ = true;
+    return true;
+}
+
+void ApplyLookCommand::undo() {
+    if (!applied_) return;
+    node_->effects = before_;
+    applied_ = false;
+}
+
+bool ApplyLookCommand::toJson(io::Json& out) const {
+    if (scene_ == nullptr || node_ == nullptr) return false;
+    out = io::Json{};
+    out.type = io::Json::Type::Object;
+    out.obj["cmd"] = stringJson(name());
+    out.obj["path"] = stringJson(nodePath_);
+    out.obj["look"] = stringJson(look_);
     return true;
 }
 

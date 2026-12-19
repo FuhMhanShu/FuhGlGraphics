@@ -87,6 +87,10 @@ scene_set_effect {"effect":"bloom","enabled":true}
 scene_set_effect_param {"param":"bloomStrength","value":0.9}
   -> {"node":"root","param":"bloomStrength","undoable":true}
 scene_set_effect {"effect":"nonsense"}    -> error: unknown effect: nonsense
+render_list_looks {}                      the looks (presets) with title, description, effects and values
+scene_apply_look {"look":"comic"}         one undo step; resets what looks touch, then sets the look
+  -> {"look":"comic","node":"root","undoable":true}
+scene_apply_look {"look":"nope"}          -> error: applyLook: unknown look 'nope'
 ```
 
 The `render_*` tools write to the same root effect stack, but are **not undoable**:

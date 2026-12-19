@@ -88,6 +88,7 @@ add_library(fuhglgraphics STATIC
     src/render/glass.cpp
     src/scene/component.cpp
     src/scene/effects.cpp
+    src/scene/looks.cpp
     src/command/command.cpp
     src/command/scene_commands.cpp
     src/command/scene_editor.cpp

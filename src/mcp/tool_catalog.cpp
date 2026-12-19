@@ -3,6 +3,7 @@
 #include "fuhglgraphics/assets/asset_database.hpp"
 #include "fuhglgraphics/command/terrain_commands.hpp"
 #include "fuhglgraphics/math/deterministic.hpp"
+#include "fuhglgraphics/scene/looks.hpp"
 #include "fuhglgraphics/scene/solid_shapes.hpp"
 #include "fuhglgraphics/weather/weather.hpp"
 #include "fuhglgraphics/world/simulation.hpp"
@@ -687,6 +688,34 @@ io::Json tSceneSetEffect(const io::Json& a, ToolHost& host, std::string* err) {
                     {"undoable", jsonBool(host.commands != nullptr)}});
 }
 
+io::Json tRenderListLooks(const io::Json& /*a*/, ToolHost& /*host*/, std::string* /*err*/) {
+    std::vector<io::Json> out;
+    for (const scene::Look& l : scene::looks()) {
+        std::vector<io::Json> fx;
+        for (render::Effect e : l.effects) fx.push_back(jsonString(render::effectName(e)));
+        std::vector<io::Json> ps;
+        for (const auto& p : l.params) ps.push_back(payload({{"param", jsonString(p.first)}, {"value", jsonNumber(p.second)}}));
+        out.push_back(payload({{"name", jsonString(l.name)}, {"title", jsonString(l.title)},
+                               {"description", jsonString(l.description)}, {"effects", jsonArray(std::move(fx))},
+                               {"params", jsonArray(std::move(ps))}}));
+    }
+    return payload({{"looks", jsonArray(std::move(out))}});
+}
+
+io::Json tSceneApplyLook(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name", "root"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    auto cmd = std::make_unique<command::ApplyLookCommand>(*host.scene, n, argStr(a, "look"));
+    if (!host.commands) {
+        if (!cmd->execute(err)) return jsonNull();
+    } else if (!host.commands->execute(std::move(cmd), err)) {
+        return jsonNull();
+    }
+    return payload({{"node", jsonString(n->name())}, {"look", jsonString(argStr(a, "look"))},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
 io::Json tSceneSetEffectParam(const io::Json& a, ToolHost& host, std::string* err) {
     if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
     scene::Node* n = findNode(*host.scene, argStr(a, "name", "root"));
@@ -975,6 +1004,11 @@ const std::vector<ToolDef>& catalog() {
          tSceneSetEffectParam, schema({{"name", prop("string", "node name (default root)")},
                                        {"param", prop("string", "parameter name (e.g. bloomThreshold, see render_get_settings)")},
                                        {"value", prop("number", "parameter value")}}, {"param"})},
+        {"scene_apply_look", "Apply an effect look (preset such as comic, cinematic, rainy, horror; see render_list_looks) to a node's effect stack (default: root) as one undoable step. Resets the effects a look can touch first, so looks do not pile up.",
+         tSceneApplyLook, schema({{"name", prop("string", "node name (default root)")},
+                                  {"look", prop("string", "look name (see render_list_looks)")}}, {"look"})},
+        {"render_list_looks", "List the effect looks (presets) with title, description, switched-on effects and parameter values.",
+         tRenderListLooks, schema({})},
         {"terrain_brush", "Brush edit on a terrain heightmap (disc at node-local x/z; modes raise|lower|flatten|set). Undoable when the host has a command stack.",
          tTerrainBrush, schema({{"name", prop("string", "terrain node name")},
                                 {"x", prop("number", "brush center x, node-local")},

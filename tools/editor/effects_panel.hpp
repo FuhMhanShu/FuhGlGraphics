@@ -34,6 +34,8 @@ public:
     /// @brief Switches one effect of the root effect stack on or off (one undo step). False when the command
     /// fails (for example an effect this GL version cannot run is refused).
     bool setEffectEnabled(render::Effect e, bool on);
+    /// @brief Applies an effect look (`scene::looks()`, for example "comic") to the root stack as one undo step.
+    bool applyLook(const std::string& name);
     /// @brief Sets one effect parameter of the root stack by its name (one undo step).
     bool setParam(const std::string& name, double value);
 
