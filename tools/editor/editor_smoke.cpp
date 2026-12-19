@@ -389,7 +389,20 @@ int main() {
         EXPECT(cp.status().rfind("ok:", 0) == 0);
         const auto depth0 = doc.editor().commands().depth();
         const auto kids0 = doc.scene().root().childCount();
+        // live preview: drawn from a private scene, nothing in the document, no undo step
+        cp.show();
+        EXPECT(cp.previewEnabled());
+        EXPECT(cp.flushPreview() && cp.previewActive() && cp.previewMeshCount() >= 1);
+        EXPECT(doc.scene().root().childCount() == kids0 && doc.editor().commands().depth() == depth0);
+        frames(app, 3); // drawn while the tab is shown
+        cp.setSeed(78); // a change replaces the preview after the delay
+        EXPECT(cp.flushPreview() && cp.previewActive());
+        cp.setPreviewEnabled(false);
+        EXPECT(!cp.previewActive() && cp.previewMeshCount() == 0);
+        cp.setPreviewEnabled(true);
+        EXPECT(cp.flushPreview());
         EXPECT(cp.create());
+        EXPECT(!cp.previewActive()); // the real asset replaces the preview
         frames(app, 2);
         const std::string made = cp.definition().generator + "_" + cp.definition().kind;
         EXPECT(doc.editor().commands().depth() == depth0 + 1); // the whole asset is one undo step
@@ -411,6 +424,7 @@ int main() {
         cp.setGenerator(cp.generatorCount() - 2); // level.dungeon
         cp.setParam("roomCount", [] { fuhglgraphics::io::Json j; j.type = fuhglgraphics::io::Json::Type::Number; j.number = 9999; return j; }());
         EXPECT(cp.status().rfind("ok:", 0) != 0);
+        EXPECT(!cp.flushPreview() && !cp.previewActive()); // an invalid definition shows no preview
         const int before = doc.scene().root().childCount();
         EXPECT(!cp.create());
         EXPECT(doc.scene().root().childCount() == before);

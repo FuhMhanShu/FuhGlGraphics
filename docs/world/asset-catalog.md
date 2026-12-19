@@ -157,7 +157,6 @@ Examples: [console cookbook](../editor/console-cookbook.md#props-and-levels-from
 
 ## Not yet (next slices)
 
-- A live preview in the Catalog tab (today the asset is created in the scene with *Create*).
 - Per-room overrides (`roomTypes`) in the dungeon definition.
 - Migration of definitions between generator versions (there is only version 1 so far).
 
