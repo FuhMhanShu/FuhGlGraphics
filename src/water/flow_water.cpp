@@ -24,7 +24,11 @@ FlowVertex flowVertex(const fuhgl::render::MeshData& mesh, std::size_t index) {
     if (o + 10 >= mesh.vertices.size()) return v;
     const float* f = mesh.vertices.data() + o;
     v.pos = {f[0], f[1], f[2]};
-    v.normal = {f[3], f[4], f[5]};
+    // curtains store the sideways position in the normal's length: |n| = 1 + edge
+    const fuhgl::math::Vec3 n{f[3], f[4], f[5]};
+    const float nl = fuhgl::math::length(n);
+    v.normal = nl > 1e-6f ? n / nl : n;
+    v.edge = std::clamp(nl - 1.f, 0.f, 1.f);
     v.velocity = {f[6], f[7], f[8]};
     v.foam = f[9];
     v.depth = f[10];
