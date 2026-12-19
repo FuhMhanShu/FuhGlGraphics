@@ -16,7 +16,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 ### Fixed (WG2a, all platforms)
 
 - `DeferredRenderer`: MSAA is turned off on GLES / WebGL 2 (no multisampled textures) with a message instead of failing with GL errors.
-- `GpuProfiler`: GPU timing needs timestamp bits (`GL_QUERY_COUNTER_BITS` of `GL_TIMESTAMP` > 0). Chrome offers `EXT_disjoint_timer_query_webgl2` but reports 0 timestamp bits, so every GPU time read 0 ms; the profiler now reports GPU timing as unavailable there.
+- `GpuProfiler`: GPU timing is off on GLES / WebGL 2 (Chrome offers `EXT_disjoint_timer_query_webgl2` but reports 0 timestamp bits, so every GPU time read 0 ms) and on desktop drivers that report 0 bits for `GL_TIMESTAMP`; CPU timing and counters are unchanged.
 - Without threads (browser build without pthreads) asset loading (`AssetDatabase::loadAsync`), world streaming (synchronous chunk mode, prototype LODs built on first use) and the thread pools of worldgen, marching cubes, creature texturing and character baking run on the calling thread instead of aborting.
 - Tests: `gl_smoke_scene` binds its normal map before uploading it; `gl_smoke_clusters` checks the 64-light UBO limit against the first 64 lights directly instead of a tonemapped brightness ratio.
 
