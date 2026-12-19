@@ -7,6 +7,14 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (generator catalog, roadmap increment PA-3a, first slice)
+
+- `procedural/asset_catalog.hpp`: the catalog of the content generators — `assetGenerators()` / `findAssetGenerator()` with kinds, generator version and typed parameters (key, type, range, default, enum values, doc) — and `AssetDefinition` (generator + kind + seed + parameters). First slice: `prop.medieval`, `prop.antique`, `prop.modern` (30 kinds each).
+- Stable identity: `assetTypeId` (`prop.medieval:chest`) and `assetInstanceKey` (`prop.medieval:chest@v1#<16 hex>`: type + generator version + hash of seed and the resolved parameters, so omitted and explicit defaults share it).
+- Validation without clamping (`validateAssetDefinition`; errors name the key: `params.scale: 9 is above the maximum 4`), `resolveAssetParams`, `assetDefinitionStale`, `generateAsset` (same `contentHash` as calling the generator directly).
+- Strict JSON definition (`assetDefinitionToJson/FromJson/ToString/FromString`; file layout `fuhglgraphics.asset`, `formatVersion` 1; the written file is complete).
+- Tests: `tests/test_asset_catalog.cpp` (all 90 kinds round-trip and match the generators). Docs: [asset catalog](docs/world/asset-catalog.md), content-track plan, feature index, roadmap.
+
 ### Added (MCP: `procedural_worldgen` with saved params)
 
 - `procedural_worldgen` takes `params` — the saved-world format of `worldgen_json.hpp` (the whole file or just its `params` object) — instead of the individual arguments; mixing the two is an error that names the argument, a bad file an error that names the key (`params.wrldSize: unknown parameter`). `attach`, `name`, `parent` and the human/creature arguments still apply next to it. A file saved by an older world version loads with a `warning` in the result.

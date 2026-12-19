@@ -17,13 +17,15 @@ Large parts of the plan are implemented; the sections below keep the original pl
 | PA-2 era objects (first families) | **implemented** | [game assets](game-assets.md) |
 | PA-2b standalone medieval props | **implemented** | [medieval props](medieval-props.md) |
 | PA-2c/PA-2d standalone antique and modern props (30 kinds per era) | **implemented** | [period props](period-props.md) |
-| PA-3 content catalog, editor integration, export (plan section below) | **open** | — |
+| PA-3a generator catalog: stable IDs, versions, validated parameters, definition JSON (first slice: the 90 props) | **implemented** | [asset catalog](asset-catalog.md) |
+| PA-3 rest: dungeon/cave in the catalog, AssetDatabase cache, export, editor/MCP commands (plan section below) | **open** | — |
 | PA-4 performance, determinism and compatibility measurements | partly (GL-free tests, GL 3.1 previews) | — |
 
 Naming note: the shipped "PA-3a … PA-3f" features (weathering, overgrowth, ruins, cave streams,
 cave fauna, grown villages; see the [changelog](../../CHANGELOG.md) and
 [Tutorial 8](../tutorials/08-grow-a-world.md)) reused the PA-3 number for "the grown world". They are
-*not* the catalog/editing/export work that the PA-3 section of this plan describes, which is still open.
+*not* the catalog/editing/export work that the PA-3 section of this plan describes; its first slice (the generator
+catalog, roadmap increment PA-3a) is now in [asset catalog](asset-catalog.md), the rest is still open.
 
 ## Responsibilities
 

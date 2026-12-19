@@ -137,7 +137,8 @@ The `fuhglgraphics_gl_smoke_antique_lineup`, `_modern_lineup` and
 
 Shapes are stylized and inspired by the periods; they are not reconstructions.
 Glass is opaque, because the forward preview has no transparency. There are no
-textures and no catalog registration. The medieval API and its output are
+textures. All three prop generators are registered in the [generator catalog](asset-catalog.md) (stable IDs, versions,
+validated parameters, JSON definitions). The medieval API and its output are
 unchanged: content hashes are identical, and `MedievalPropData` now derives
 from `PropAsset`.
 
