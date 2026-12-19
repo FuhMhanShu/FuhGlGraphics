@@ -60,3 +60,6 @@ __pycache__/
 # Render output of tools/render_demos.sh and tools/render_showcase.sh
 demo_out/
 showcase_out/
+
+# W3b browser test dependency
+tests/web/node_modules/

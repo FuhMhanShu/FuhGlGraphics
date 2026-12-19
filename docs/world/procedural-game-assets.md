@@ -130,7 +130,7 @@ slots, CPU LODs and existing low-tier rendering mechanisms. GL 3.1 forward
 and normal desktop rendering receive compatible geometry; never require
 compute for the content itself. Use GL-free fixed-seed tests and headless
 smoke/screenshot regression; measure generation time, triangles, memory and
-draw calls on x86-64/ARM64 and actual Pi 5. Pi 4 measurements remain open.
+draw calls on x86-64/ARM64 and actual Pi 5. Pi 4 measurements are optional (very low priority).
 
 ## Delivery order
 

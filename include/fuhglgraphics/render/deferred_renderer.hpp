@@ -89,6 +89,14 @@ namespace fuhglgraphics::render {
 /// @brief Texture unit of the optional sky cubemap in the lighting pass. 16 because the
 /// F46 shadow kit occupies units 11..15 (moments 2D/array, point cube depth/moments,
 /// scene depth); FuhGLCore's built-in pipelines use units 3..10.
+/// @brief WG1: geometry passes the G-buffer needs: 1 when the device can bind all six targets
+/// (GL_MAX_DRAW_BUFFERS and GL_MAX_COLOR_ATTACHMENTS >= 6, optionally capped by `cap` > 0),
+/// else 2 (four targets, then motion + material ID). Pure; unit-tested.
+inline int gBufferPassesFor(int maxDrawBuffers, int maxColorAttachments, int cap = 0) {
+    int n = maxDrawBuffers < maxColorAttachments ? maxDrawBuffers : maxColorAttachments;
+    if (cap > 0 && cap < n) n = cap;
+    return n >= 6 ? 1 : 2;
+}
 inline constexpr int kTextureUnitSkyCube = 16;
 
 /// @brief 12d: G-buffer pass-local unit for the live simulation field atlas. Unit 2 is free
@@ -163,6 +171,18 @@ public:
     int width() const override { return width_; }
     int height() const override { return height_; }
     int msaaSamples() const { return msaa_; }
+    /// @brief WG1: caps the draw buffers the G-buffer may use (0 = the device limit, the
+    /// default). The six G-buffer targets need GL_MAX_DRAW_BUFFERS and GL_MAX_COLOR_ATTACHMENTS
+    /// >= 6; below that (WebGL 2 guarantees only four) the geometry is drawn in two passes
+    /// (albedo/normal/pbr/emissive, then motion/material ID; MSAA is off). The image is the same.
+    /// Takes effect at the next create()/resize(); also forces the fallback for tests.
+    void setMaxGBufferDrawBuffers(int n) { maxGBufferDrawBuffers_ = n > 0 ? n : 0; }
+    int maxGBufferDrawBuffers() const { return maxGBufferDrawBuffers_; }
+    /// @brief Geometry passes per frame for the G-buffer: 1, or 2 on the WG1 fallback.
+    int gBufferPasses() const { return gBufferSplit_ ? 2 : 1; }
+    /// @brief WG1: why the last create() failed ("" after a successful create), e.g. missing
+    /// float render targets (EXT_color_buffer_float) on GLES / WebGL 2.
+    const std::string& createError() const { return createError_; }
     /// @brief Internal (pre-upscale) resolution = output size * renderScale.
     /// @brief Statistics of the last clustered-lighting build (zeros while it is off or unused).
     struct ClusterStats {
@@ -767,6 +787,10 @@ private:
     void gate(Effect e, bool& flag);
 
     int width_ = 0, height_ = 0, msaa_ = 0;
+    int maxGBufferDrawBuffers_ = 0; ///< WG1: 0 = device limit
+    bool gBufferSplit_ = false;     ///< WG1: two geometry passes (fewer than six draw buffers)
+    int requestedMsaa_ = 0;         ///< MSAA asked for in create() (the split fallback turns it off)
+    std::string createError_;
     int internalWidth_ = 0, internalHeight_ = 0;
     ClusterStats clusterStats_;
     float renderScale_ = 1.f;

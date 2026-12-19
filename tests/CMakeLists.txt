@@ -96,6 +96,13 @@ target_link_libraries(fuhglgraphics_gl_smoke_render PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_render COMMAND fuhglgraphics_gl_smoke_render)
 set_tests_properties(fuhglgraphics_gl_smoke_render PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 
+# Headless WG1 smoke test (label "gl_context"): G-buffer fallback for fewer than six draw
+# buffers (two geometry passes) against the one-pass path. Skips (exit code 77) without GL >= 3.3.
+add_executable(fuhglgraphics_gl_smoke_gbuffer_split gl_smoke_gbuffer_split.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_gbuffer_split PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_gbuffer_split COMMAND fuhglgraphics_gl_smoke_gbuffer_split)
+set_tests_properties(fuhglgraphics_gl_smoke_gbuffer_split PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
 # Headless GL smoke test for the G9 scene graph (label "gl_context"): builds a
 # scene::Scene, fills a FrameData, applies the merged effects to the G3 renderer
 # and verifies frame contents + pixels. Skips (exit code 77) without GL >= 3.3.

@@ -39,7 +39,7 @@
 
 namespace fuhgl::render {
 class CascadeShadowMap;
-struct Light;
+class Light;
 }
 namespace fuhglgraphics::shader {
 class ShaderLibrary;

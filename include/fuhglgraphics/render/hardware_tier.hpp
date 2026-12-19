@@ -55,7 +55,7 @@ inline bool effectAllowedOnTier(Effect e, HardwareTier tier) {
 /// @brief GL version AND tier: can this device run the effect at this tier? (F39 version gate plus the
 /// tier cut-off.) The tier argument is what the app chose to run, not necessarily what was detected.
 inline bool effectSupported(Effect e, const fuhgl::gl::DeviceInfo& info, HardwareTier tier) {
-    return effectAllowedOnTier(e, tier) && effectSupported(e, info.version.major, info.version.minor);
+    return effectAllowedOnTier(e, tier) && effectSupported(e, info);
 }
 
 } // namespace fuhglgraphics::render
