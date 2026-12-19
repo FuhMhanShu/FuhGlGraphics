@@ -3013,6 +3013,10 @@ void DeferredRenderer::drawBloom(fuhgl::render::RenderGraph::PassContext& ctx) {
         p.setUniform("uRadius", bloomRadius);
         p.setUniform("uTexel", fuhgl::math::Vec2(1.f / static_cast<float>(internalWidth_),
                                                   1.f / static_cast<float>(internalHeight_)));
+        // lightning glare: wide halo around the (very hot) bolt, strength follows the flash
+        const float glare = (on && curWeather_ && effectEnabled(Effect::Lightning)) ? curWeather_->lightningFlash() : 0.f;
+        p.setUniform("uGlare", glare);
+        p.setUniform("uGlareRadius", 0.07f * static_cast<float>(internalHeight_));
     });
 }
 

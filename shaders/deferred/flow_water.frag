@@ -15,6 +15,7 @@ in float vFoam;
 in float vDepth;
 in float vFallTime;
 in float vAcross;
+in float vEdge;      // curtains: 0 middle .. 1 side edge
 uniform int uIsCurtain;
 uniform float uFlowRate;
 uniform float uCurtainFront;
@@ -96,6 +97,15 @@ void main() {
         if (cov < 0.5) discard;
         lead = 1.0 - smoothstep(0.0, 0.35, uCurtainFront - vFallTime); // the leading edge is white
         if (uCurtainTail > 0.0) lead = max(lead, 1.0 - smoothstep(0.0, 0.25, vFallTime - uCurtainTail));
+    }
+    // frayed side edges: the sheet breaks up into ragged rivulets, more so lower down
+    float sideFray = 1.0;
+    if (uIsCurtain == 1) {
+        float rag = vnoise(vec2(vFallTime * 2.6 + vAcross * 0.35, vAcross * 1.7)) * 0.6 +
+                    vnoise(vec2(vFallTime * 7.0, vAcross * 4.3 + 9.1)) * 0.4;
+        float cut = 1.0 - (0.10 + 0.24 * min(vFallTime * 1.4, 1.0)) * rag * 1.6;
+        if (vEdge > cut) discard;
+        sideFray = 1.0 - smoothstep(cut - 0.14, cut, vEdge);
     }
     float rate = clamp(uFlowRate, 0.0, 2.0);
     vec2 uv = gl_FragCoord.xy / uResolution;
@@ -181,27 +191,44 @@ void main() {
     cells = cells * 0.7 + 0.3 * (w0 * vnoise(S0 * 7.1 + 1.3) + w1 * vnoise(S1 * 7.1 - 2.9));
     float contact = hasScene ? (1.0 - smoothstep(0.0, 0.35, thickness)) * smoothstep(0.4, 2.5, speed) * 0.7 : 0.0;
     float fa = clamp(max(max(vFoam * min(rate, 1.4), contact), lead) * uFoamStrength, 0.0, 1.0);
-    float th = 1.0 - fa;
-    float foam = fa > 0.001 ? smoothstep(th - 0.18, th + 0.08, cells + 0.15 * fa) : 0.0;
+    float sheetA = 1.0;
+    cells = clamp((cells - 0.5) * 1.8 + 0.5, 0.0, 1.0); // more contrast: patches, not a white blanket
+    float th = 1.0 - fa * 0.75;
+    float foam = fa > 0.001 ? smoothstep(th - 0.22, th + 0.22, cells + 0.05 * fa) : 0.0;
     vec3 skyAmb = (uSkyTop + uSkyBottom) * 0.5 * uSkyScale + uAmbient;
     vec3 foamRad = uFoamColor * (uSunColor * 0.07 * max(dot(N0, uSunDir), 0.25) + skyAmb * 0.7) * uFoamLight;
     if (!sheet) {
-        col = mix(col, foamRad, foam * 0.95);
+        col = mix(col, foamRad, foam * 0.92);
     } else {
-        // a falling sheet: long streaks along the fall (glassy at the lip, white and torn
-        // toward the pool), gaps showing the darkened rock behind the water
-        vec2 A0 = vec2(S0.x * 0.22, S0.y * 3.2), A1 = vec2(S1.x * 0.22, S1.y * 3.2 + 7.7);
-        float st = w0 * vnoise(A0) + w1 * vnoise(A1);
-        st = st * 0.7 + 0.3 * (w0 * vnoise(A0 * vec2(1.7, 2.9) + 3.1) + w1 * vnoise(A1 * vec2(1.7, 2.9) - 1.9));
+        // A falling sheet = many rivulets stretched along the fall. Glassy and see-through
+        // at the lip, then more and more aerated: white streaks with torn gaps that show
+        // the dark rock behind. Three bands of streaks (coarse ribs, mid, fine), the
+        // lateral coordinate wanders with the fall so nothing is ruler-straight.
+        float wobL = vnoise(vec2(S0.x * 0.35, S0.y * 0.6)) - 0.5;
+        float wobL1 = vnoise(vec2(S1.x * 0.35 + 4.0, S1.y * 0.6)) - 0.5;
+        float wob = (w0 * wobL + w1 * wobL1) * 0.9;
+        vec2 A0 = vec2(S0.x * 0.20, S0.y * 2.2 + wob), A1 = vec2(S1.x * 0.20, S1.y * 2.2 + wob + 7.7);
+        float coarse = w0 * vnoise(A0 * vec2(1.0, 0.45)) + w1 * vnoise(A1 * vec2(1.0, 0.45) + 2.0);
+        float mid = w0 * vnoise(A0) + w1 * vnoise(A1);
+        float fine = w0 * vnoise(A0 * vec2(1.6, 3.1) + 3.1) + w1 * vnoise(A1 * vec2(1.6, 3.1) - 1.9);
+        float st = 0.35 * coarse + 0.40 * mid + 0.25 * fine;
+        st = clamp((st - 0.5) * 1.9 + 0.5, 0.0, 1.0); // the averaged bands are flat: add contrast
         float aer = clamp(max(vFoam * min(rate, 1.4), lead), 0.0, 1.0);
-        float white = smoothstep(0.7 - 0.4 * aer, 0.9 - 0.22 * aer, st + 0.12 * cells);
-        vec3 glass = mix(col, refr * 0.55 + body * 0.25 * uFoamLight, 0.35);
-        col = mix(glass, foamRad * (0.72 + 0.42 * st), white);
+        // water mass: dense at the lip, increasingly torn lower down
+        float dens = smoothstep(0.22 + 0.08 * aer, 0.52, st + 0.30 * (1.0 - aer));
+        float white = smoothstep(0.66 - 0.20 * aer, 0.92 - 0.14 * aer, st + 0.14 * cells);
+        vec3 glass = mix(col, refr * 0.6 + body * 0.35 * uFoamLight, 0.45);
+        // the sheet is lit from within and shows a faint rim where it is seen edge-on
+        float rim = pow(1.0 - clamp(abs(dot(N0, V)), 0.0, 1.0), 2.0);
+        vec3 shade = mix(vec3(0.62, 0.72, 0.80), vec3(1.0), white); // thin water is grey-blue, only dense water is white
+        col = mix(glass, foamRad * shade * (0.70 + 0.42 * st) + rim * skyAmb * 0.25, clamp(white + 0.35 * dens * aer, 0.0, 1.0));
+        sheetA = clamp(0.88 * dens * (0.50 + 0.50 * aer) + 0.14 * white, 0.0, 1.0) * sideFray;
+        sheetA *= smoothstep(0.0, 0.10, vFallTime) * 0.6 + 0.4; // fade in right at the lip
     }
 
     // fog, then the soft bank edge
     if (uFogDensity > 0.0) col = mix(col, uFogColor, 1.0 - exp(-uFogDensity * dWater));
     float edge = hasScene ? smoothstep(0.0, uEdgeFade, thickness) : 1.0;
-    if (sheet) edge = max(edge, 0.85);
+    if (sheet) edge = sheetA;
     FragColor = vec4(mix(sceneCol, col, edge), 1.0);
 }

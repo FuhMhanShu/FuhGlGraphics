@@ -29,6 +29,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - `asset_catalog.hpp`: `level.dungeon` and `level.cave` join the catalog (single kind `level`; every `DungeonLevelParams` / `CaveLevelParams` field except the dungeon room-type overrides as a typed parameter with the generator's range). New `AssetOutput` and `generateAsset` overloads for `DungeonLevel&` and `CaveLevel&`; the cross-parameter rules of the generators (room count versus grid, portal versus wall height, corridor versus interior, radii, spacing, cutaway) are checked with their messages. Tests extended.
 
+### Changed (lightning and waterfall look)
+
+- `weather::makeLightningBolt`: no longer an L-system tree (a tangle of thick tubes) but a jagged main channel made by midpoint displacement with thin forks that taper to a point (and sub-forks); white-hot channel, bluish forks. Same signature, deterministic per seed.
+- Waterfall curtains (`flow_water.frag`): glassy and see-through at the lip, increasingly aerated further down, three bands of streaks with a wandering lateral coordinate, torn gaps that show the rock behind, frayed side edges. The sideways position is stored in the curtain normal's length (`|n| = 1 + edge`); `water::FlowVertex::edge` decodes it and `flowVertex()` returns a unit normal.
+- Lightning glare (`bloom.frag`, `uGlare`): while a strike is active the bloom pass adds a wide blue-white halo around very hot pixels (the emissive bolt), scaled by `WeatherSystem::lightningFlash()`; needs `Effect::Bloom` + `Effect::Lightning`.
+- Rapids / plunge-pool foam is patchy (contrast-boosted foam cells, softer threshold) instead of a white blanket.
+
 ### Added (generator catalog, roadmap increment PA-3a, first slice)
 
 - `procedural/asset_catalog.hpp`: the catalog of the content generators — `assetGenerators()` / `findAssetGenerator()` with kinds, generator version and typed parameters (key, type, range, default, enum values, doc) — and `AssetDefinition` (generator + kind + seed + parameters). First slice: `prop.medieval`, `prop.antique`, `prop.modern` (30 kinds each).

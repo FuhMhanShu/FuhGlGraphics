@@ -108,7 +108,7 @@ abgedeckt.
 
 ```cpp
 fuhgl::render::Mesh boltMesh;
-boltMesh.setMeshData(weather::makeLightningBolt(seed, ws.lightningDirection(), 60.f)); // G26-L-System
+boltMesh.setMeshData(weather::makeLightningBolt(seed, ws.lightningDirection(), 60.f)); // Zickzack-Kanal + Gabelungen
 // als MeshEntry mit HDR-emissiver Farbe anhängen, solange ws.lightningFlash() > 0 — Bloom (G17) fängt es auf
 ```
 

@@ -107,7 +107,7 @@ target type, params, time of day, day length, latitude). CPU twins of the proced
 
 ```cpp
 fuhgl::render::Mesh boltMesh;
-boltMesh.setMeshData(weather::makeLightningBolt(seed, ws.lightningDirection(), 60.f)); // G26 L-system
+boltMesh.setMeshData(weather::makeLightningBolt(seed, ws.lightningDirection(), 60.f)); // jagged channel + forks
 // attach as a MeshEntry with a HDR emissive color while ws.lightningFlash() > 0 — bloom (G17) picks it up
 ```
 

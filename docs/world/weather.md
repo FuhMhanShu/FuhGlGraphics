@@ -22,7 +22,7 @@ weather system with time-based transitions:
 | Clouds / fog volume | G21 `Effect::VolumetricFog` (`volumetricCloudiness`, height falloff, HG phase) | weather-driven coverage/density so clouds thicken before rain |
 | Rain streaks + splashes | G5 `particles::ParticleSystem` (GPU compute ≥ 4.3, CPU fallback) | rain emitter preset, count/intensity driven by `rainIntensity`, wind vector |
 | Wet ground / puddles while raining | G22 `Effect::Wetness` (`wetnessAmount`, puddle mask, SSR boost) | `wetnessAmount` coupled to `rainIntensity` (with its own lag so ground dries after the rain stops) |
-| Lightning bolt geometry | G26 `procedural::LSystem` (branching turtle → tapered cylinders) | emissive bolt mesh per strike + point-light flash + sky flash (bloom picks it up) |
+| Lightning bolt geometry | midpoint-displaced zigzag main channel + thin forks that end in a point (tapered tubes) | emissive bolt mesh per strike + point-light flash + sky flash (bloom picks it up) |
 | Cloud/rain noise | G24 `procedural::Noise` (fBm, ridged, domain warp, seeded) | shared 2D/3D cloud field, wind-scrolled UVs |
 | Scene wiring | G9 `scene::Scene`/`FrameData`, per-node `Effects`/`EffectParams` | `scene::WeatherComponent` → `FrameData::weather` → `DeferredRenderer::render(..., weather)` |
 | Persistence | G19 `scene/serialize.hpp` (Scene ↔ JSON) | weather state (type, params, time of day, seed) in the scene JSON |
@@ -55,7 +55,7 @@ transitions.**
    to the sky and volumetric passes, a procedural-sky branch in the lighting pass for
    background pixels (G-buffer depth == far) that replaces the sky cubemap when
    `Effect::Sky` is on (cubemap stays as fallback/off), and lightning = flash uniform +
-   temporary point light + optional emissive L-system bolt mesh. Rain uses the existing
+   temporary point light + optional emissive bolt mesh. Rain uses the existing
    G5 particle pass; wetness the existing G22 lighting-pass block.
 5. Scene integration: `scene::WeatherComponent` holding a `WeatherSystem`;
    `Scene::fillFrame()` copies it into `FrameData::weather`;
@@ -121,7 +121,7 @@ derived:     sunDirection/sunColor/sunIntensity, ambient*, EffectParams mapping,
       (`max(wetnessAmount, weather.wetness)`); `tests/gl_smoke_weather.cpp` rain on/off.
 - [x] **A6 — Thunderstorm**: `Effect::Lightning`, seeded flash schedule, point-light
       flash (temporary light appended to the frame copy in `render()`) + sky flash uniform
-      (`uLightningFlash`) + optional G26 L-system emissive bolt mesh
+      (`uLightningFlash`) + optional emissive bolt mesh (jagged channel + forks)
       (`weather::makeLightningBolt(seed, dir, length)`); unit test on the schedule + bolt
       mesh, gl_smoke on a flash frame (brightness spike).
 - [x] **A7 — Scene wiring**: `scene::WeatherComponent` → `FrameData::weather` →

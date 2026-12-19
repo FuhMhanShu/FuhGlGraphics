@@ -11,7 +11,9 @@
 #include <fuhglgraphics/render/sky.hpp>
 #include <fuhglgraphics/scene/effects.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace {
 
@@ -289,24 +291,40 @@ void testLightningBolt() {
     CHECK(m1.vertices.size() % 11 == 0);
     CHECK(m1.vertices == m2.vertices); // deterministic per seed
     CHECK(m3.vertices != m1.vertices); // another seed -> another bolt
-    // bolt along -Y: spans downward, root near the origin
+    // bolt along -Y: the main channel spans the full length downward, root near the origin
     float minY = 1e9f, maxY = -1e9f;
     for (std::size_t i = 0; i + 10 < m1.vertices.size(); i += 11) {
         minY = std::min(minY, m1.vertices[i + 1]);
         maxY = std::max(maxY, m1.vertices[i + 1]);
     }
-    CHECK(minY < -15.f && maxY < 5.f);
-    // bolt along +X spans x instead (stem ~ 4 * length/6 = 26 along the main axis)
-    const auto mx = makeLightningBolt(42u, {1.f, 0.f, 0.f}, 40.f);
-    float maxX = -1e9f, spanY = 0.f;
-    float minY2 = 1e9f, maxY2 = -1e9f;
-    for (std::size_t i = 0; i + 10 < mx.vertices.size(); i += 11) {
-        maxX = std::max(maxX, mx.vertices[i]);
-        minY2 = std::min(minY2, mx.vertices[i + 1]);
-        maxY2 = std::max(maxY2, mx.vertices[i + 1]);
+    CHECK(minY < -38.f && minY > -42.f && maxY < 1.f);
+    // a lightning channel is thin (a few dm at most) and jagged: lots of segments, not a plain
+    // tube, and a few forks on top of the main channel
+    float maxR = 0.f;
+    for (std::size_t i = 0; i + 10 < m1.vertices.size(); i += 11)
+        maxR = std::max(maxR, std::sqrt(m1.vertices[i] * m1.vertices[i] + m1.vertices[i + 2] * m1.vertices[i + 2]));
+    CHECK(m1.vertexCount() > 5u * 100u);          // >= 100 rings along the main channel alone
+    CHECK(maxR > 0.5f && maxR < 25.f);           // wanders sideways, but stays a bolt
+    // every seed's bolt is a connected strike from the root to the ground (tip at full length)
+    for (std::uint32_t seed : {1u, 7u, 42u, 99u}) {
+        const auto mb = makeLightningBolt(seed, {0.f, -1.f, 0.f}, 40.f);
+        float lo = 1e9f;
+        for (std::size_t i = 0; i + 10 < mb.vertices.size(); i += 11) lo = std::min(lo, mb.vertices[i + 1]);
+        CHECK(lo < -38.f);
     }
-    spanY = maxY2 - minY2;
-    CHECK(maxX > 15.f && spanY < 30.f);
+    // bolt along +X spans x instead
+    const auto mx = makeLightningBolt(42u, {1.f, 0.f, 0.f}, 40.f);
+    float maxX = -1e9f;
+    for (std::size_t i = 0; i + 10 < mx.vertices.size(); i += 11) maxX = std::max(maxX, mx.vertices[i]);
+    CHECK(maxX > 38.f);
+    // all indices valid, normals unit length
+    bool idxOk = true, nOk = true;
+    for (unsigned idx : m1.indices) idxOk = idxOk && idx < m1.vertexCount();
+    for (std::size_t i = 0; i + 10 < m1.vertices.size(); i += 11) {
+        const float* v = m1.vertices.data() + i;
+        nOk = nOk && std::fabs(std::sqrt(v[3] * v[3] + v[4] * v[4] + v[5] * v[5]) - 1.f) < 1e-3f;
+    }
+    CHECK(idxOk && nOk);
 }
 
 void testExposureVolumetricMapping() {
