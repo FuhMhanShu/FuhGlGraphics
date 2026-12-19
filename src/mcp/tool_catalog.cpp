@@ -1189,6 +1189,13 @@ const std::vector<ToolDef>& catalog() {
                                   {"spawnHair", prop("boolean", "strand hair on humans (default true)")},
                                   {"minSpacing", prop("number", "min distance between two placements (default 2)")},
                                   {"name", prop("string", "name of the life node (default <world>_life)")}})},
+        {"asset_catalog", "PA-3a: lists the generator catalog — every generator (props of three eras, dungeon and cave levels) with its id, version, kinds and typed parameters (type, range, default, enum values, one line of documentation). `generator` returns just one. Build the `definition` of asset_generate from it.",
+         tAssetCatalog, schema({{"generator", prop("string", "only this generator id, e.g. prop.medieval, level.dungeon (default: all)")}}, {})},
+        {"asset_generate", "PA-3a: generates one asset from a definition {generator, kind, seed, params} (the catalog's file layout; params hold only what differs from the defaults). Strict: an unknown key, wrong type or out-of-range value is an error that names the key. The result carries typeId, instanceKey (cache key), contentHash, the complete definition (to store), `stale` (older generator version) and statistics; attach:true adds the geometry as nodes (props: one mesh at LOD 0; levels: floors/walls/trim/ceilings or rock/floor/stones/formations/water/flow/crystals/fungi).",
+         tAssetGenerate, schema({{"definition", prop("object", "asset definition: {generator, kind, seed?, generatorVersion?, params?}; see asset_catalog for generators, kinds and parameters")},
+                                 {"attach", prop("boolean", "attach the geometry as scene nodes")},
+                                 {"name", prop("string", "node name prefix (default <generator>_<kind>)")}, {"parent", prop("string", "parent node")},
+                                 {"translation", arrProp("number", "[x,y,z]")}}, {"definition"})},
     };
     return tools;
 }

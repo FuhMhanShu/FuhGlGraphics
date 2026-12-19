@@ -1114,6 +1114,93 @@ void testAssetTools() {
     fs::remove_all(root, ec);
 }
 
+bool hasNode(const scene::Node& n, const std::string& name) {
+    if (n.name() == name) return true;
+    for (const auto& c : n.children())
+        if (hasNode(*c, name)) return true;
+    return false;
+}
+
+void testCatalogTools() {
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    std::vector<std::unique_ptr<fuhgl::render::Mesh>> arena;
+    std::vector<std::unique_ptr<fuhgl::render::MeshData>> dataArena;
+    host.meshArena = &arena;
+    host.meshDataArena = &dataArena;
+    std::string err;
+
+    // asset_catalog: everything, or one generator
+    io::Json all = mcp::callTool("asset_catalog", jsonObject({}), host, &err);
+    CHECK(all.at("generators").arr.size() == 5 && all.at("formatVersion").asInt() == 1);
+    io::Json one = mcp::callTool("asset_catalog", obj({{"generator", jsonString("prop.modern")}}), host, &err);
+    CHECK(one.at("generators").arr.size() == 1);
+    const io::Json& g = one.at("generators").arr[0];
+    CHECK(g.at("id").asString() == "prop.modern" && g.at("output").asString() == "prop" && g.at("kinds").arr.size() == 30);
+    bool sawWood = false, sawScale = false;
+    for (const io::Json& p : g.at("params").arr) {
+        if (p.at("key").asString() == "wood") sawWood = p.at("type").asString() == "enum" && p.at("values").arr.size() == 3 && p.at("default").asString() == "oak";
+        if (p.at("key").asString() == "scale") sawScale = p.at("min").asNumber() == 0.25 && p.at("max").asNumber() == 4 && p.at("default").asNumber() == 1;
+    }
+    CHECK(sawWood && sawScale);
+    CHECK(mcp::callTool("asset_catalog", obj({{"generator", jsonString("prop.martian")}}), host, &err).isNull() &&
+          err.find("generator: unknown 'prop.martian'") != std::string::npos);
+
+    // asset_generate: a prop; the stored definition generates the same asset again
+    const io::Json propDef = obj({{"generator", jsonString("prop.medieval")}, {"kind", jsonString("chest")},
+                                  {"seed", jsonNumber(7)}, {"params", obj({{"wear", jsonNumber(0.6)}})}});
+    io::Json r = mcp::callTool("asset_generate", obj({{"definition", propDef}}), host, &err);
+    CHECK(r.at("typeId").asString() == "prop.medieval:chest" && r.at("output").asString() == "prop");
+    CHECK(r.at("instanceKey").asString().rfind("prop.medieval:chest@v1#", 0) == 0);
+    CHECK(r.at("contentHash").asString().size() == 16 && !r.at("stale").asBool(true));
+    CHECK(r.at("lods").asInt() == 3 && r.at("mesh").at("triangles").asInt() > 0);
+    CHECK(r.at("definition").at("params").at("wear").asNumber() == 0.6 && r.at("definition").at("params").size() == 7);
+    CHECK(!r.contains("attached"));
+    const io::Json again = mcp::callTool("asset_generate", obj({{"definition", r.at("definition")}}), host, &err);
+    CHECK(again.at("contentHash").asString() == r.at("contentHash").asString() &&
+          again.at("instanceKey").asString() == r.at("instanceKey").asString());
+
+    // attach
+    r = mcp::callTool("asset_generate", obj({{"definition", propDef}, {"attach", jsonBool(true)}, {"name", jsonString("crate")}}), host, &err);
+    CHECK(r.at("attached").asBool() && r.at("attachedMeshes").asInt() == 1);
+    CHECK(hasNode(scene.root(), "crate_mesh"));
+
+    // levels
+    r = mcp::callTool("asset_generate",
+                      obj({{"definition", obj({{"generator", jsonString("level.dungeon")}, {"kind", jsonString("level")},
+                                               {"seed", jsonNumber(5)},
+                                               {"params", obj({{"roomCount", jsonNumber(4)}, {"era", jsonString("modern")}})}})},
+                           {"attach", jsonBool(true)}, {"name", jsonString("dg")}}),
+                      host, &err);
+    CHECK(r.at("output").asString() == "dungeon_level" && r.at("rooms").asInt() == 4 && r.at("props").asInt() > 0);
+    CHECK(r.at("attachedMeshes").asInt() >= 2 && hasNode(scene.root(), "dg_floors"));
+    r = mcp::callTool("asset_generate",
+                      obj({{"definition", obj({{"generator", jsonString("level.cave")}, {"kind", jsonString("level")},
+                                               {"params", obj({{"chamberCount", jsonNumber(3)}, {"voxelSize", jsonNumber(0.6)}})}})}}),
+                      host, &err);
+    CHECK(r.at("output").asString() == "cave_level" && r.at("chambers").asInt() == 3 && r.at("contentHash").asString().size() == 16);
+
+    // errors name the offender and change nothing
+    auto expectErr = [&](const io::Json& def, const char* msg) {
+        err.clear();
+        CHECK(mcp::callTool("asset_generate", obj({{"definition", def}, {"attach", jsonBool(true)}}), host, &err).isNull());
+        CHECK(err.find(msg) != std::string::npos);
+        if (err.find(msg) == std::string::npos) std::fprintf(stderr, "  expected \"%s\" in \"%s\"\n", msg, err.c_str());
+    };
+    const std::size_t childrenBefore = scene.root().childCount();
+    expectErr(obj({{"generator", jsonString("prop.medieval")}, {"kind", jsonString("chest")},
+                   {"params", obj({{"scale", jsonNumber(9)}})}}), "params.scale: 9 is above the maximum 4");
+    expectErr(obj({{"generator", jsonString("prop.medieval")}, {"kind", jsonString("spaceship")}}), "kind: 'spaceship'");
+    expectErr(obj({{"generator", jsonString("level.dungeon")}, {"kind", jsonString("level")},
+                   {"params", obj({{"roomCount", jsonNumber(40)}})}}), "gridWidth * gridDepth");
+    expectErr(obj({{"generator", jsonString("prop.medieval")}, {"kind", jsonString("chest")},
+                   {"generatorVersion", jsonNumber(99)}}), "is newer than this build");
+    expectErr(obj({{"generator", jsonString("prop.medieval")}, {"kind", jsonString("chest")}, {"colour", jsonString("red")}}), "colour: unknown key");
+    CHECK(mcp::callTool("asset_generate", jsonObject({}), host, &err).isNull() && err.find("definition: expected an object") != std::string::npos);
+    CHECK(mcp::callTool("asset_generate", obj({{"definition", jsonString("chest")}}), host, &err).isNull());
+    CHECK(scene.root().childCount() == childrenBefore);
+}
+
 void runMcpTests() {
     testJsonRpc();
     testToolCatalogBasics();
@@ -1131,4 +1218,5 @@ void runMcpTests() {
     testAssetCache();
     testSceneQueryTools();
     testAssetTools();
+    testCatalogTools();
 }

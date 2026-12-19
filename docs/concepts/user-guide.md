@@ -410,7 +410,8 @@ The technical part is in [development.md](../developer/development.md); the agre
   `procedural_noise` / `procedural_marching_cubes` / `procedural_lsystem` / `procedural_wfc` /
   `procedural_voronoi` / `procedural_sdf` / `procedural_creature` / `procedural_worldgen`
   (G24–G31; `attach:true` adds the generated mesh as a scene node when the host has GL
-  resolvers). Details: [overview.md](../editor/overview.md), [G12 tutorial](../en/tutorials/g12_asset_creator.md).
+  resolvers), and the generator catalog `asset_catalog` / `asset_generate` (PA-3a: props and
+  dungeon / cave levels from a stored definition). Details: [overview.md](../editor/overview.md), [G12 tutorial](../en/tutorials/g12_asset_creator.md).
 
 ## Error handling
 
