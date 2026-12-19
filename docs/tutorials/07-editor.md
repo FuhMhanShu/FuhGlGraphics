@@ -29,9 +29,9 @@ It needs a window and OpenGL 3.3. You see the demo scene: a grey `ground`, a yel
 
 ## Step 1 — Make the Console and Log tabs reachable
 
-Look at the tab row on the right: only *Inspector, Assets, Animation* (and a clipped *Profiler*) fit.
-**Drag the thin divider** between the viewport and the tab panel to the left until all six tabs are
-visible (about 620 px of panel width). The scene is drawn behind the panels, so a wide panel covers
+Look at the tab row on the right: only *Inspector, World, Assets, Animation, Profiler* (and a clipped
+*Console*) fit; *Log* and *Catalog* are hidden. **Drag the thin divider** between the viewport and the
+tab panel to the left until all tabs are visible. The scene is drawn behind the panels, so a wide panel covers
 part of the viewport — you will pan the camera in the next step to keep your objects visible.
 
 ## Step 2 — Move around the viewport
@@ -178,7 +178,7 @@ Press **Ctrl+N** and run in the console:
 procedural_worldgen {"mode":"landscape","attach":true,"name":"world","seed":7,"terrainGrid":96,"worldSize":120,"treeCount":120,"rockCount":30}
 ```
 
-After a moment the result shows the generated counts and `"worldHash":"9fd5a46b2fd13474"` — the same
+After a moment the result shows the generated counts and `"worldHash":"88e7d69b48b0c041"` — the same
 seed and parameters always give the same world. Click `world` in the tree, then **scroll the wheel
 outwards** (the camera starts 8 units away) and orbit with the left mouse button until you see the
 landscape.

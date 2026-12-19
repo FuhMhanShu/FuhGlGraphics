@@ -72,8 +72,8 @@ and — since G2b — image decoding (`io/inflate`, `io/png`, `io/jpeg`, `io/ima
 
 Not bugs in the sense of crashes, but real friction listed in the [user guide](../editor/user-guide.md#limitations-and-gotchas):
 
-- the tab row does not scroll or wrap: with the default split only about four of six tabs are visible,
-  so Console and Log are reachable only after widening the tab panel;
+- the tab row does not scroll or wrap: with the default split only about five of eight tabs are visible,
+  so Console, Log and Catalog are reachable only after widening the tab panel;
 - the 3D view is rendered full-window behind the panels, so the visible viewport is not the camera
   centre once a panel is widened;
 - no rename, re-parenting, duplicate, multi-selection or copy / paste in the scene tree;
