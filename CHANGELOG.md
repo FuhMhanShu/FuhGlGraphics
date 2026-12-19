@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (WG1b: reference scenes in the browser)
+
+- `examples/web_scenes`: terrain (G20 LOD terrain, 600 CPU-culled rock instances), dungeon (`generateDungeonLevel`, period props, clustered lights), a generated human walking with CPU skinning every frame, and a medieval prop lineup, rendered by the G3 renderer in WebGL 2; `?scene=` selects one, `&gbuffer=4` forces the WG1a fallback.
+- `tests/web/scenes-smoke.mjs`: all four scenes on both G-buffer paths; page checks (luminance, G-buffer coverage, scene checks) plus a canvas luminance check of the screenshot. Run by `web.yml`.
+
 ### Added (WG1a: WebGL 2 baseline for the G-buffer)
 
 - `DeferredRenderer`: G-buffer fallback for devices with fewer than six draw buffers / colour attachments (WebGL 2 guarantees four): two geometry passes (albedo/normal/pbr/emissive, then motion/material ID into a second framebuffer; MSAA off). Same image as the one-pass path. `setMaxGBufferDrawBuffers()`, `gBufferPasses()`, pure `gBufferPassesFor()`; shaders share `deferred/gbuffer_out.glsl` (`GBUFFER_SPLIT`).

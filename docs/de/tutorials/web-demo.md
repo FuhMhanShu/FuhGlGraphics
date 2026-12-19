@@ -65,6 +65,37 @@ exakt gleich).
 Lokal in Headless-Chromium (SwiftShader): Helligkeit 179, Himmel RGB 111/165/211, erstes
 geprüftes Bild nach etwa 9 s, keine WebGL-Fehler. Auf einer echten GPU geht es deutlich schneller.
 
+## WG1b: Referenzszenen
+
+`examples/web_scenes` rendert vier Referenzszenen mit demselben Renderer; `?scene=` wählt eine
+(`terrain`, `dungeon`, `character`, `props`), `&gbuffer=4` schaltet zusätzlich den WG1a-Fallback ein.
+
+![WebGL-2-Referenzszenen: Terrain, Dungeon, Figur, Props](../../images/web_scenes_webgl2.png)
+
+| Szene | Inhalt | Was die Seite prüft |
+| --- | --- | --- |
+| `terrain` | G20-`TerrainComponent` mit vier LOD-Stufen, Kisten, 600 Felsen in einem `InstanceBatch`, CSM-Sonne | die Felsen nutzen den CPU-Culling-Pfad (WebGL 2 hat keine Compute-Shader) und nur ein Teil wird gezeichnet (`visibleInstances`), `lodLevel` |
+| `dungeon` | `generateDungeonLevel` (sechs Räume): Böden, Wände, Zierleisten, Epochen-Props, 26 Lichter (Clustered Lighting) | Props vorhanden, `items`, `lights` |
+| `character` | generierter Mensch (`humangen`, Haare) läuft auf der Stelle: Gangpose, Rig, `anim::skinMeshCpu` in jedem Frame | das geskinnte Mesh bewegt sich (`skinDelta` > 5 cm) |
+| `props` | acht generierte mittelalterliche Props mit ihren Licht-Hinweisen, CSM-Sonne | mindestens sechs Props |
+
+Jede Szene prüft außerdem die mittlere Helligkeit, die Geometrie-Abdeckung (Pixel mit Material-ID
+im G-Buffer) und GL-Fehler. `tests/web/scenes-smoke.mjs` lässt alle vier Szenen auf beiden
+G-Buffer-Pfaden laufen und schlägt bei jedem WebGL-Fehler in der Konsole oder schwarzem Canvas fehl.
+
+Lokal in Headless-Chromium (SwiftShader), auf beiden G-Buffer-Pfaden dieselben Werte:
+
+| Szene | Aufbau | Erstes geprüftes Bild | Abdeckung | Szenenwerte |
+| --- | --- | --- | --- | --- |
+| terrain | 0,2 s | 6,6 s | 68 % | 325 von 600 Felsen sichtbar, LOD 0 |
+| dungeon | 0,2 s | 6,5 s | 31 % | 217 Draw-Items, 26 Lichter |
+| character | 2,7 s | 9,3 s | 53 % | 54 558 Vertices, skinDelta 0,49 m |
+| props | 0,1 s | 5,9 s | 64 % | 8 Props, 3 Lichter |
+
+Der Aufbau der Figur (Marching-Cubes-Oberfläche, Skin-Gewichte) ist in WebAssembly der langsamste
+Schritt. Partikel behalten ihren CPU-Pfad (G5, nativ `gl_smoke_particles`); sie sind nicht Teil
+dieser Szenen.
+
 ## Gefundene Fehler
 
 WebGL ist strenger als Desktop-GL. Drei Fehler sind im Renderer für alle Plattformen behoben:

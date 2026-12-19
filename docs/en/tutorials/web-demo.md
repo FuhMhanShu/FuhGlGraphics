@@ -64,6 +64,36 @@ paths: image, material IDs and motion match exactly).
 Local result in headless Chromium (SwiftShader): mean luminance 179, sky RGB 111/165/211, first
 checked image after about 9 s, no WebGL errors. On a real GPU the first image is much faster.
 
+## WG1b: reference scenes
+
+`examples/web_scenes` renders four reference scenes with the same renderer; `?scene=` picks one
+(`terrain`, `dungeon`, `character`, `props`), `&gbuffer=4` adds the WG1a fallback.
+
+![WebGL 2 reference scenes: terrain, dungeon, character, props](../../images/web_scenes_webgl2.png)
+
+| Scene | Content | What the page checks |
+| --- | --- | --- |
+| `terrain` | G20 `TerrainComponent` with four LOD levels, crates, 600 rocks in an `InstanceBatch`, CSM sun | rocks use the CPU culling path (no compute shaders in WebGL 2) and only part of them is drawn (`visibleInstances`), `lodLevel` |
+| `dungeon` | `generateDungeonLevel` (six rooms): floors, walls, trim, period props, 26 lights (clustered lighting) | props present, `items`, `lights` |
+| `character` | generated human (`humangen`, hair) walking in place: gait pose, rig, `anim::skinMeshCpu` every frame | the skinned mesh moves (`skinDelta` > 5 cm) |
+| `props` | eight generated medieval props with their light hints, CSM sun | at least six props |
+
+Every scene also checks the mean luminance, the geometry coverage (pixels with a material ID in the
+G-buffer) and GL errors. `tests/web/scenes-smoke.mjs` runs all four scenes on both G-buffer paths
+and fails on any WebGL error in the console or a black canvas.
+
+Local result in headless Chromium (SwiftShader), same values on both G-buffer paths:
+
+| Scene | Build | First checked image | Coverage | Scene values |
+| --- | --- | --- | --- | --- |
+| terrain | 0.2 s | 6.6 s | 68 % | 325 of 600 rocks visible, LOD 0 |
+| dungeon | 0.2 s | 6.5 s | 31 % | 217 draw items, 26 lights |
+| character | 2.7 s | 9.3 s | 53 % | 54 558 vertices, skinDelta 0.49 m |
+| props | 0.1 s | 5.9 s | 64 % | 8 props, 3 lights |
+
+The character build (marching-cubes surface, skin weights) is the slowest step in WebAssembly.
+Particles keep their CPU path (G5, native `gl_smoke_particles`); they are not part of these scenes.
+
 ## Fixes found by the browser port
 
 WebGL is stricter than desktop GL. The port found three issues that are fixed in the renderer

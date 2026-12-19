@@ -62,7 +62,7 @@ umgesetzt (`io::AssetCache`, `scene::effectsToJson`) — siehe [requirements.md]
 (P2–P8, PA-1 … PA-3, Wasser 2.0) haben kein G-Tutorial; sie stehen in der [Tech-Demo-Galerie](../../demos.md) (englisch) und im
 [Feature-Index](../../project/feature-index.md).
 
-Browser: [Web-Demo (W3b)](web-demo.md) — die G3-Demoszene mit WebGL 2 über Emscripten und das Web-SDK von FuhGLCore.
+Browser: [Web-Demo (W3b, WG1)](web-demo.md) — die G3-Demoszene und die Referenzszenen (Terrain, Dungeon, Figur, Props) mit WebGL 2 über Emscripten und das Web-SDK von FuhGLCore.
 
 Voraussetzung für alle: Bibliothek bauen und `FuhGlGraphics::fuhglgraphics` linken
 (siehe [../../developer/development.md](../../developer/development.md#build-options)).

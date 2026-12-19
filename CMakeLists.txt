@@ -302,6 +302,7 @@ endif()
 if(FUHGLGRAPHICS_BUILD_EXAMPLES)
     if(EMSCRIPTEN)
         add_subdirectory(examples/web_demo) # W3b
+        add_subdirectory(examples/web_scenes) # WG1b
     else()
         add_subdirectory(examples)
     endif()

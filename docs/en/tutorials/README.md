@@ -58,7 +58,7 @@ G12 is complete (phases P1–P5, incl. 3D gizmo and thumbnails); **G11** (asset 
 [requirements.md](../../project/requirements.md). Newer systems (P2–P8, PA-1 … PA-3, Water 2.0) have no G-number tutorial; they are
 listed in the [tech-demo gallery](../../demos.md) and the [feature index](../../project/feature-index.md).
 
-Browser: [Web demo (W3b)](web-demo.md) — the G3 demo scene with WebGL 2 via Emscripten and FuhGLCore's web SDK.
+Browser: [Web demo (W3b, WG1)](web-demo.md) — the G3 demo scene and the reference scenes (terrain, dungeon, character, props) with WebGL 2 via Emscripten and FuhGLCore's web SDK.
 
 Prerequisite for all: build the library and link `FuhGlGraphics::fuhglgraphics`
 (see [../../developer/development.md](../../developer/development.md#build-options)).

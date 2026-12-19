@@ -50,7 +50,7 @@ phases remain valid; work is sliced to avoid destabilizing existing generators.
 ## Complementary web-platform track (planned, 2026-12-15)
 
 **Status 2026-12-18:** first browser spike (W3b) done — the G3 demo scene renders in Chromium with WebGL 2 on FuhGLCore's web SDK, incl. TAA, IBL and CSM ([web demo](../en/tutorials/web-demo.md)). This covers parts of WG1/WG2 for one scene; the increments below stay open.
-**WG1a done (2026-12-18):** G-buffer fallback for four draw buffers (two geometry passes, identical image), float-target check (`EXT_color_buffer_float`), decals without WebGL feedback loops; browser smoke runs both paths. Open in WG1: WG1b reference terrain, dungeon, animated character (CPU skinning) and props in the browser.
+**WG1a done (2026-12-18):** G-buffer fallback for four draw buffers (two geometry passes, identical image), float-target check (`EXT_color_buffer_float`), decals without WebGL feedback loops; browser smoke runs both paths. **WG1b done (2026-12-19):** reference terrain (LOD, CPU-culled instances), dungeon, animated character (CPU skinning) and props render in Chromium on both G-buffer paths (`examples/web_scenes`, `tests/web/scenes-smoke.mjs`). WG1 is complete.
 
 Support the browser as an additional target, from the existing C++17 code via
 Emscripten/WebAssembly and the shared [FuhGLCore web roadmap](https://github.com/FuhMhanShu/FuhGLCore/blob/main/docs/ROADMAP.md).
