@@ -216,6 +216,28 @@ private:
     bool applied_ = false;
 };
 
+/// @brief Applies an effect look (`scene::looks()`) to a node's effect stack as ONE undoable step: the look set is
+/// reset and the look's switches and parameters are set (see scene/looks.hpp). Undo restores the whole effect
+/// stack of the node. Replay record: `{"cmd":"applyLook","path":...,"look":"comic"}`.
+class ApplyLookCommand : public Command {
+public:
+    ApplyLookCommand(const scene::Scene& scene, scene::Node* node, std::string lookName);
+
+    std::string name() const override { return "applyLook"; }
+    bool execute(std::string* err = nullptr) override;
+    void undo() override;
+    bool validate(std::string* err = nullptr) const override;
+    bool toJson(io::Json& out) const override;
+
+private:
+    const scene::Scene* scene_;
+    scene::Node* node_;
+    std::string nodePath_;
+    std::string look_;
+    scene::Effects before_;
+    bool applied_ = false;
+};
+
 /// @brief Builds one scene command from its JSON replay record (the inverse of
 /// toJson()); false + `err` on unknown/invalid records.
 std::unique_ptr<Command> createSceneCommand(scene::Scene& scene, const io::Json& spec,

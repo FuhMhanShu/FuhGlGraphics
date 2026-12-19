@@ -4,6 +4,7 @@
 
 #include <fuhglgraphics/command/scene_commands.hpp>
 #include <fuhglgraphics/io/json.hpp>
+#include <fuhglgraphics/scene/looks.hpp>
 #include <fuhglgraphics/scene/node.hpp>
 #include <fuhglgraphics/scene/serialize.hpp>
 #include <fuhglgraphics/ui/containers.hpp>
@@ -135,6 +136,15 @@ void EffectsPanel::rebuild() {
     switches_ = params_ = 0;
     const mcp::ToolHost host = app_.document().makeToolHost();
     scene::Node& root = app_.document().scene().root();
+    {
+        std::vector<std::string> items{"Look..."};
+        for (const scene::Look& l : scene::looks()) items.push_back(l.title);
+        grid_->addEnum("look", "Look (preset)", items, 0, [this](int i) {
+            const auto& all = scene::looks();
+            if (i >= 1 && i <= static_cast<int>(all.size())) applyLook(all[static_cast<std::size_t>(i - 1)].name);
+            if (grid_) grid_->setEnum("look", 0); // back to the title; the looks are actions, not a state
+        });
+    }
     for (const Group& grp : groups()) {
         grid_->beginCategory(grp.title, grp.expanded);
         for (const EffectDef& def : grp.effects) {
@@ -179,6 +189,16 @@ bool EffectsPanel::setEffectEnabled(Effect e, bool on) {
     const bool ok = app_.document().editor().executeCommand(
         std::make_unique<command::SetEffectEnabledCommand>(app_.document().scene(), &root, e, on), &err);
     if (!ok) app_.logMessage("effect failed: " + err);
+    return ok;
+}
+
+bool EffectsPanel::applyLook(const std::string& name) {
+    scene::Node& root = app_.document().scene().root();
+    std::string err;
+    const bool ok = app_.document().editor().executeCommand(
+        std::make_unique<command::ApplyLookCommand>(app_.document().scene(), &root, name), &err);
+    if (!ok) app_.logMessage("look failed: " + err);
+    else refresh();
     return ok;
 }
 

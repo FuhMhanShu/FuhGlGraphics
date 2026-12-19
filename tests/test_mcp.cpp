@@ -9,6 +9,8 @@
 #include "test_framework.hpp"
 #include "tests.hpp"
 
+#include <fuhglgraphics/command/scene_commands.hpp>
+#include <fuhglgraphics/scene/looks.hpp>
 #include <fuhglgraphics/assets/asset_database.hpp>
 #include <fuhglgraphics/io/asset_cache.hpp>
 #include <fuhglgraphics/io/gltf.hpp>
@@ -854,6 +856,53 @@ void testMaterialEffectTools() {
                                                         {"param", jsonString("nope")},
                                                         {"value", jsonNumber(1)}}), host, &err).isNull());
     CHECK(mcp::callTool("scene_set_effect", obj({{"effect", jsonString("nope")}}), host, &err).isNull());
+
+    // effect looks: one undo step, no piling up, unknown look refused, replay record
+    {
+        using fuhglgraphics::render::Effect;
+        io::Json ls = mcp::callTool("render_list_looks", obj({}), host, &err);
+        CHECK(ls.isObject() && ls.at("looks").isArray() && ls.at("looks").arr.size() == scene::looks().size());
+        for (const scene::Look& l : scene::looks()) { // every shipped look applies and only sets accepted parameters
+            scene::Effects fx;
+            std::string e2;
+            CHECK(scene::applyLook(fx, l, &e2));
+            for (Effect e : l.effects) CHECK(fx.enabled(e));
+        }
+        box.effects = scene::Effects{};
+        box.effects.enable(Effect::Water); // outside the look set: must survive every look
+        box.effects.params.shadowStrength = 0.4f;
+        const std::size_t before = stack.depth();
+        r = mcp::callTool("scene_apply_look", obj({{"name", jsonString("box")}, {"look", jsonString("comic")}}), host, &err);
+        CHECK(r.isObject());
+        CHECK(stack.depth() == before + 1);
+        CHECK(box.effects.enabled(Effect::ComicLook) && box.effects.enabled(Effect::Water));
+        CHECK_NEAR(box.effects.params.comicLevels, 5, 1e-6);
+        r = mcp::callTool("scene_apply_look", obj({{"name", jsonString("box")}, {"look", jsonString("Rainy")}}), host, &err);
+        CHECK(r.isObject()); // case-insensitive
+        CHECK(!box.effects.enabled(Effect::ComicLook)); // the comic look is gone, not piled up
+        CHECK(box.effects.enabled(Effect::Wetness) && box.effects.enabled(Effect::Water));
+        CHECK_NEAR(box.effects.params.comicLevels, 6, 1e-6); // back to the default
+        CHECK_NEAR(box.effects.params.shadowStrength, 0.4, 1e-6); // not part of the look set
+        CHECK(stack.log().back().command == "applyLook");
+        {   // replay record round trip
+            command::ApplyLookCommand c(scene, &box, "horror");
+            io::Json rec;
+            CHECK(c.toJson(rec) && rec.at("look").asString() == "horror");
+            std::unique_ptr<command::Command> again = command::createSceneCommand(scene, rec, &err);
+            CHECK(again != nullptr && again->execute(&err));
+            CHECK(box.effects.enabled(Effect::Vignette) && box.effects.enabled(Effect::FilmGrain));
+            again->undo();
+        }
+        CHECK(stack.undo());
+        CHECK(box.effects.enabled(Effect::ComicLook) && !box.effects.enabled(Effect::Wetness));
+        CHECK(stack.undo());
+        CHECK(!box.effects.enabled(Effect::ComicLook) && box.effects.enabled(Effect::Water));
+        CHECK_NEAR(box.effects.params.comicLevels, 6, 1e-6);
+        const std::size_t d = stack.depth();
+        CHECK(mcp::callTool("scene_apply_look", obj({{"name", jsonString("box")}, {"look", jsonString("nope")}}), host, &err).isNull());
+        CHECK(stack.depth() == d); // refused: nothing changed
+        CHECK(mcp::callTool("scene_apply_look", obj({{"look", jsonString("")}}), host, &err).isNull());
+    }
 }
 
 void testMcpServer() {

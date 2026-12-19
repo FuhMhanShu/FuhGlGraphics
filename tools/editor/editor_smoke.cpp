@@ -587,6 +587,20 @@ int main() {
             if (!(cur > -1e8)) std::fprintf(stderr, "  unknown effect parameter row: %s\n", name.c_str());
         }
         EXPECT(!ep.setParam("noSuchParam", 1.0));
+        // looks: one undo step, the switches and values follow, unknown looks are refused
+        {
+            const auto d0 = doc.editor().commands().depth();
+            EXPECT(ep.applyLook("comic"));
+            EXPECT(doc.editor().commands().depth() == d0 + 1);
+            EXPECT(ep.effectEnabled(fuhglgraphics::render::Effect::ComicLook));
+            EXPECT(!ep.applyLook("noSuchLook"));
+            EXPECT(doc.editor().commands().depth() == d0 + 1);
+            EXPECT(ep.applyLook("rainy"));
+            EXPECT(!ep.effectEnabled(fuhglgraphics::render::Effect::ComicLook) && ep.effectEnabled(fuhglgraphics::render::Effect::Wetness));
+            app.actionUndo();
+            app.actionUndo();
+            EXPECT(!ep.effectEnabled(fuhglgraphics::render::Effect::ComicLook) && doc.editor().commands().depth() == d0);
+        }
         // console and panel agree: a console change shows in the switches too
         app.runCommand("scene_set_effect {\"effect\":\"vignette\",\"enabled\":true}");
         EXPECT(ep.effectEnabled(fuhglgraphics::render::Effect::Vignette));
