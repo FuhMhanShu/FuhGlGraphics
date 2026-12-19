@@ -7,6 +7,7 @@
 //   - no GL error is left over. Skips cleanly with exit code 77 without GL.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 #include <fuhglgraphics/procedural/scan_asset.hpp>
 #include <fuhglgraphics/render/scan_material.hpp>
 
@@ -40,7 +41,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_scan_asset: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_scan_asset: context below GL 3.3 — SKIP\n");
         return false;
     }

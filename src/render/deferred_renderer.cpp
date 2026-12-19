@@ -283,9 +283,14 @@ bool DeferredRenderer::createInternal() {
     // part of that path (GLES 3.0 / WebGL 2 have none), so MSAA is off there
     gBufferSplit_ = split;
     im.gbufferSplit = split;
-    msaa_ = split ? 0 : requestedMsaa_;
+    // WG2a: the MSAA path renders into multisampled textures and resolves them in GLSL 330
+    // (sampler2DMS); the shaders run as GLSL ES 3.00 on GLES/WebGL, which has neither
+    const bool msTextures = !isGles();
+    msaa_ = (split || !msTextures) ? 0 : requestedMsaa_;
     if (split && requestedMsaa_ > 0)
         std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: MSAA off (G-buffer split into two passes)\n");
+    else if (!msTextures && requestedMsaa_ > 0)
+        std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: MSAA off (no multisampled textures on GLES/WebGL 2)\n");
     internalSize(width_, height_, renderScale_, internalWidth_, internalHeight_);
     if (internalWidth_ <= 0 || internalHeight_ <= 0 || width_ <= 0 || height_ <= 0) return false;
     const int iw = internalWidth_, ih = internalHeight_;

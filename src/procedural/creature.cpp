@@ -5,6 +5,7 @@
 // 3D object-space noise (seamless in u). Pure CPU, deterministic per seed.
 
 #include <fuhglgraphics/procedural/creature.hpp>
+#include <fuhglgraphics/threading.hpp>
 
 #include <fuhglgraphics/procedural/marching_cubes.hpp>
 #include <fuhglgraphics/procedural/noise.hpp>
@@ -347,14 +348,14 @@ CreatureMaps bakeCreatureMaps(const Skeleton& skel, const CreatureParams& pr, in
         ps = o + dir * (0.5f * (tIn + tOut));
     };
 
-    const unsigned nThreads = std::max(1u, std::thread::hardware_concurrency());
+    const unsigned nThreads = hardwareThreads(); // 1 without threads (WG2a): rows run inline
     std::vector<std::thread> threads;
     const int rowsPerThread = (S + static_cast<int>(nThreads) - 1) / static_cast<int>(nThreads);
     for (unsigned tIdx = 0; tIdx < nThreads; ++tIdx) {
         const int j0 = static_cast<int>(tIdx) * rowsPerThread;
         const int j1 = std::min(S, j0 + rowsPerThread);
         if (j0 >= j1) break;
-        threads.emplace_back([&, j0, j1] {
+        auto rows = [&, j0, j1] {
             const Noise nz(pr.seed);
             for (int j = j0; j < j1; ++j) {
                 const float v = (j + 0.5f) / S;
@@ -393,7 +394,9 @@ CreatureMaps bakeCreatureMaps(const Skeleton& skel, const CreatureParams& pr, in
                     o[3] = 255;
                 }
             }
-        });
+        };
+        if (nThreads > 1) threads.emplace_back(rows);
+        else rows();
     }
     for (auto& t : threads) t.join();
 

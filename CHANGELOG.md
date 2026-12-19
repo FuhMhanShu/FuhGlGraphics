@@ -7,6 +7,18 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (WG2a: the native effect tests in the browser)
+
+- `tests/web_gl_smoke`: every `gl_smoke_*` test (except `gl_smoke_pi5`) is built as a browser page with Emscripten (`FUHGLGRAPHICS_BUILD_WEB_TESTS`, target `fuhglgraphics_web_gl_smoke`). `tests/web/gl-smoke-suite.mjs` runs them in Chromium, compares each exit code with `tests/web/gl-smoke-expected.json` and fails on WebGL console errors; `web.yml` runs it. Result: 48 pass, 4 skip (GL 4.3 compute).
+- `tests/gl_smoke_support.hpp`: `glAtLeast33()`, `isGles()` and `readTexture()` (glGetTexImage on desktop GL, framebuffer readback on GLES/WebGL) so the same test sources run natively and in the browser.
+- `include/fuhglgraphics/threading.hpp`: `threadsAvailable()`, `hardwareThreads()`, `usableThreads()`.
+
+### Fixed (WG2a, all platforms)
+
+- `DeferredRenderer`: MSAA is turned off on GLES / WebGL 2 (no multisampled textures) with a message instead of failing with GL errors.
+- Without threads (browser build without pthreads) asset loading (`AssetDatabase::loadAsync`), world streaming (synchronous chunk mode, prototype LODs built on first use) and the thread pools of worldgen, marching cubes, creature texturing and character baking run on the calling thread instead of aborting.
+- Tests: `gl_smoke_scene` binds its normal map before uploading it; `gl_smoke_clusters` checks the 64-light UBO limit against the first 64 lights directly instead of a tonemapped brightness ratio.
+
 ### Added (WG1b: reference scenes in the browser)
 
 - `examples/web_scenes`: terrain (G20 LOD terrain, 600 CPU-culled rock instances), dungeon (`generateDungeonLevel`, period props, clustered lights), a generated human walking with CPU skinning every frame, and a medieval prop lineup, rendered by the G3 renderer in WebGL 2; `?scene=` selects one, `&gbuffer=4` forces the WG1a fallback.

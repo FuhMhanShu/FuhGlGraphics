@@ -3,6 +3,7 @@ name: Web (WebGL 2) demo
 # W3b: FuhGlGraphics in the browser on FuhGLCore's web SDK. The library and examples/web_demo
 # are built with Emscripten against the pinned FuhGLCore revision
 # (FUHGLGRAPHICS_FUHGLCORE_WEB_GIT_TAG, fetched by FetchContent) and checked in Chromium.
+# WG2a: the native gl_smoke tests are built as browser pages too and run as one suite.
 
 on:
   push:
@@ -19,7 +20,7 @@ concurrency:
 jobs:
   web-demo:
     runs-on: ubuntu-24.04 # fixed supported OS for the pinned Playwright version
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install pinned Emscripten SDK
@@ -28,7 +29,7 @@ jobs:
           test "$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)" = 62a853cd3b3134398ce85cde8bb5cbb2ef0194cb
           "$RUNNER_TEMP/emsdk/emsdk" install 4.0.10
           "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.10
-      - name: Build library and web demo against the pinned FuhGLCore web SDK
+      - name: Build library, web examples and gl_smoke pages against the pinned FuhGLCore web SDK
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Release
@@ -58,6 +59,16 @@ jobs:
           node tests/web/scenes-smoke.mjs http://127.0.0.1:8000/fuhglgraphics_web_scenes.html build-web/artifacts
           node tests/web/scenes-smoke.mjs http://127.0.0.1:8000/fuhglgraphics_web_scenes.html build-web/artifacts \
             terrain,dungeon,character,props '&gbuffer=4'
+      - name: Browser gl_smoke suite (native effect tests on WebGL 2)
+        run: |
+          python3 -m http.server 8001 --bind 127.0.0.1 --directory build-web/web_gl_smoke > /tmp/http-suite.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in {1..20}; do
+            if curl --fail --silent http://127.0.0.1:8001/ > /dev/null; then break; fi
+            sleep 1
+          done
+          node tests/web/gl-smoke-suite.mjs build-web/web_gl_smoke http://127.0.0.1:8001/ build-web/artifacts
       - name: Upload web build and real screenshot
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -66,4 +77,5 @@ jobs:
           path: |
             build-web/site/*
             build-web/artifacts/*.png
+            build-web/artifacts/gl-smoke-results.*
           if-no-files-found: warn

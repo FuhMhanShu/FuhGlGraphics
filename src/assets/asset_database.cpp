@@ -1,4 +1,5 @@
 #include "fuhglgraphics/assets/asset_database.hpp"
+#include <fuhglgraphics/threading.hpp>
 
 #include "fuhglgraphics/assets/gltf_pack.hpp"
 #include "fuhglgraphics/assets/mesh_pack.hpp"
@@ -650,6 +651,13 @@ bool AssetDatabase::readSource(const std::string& path, std::string& out) const 
 }
 
 std::future<std::vector<unsigned char>> AssetDatabase::loadAsync(const AssetId& id) const {
+    if (!threadsAvailable()) { // WG2a: no threads (browser without pthreads): an already ready future
+        std::promise<std::vector<unsigned char>> done;
+        std::vector<unsigned char> out;
+        load(id, out);
+        done.set_value(std::move(out));
+        return done.get_future();
+    }
     return std::async(std::launch::async, [this, id]() {
         std::vector<unsigned char> out;
         load(id, out);

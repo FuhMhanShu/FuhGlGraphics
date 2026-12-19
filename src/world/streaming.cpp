@@ -1,4 +1,5 @@
 #include "fuhglgraphics/world/streaming.hpp"
+#include <fuhglgraphics/threading.hpp>
 
 #include "fuhglgraphics/world/simulation.hpp"
 
@@ -604,7 +605,8 @@ ChunkScheduler::ChunkScheduler(const GeneratedWorld& world, StreamParams params,
     params_.chunksPerSide = std::max(params_.chunksPerSide, 1);
     params_.unloadRadius = std::max(params_.unloadRadius, params_.loadRadius);
     params_.uploadsPerFrame = std::max(params_.uploadsPerFrame, 1);
-    const int threads = std::clamp(params_.workerThreads, 0, 16);
+    // WG2a: no worker threads in a browser build without pthreads -> synchronous mode
+    const int threads = threadsAvailable() ? std::clamp(params_.workerThreads, 0, 16) : 0;
     for (int i = 0; i < threads; ++i) workers_.emplace_back([this] { workerLoop(); });
 }
 
@@ -784,17 +786,32 @@ WorldStreamer::WorldStreamer(const GeneratedWorld& world, scene::Node& parent, S
     charMaterial_.roughness = 0.95f;
     if ((scheduler_->params().instancedVegetation && !world.vegetationPrototypes.empty()) ||
         (scheduler_->params().instancedHouses && !world.housePrototypes.empty()))
-        protoWorker_ = std::thread([this] { protoWorkerLoop(); });
+        if (threadsAvailable()) protoWorker_ = std::thread([this] { protoWorkerLoop(); });
+        // WG2a: without threads (browser build without pthreads) the prototype LODs are built on
+        // first use in update() instead (cooperative single-thread path)
 }
 
-void WorldStreamer::protoWorkerLoop() {
+ChunkMeshData WorldStreamer::buildPrototypeLods(int id) const {
     const StreamParams& p = scheduler_->params();
     Vec2 mn, mx;
     chunkRect(world_, p.chunksPerSide, ChunkCoord{0, 0}, mn, mx);
     const float unit = std::max(mx.x - mn.x, mx.y - mn.y);
+    ChunkMeshKind kind = ChunkMeshKind::Trees; // housePartMesh sets the part kind
+    // same LOD policy as the batched objects
+    MeshData src;
+    if (isHouseProtoKey(id)) { // C5b: one part of a shared house prototype
+        const int hp = housePrototypeOfKey(id);
+        if (hp >= 0 && hp < static_cast<int>(world_.housePrototypes.size()))
+            src = housePartMesh(world_.housePrototypes[static_cast<std::size_t>(hp)], housePartOfKey(id), kind);
+    } else {
+        src = world_.vegetationPrototypes[static_cast<std::size_t>(id)];
+    }
+    return objectLods(std::move(src), kind, -1, p, unit);
+}
+
+void WorldStreamer::protoWorkerLoop() {
     for (;;) {
         int id = -1;
-        ChunkMeshKind kind = ChunkMeshKind::Trees;
         {
             std::unique_lock<std::mutex> lk(protoMutex_);
             protoCv_.wait(lk, [this] { return protoStop_ || !protoQueue_.empty(); });
@@ -802,16 +819,7 @@ void WorldStreamer::protoWorkerLoop() {
             id = protoQueue_.front();
             protoQueue_.pop_front();
         }
-        // same LOD policy as the batched objects
-        MeshData src;
-        if (isHouseProtoKey(id)) { // C5b: one part of a shared house prototype
-            const int hp = housePrototypeOfKey(id);
-            if (hp >= 0 && hp < static_cast<int>(world_.housePrototypes.size()))
-                src = housePartMesh(world_.housePrototypes[static_cast<std::size_t>(hp)], housePartOfKey(id), kind);
-        } else {
-            src = world_.vegetationPrototypes[static_cast<std::size_t>(id)];
-        }
-        ChunkMeshData md = objectLods(std::move(src), kind, -1, p, unit);
+        ChunkMeshData md = buildPrototypeLods(id);
         std::lock_guard<std::mutex> lk(protoMutex_);
         protoReady_[id] = std::move(md);
     }
@@ -1130,7 +1138,7 @@ void WorldStreamer::syncInstanceBatches() {
             // first use: the LOD chain comes from the prototype worker; until it is ready the
             // prototype stays dirty and is retried next update (no GL-thread stall)
             ChunkMeshData md;
-            bool ready = false;
+            bool ready = false, buildHere = false;
             {
                 std::lock_guard<std::mutex> lk(protoMutex_);
                 auto it = protoReady_.find(id);
@@ -1138,10 +1146,16 @@ void WorldStreamer::syncInstanceBatches() {
                     md = std::move(it->second);
                     protoReady_.erase(it);
                     ready = true;
+                } else if (!protoWorker_.joinable()) {
+                    buildHere = true; // single-thread path: built below, outside the lock
                 } else if (!pr.requested) {
                     protoQueue_.push_back(id);
                     pr.requested = true;
                 }
+            }
+            if (buildHere) {
+                md = buildPrototypeLods(id);
+                ready = true;
             }
             if (!ready) {
                 protoCv_.notify_one();

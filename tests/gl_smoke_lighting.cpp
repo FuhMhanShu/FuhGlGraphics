@@ -6,6 +6,7 @@
 // brighter than ground-facing ones without IBL). Skips (77) without a GL >= 3.3 context.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
@@ -35,7 +36,7 @@ bool headlessContext(fuhgl::Window& window) {
 #else
     if (!std::getenv("FUHGL_BACKEND")) _putenv_s("FUHGL_BACKEND", "surfaceless");
 #endif
-    if (!window.create("gl_smoke_lighting", 64, 64) || !fuhgl::gl::version().atLeast(3, 3)) {
+    if (!window.create("gl_smoke_lighting", 64, 64) || !fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_lighting: no GL >= 3.3 context — SKIP\n");
         return false;
     }
@@ -76,9 +77,7 @@ int main() {
 
     auto readTex = [&](const fuhgl::Texture& t, int x, int y) {
         std::vector<unsigned char> buf(static_cast<std::size_t>(W) * H * 4, 0);
-        fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0);
-        fuhgl::gl::functions().glBindTexture(fuhgl::gl::GL_TEXTURE_2D, t.id());
-        fuhgl::gl::getTexImage(fuhgl::gl::GL_TEXTURE_2D, 0, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, buf.data());
+        fuhglgraphics::test::readTexture(t, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, buf.data());
         const std::size_t c = (static_cast<std::size_t>(y) * W + static_cast<std::size_t>(x)) * 4;
         return std::array<int, 4>{buf[c], buf[c + 1], buf[c + 2], buf[c + 3]};
     };

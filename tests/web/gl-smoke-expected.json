@@ -1,0 +1,165 @@
+{
+  "_comment": "WG2a: expected outcome of each native gl_smoke test in Chromium (WebGL 2). pass = exit 0 without WebGL errors; skip = the test skips itself (exit 77) because the feature needs desktop GL 4.3. A new gl_smoke test needs an entry here.",
+  "tests": {
+    "gl_smoke_anim": {
+      "outcome": "pass"
+    },
+    "gl_smoke_atmosphere": {
+      "outcome": "pass"
+    },
+    "gl_smoke_bloom": {
+      "outcome": "pass"
+    },
+    "gl_smoke_ca": {
+      "outcome": "pass"
+    },
+    "gl_smoke_clusters": {
+      "outcome": "pass"
+    },
+    "gl_smoke_comic": {
+      "outcome": "pass"
+    },
+    "gl_smoke_culling": {
+      "outcome": "skip",
+      "reason": "Hi-Z/GPU culling runs in compute shaders (GL 4.3); WebGL 2 has none, the CPU path is covered by gl_smoke_instancing"
+    },
+    "gl_smoke_decals": {
+      "outcome": "pass"
+    },
+    "gl_smoke_flame": {
+      "outcome": "pass"
+    },
+    "gl_smoke_flare": {
+      "outcome": "pass"
+    },
+    "gl_smoke_fx": {
+      "outcome": "pass"
+    },
+    "gl_smoke_g10": {
+      "outcome": "pass"
+    },
+    "gl_smoke_gbuffer_split": {
+      "outcome": "pass"
+    },
+    "gl_smoke_gi": {
+      "outcome": "pass"
+    },
+    "gl_smoke_gltf": {
+      "outcome": "pass"
+    },
+    "gl_smoke_gpu_assets": {
+      "outcome": "pass"
+    },
+    "gl_smoke_gpu_resources": {
+      "outcome": "pass"
+    },
+    "gl_smoke_gpu_skin": {
+      "outcome": "skip",
+      "reason": "GPU skinning uses an SSBO matrix palette (GL 4.3); WebGL 2 uses CPU skinning (gl_smoke_anim)"
+    },
+    "gl_smoke_hair_cloth": {
+      "outcome": "pass"
+    },
+    "gl_smoke_hbao": {
+      "outcome": "pass"
+    },
+    "gl_smoke_instancing": {
+      "outcome": "pass"
+    },
+    "gl_smoke_lighting": {
+      "outcome": "pass"
+    },
+    "gl_smoke_material_permutations": {
+      "outcome": "pass"
+    },
+    "gl_smoke_materials": {
+      "outcome": "pass"
+    },
+    "gl_smoke_parallax": {
+      "outcome": "pass"
+    },
+    "gl_smoke_particles": {
+      "outcome": "pass"
+    },
+    "gl_smoke_picking": {
+      "outcome": "pass"
+    },
+    "gl_smoke_probes": {
+      "outcome": "pass"
+    },
+    "gl_smoke_procedural": {
+      "outcome": "pass"
+    },
+    "gl_smoke_profiler": {
+      "outcome": "pass"
+    },
+    "gl_smoke_render": {
+      "outcome": "pass"
+    },
+    "gl_smoke_scan_asset": {
+      "outcome": "pass"
+    },
+    "gl_smoke_scene": {
+      "outcome": "pass"
+    },
+    "gl_smoke_serialize": {
+      "outcome": "pass"
+    },
+    "gl_smoke_shader_library": {
+      "outcome": "pass"
+    },
+    "gl_smoke_shader_variants": {
+      "outcome": "skip",
+      "reason": "compiles the GL 4.3 compute/SSBO shader variants"
+    },
+    "gl_smoke_sim_fields": {
+      "outcome": "pass"
+    },
+    "gl_smoke_ssao": {
+      "outcome": "pass"
+    },
+    "gl_smoke_ssr": {
+      "outcome": "pass"
+    },
+    "gl_smoke_sss": {
+      "outcome": "pass"
+    },
+    "gl_smoke_streaming": {
+      "outcome": "pass"
+    },
+    "gl_smoke_surface_layers": {
+      "outcome": "pass"
+    },
+    "gl_smoke_temporal": {
+      "outcome": "pass"
+    },
+    "gl_smoke_terrain": {
+      "outcome": "pass"
+    },
+    "gl_smoke_tonemap": {
+      "outcome": "pass"
+    },
+    "gl_smoke_ui": {
+      "outcome": "pass"
+    },
+    "gl_smoke_vegetation": {
+      "outcome": "pass"
+    },
+    "gl_smoke_volumetric": {
+      "outcome": "pass"
+    },
+    "gl_smoke_voxel_gi": {
+      "outcome": "skip",
+      "reason": "voxel GI voxelizes with image stores and compute (GL 4.3)"
+    },
+    "gl_smoke_water": {
+      "outcome": "pass"
+    },
+    "gl_smoke_weather": {
+      "outcome": "pass"
+    },
+    "gl_smoke_wetness": {
+      "outcome": "pass"
+    }
+  }
+}
