@@ -111,6 +111,42 @@ load or `generateAsset` leaves its output untouched.
 necessarily the same asset, so a cached result has to be rebuilt and the user told. A newer version than the build is
 rejected. `formatVersion` versions the file layout itself.
 
+## Generated assets in a project
+
+A `.fgasset` file in a project is an asset definition (the file layout above; a minimal one is
+`{"generator": "prop.antique", "kind": "amphora"}`). `fuhglgraphics/content/generated_asset.hpp` makes it a
+normal asset of the [asset pipeline](../developer/asset-pipeline.md):
+
+```cpp
+#include <fuhglgraphics/content/generated_asset.hpp>
+namespace content = fuhglgraphics::content;
+
+fuhglgraphics::assets::AssetDatabase db;
+content::registerGeneratedAssetImporter(db);       // before scan()
+db.open(projectRoot, cacheDir);
+db.scan();
+db.importChanged();                                // generates what is new or changed, once
+
+std::vector<unsigned char> glb;
+db.load(record.id, glb);                           // the generated asset as a binary glTF
+content::GeneratedAssetInfo info;
+content::readGeneratedAssetInfo(glb.data(), glb.size(), info);   // typeId, instanceKey, contentHash, definition
+```
+
+- **Cache.** An unchanged `.fgasset` is not generated again, in this session or the next. The importer version
+  contains the version of every generator in the catalog, so a generator change re-imports exactly the generated
+  assets (a definition made with an older generator is imported with the current one and flagged `stale`).
+- **Export.** The derived bytes are an ordinary `.glb` (props: one LOD 0 mesh; dungeon and cave levels: one mesh node
+  per part; vertex colors and the cave materials' metallic / roughness / emissive values included).
+  `buildGeneratedAssetGlb(definition, glb)` makes the same bytes without a project.
+- **Identity.** The glb carries `asset.extras.fuhglgraphics` with the type id, instance key, content hash,
+  generator version, `stale` and the complete definition, so a file that was copied out of the cache still
+  says what it is and how to make it again.
+- **Not in the glTF:** sockets, colliders, light hints, articulated parts and the room / chamber graphs (glTF has
+  no place for them). A consumer that needs them calls `generateAsset()` with the definition from the extras.
+- **Errors.** A broken definition fails the import of that file only; the record's `error` holds the catalog's
+  message (`props/broken.fgasset: params.scale: 9 is above the maximum 4`), and the file is retried when it changes.
+
 ## MCP tools
 
 `asset_catalog` (the list above as JSON, optionally one generator) and `asset_generate` (a definition in, the
@@ -120,9 +156,9 @@ Examples: [console cookbook](../editor/console-cookbook.md#props-and-levels-from
 
 ## Not yet (next slices)
 
-- The `AssetDatabase` cache keyed by `assetInstanceKey`, and `.fasset` / glTF export of generated assets.
 - Undoable editor commands and a shared preview on top of the catalog (the MCP tools already exist).
 - Migration of definitions between generator versions (there is only version 1 so far).
 
-Tests: `tests/test_asset_catalog.cpp` (all 90 prop kinds and both level generators: definition round trip, same
+Tests: `tests/test_generated_asset.cpp` (importer, cache hits, re-import, errors, glb round trip) and
+`tests/test_asset_catalog.cpp` (all 90 prop kinds and both level generators: definition round trip, same
 `contentHash` as the generator called directly; strictness and cross-parameter rules; identity). Roadmap: [content track](procedural-game-assets.md#pa-3--content-catalog-editing-and-export).

@@ -223,14 +223,16 @@ struct Exporter {
 
 } // namespace
 
-bool exportSceneGlb(const scene::Scene& scene, const std::string& path, int* skipped,
-                    std::string* err) {
+bool exportSceneGlbBytes(const scene::Scene& scene, std::vector<unsigned char>& result, int* skipped,
+                         std::string* err, const Json* assetExtras) {
+    (void)err;
     Exporter ex;
     const int rootIdx = ex.addNode(scene.root());
 
+    Json assetObj = objJson({{"version", strJson("2.0")}, {"generator", strJson("fuhglgraphics io::exportSceneGlb")}});
+    if (assetExtras) assetObj.obj["extras"] = *assetExtras;
     Json root = objJson({
-        {"asset", objJson({{"version", strJson("2.0")},
-                           {"generator", strJson("fuhglgraphics io::exportSceneGlb")}})},
+        {"asset", assetObj},
         {"scene", numJson(0)},
         {"scenes", arrJson({objJson({{"nodes", arrJson({numJson(rootIdx)})}})})},
         {"nodes", ex.nodes},
@@ -265,7 +267,16 @@ bool exportSceneGlb(const scene::Scene& scene, const std::string& path, int* ski
     put32(static_cast<std::uint32_t>(bin.size()));
     put32(0x004E4942u); // "BIN\0"
     out.insert(out.end(), bin.begin(), bin.end());
+    if (skipped) *skipped = ex.skipped;
+    result = std::move(out);
+    return true;
+}
 
+bool exportSceneGlb(const scene::Scene& scene, const std::string& path, int* skipped,
+                    std::string* err) {
+    std::vector<unsigned char> out;
+    int skippedHere = 0;
+    if (!exportSceneGlbBytes(scene, out, &skippedHere, err)) return false;
     std::ofstream f(path, std::ios::binary | std::ios::trunc);
     if (!f) {
         if (err) *err = "cannot write " + path;
@@ -276,7 +287,7 @@ bool exportSceneGlb(const scene::Scene& scene, const std::string& path, int* ski
         if (err) *err = "write failed " + path;
         return false;
     }
-    if (skipped) *skipped = ex.skipped;
+    if (skipped) *skipped = skippedHere;
     return true;
 }
 

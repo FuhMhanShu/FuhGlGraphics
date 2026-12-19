@@ -7,9 +7,9 @@ Code → Dependency analysis (tools/check_layering.py) → Layering baseline →
      → a new dependency violation fails the build; the known ones are listed below with their causes
 ```
 
-FuhGlGraphics is one static library (`FuhGlGraphics::fuhglgraphics`) with 19 modules under
+FuhGlGraphics is one static library (`FuhGlGraphics::fuhglgraphics`) with 20 modules under
 `include/fuhglgraphics/` and `src/`, built on FuhGLCore. This page describes the layers as they
-**actually exist in the code** (measured with `python3 tools/check_layering.py --report`: 67 module edges,
+**actually exist in the code** (measured with `python3 tools/check_layering.py --report`: 71 module edges,
 all in the baseline), the places where the code does not yet follow the intended layering, and the rule for
 adding a system.
 
@@ -60,13 +60,14 @@ Application layer           command/ (undo/redo)   mcp/ (JSON-RPC, tool catalog,
 | `procedural` | noise-based generators, WFC, worldgen pipeline, vegetation, roads, cities, creatures | `worldgen.hpp` |
 | `world` | chunk streaming, coupled simulation, simulation runtime | `streaming.hpp`, `simulation.hpp`, `sim_runtime.hpp` |
 | `character` | humanoid character pipeline (morphs, skinning, SSS shading) | `character_asset.hpp` |
+| `content` | generated assets in a project: the `.fgasset` importer (definition → glb in the asset cache), glb export of catalog assets | `generated_asset.hpp` |
 | `command` | undoable command stack + scene/terrain commands | `command.hpp`, `scene_editor.hpp` |
 | `mcp` | JSON-RPC 2.0, 49-tool catalog, stdio server | `tool_catalog.hpp`, `mcp_server.hpp` |
 | `ui`, `editor` | in-engine 2D UI; editor document/gizmo | `ui_root.hpp`, `document.hpp` |
 
 ## Measured dependencies
 
-Module → module edges from `#include` (67 edges; `--public` restricts the scan to public headers):
+Module → module edges from `#include` (71 edges; `--public` restricts the scan to public headers):
 
 | module | depends on (public headers **and** sources) |
 | --- | --- |
@@ -74,6 +75,7 @@ Module → module edges from `#include` (67 edges; `--public` restricts the scan
 | assets | anim, io |
 | character | anim, procedural, shader *(src)* |
 | command | io, render, scene |
+| content | assets, io, procedural, scene |
 | editor | anim, command, io, mcp, scene |
 | gpu | anim, assets, render *(src)*, world *(src)* |
 | io | anim, math, scene |

@@ -330,7 +330,7 @@ Code → Dependency analysis → Layering baseline → CI → a new dependency v
 ```
 
 ```sh
-python3 tools/check_layering.py            # layering ok: 67 module edges, all in the baseline
+python3 tools/check_layering.py            # layering ok: 71 module edges, all in the baseline
 python3 tools/check_layering.py --report   # the measured graph, including the 2-cycles that still exist
 ```
 
