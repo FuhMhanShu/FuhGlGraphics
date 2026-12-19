@@ -26,6 +26,7 @@ out float vFoam;
 out float vDepth;
 out float vFallTime;
 out float vAcross;
+out float vEdge;
 const float kG = 9.81;
 void main() {
     vec4 wp = uModel * vec4(aPos, 1.0);
@@ -54,5 +55,6 @@ void main() {
     vDepth = aUV.y;
     vFallTime = tf;
     vAcross = across;
+    vEdge = clamp(length(aNormal) - 1.0, 0.0, 1.0); // curtains: |n| = 1 + sideways position
     gl_Position = uViewProj * wp;
 }

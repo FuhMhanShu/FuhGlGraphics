@@ -128,6 +128,17 @@ void runWaterFlowTests() {
         CHECK(bot.velocity.y < -10.f);
         CHECK(bot.foam > top.foam);
         CHECK(std::fabs(bot.normal.y) < 0.5f); // the sheet hangs (nearly) vertical at the bottom
+        // sideways position is stored in |normal| = 1 + edge: the normal itself stays unit length
+        bool curtainEdge = true, sawMiddle = false, sawSide = false;
+        for (std::size_t i = 0; i < r.curtains.vertexCount(); ++i) {
+            const water::FlowVertex v = water::flowVertex(r.curtains, i);
+            curtainEdge = curtainEdge && std::fabs(fuhgl::math::length(v.normal) - 1.f) < 1e-3f &&
+                          v.edge >= 0.f && v.edge <= 1.f;
+            sawMiddle = sawMiddle || v.edge < 0.1f;
+            sawSide = sawSide || v.edge > 0.9f;
+        }
+        CHECK(curtainEdge);
+        CHECK(sawMiddle && sawSide);
     }
 
     // --- determinism -----------------------------------------------------------------------

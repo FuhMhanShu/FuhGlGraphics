@@ -5,13 +5,14 @@
 
 #include <fuhgl/render/scene.hpp>
 #include <fuhglgraphics/io/binary.hpp>
-#include <fuhglgraphics/procedural/lsystem.hpp>
 #include <fuhglgraphics/scene/effects.hpp>
 
 #include <fuhglgraphics/math/deterministic.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 namespace dmath = fuhglgraphics::math::dmath; // P3: libm-free transcendentals
 
@@ -452,56 +453,182 @@ particles::EmitterConfig rainVolumeConfig(const WeatherParams& w, const Vec3& ce
     return cfg;
 }
 
+namespace {
+// --- lightning bolt geometry --------------------------------------------------------------
+// A real bolt is a jagged, thin channel with a few forks that thin out to nothing - not a
+// tree. Main channel + forks are polylines made by midpoint displacement; each polyline is
+// then extruded into a thin tube that tapers (forks end in a point).
+struct BoltRng {
+    std::uint32_t s;
+    float next() { // splitmix32 -> [0,1)
+        s += 0x9E3779B9u;
+        std::uint32_t z = s;
+        z = (z ^ (z >> 16)) * 0x21F0AAADu;
+        z = (z ^ (z >> 15)) * 0x735A2D97u;
+        z ^= z >> 15;
+        return static_cast<float>(z >> 8) * (1.f / 16777216.f);
+    }
+    float range(float a, float b) { return a + (b - a) * next(); }
+};
+
+/// Perpendicular unit vector to `axis`, rotated by `ang` around it.
+Vec3 perpendicular(const Vec3& axis, float ang) {
+    const Vec3 ref = std::fabs(axis.y) < 0.9f ? Vec3{0.f, 1.f, 0.f} : Vec3{1.f, 0.f, 0.f};
+    const Vec3 u = fuhgl::math::normalize(fuhgl::math::cross(axis, ref));
+    const Vec3 w = fuhgl::math::cross(axis, u);
+    return u * dmath::cos(ang) + w * dmath::sin(ang);
+}
+
+/// Midpoint displacement from a to b; appends the new points (b included, a excluded).
+void displaceBolt(BoltRng& rng, const Vec3& a, const Vec3& b, float rough, int levels,
+                  std::vector<Vec3>& out) {
+    if (levels <= 0) {
+        out.push_back(b);
+        return;
+    }
+    const Vec3 d = b - a;
+    const float len = fuhgl::math::length(d);
+    if (len < 1e-5f) {
+        out.push_back(b);
+        return;
+    }
+    const Vec3 axis = d / len;
+    float off = len * rough * rng.range(0.25f, 1.f);
+    if (rng.next() < 0.12f) off *= 1.9f; // now and then a sharper kink
+    const Vec3 mid = (a + b) * 0.5f + perpendicular(axis, rng.next() * kTwoPi) * off;
+    displaceBolt(rng, a, mid, rough, levels - 1, out);
+    displaceBolt(rng, mid, b, rough, levels - 1, out);
+}
+
+struct BoltPath {
+    std::vector<Vec3> pts;
+    std::vector<float> radius;
+    Vec3 color;
+};
+
+/// Radius along a path: r0 at the start -> r1 at the end (r1 = 0: pointed tip).
+BoltPath makePath(std::vector<Vec3> pts, float r0, float r1, const Vec3& color) {
+    BoltPath p;
+    p.pts = std::move(pts);
+    p.color = color;
+    std::vector<float> acc(p.pts.size(), 0.f);
+    for (std::size_t i = 1; i < p.pts.size(); ++i)
+        acc[i] = acc[i - 1] + fuhgl::math::length(p.pts[i] - p.pts[i - 1]);
+    const float total = std::max(acc.back(), 1e-4f);
+    p.radius.resize(p.pts.size());
+    for (std::size_t i = 0; i < p.pts.size(); ++i) {
+        const float t = acc[i] / total;
+        p.radius[i] = r0 + (r1 - r0) * t;
+    }
+    return p;
+}
+
+/// Extrudes a path into a tube (parallel-transport frame, `sides` per ring).
+void appendTube(fuhgl::render::MeshData& md, const BoltPath& path, int sides) {
+    const std::size_t n = path.pts.size();
+    if (n < 2) return;
+    const unsigned base = static_cast<unsigned>(md.vertexCount());
+    Vec3 u{};
+    float arc = 0.f;
+    for (std::size_t i = 0; i < n; ++i) {
+        const Vec3 prev = path.pts[i > 0 ? i - 1 : 0];
+        const Vec3 next = path.pts[i + 1 < n ? i + 1 : n - 1];
+        const Vec3 t = fuhgl::math::normalize(next - prev);
+        if (i == 0) {
+            u = perpendicular(t, 0.f);
+        } else {
+            u = u - t * fuhgl::math::dot(u, t);
+            const float l = fuhgl::math::length(u);
+            u = l > 1e-4f ? u / l : perpendicular(t, 0.f);
+        }
+        const Vec3 w = fuhgl::math::cross(t, u);
+        if (i > 0) arc += fuhgl::math::length(path.pts[i] - path.pts[i - 1]);
+        for (int k = 0; k < sides; ++k) {
+            const float a = kTwoPi * static_cast<float>(k) / static_cast<float>(sides);
+            const Vec3 nrm = u * dmath::cos(a) + w * dmath::sin(a);
+            const Vec3 p = path.pts[i] + nrm * path.radius[i];
+            const float v[11] = {p.x, p.y, p.z, nrm.x, nrm.y, nrm.z,
+                                 path.color.x, path.color.y, path.color.z,
+                                 static_cast<float>(k) / static_cast<float>(sides), arc};
+            md.vertices.insert(md.vertices.end(), v, v + 11);
+        }
+    }
+    for (std::size_t i = 0; i + 1 < n; ++i)
+        for (int k = 0; k < sides; ++k) {
+            const unsigned a = base + static_cast<unsigned>(i * sides + k);
+            const unsigned b = base + static_cast<unsigned>(i * sides + (k + 1) % sides);
+            const unsigned c = a + static_cast<unsigned>(sides);
+            const unsigned d = b + static_cast<unsigned>(sides);
+            md.indices.insert(md.indices.end(), {a, b, c, b, d, c});
+        }
+}
+
+/// Grows one fork off `base` (tangent `tan`), appends it and (recursively) its sub-forks.
+void growFork(BoltRng& rng, fuhgl::render::MeshData& md, const Vec3& base, const Vec3& tan,
+              float len, float r0, int depth, const Vec3& color) {
+    // leave the parent at 20..50 degrees, still heading mostly along the parent's direction
+    const float ang = radians(rng.range(20.f, 50.f));
+    const Vec3 side = perpendicular(tan, rng.next() * kTwoPi);
+    const Vec3 dir = fuhgl::math::normalize(tan * dmath::cos(ang) + side * dmath::sin(ang));
+    std::vector<Vec3> pts{base};
+    displaceBolt(rng, base, base + dir * len, 0.2f, depth >= 2 ? 3 : 5, pts);
+    const BoltPath path = makePath(pts, r0, 0.f, color);
+    appendTube(md, path, 4);
+    if (depth >= 2 || pts.size() < 8) return;
+    const int sub = rng.next() < 0.55f ? 1 : 0;
+    for (int s = 0; s < sub; ++s) {
+        const std::size_t i = static_cast<std::size_t>(rng.range(0.3f, 0.7f) * static_cast<float>(pts.size() - 2)) + 1;
+        const Vec3 t = fuhgl::math::normalize(pts[i + 1] - pts[i - 1]);
+        growFork(rng, md, pts[i], t, len * rng.range(0.3f, 0.5f), path.radius[i] * 0.8f, depth + 1, color);
+    }
+}
+} // namespace
+
 fuhgl::render::MeshData makeLightningBolt(std::uint32_t seed, const fuhgl::math::Vec3& dir,
                                           float length) {
-    // G26 L-system grown along +Y with unit step, then normalized so the bolt spans exactly
-    // `length` along its main axis and rotated onto `dir` (bolt from cloud toward ground);
-    // the seed picks the rule variant + angle jitter, so each strike looks different
-    procedural::LSystem ls;
-    ls.axiom = "F";
-    static const char* kVariants[3] = {"FF+[+\\&F][-&/F]F", "F[+&F][-\\F]&F", "FF[&+F][\\-F]-F"};
-    ls.rules = {{'F', kVariants[seed % 3]}};
-    ls.iterations = 3;
-    ls.angleDeg = 18.f + static_cast<float>(seed % 5u); // 18..22 deg jitter
-    ls.step = 1.f;
-    ls.radius0 = 0.03f + 0.006f * static_cast<float>(seed % 3u);
-    ls.radiusTaper = 0.62f;
-    ls.sides = 5;
-    ls.leaves = false;
-    fuhgl::render::MeshData md = ls.generate({0.75f, 0.82f, 1.0f}); // pale blue-white bolt
+    // Built along +Y (cloud root at the origin, ground contact at y = length) and rotated onto
+    // `dir` at the end. The seed picks the zigzag and the forks, so each strike differs.
+    BoltRng rng{seed * 2654435761u + 0x1234567u};
+    const float L = std::max(length, 1.f);
+    const Vec3 hot{1.f, 1.f, 1.f};          // main channel: white-hot
+    const Vec3 cool{0.78f, 0.85f, 1.f};     // forks: bluish
 
-    // normalize the growth axis: root (min y) -> origin, tip -> length along +Y
-    float minY = 1e9f, maxY = -1e9f;
-    for (std::size_t i = 0; i + 10 < md.vertices.size(); i += 11) {
-        minY = std::min(minY, md.vertices[i + 1]);
-        maxY = std::max(maxY, md.vertices[i + 1]);
-    }
-    const float span = std::max(maxY - minY, 1e-3f);
-    const float s = std::max(length, 1.f) / span;
-    for (std::size_t i = 0; i + 10 < md.vertices.size(); i += 11) {
-        float* v = md.vertices.data() + i;
-        v[0] = v[0] * s;
-        v[1] = (v[1] - minY) * s;
-        v[2] = v[2] * s;
+    fuhgl::render::MeshData md;
+    // main channel: jagged, with a slight lean so it is never a perfect plumb line
+    const Vec3 lean = perpendicular(Vec3{0.f, 1.f, 0.f}, rng.next() * kTwoPi) * (L * rng.range(0.0f, 0.06f));
+    std::vector<Vec3> main{Vec3{0.f, 0.f, 0.f}};
+    displaceBolt(rng, Vec3{0.f, 0.f, 0.f}, Vec3{0.f, L, 0.f} + lean, 0.14f, 7, main);
+    const float rMain = L * 0.0034f;
+    const BoltPath mainPath = makePath(main, rMain, rMain * 0.55f, hot);
+    appendTube(md, mainPath, 5);
+
+    // forks leave the lower 85 % of the channel, mostly in its upper-middle part
+    std::size_t lastIdx = 0;
+    const std::size_t n = main.size();
+    for (std::size_t i = n / 10; i + 2 < n * 85 / 100; ++i) {
+        if (i < lastIdx + 6 || rng.next() > 0.11f) continue;
+        lastIdx = i;
+        const float t = static_cast<float>(i) / static_cast<float>(n);
+        const Vec3 tan = fuhgl::math::normalize(main[i + 1] - main[i - 1]);
+        const float flen = L * rng.range(0.09f, 0.30f) * (1.f - 0.45f * t);
+        growFork(rng, md, main[i], tan, flen, mainPath.radius[i] * 0.5f, 0, cool);
     }
 
-    // rotate +Y onto `dir` (shortest arc) and move the bolt root to the origin
-    const fuhgl::math::Vec3 up{0.f, 1.f, 0.f};
-    const fuhgl::math::Vec3 d = fuhgl::math::normalize(dir);
-    const float c = clamp(up.x * d.x + up.y * d.y + up.z * d.z, -1.f, 1.f);
+    // rotate +Y onto `dir` (shortest arc)
+    const Vec3 up{0.f, 1.f, 0.f};
+    const Vec3 d = fuhgl::math::normalize(dir);
+    const float c = clamp(fuhgl::math::dot(up, d), -1.f, 1.f);
     fuhgl::math::Quat q;
     if (c < -0.9999f) {
         q = fuhgl::math::fromAxisAngle(fuhgl::math::kPi, {1.f, 0.f, 0.f}); // 180 deg
     } else {
-        const fuhgl::math::Vec3 axis = fuhgl::math::normalize(fuhgl::math::cross(up, d));
+        const Vec3 axis = fuhgl::math::normalize(fuhgl::math::cross(up, d));
         q = fuhgl::math::fromAxisAngle(dmath::acos(c), axis);
     }
     for (std::size_t i = 0; i + 10 < md.vertices.size(); i += 11) {
         float* v = md.vertices.data() + i;
-        const fuhgl::math::Vec3 p{v[0], v[1], v[2]};
-        const fuhgl::math::Vec3 n{v[3], v[4], v[5]};
-        const fuhgl::math::Vec3 pr = q * p;
-        const fuhgl::math::Vec3 nr = fuhgl::math::normalize(q * n);
+        const Vec3 pr = q * Vec3{v[0], v[1], v[2]};
+        const Vec3 nr = fuhgl::math::normalize(q * Vec3{v[3], v[4], v[5]});
         v[0] = pr.x; v[1] = pr.y; v[2] = pr.z;
         v[3] = nr.x; v[4] = nr.y; v[5] = nr.z;
     }
