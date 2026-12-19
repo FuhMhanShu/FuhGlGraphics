@@ -17,6 +17,12 @@
       "render",
       "scene"
     ],
+    "content": [
+      "assets",
+      "io",
+      "procedural",
+      "scene"
+    ],
     "editor": [
       "anim",
       "command",

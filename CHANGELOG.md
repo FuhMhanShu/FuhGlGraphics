@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (generated assets in the asset pipeline, roadmap increment PA-3b)
+
+- New module `content` (`content/generated_asset.hpp`): a `.fgasset` file (asset definition of the generator catalog) is imported by `registerGeneratedAssetImporter()` into the AssetDatabase cache as a binary glTF; `buildGeneratedAssetGlb()` makes the same bytes without a project, `readGeneratedAssetInfo()` reads typeId, instanceKey, contentHash and the complete definition back from `asset.extras.fuhglgraphics`. The importer version contains every generator version, so a generator change re-imports exactly the generated assets.
+- `AssetType::Generated` (`.fgasset`). `io::exportSceneGlbBytes()` (GLB in memory, optional `asset.extras`); `exportSceneGlb` uses it.
+- Layering baseline: new leaf module `content` (4 edges: assets, io, procedural, scene); 71 module edges.
+- Tests: `tests/test_generated_asset.cpp`.
+
 ### Added (MCP: generator catalog tools)
 
 - `asset_catalog`: the generator catalog as JSON (id, version, output type, kinds, typed parameters with range, default, enum values and documentation); `generator` returns one.

@@ -111,6 +111,7 @@ add_library(fuhglgraphics STATIC
     src/io/png.cpp
     src/io/jpeg.cpp
     src/io/image.cpp
+    src/content/generated_asset.cpp
     src/mcp/jsonrpc.cpp
     src/mcp/tool_catalog.cpp
     src/mcp/tool_catalog_procedural.cpp

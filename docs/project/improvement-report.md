@@ -6,7 +6,7 @@ statements that could not be verified were removed from the docs rather than sof
 
 ## Current Architecture
 
-One static library (`fuhglgraphics`, 19 modules) on top of FuhGLCore; five pillars: RENDER, GENERATE,
+One static library (`fuhglgraphics`, 20 modules) on top of FuhGLCore; five pillars: RENDER, GENERATE,
 SIMULATE, BUILD, CONTROL. A frame flows `Scene::updateWorldTransforms → fillFrame → effects.applyTo →
 renderer.render`; world generation is a deterministic CPU pipeline (terrain → hydrology → climate →
 settlements → vegetation → life); the simulation couples weather, soil moisture, vegetation and fire on

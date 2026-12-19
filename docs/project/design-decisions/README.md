@@ -4,7 +4,7 @@ Short records of decisions that shape the code. Each entry: decision, reason, co
 
 | Decision | Reason | Consequence |
 | --- | --- | --- |
-| **One static library**, 19 modules inside | simple consumption (`FuhGlGraphics::fuhglgraphics`) | module boundaries are enforced by convention and by `tools/check_layering.py`, not by the build system |
+| **One static library**, 20 modules inside | simple consumption (`FuhGlGraphics::fuhglgraphics`) | module boundaries are enforced by convention and by `tools/check_layering.py`, not by the build system |
 | **Build on FuhGLCore** (GL loader, window, math, render graph) | no own windowing / loader / math | engine code stays small; FuhGLCore changes can break it |
 | **C++17**, no C++20 | portability ([CLAUDE.md](../../../CLAUDE.md)) | no concepts / ranges / modules |
 | **Qt-free** (since 2026-12) | one stack for editor, tests and CI | own UI layer (G41) instead of Qt Widgets ([editor roadmap](../editor-roadmap.md)) |

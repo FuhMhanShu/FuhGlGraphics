@@ -46,7 +46,7 @@ struct AssetId {
     bool operator<(const AssetId& o) const { return hi != o.hi ? hi < o.hi : lo < o.lo; }
 };
 
-enum class AssetType { Unknown, Shader, Gltf, Texture, Scene, Material, Data };
+enum class AssetType { Unknown, Shader, Gltf, Texture, Scene, Material, Data, Generated };
 const char* assetTypeName(AssetType t);
 /// @brief Type from the file extension (".frag" -> Shader, ".gltf"/".glb" -> Gltf, ...).
 AssetType assetTypeFromPath(const std::string& path);

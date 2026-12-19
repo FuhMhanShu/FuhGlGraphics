@@ -18,7 +18,8 @@ Large parts of the plan are implemented; the sections below keep the original pl
 | PA-2b standalone medieval props | **implemented** | [medieval props](medieval-props.md) |
 | PA-2c/PA-2d standalone antique and modern props (30 kinds per era) | **implemented** | [period props](period-props.md) |
 | PA-3a generator catalog: stable IDs, versions, validated parameters, definition JSON (props and dungeon/cave levels) | **implemented** | [asset catalog](asset-catalog.md) |
-| PA-3 rest: AssetDatabase cache, export, editor/MCP commands (plan section below) | **open** | — |
+| PA-3b generated assets in the asset pipeline: `.fgasset` importer, glb cache and export | **implemented** | [asset catalog](asset-catalog.md#generated-assets-in-a-project) |
+| PA-3 rest:  export, editor/MCP commands (plan section below) | **open** | — |
 | PA-4 performance, determinism and compatibility measurements | partly (GL-free tests, GL 3.1 previews) | — |
 
 Naming note: the shipped "PA-3a … PA-3f" features (weathering, overgrowth, ruins, cave streams,

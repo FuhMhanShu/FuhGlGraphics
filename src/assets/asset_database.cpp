@@ -269,6 +269,7 @@ const char* assetTypeName(AssetType t) {
     case AssetType::Scene: return "scene";
     case AssetType::Material: return "material";
     case AssetType::Data: return "data";
+    case AssetType::Generated: return "generated";
     }
     return "?";
 }
@@ -281,6 +282,7 @@ AssetType assetTypeFromPath(const std::string& path) {
         return AssetType::Texture;
     if (e == ".fggscene" || e == ".scene") return AssetType::Scene;
     if (e == ".fggmat" || e == ".mat") return AssetType::Material;
+    if (e == ".fgasset") return AssetType::Generated;
     if (e == ".json" || e == ".bin" || e == ".raw") return AssetType::Data;
     return AssetType::Unknown;
 }

@@ -11,10 +11,17 @@
 /// creator's "Export glTF (.glb)"; round-trips through io::loadGltf.
 
 #include "../scene/scene.hpp"
+#include "json.hpp"
 
 #include <string>
+#include <vector>
 
 namespace fuhglgraphics::io {
+
+/// @brief The same binary glTF in memory. `assetExtras` (when non-null) is stored as
+/// `asset.extras` of the glTF (free-form metadata; the engine's loaders ignore it).
+bool exportSceneGlbBytes(const scene::Scene& scene, std::vector<unsigned char>& out, int* skipped = nullptr,
+                         std::string* err = nullptr, const Json* assetExtras = nullptr);
 
 /// @brief Writes `scene` as a .glb file. Returns false + err on I/O failure; entries
 /// without CPU meshData are skipped and counted into `skipped` (when non-null).

@@ -11,6 +11,9 @@ Qt-free; the database part has no GL.
 - **Change detection**: size + mtime fast path, FNV-1a 64 content hash otherwise.
 - **Importers** per extension produce derived bytes and report dependencies. Built in: shaders (the
   `#include` graph), glTF (external URIs), and pass-through for textures, `.glb`, scenes and others.
+- **Generated assets**: `content::registerGeneratedAssetImporter(db)` adds an importer for `.fgasset` files
+  (asset definitions of the [generator catalog](../world/asset-catalog.md)); the derived bytes are the
+  generated asset as a `.glb`. See [generated assets in a project](../world/asset-catalog.md#generated-assets-in-a-project).
 - **Incremental import**: the derived key is the hash of importer name + version, content, settings and
   the content of every dependency. Unchanged assets are never re-imported; identical inputs share one
   entry under `<cacheDir>/derived/<key>.bin`. State is saved in `<cacheDir>/assetdb.json`.
@@ -23,7 +26,9 @@ Qt-free; the database part has no GL.
 
 ## Limitations
 
-Importers exist for the types listed above only; other file types pass through unchanged.
+Importers exist for the types listed above only; other file types pass through unchanged. The `.fgasset`
+importer is not registered by `AssetDatabase::open()` itself (the `assets` module does not know the
+generators); the host calls `registerGeneratedAssetImporter` before the first scan.
 
 ## Source / Implementation
 
