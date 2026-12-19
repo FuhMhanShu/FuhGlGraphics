@@ -126,9 +126,22 @@ procedural_worldgen {"mode":"landscape","attach":true,"name":"world","seed":7,"t
   -> {"attachedNodes":207,"buildings":15,"bushes":60,"cities":0,...,"settlements":3,"stages":[{"ms":7.1,"stage":"terrain"}, ...],"trees":85,"worldHash":"9fd5a46b2fd13474"}
 ```
 
-`mode` is `landscape`, `city` or `world`. The result lists the time of each stage and a `worldHash`
-(same seed and parameters give the same hash — see [world generation](world-generation.md)). The
-generation is one undoable `generateWorld` command.
+`mode` is `landscape`, `city` or `world`. The result lists the time of each stage, a `worldHash`
+(same seed and parameters give the same hash — see [world generation](world-generation.md)) and the
+`worldVersion`. The generation is one undoable `generateWorld` command.
+
+To keep a world, add `"returnParams":true`: the result then carries `params`, the complete world in the
+saved format ([Saving a world](../concepts/procedural-worlds.md#saving-a-world)). Sending that object
+back as `params` generates the same world; it replaces the individual arguments (mixing them is an
+error, only `attach`, `name`, `parent` and the human/creature arguments still apply):
+
+```text
+procedural_worldgen {"params":{"params":{"seed":7,"mode":"world","era":"medieval"}},"attach":true,"name":"world"}
+```
+
+A partial `params` object works as well: members left out get the engine defaults of `WorldGenParams`
+(not the defaults of the individual arguments), and a typo such as `"wrldSize"` is an error that names
+the key (`params.wrldSize: unknown parameter`).
 
 ![A generated landscape in the editor](../images/editor/editor_world.png)
 

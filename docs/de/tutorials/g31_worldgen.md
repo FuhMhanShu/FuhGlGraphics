@@ -106,7 +106,9 @@ for (const auto& c : w.cities) {
 ![G31 Welt: Wiese in Augenhöhe — G37-Grasbüschel (mit Blüten), Bäume und Büsche aus dem Vegetationssystem](../../images/g31_worldgen_world_meadow.png)
 
 Das MCP-Tool `procedural_worldgen` akzeptiert `mode: "world"` (+ `cityCount`, `villageCount`,
-`housesPerVillage`) und hängt jede Stadt unter einen eigenen Knoten.
+`housesPerVillage`) und hängt jede Stadt unter einen eigenen Knoten. Statt der Einzelargumente nimmt es auch
+`params` (die gespeicherte Welt, siehe [Saving a world](../../concepts/procedural-worlds.md#saving-a-world), englisch);
+`returnParams: true` liefert sie zurück.
 
 ## Modus Landschaft
 
