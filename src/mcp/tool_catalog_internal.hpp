@@ -176,6 +176,23 @@ inline void applyTrsTracked(ToolHost& host, scene::Node& node, const io::Json& a
         *host.scene, &node, t, r, s), err);
 }
 
+/// @brief A detached node `name` carrying `md` (GL mesh via host.meshDataResolver). Nullptr when the host
+/// cannot create meshes (no scene / resolver / arena).
+inline std::unique_ptr<scene::Node> makeMeshNode(ToolHost& host, const std::string& name, const MeshData& md,
+                                                 const Vec3& translation, std::uint32_t materialId = 0) {
+    if (!host.scene || !host.meshDataResolver || !host.meshArena) return nullptr;
+    auto node = std::make_unique<scene::Node>(name);
+    node->translation = translation;
+    if (host.meshDataArena) host.meshDataArena->push_back(std::make_unique<MeshData>(md));
+    auto mesh = host.meshDataResolver(md);
+    if (!mesh) return nullptr;
+    scene::MeshEntry& entry = node->attach<scene::MeshComponent>().addMesh(mesh.get());
+    if (host.meshDataArena && !host.meshDataArena->empty()) entry.meshData = host.meshDataArena->back().get();
+    if (materialId != 0) entry.materialId = materialId;
+    host.meshArena->push_back(std::move(mesh));
+    return node;
+}
+
 /// @brief Attaches `md` as a new child node (GL mesh via host.meshDataResolver when set).
 /// `materialId` (when non-zero) is stored on the entry — e.g. 10 for G38 bridge meshes so the
 /// lighting pass can apply the waterline band to them. Returns nullptr when attaching is

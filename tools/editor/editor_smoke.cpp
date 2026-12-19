@@ -376,6 +376,54 @@ int main() {
         frames(app, 2);
         EXPECT(!wp.lifeActive()); // the world is gone, so is its life
     }
+    // --- Catalog tab: generator parameters, an undoable group, invalid values are refused ---
+    {
+        app.actionNew();
+        frames(app);
+        editor::CatalogPanel& cp = app.catalogPanel();
+        EXPECT(cp.generatorCount() >= 5);
+        cp.setGenerator(0);
+        cp.setKind(2);
+        cp.setSeed(77);
+        frames(app, 2); // the parameter rows are rebuilt
+        EXPECT(cp.status().rfind("ok:", 0) == 0);
+        const auto depth0 = doc.editor().commands().depth();
+        const auto kids0 = doc.scene().root().childCount();
+        EXPECT(cp.create());
+        frames(app, 2);
+        const std::string made = cp.definition().generator + "_" + cp.definition().kind;
+        EXPECT(doc.editor().commands().depth() == depth0 + 1); // the whole asset is one undo step
+        scene::Node* grp = nullptr;
+        for (const auto& ch : doc.scene().root().children())
+            if (ch && ch->name().rfind("prop_", 0) == 0) grp = ch.get();
+        EXPECT(grp != nullptr && grp->childCount() >= 1);
+        (void)made;
+        EXPECT(cp.create()); // the second one gets a free name
+        frames(app, 2);
+        app.actionUndo();
+        app.actionUndo();
+        frames(app);
+        EXPECT(doc.scene().root().childCount() == kids0);
+        app.actionRedo();
+        frames(app);
+        EXPECT(doc.scene().root().childCount() == kids0 + 1);
+        // an invalid value is shown, not clamped, and nothing is created
+        cp.setGenerator(cp.generatorCount() - 2); // level.dungeon
+        cp.setParam("roomCount", [] { fuhglgraphics::io::Json j; j.type = fuhglgraphics::io::Json::Type::Number; j.number = 9999; return j; }());
+        EXPECT(cp.status().rfind("ok:", 0) != 0);
+        const int before = doc.scene().root().childCount();
+        EXPECT(!cp.create());
+        EXPECT(doc.scene().root().childCount() == before);
+        cp.resetParams();
+        EXPECT(cp.status().rfind("ok:", 0) == 0);
+        EXPECT(cp.create());
+        frames(app, 2);
+        app.setLanguage(ui::Language::German);
+        frames(app);
+        app.setLanguage(ui::Language::English);
+        app.actionNew();
+        frames(app, 2);
+    }
     // --- animation tab: import the fixture glb (clip "spin" rotates node "quad"), play, pause, stop ---
     {
         app.actionNew();

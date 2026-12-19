@@ -8,6 +8,7 @@
 
 #include "asset_thumbnailer.hpp"
 #include "viewport_view.hpp"
+#include "catalog_panel.hpp"
 #include "world_panels.hpp"
 
 #include <fuhglgraphics/editor/document.hpp>
@@ -72,7 +73,7 @@ public:
     // --- actions (menu + MCP/tests) -------------------------------------------------------
     /// Console tab: `help`, `tools`, `<tool> {json}` through the in-process MCP catalog.
     void runCommand(const std::string& line);
-    /// Shows right-hand tab `index` (0 Inspector, 1 World, 2 Assets, 3 Animation, 4 Profiler, 5 Console, 6 Log;
+    /// Shows right-hand tab `index` (0 Inspector, 1 World, 2 Assets, 3 Animation, 4 Profiler, 5 Console, 6 Log, 7 Catalog;
     /// clamped). Used by `--tab` of the headless screenshot mode.
     void showRightTab(int index);
     ui::TextArea& consoleOutput() { return *consoleOut_; }
@@ -95,6 +96,8 @@ public:
     ui::ListBox& assetList() { return *assets_; }
     /// World tab: CSG recipe, world generator + population, weather, ambient life.
     WorldPanels& worldPanels() { return *panels_; }
+    /// Catalog tab: generators of the asset catalog (props, dungeon and cave levels) as undoable scene groups.
+    CatalogPanel& catalogPanel() { return *catalog_; }
     // --- animation tab (clips of imported glTF assets) ---
     ui::ListBox& clipList() { return *clips_; }
     bool actionPlayClip(const std::string& name);  ///< plays on the selected asset(s); false = unknown clip
@@ -141,6 +144,7 @@ private:
     EditorDocument doc_;
     GizmoOverlay gizmo_;
     std::unique_ptr<WorldPanels> panels_;
+    std::unique_ptr<CatalogPanel> catalog_;
     std::unique_ptr<render::DeferredRenderer> renderer_;
     ui::UiRoot ui_;
     std::unique_ptr<ui::WindowInput> input_;

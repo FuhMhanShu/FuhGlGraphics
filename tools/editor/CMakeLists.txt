@@ -2,6 +2,7 @@
 # editor core (editor::EditorDocument, command::SceneEditor). See docs/project/editor-roadmap.md.
 add_library(fuhglgraphics_editor_app STATIC
     asset_thumbnailer.cpp
+    catalog_panel.cpp
     editor_app.cpp
     profiler.cpp
     viewport_view.cpp

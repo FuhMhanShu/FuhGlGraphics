@@ -74,17 +74,44 @@ io::Json generatorJson(const pg::AssetGeneratorInfo& g) {
                     {"params", jsonArray(std::move(params))}});
 }
 
-/// Attaches the non-empty meshes as children of `parent`, named "<base>_<part>".
-int attachParts(ToolHost& host, const io::Json& a, const std::string& base,
+/// Adds one group node `base` holding one child per non-empty mesh. With a bound command stack the whole
+/// group is ONE undoable step (AttachSubtreeCommand); without one it is added directly.
+int attachGroup(ToolHost& host, const io::Json& a, const std::string& base,
                 const std::vector<std::pair<const char*, const MeshData*>>& parts, io::Json& r) {
+    r.obj["attached"] = jsonBool(false);
+    r.obj["attachedMeshes"] = jsonNumber(0);
     scene::Node* parent = host.scene ? findNode(*host.scene, argStr(a, "parent", "root")) : nullptr;
-    const Vec3 at = argVec3(a, "translation", Vec3{0.f, 0.f, 0.f});
+    if (!parent) {
+        r.obj["reason"] = jsonString(host.scene ? "parent node not found" : "no scene in host");
+        return 0;
+    }
+    auto group = std::make_unique<scene::Node>(base);
+    group->translation = argVec3(a, "translation", Vec3{0.f, 0.f, 0.f});
     int n = 0;
-    for (const auto& p : parts)
-        if (p.second->vertexCount() && attachMeshData(host, base + "_" + p.first, *p.second, parent, at)) ++n;
-    r.obj["attached"] = jsonBool(n > 0);
+    for (const auto& p : parts) {
+        if (!p.second->vertexCount()) continue;
+        if (auto child = makeMeshNode(host, p.first, *p.second, Vec3{0.f, 0.f, 0.f})) {
+            group->addChild(std::move(child));
+            ++n;
+        }
+    }
+    if (n == 0) {
+        r.obj["reason"] = jsonString("no GL mesh resolver in host");
+        return 0;
+    }
+    if (host.commands) {
+        std::string msg;
+        if (!host.commands->execute(std::make_unique<command::AttachSubtreeCommand>(*host.scene, parent, std::move(group)), &msg)) {
+            r.obj["reason"] = jsonString(msg);
+            return 0;
+        }
+    } else {
+        parent->addChild(std::move(group));
+    }
+    r.obj["attached"] = jsonBool(true);
     r.obj["attachedMeshes"] = jsonNumber(n);
-    if (n == 0) r.obj["reason"] = jsonString("no scene or GL mesh resolver in host");
+    r.obj["node"] = jsonString(base);
+    r.obj["undoable"] = jsonBool(host.commands != nullptr);
     return n;
 }
 
@@ -138,7 +165,7 @@ io::Json tAssetGenerate(const io::Json& a, ToolHost& host, std::string* err) {
         r.obj["colliders"] = jsonNumber(static_cast<double>(prop.colliders.size()));
         r.obj["lights"] = jsonNumber(static_cast<double>(prop.lights.size()));
         r.obj["mesh"] = meshStats(lod0);
-        if (attach) attachParts(host, a, base, {{"mesh", &lod0}}, r);
+        if (attach) attachGroup(host, a, base, {{"mesh", &lod0}}, r);
         break;
     }
     case pg::AssetOutput::DungeonLevel: {
@@ -152,7 +179,7 @@ io::Json tAssetGenerate(const io::Json& a, ToolHost& host, std::string* err) {
         r.obj["floors"] = meshStats(lvl.floors);
         r.obj["walls"] = meshStats(lvl.walls);
         if (attach)
-            attachParts(host, a, base,
+            attachGroup(host, a, base,
                         {{"floors", &lvl.floors}, {"walls", &lvl.walls}, {"trim", &lvl.trim}, {"ceilings", &lvl.ceilings}}, r);
         break;
     }
@@ -168,7 +195,7 @@ io::Json tAssetGenerate(const io::Json& a, ToolHost& host, std::string* err) {
         r.obj["rock"] = meshStats(cave.rock);
         r.obj["floor"] = meshStats(cave.floor);
         if (attach)
-            attachParts(host, a, base,
+            attachGroup(host, a, base,
                         {{"rock", &cave.rock}, {"floor", &cave.floor}, {"stones", &cave.stones},
                          {"formations", &cave.formations}, {"water", &cave.water}, {"flow", &cave.flow},
                          {"crystals", &cave.crystals}, {"fungi", &cave.fungi}},

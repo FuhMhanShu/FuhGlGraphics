@@ -82,6 +82,27 @@ private:
     std::unique_ptr<scene::Node> taken_; ///< owns the subtree while it is deleted
 };
 
+/// @brief Adds a ready-made subtree below `parent` as ONE undoable step (generated assets: the group
+/// node with its mesh children is built detached first). Undo detaches it again and keeps it alive,
+/// redo re-attaches the same nodes. Not part of the replay log (the meshes are not serializable).
+class AttachSubtreeCommand : public Command {
+public:
+    AttachSubtreeCommand(const scene::Scene& scene, scene::Node* parent, std::unique_ptr<scene::Node> subtree);
+
+    std::string name() const override { return "attachSubtree"; }
+    bool execute(std::string* err = nullptr) override;
+    void undo() override;
+    bool validate(std::string* err = nullptr) const override;
+
+    scene::Node* node() const { return node_; } ///< the subtree root (valid while attached or undone)
+
+private:
+    scene::Node* parent_;
+    std::unique_ptr<scene::Node> kept_; ///< owns the subtree while it is not attached
+    scene::Node* node_ = nullptr;
+    bool attached_ = false;
+};
+
 /// @brief Sets the local transform (translation/rotation/scale) of a node. The state
 /// before the first execute() is captured at construction time, so this also supports
 /// the gizmo-drag flow: mutate the node live during the drag, then push the command.

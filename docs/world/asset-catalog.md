@@ -151,12 +151,14 @@ content::readGeneratedAssetInfo(glb.data(), glb.size(), info);   // typeId, inst
 
 `asset_catalog` (the list above as JSON, optionally one generator) and `asset_generate` (a definition in, the
 instance key, content hash, complete definition, `stale` flag and statistics out; `attach: true` adds the geometry to
-the scene) go through the same validation and `generateAsset` as the C++ API: there is no second generation path.
+the scene as one group node and **one undoable step**) go through the same validation and `generateAsset` as the C++ API:
+there is no second generation path. The editor's **Catalog** tab is a third front end on the same tool.
 Examples: [console cookbook](../editor/console-cookbook.md#props-and-levels-from-the-generator-catalog).
 
 ## Not yet (next slices)
 
-- Undoable editor commands and a shared preview on top of the catalog (the MCP tools already exist).
+- A live preview in the Catalog tab (today the asset is created in the scene with *Create*).
+- Per-room overrides (`roomTypes`) in the dungeon definition.
 - Migration of definitions between generator versions (there is only version 1 so far).
 
 Tests: `tests/test_generated_asset.cpp` (importer, cache hits, re-import, errors, glb round trip) and

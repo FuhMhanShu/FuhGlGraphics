@@ -160,8 +160,11 @@ asset_generate {"definition":{"generator":"level.dungeon","kind":"level","params
   -> error: params.roomCount: 40 is more than gridWidth * gridDepth (36)
 ```
 
-Props attach as one mesh (LOD 0); a dungeon as `<name>_floors`, `_walls`, `_trim`, `_ceilings`; a cave as `<name>_rock`,
-`_floor`, `_stones`, `_formations`, `_water`, `_flow`, `_crystals`, `_fungi`. Details: [generator catalog](../world/asset-catalog.md).
+`attach: true` adds **one group node** named `name` with one mesh child per part, as **one undo step** (`attachSubtree`
+in `command_log`; `undoable: true` in the answer; without a command stack in the host the nodes are added directly and
+`undoable` is `false`). A prop has the child `mesh` (LOD 0); a dungeon `floors`, `walls`, `trim`, `ceilings`; a cave
+`rock`, `floor`, `stones`, `formations`, `water`, `flow`, `crystals`, `fungi` (empty parts are left out), e.g. `dg/walls`.
+Details: [generator catalog](../world/asset-catalog.md).
 
 ## Water
 

@@ -40,7 +40,7 @@ generation must also work.
 | PA-3a | Reusable generator/asset schema, stable IDs and versioned parameters | Standalone assets round-trip; Engine M3 project import. **Done (2026-12-19):** [generator catalog](../world/asset-catalog.md) for the 90 props and the dungeon and cave levels; cache and export follow |
 | PA-1a | Connected room graph, corridors, portals and modular dungeon geometry | CPU reproducibility + connectivity checks; headless dungeon preview |
 | PA-2a | Standalone object generators for Antique, Medieval and Modern profiles | Valid geometry/materials and a preview lineup; existing worlds unchanged |
-| PA-3b | Catalog, shared generator UI/commands, export and overrides | Engine M3 uses the same content data, no second graphics editor. **Done (2026-12-19):** MCP `asset_catalog` / `asset_generate`, `.fgasset` importer with glb cache and export ([generated assets](../world/asset-catalog.md#generated-assets-in-a-project)); open: editor UI / undoable commands, per-room overrides in the definition |
+| PA-3b | Catalog, shared generator UI/commands, export and overrides | Engine M3 uses the same content data, no second graphics editor. **Done (2026-12-19):** MCP `asset_catalog` / `asset_generate`, `.fgasset` importer with glb cache and export ([generated assets](../world/asset-catalog.md#generated-assets-in-a-project)); editor Catalog tab with undoable group attach (`attachSubtree`); open: live preview, per-room overrides in the definition |
 | PA-4+ | Additional periods/themes, vertical dungeons, interiors and optimization | Measured reference-project requirements, Pi 5 tests, optional expansions |
 
 See [procedural game assets](../world/procedural-game-assets.md) for precise
