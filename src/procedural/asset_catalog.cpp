@@ -93,6 +93,77 @@ std::vector<AssetParamSpec> propParams() {
     return p;
 }
 
+AssetParamSpec fParam(const char* key, double min, double max, double def, const char* doc) {
+    AssetParamSpec s;
+    s.key = key; s.type = Type::Float; s.min = min; s.max = max; s.def = def; s.doc = doc;
+    return s;
+}
+AssetParamSpec iParam(const char* key, double min, double max, double def, const char* doc) {
+    AssetParamSpec s;
+    s.key = key; s.type = Type::Int; s.min = min; s.max = max; s.def = def; s.doc = doc;
+    return s;
+}
+AssetParamSpec bParam(const char* key, bool def, const char* doc) {
+    AssetParamSpec s;
+    s.key = key; s.type = Type::Bool; s.def = def ? 1.0 : 0.0; s.doc = doc;
+    return s;
+}
+// Era names in enumerator order (Era::Modern = 0, Medieval = 1, Antique = 2).
+AssetParamSpec eraParam(const char* doc) {
+    AssetParamSpec s;
+    s.key = "era"; s.type = Type::Enum; s.values = {"modern", "medieval", "antique"}; s.def = 1.0; s.doc = doc;
+    return s;
+}
+
+// Ranges as enforced by validParams() in dungeon_level.cpp; the cross-parameter rules are in
+// checkCross() below.
+std::vector<AssetParamSpec> dungeonParams() {
+    return {
+        eraParam("period of the architecture and of the placed props"),
+        iParam("gridWidth", 2, 24, 6, "grid cells along x"),
+        iParam("gridDepth", 2, 24, 6, "grid cells along z"),
+        iParam("roomCount", 2, 64, 9, "rooms (at most gridWidth * gridDepth)"),
+        iParam("loops", 0, 64, 2, "optional extra connections between rooms"),
+        fParam("largeRoomChance", 0, 1, 0.45, "chance that a new room spans 2x1 or 2x2 cells"),
+        fParam("cellSize", 6, 20, 9, "grid pitch in meters"),
+        fParam("corridorLength", 1, 4, 2, "gap between neighboring rooms' outer wall faces"),
+        fParam("corridorWidth", 1.2, 3, 2, "clear corridor width"),
+        fParam("wallHeight", 3, 8, 3.6, "wall height in meters"),
+        fParam("wallThickness", 0.2, 1, 0.4, "wall thickness in meters"),
+        fParam("portalHeight", 2, 7.7, 2.4, "height of plain openings (at most wallHeight - 0.3)"),
+        fParam("doorChance", 0, 1, 0.5, "share of portals that get a period door prop"),
+        bParam("ornate", true, "tiles, masonry courses, pilasters, cornices, door frames"),
+        bParam("furnish", true, "place furniture, containers, tools and lights"),
+        bParam("ceilings", false, "close the rooms with ceilings (off for isometric previews)"),
+    };
+}
+
+// Ranges as enforced by validParams() in cave_level.cpp.
+std::vector<AssetParamSpec> caveParams() {
+    return {
+        eraParam("period of the light props and containers"),
+        iParam("chamberCount", 2, 32, 8, "chambers"),
+        iParam("loops", 0, 16, 2, "extra tunnels between near chambers"),
+        fParam("spacing", 10, 40, 17, "typical distance between chamber centers (at least 1.6 * maxRadius)"),
+        fParam("minRadius", 2.5, 12, 4, "smallest chamber half size"),
+        fParam("maxRadius", 2.5, 14, 7.5, "largest chamber half size (at least minRadius)"),
+        fParam("heightVariation", 0, 6, 2.5, "largest floor step between connected chambers"),
+        fParam("terraceChance", 0, 1, 0.6, "share of chambers with a raised ledge"),
+        fParam("wetness", 0, 1, 0.6, "puddle density and dampness"),
+        fParam("stoneDensity", 0, 2, 1, "boulders and pebbles"),
+        bParam("formations", true, "stalagmites, rock pillars (stalactites with a closed ceiling)"),
+        bParam("furnish", true, "period light props and containers"),
+        fParam("cutawayHeight", 0, 10, 2.8, "0 = closed ceiling, otherwise 2..10 m above the floor (open view)"),
+        fParam("voxelSize", 0.15, 1, 0.3, "marching cubes resolution in meters"),
+        fParam("shellThickness", 0.8, 4, 1.8, "rock thickness around the voids"),
+        bParam("river", false, "underground stream: spring waterfall, channel, cascades, end pool"),
+        fParam("crystals", 0, 1, 0, "share of chambers that become crystal grottos"),
+        fParam("mushrooms", 0, 1, 0, "share of chambers with glowing fungi"),
+        fParam("drips", 0, 1, 0.5, "drip spots (data for particle effects)"),
+        fParam("fog", 0, 1, 0.4, "low fog banks over water (data for volumetric fog)"),
+    };
+}
+
 std::vector<AssetGeneratorInfo> buildCatalog() {
     std::vector<AssetGeneratorInfo> g;
 
@@ -125,6 +196,26 @@ std::vector<AssetGeneratorInfo> buildCatalog() {
         d.kinds.push_back(modernPropKindName(static_cast<ModernPropKind>(i)));
     d.params = propParams();
     g.push_back(std::move(d));
+
+    AssetGeneratorInfo dl;
+    dl.id = "level.dungeon";
+    dl.output = AssetOutput::DungeonLevel;
+    dl.title = "Furnished dungeon levels (room graph, corridors, period architecture and props)";
+    dl.era = Era::Medieval;
+    dl.version = kDungeonLevelGeneratorVersion;
+    dl.kinds = {"level"};
+    dl.params = dungeonParams();
+    g.push_back(std::move(dl));
+
+    AssetGeneratorInfo cl;
+    cl.id = "level.cave";
+    cl.output = AssetOutput::CaveLevel;
+    cl.title = "Natural cave levels (chambers, tunnels, water, formations, crystals, fungi)";
+    cl.era = Era::Medieval;
+    cl.version = kCaveLevelGeneratorVersion;
+    cl.kinds = {"level"};
+    cl.params = caveParams();
+    g.push_back(std::move(cl));
     return g;
 }
 
@@ -200,6 +291,54 @@ std::string hex16(std::uint64_t v) {
     return buf;
 }
 
+float fv(const Json& r, const char* key) { return static_cast<float>(r.at(key).asNumber()); }
+
+/// Rules that tie several parameters together (the generators enforce them in validParams()). They
+/// run in single precision like the generators, so the catalog accepts exactly what they accept.
+bool checkCross(const AssetGeneratorInfo& info, const Json& r, std::string* err) {
+    if (info.output == AssetOutput::DungeonLevel) {
+        const int cells = r.at("gridWidth").asInt() * r.at("gridDepth").asInt();
+        if (r.at("roomCount").asInt() > cells)
+            return bad(err, "params.roomCount: " + std::to_string(r.at("roomCount").asInt()) +
+                                " is more than gridWidth * gridDepth (" + std::to_string(cells) + ")");
+        const float wallH = fv(r, "wallHeight");
+        if (fv(r, "portalHeight") > wallH - .3f)
+            return bad(err, "params.portalHeight: " + fmtNum(fv(r, "portalHeight")) +
+                                " is above wallHeight - 0.3 (" + fmtNum(wallH - .3f) + ")");
+        const float interior = fv(r, "cellSize") - fv(r, "corridorLength") - 2 * fv(r, "wallThickness");
+        if (interior < 4.f)
+            return bad(err, "params.cellSize: a single-cell room would have only " + fmtNum(interior) +
+                                " m of interior; it needs at least 4 (cellSize - corridorLength - 2 * wallThickness)");
+        if (fv(r, "corridorWidth") > interior - 1.6f)
+            return bad(err, "params.corridorWidth: " + fmtNum(fv(r, "corridorWidth")) + " is above " +
+                                fmtNum(interior - 1.6f) + " (single-cell interior - 1.6)");
+        return true;
+    }
+    if (info.output == AssetOutput::CaveLevel) {
+        if (fv(r, "maxRadius") < fv(r, "minRadius"))
+            return bad(err, "params.maxRadius: " + fmtNum(fv(r, "maxRadius")) + " is below minRadius (" +
+                                fmtNum(fv(r, "minRadius")) + ")");
+        const float cut = fv(r, "cutawayHeight");
+        if (cut != 0.f && cut < 2.f)
+            return bad(err, "params.cutawayHeight: " + fmtNum(cut) + " is neither 0 (closed ceiling) nor 2..10");
+        if (fv(r, "spacing") < 2.f * fv(r, "maxRadius") * .8f)
+            return bad(err, "params.spacing: " + fmtNum(fv(r, "spacing")) + " is below 1.6 * maxRadius (" +
+                                fmtNum(2.f * fv(r, "maxRadius") * .8f) + ")");
+        return true;
+    }
+    return true;
+}
+
+/// All parameters, the defaults filled in. The definition must already be valid per parameter.
+Json resolveUnchecked(const AssetGeneratorInfo& info, const AssetDefinition& def) {
+    Json r = jObj();
+    for (const AssetParamSpec& s : info.params) {
+        const Json* given = def.params.find(s.key);
+        r.obj[s.key] = given ? *given : defaultOf(s);
+    }
+    return r;
+}
+
 // ---- generation -------------------------------------------------------------------------
 
 template <class Params, class Data, class Kind, bool (*KindFromName)(const char*, Kind&),
@@ -249,25 +388,18 @@ bool validateAssetDefinition(const AssetDefinition& def, std::string* err) {
     if (def.generatorVersion > info->version)
         return bad(err, "generatorVersion " + std::to_string(def.generatorVersion) + " is newer than this build (" +
                             std::to_string(info->version) + ")");
-    if (def.params.isNull()) return true;
-    if (!def.params.isObject()) return bad(err, "params: expected an object");
-    for (const auto& kv : def.params.obj) {
+    if (!def.params.isNull() && !def.params.isObject()) return bad(err, "params: expected an object");
+    for (const auto& kv : def.params.obj) { // (empty for a null `params`)
         const AssetParamSpec* s = findSpec(*info, kv.first);
         if (!s) return bad(err, "params." + kv.first + ": unknown parameter for " + info->id);
         if (!checkParam(*s, kv.second, err)) return false;
     }
-    return true;
+    return checkCross(*info, resolveUnchecked(*info, def), err);
 }
 
 Json resolveAssetParams(const AssetDefinition& def) {
     if (!validateAssetDefinition(def)) return Json{};
-    const AssetGeneratorInfo* info = findAssetGenerator(def.generator);
-    Json r = jObj();
-    for (const AssetParamSpec& s : info->params) {
-        const Json* given = def.params.find(s.key);
-        r.obj[s.key] = given ? *given : defaultOf(s);
-    }
-    return r;
+    return resolveUnchecked(*findAssetGenerator(def.generator), def);
 }
 
 bool assetDefinitionStale(const AssetDefinition& def) {
@@ -356,9 +488,74 @@ bool assetDefinitionFromString(const std::string& text, AssetDefinition& out, st
     return assetDefinitionFromJson(j, out, err);
 }
 
+namespace {
+bool checkOutput(const AssetGeneratorInfo& info, AssetOutput want, const char* typeName, std::string* err) {
+    if (info.output == want) return true;
+    return bad(err, "generator: '" + info.id + "' does not produce a " + typeName);
+}
+Era eraOf(const Json& r) { return static_cast<Era>(enumIndex(eraParam(""), r.at("era").asString())); }
+} // namespace
+
+bool generateAsset(const AssetDefinition& def, DungeonLevel& out, std::string* err) {
+    if (!validateAssetDefinition(def, err)) return false;
+    const AssetGeneratorInfo& info = *findAssetGenerator(def.generator);
+    if (!checkOutput(info, AssetOutput::DungeonLevel, "DungeonLevel", err)) return false;
+    const Json r = resolveAssetParams(def);
+    DungeonLevelParams p;
+    p.seed = def.seed;
+    p.era = eraOf(r);
+    p.gridWidth = r.at("gridWidth").asInt();
+    p.gridDepth = r.at("gridDepth").asInt();
+    p.roomCount = r.at("roomCount").asInt();
+    p.loops = r.at("loops").asInt();
+    p.largeRoomChance = fv(r, "largeRoomChance");
+    p.cellSize = fv(r, "cellSize");
+    p.corridorLength = fv(r, "corridorLength");
+    p.corridorWidth = fv(r, "corridorWidth");
+    p.wallHeight = fv(r, "wallHeight");
+    p.wallThickness = fv(r, "wallThickness");
+    p.portalHeight = fv(r, "portalHeight");
+    p.doorChance = fv(r, "doorChance");
+    p.ornate = r.at("ornate").asBool();
+    p.furnish = r.at("furnish").asBool();
+    p.ceilings = r.at("ceilings").asBool();
+    return generateDungeonLevel(p, out, err);
+}
+
+bool generateAsset(const AssetDefinition& def, CaveLevel& out, std::string* err) {
+    if (!validateAssetDefinition(def, err)) return false;
+    const AssetGeneratorInfo& info = *findAssetGenerator(def.generator);
+    if (!checkOutput(info, AssetOutput::CaveLevel, "CaveLevel", err)) return false;
+    const Json r = resolveAssetParams(def);
+    CaveLevelParams p;
+    p.seed = def.seed;
+    p.era = eraOf(r);
+    p.chamberCount = r.at("chamberCount").asInt();
+    p.loops = r.at("loops").asInt();
+    p.spacing = fv(r, "spacing");
+    p.minRadius = fv(r, "minRadius");
+    p.maxRadius = fv(r, "maxRadius");
+    p.heightVariation = fv(r, "heightVariation");
+    p.terraceChance = fv(r, "terraceChance");
+    p.wetness = fv(r, "wetness");
+    p.stoneDensity = fv(r, "stoneDensity");
+    p.formations = r.at("formations").asBool();
+    p.furnish = r.at("furnish").asBool();
+    p.cutawayHeight = fv(r, "cutawayHeight");
+    p.voxelSize = fv(r, "voxelSize");
+    p.shellThickness = fv(r, "shellThickness");
+    p.river = r.at("river").asBool();
+    p.crystals = fv(r, "crystals");
+    p.mushrooms = fv(r, "mushrooms");
+    p.drips = fv(r, "drips");
+    p.fog = fv(r, "fog");
+    return generateCaveLevel(p, out, err);
+}
+
 bool generateAsset(const AssetDefinition& def, PropAsset& out, std::string* err) {
     if (!validateAssetDefinition(def, err)) return false;
     const AssetGeneratorInfo& info = *findAssetGenerator(def.generator);
+    if (!checkOutput(info, AssetOutput::Prop, "PropAsset", err)) return false;
     const Json r = resolveAssetParams(def);
     if (info.id == "prop.medieval")
         return runPropGenerator<MedievalPropParams, MedievalPropData, MedievalPropKind, medievalPropKindFromName,

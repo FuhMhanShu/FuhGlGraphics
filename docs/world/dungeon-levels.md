@@ -190,3 +190,6 @@ generation for the footprints.
 - Persist `kDungeonLevelGeneratorVersion` with the parameters. Props are
   reproducible from `(era, kind, seed, variation)` and the prop generator
   versions.
+
+The [generator catalog](asset-catalog.md) lists this generator as `level.dungeon` (validated parameters,
+version, JSON definition).

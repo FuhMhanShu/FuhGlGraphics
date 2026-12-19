@@ -6,9 +6,10 @@
 /// serializable AssetDefinition (generator + kind + seed + parameters) that reproduces an asset.
 /// Editors, MCP tools and game projects (FuhGameEngine) store the definition, not the mesh.
 ///
-/// First slice: the three standalone prop generators (`prop.medieval`, `prop.antique`,
-/// `prop.modern`, 30 kinds each). Dungeon and cave levels follow the same contract. CPU only: no
-/// GL, no scene, no ECS; the definition never holds GL handles or meshes.
+/// Generators: the three standalone prop generators (`prop.medieval`, `prop.antique`,
+/// `prop.modern`, 30 kinds each) and the two level generators (`level.dungeon`, `level.cave`;
+/// one kind each, "level"). CPU only: no GL, no scene, no ECS; the definition never holds GL
+/// handles or meshes.
 ///
 /// Identity, from coarse to fine:
 ///  - `assetTypeId`       "prop.medieval:chest"         the kind of asset, stable forever
@@ -24,6 +25,8 @@
 ///               "radialSegments": 16, "lodCount": 3, "lit": true } }
 /// @endcode
 
+#include "cave_level.hpp"
+#include "dungeon_level.hpp"
 #include "era.hpp"
 #include "prop_asset.hpp"
 
@@ -50,13 +53,18 @@ struct AssetParamSpec {
     std::string doc;
 };
 
+/// What a generator produces (and therefore which generateAsset overload runs it).
+enum class AssetOutput { Prop, DungeonLevel, CaveLevel };
+
 /// One generator of the catalog.
 struct AssetGeneratorInfo {
-    std::string id;                   ///< "prop.medieval" — stable forever
+    std::string id;                   ///< "prop.medieval", "level.dungeon" — stable forever
+    AssetOutput output = AssetOutput::Prop;
     std::string title;
     Era era = Era::Modern;
     unsigned version = 0;             ///< generator version: changes when the output for equal input changes
-    std::vector<std::string> kinds;   ///< stable kind keys, in enumerator order ("chest", "plank_door", ...)
+    std::vector<std::string> kinds;   ///< stable kind keys, in enumerator order ("chest", "plank_door", ...);
+                                      ///< level generators have the single kind "level"
     std::vector<AssetParamSpec> params; ///< accepted parameters besides `kind` and `seed`
 };
 
@@ -105,8 +113,13 @@ std::string assetDefinitionToString(const AssetDefinition& def, int indent = 2);
 bool assetDefinitionFromString(const std::string& text, AssetDefinition& out, std::string* err = nullptr);
 
 /// Generates the asset (props: PropAsset with LOD chain, sockets, colliders, `contentHash`).
-/// Fails with the validation message for an invalid definition. Same definition and generator
-/// version give the same `contentHash`. Does not touch `out` on failure.
+/// Fails with the validation message for an invalid definition, or when the generator produces
+/// another output type (`generator: 'level.cave' does not produce a PropAsset`). Same definition
+/// and generator version give the same `contentHash`. Does not touch `out` on failure.
 bool generateAsset(const AssetDefinition& def, PropAsset& out, std::string* err = nullptr);
+/// Same for `level.dungeon` (DungeonLevel).
+bool generateAsset(const AssetDefinition& def, DungeonLevel& out, std::string* err = nullptr);
+/// Same for `level.cave` (CaveLevel).
+bool generateAsset(const AssetDefinition& def, CaveLevel& out, std::string* err = nullptr);
 
 } // namespace fuhglgraphics::procedural
