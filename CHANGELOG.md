@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (`.fgasset` files in the editor)
+
+- Assets tab: `.fgasset` definition files are listed, get a thumbnail, and a double-click or a drop adds the generated asset as one group node under the root (one undo step, named after the file). A broken file is refused with the catalog's message. New `tools/editor/generated_asset_file.*` (shared by the editor and the thumbnailer).
+
 ### Added (per-room role overrides in the dungeon definition, roadmap increment PA-3b)
 
 - `level.dungeon` accepts `roomTypes`: `[{"room": 3, "type": "vault"}, ...]` (new parameter type `AssetParamSpec::Type::RoomRoles`, MCP type `room_roles`). Validated per entry, stored sorted by room; an empty list is not part of the instance key, so existing keys stay valid. Catalog tab row `3:vault, 5:workshop`.

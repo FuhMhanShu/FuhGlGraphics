@@ -163,6 +163,11 @@ content::readGeneratedAssetInfo(glb.data(), glb.size(), info);   // typeId, inst
 - **Errors.** A broken definition fails the import of that file only; the record's `error` holds the catalog's
   message (`props/broken.fgasset: params.scale: 9 is above the maximum 4`), and the file is retried when it changes.
 
+## Editor
+
+The editor's **Catalog** tab writes `.fgasset` files (*Save .fgasset*); a double-click or a drop of such a file in the
+Assets tab adds the asset as one undoable group node ([user guide](../editor/user-guide.md#assets-tab)).
+
 ## MCP tools
 
 `asset_catalog` (the list above as JSON, optionally one generator) and `asset_generate` (a definition in, the

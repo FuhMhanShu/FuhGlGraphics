@@ -4,6 +4,7 @@ add_library(fuhglgraphics_editor_app STATIC
     asset_thumbnailer.cpp
     catalog_panel.cpp
     editor_app.cpp
+    generated_asset_file.cpp
     profiler.cpp
     viewport_view.cpp
     world_panels.cpp

@@ -245,22 +245,22 @@ The tab is the last one (index 7 for `--tab`) so the tab numbers of the other ta
 
 A file browser for the folder of the current project (the working directory for an untitled one).
 
-- Shows **folders first**, then files of the supported types: `.fasset`, `.glb`, `.gltf`, `.png`,
+- Shows **folders first**, then files of the supported types: `.fasset`, `.fgasset`, `.glb`, `.gltf`, `.png`,
   `.jpg`. Hidden entries (starting with `.`) are skipped. Folders are shown as `[name]`.
 - **Up** goes to the parent folder, **Refresh** rescans and clears the thumbnail cache. The current
   folder is printed next to the buttons. When the project path changes (open / save as), the browser
   jumps to the project folder.
 - **Click** an entry for a 128 px **thumbnail** below the list: images are decoded, `.glb`/`.gltf`
-  models and `.fasset` scenes are rendered by a small private renderer. Thumbnails are cached per
+  models, `.fasset` scenes and `.fgasset` generated assets are rendered by a small private renderer. Thumbnails are cached per
   path.
-- **Double-click**: enters a folder, opens a `.fasset`, imports a `.glb`/`.gltf` (under the selection).
-  Images do nothing on double-click.
+- **Double-click**: enters a folder, opens a `.fasset`, imports a `.glb`/`.gltf` (under the selection),
+  adds a `.fgasset` (see below). Images do nothing on double-click.
 
 ![Assets tab](../images/editor/editor_assets.png)
 
 **Drag and drop:** dropping files onto the editor window opens the first `.fasset` (one scene per
 drop) and imports every `.glb` / `.gltf` under the selection; other types are ignored and noted in the
-Log. Supported where the window backend implements file drop (Win32, X11 XDND, Cocoa).
+Log. A dropped `.fgasset` is added like a double-click. Supported where the window backend implements file drop (Win32, X11 XDND, Cocoa).
 
 ## Animation tab
 
@@ -341,6 +341,7 @@ console tool `command_log`.
 |---|---|---|---|
 | `.fasset` | Open, drop, double-click, command line | Save, Save as | JSON: node hierarchy with TRS, mesh specs, materials, lights, per-node effect settings |
 | `.glb` / `.gltf` | Import, drop, double-click | Export (`.glb` only) | import keeps skins and clips; export writes meshes that have CPU mesh data and reports skipped entries |
+| `.fgasset` | Double-click, drop | Catalog tab *Save .fgasset* | a definition of the [generator catalog](../world/asset-catalog.md): the editor generates it and adds **one group node** under the scene root, named after the file (`wooden chest.fgasset` → `wooden_chest`, `_2` ... when taken), selected, **one undo step**. A broken file is refused with the catalog's message and changes nothing |
 | `.png` / `.jpg` | Assets thumbnail only | | |
 
 **What a saved project contains.** Procedural shapes (box, quad, sphere, demo scene,
