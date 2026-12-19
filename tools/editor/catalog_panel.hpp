@@ -9,10 +9,23 @@
 
 #include <fuhglgraphics/io/json.hpp>
 #include <fuhglgraphics/procedural/asset_catalog.hpp>
+#include <fuhglgraphics/scene/scene.hpp>
 
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace fuhgl {
+class Camera;
+namespace render {
+class Mesh;
+struct MeshData;
+} // namespace render
+} // namespace fuhgl
+
+namespace fuhglgraphics::scene {
+struct FrameData;
+}
 
 namespace fuhglgraphics::ui {
 class TabView;
@@ -35,8 +48,26 @@ public:
     int build(ui::TabView& outer);
     /// @brief Shows the page.
     void show();
-    /// @brief Per frame: applies deferred grid rebuilds (a widget must not be destroyed by its own handler).
-    void tick();
+    /// @brief Per frame: applies deferred grid rebuilds (a widget must not be destroyed by its own handler)
+    /// and, 0.2 s after the last change, regenerates the live preview.
+    void tick(float dt);
+    /// @brief Adds the preview to the frame (only while the Catalog tab is shown).
+    void appendToFrame(scene::FrameData& frame, const fuhgl::Camera& cam, int w, int h);
+    /// @brief Frees the preview's GL meshes (call while the GL context is alive).
+    void release();
+
+    // --- live preview -------------------------------------------------------------------------
+    /// The current definition drawn in the viewport, in a private scene: it is not part of the document, has no
+    /// undo step and disappears with *Create* (the real asset takes its place) or when another tab is shown.
+    bool previewEnabled() const { return previewOn_; }
+    void setPreviewEnabled(bool on);
+    /// @brief True while a preview is held (generated and not yet cleared).
+    bool previewActive() const { return previewHas_; }
+    /// @brief Number of mesh nodes of the preview (0 = none).
+    int previewMeshCount() const;
+    /// @brief Regenerates now instead of waiting for the delay. False when the definition is invalid or
+    /// there is no GL mesh resolver (the old preview is removed).
+    bool flushPreview();
 
     // --- state -----------------------------------------------------------------------------------
     int generatorCount() const;
@@ -70,6 +101,10 @@ private:
     void revalidate();
     std::string uniqueNodeName(const std::string& base) const;
     void say(const std::string& s);
+    void markPreviewDirty();
+    void clearPreview();
+    bool tabShown() const;
+    void frameCamera(const io::Json& result);
 
     EditorApp& app_;
     ui::PropertyGrid* grid_ = nullptr;
@@ -82,6 +117,16 @@ private:
     io::Json values_;      ///< object: every parameter of the current generator
     std::string status_;
     bool dirty_ = false;
+    // live preview
+    scene::Scene previewScene_;
+    std::vector<std::unique_ptr<fuhgl::render::Mesh>> previewMeshes_;
+    std::vector<std::unique_ptr<fuhgl::render::MeshData>> previewData_;
+    bool previewOn_ = true;
+    bool previewHas_ = false;
+    bool previewDirty_ = false;
+    bool previewSuppressed_ = false; ///< after Create: wait for a change before drawing a preview again
+    bool previewFrame_ = true; ///< frame the camera on the next preview (new generator / kind)
+    float previewTimer_ = 0.f;
 };
 
 } // namespace fuhglgraphics::editor

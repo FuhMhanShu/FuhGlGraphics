@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (live preview in the editor Catalog tab)
+
+- The Catalog tab draws the current definition in the viewport (private scene, not in the document, no undo step), regenerated 0.2 s after the last change; *Live preview* checkbox. Removed by *Create* or by leaving the tab; invalid definitions show nothing.
+
 ### Added (editor Catalog tab, roadmap increment PA-3b)
 
 - Editor: new **Catalog** tab (`tools/editor/catalog_panel.*`) — generator, kind, seed and all parameters of the asset catalog as rows (built from `assetGenerators()`), *Create* / *New seed* / *Defaults* / *Save .fgasset*; menu *Add > Asset from catalog...*. Invalid values are shown, never clamped.

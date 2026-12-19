@@ -4,6 +4,7 @@
 
 #include <fuhglgraphics/command/scene_commands.hpp>
 #include <fuhglgraphics/mcp/tool_catalog.hpp>
+#include <fuhglgraphics/scene/node.hpp>
 #include <fuhglgraphics/ui/containers.hpp>
 #include <fuhglgraphics/ui/property_grid.hpp>
 #include <fuhglgraphics/ui/widgets.hpp>
@@ -105,10 +106,106 @@ void CatalogPanel::show() {
     if (outer_) outer_->current.set(outerIndex_);
 }
 
-void CatalogPanel::tick() {
+bool CatalogPanel::tabShown() const { return outer_ && outer_->current.get() == outerIndex_; }
+
+void CatalogPanel::tick(float dt) {
     if (dirty_ && grid_) {
         dirty_ = false;
         rebuildGrid();
+    }
+    if (!previewOn_ || !tabShown()) return;
+    if (!previewHas_ && !previewDirty_ && !previewSuppressed_) previewDirty_ = true; // the tab was just shown
+    if (!previewDirty_) return;
+    previewTimer_ += dt;
+    if (previewTimer_ >= 0.2f) flushPreview();
+}
+
+void CatalogPanel::markPreviewDirty() {
+    previewDirty_ = true;
+    previewSuppressed_ = false;
+    previewTimer_ = 0.f;
+}
+
+int CatalogPanel::previewMeshCount() const {
+    int n = 0;
+    for (const auto& g : previewScene_.root().children()) n += static_cast<int>(g ? g->childCount() : 0);
+    return n;
+}
+
+void CatalogPanel::clearPreview() {
+    previewScene_.root().clearChildren(); // nodes first, then the meshes they point to
+    previewMeshes_.clear();
+    previewData_.clear();
+    previewHas_ = false;
+}
+
+void CatalogPanel::setPreviewEnabled(bool on) {
+    previewOn_ = on;
+    if (on) markPreviewDirty();
+    else {
+        clearPreview();
+        previewDirty_ = false;
+    }
+}
+
+void CatalogPanel::release() { clearPreview(); }
+
+bool CatalogPanel::flushPreview() {
+    previewDirty_ = false;
+    previewTimer_ = 0.f;
+    clearPreview();
+    const pg::AssetDefinition d = definition();
+    std::string err;
+    if (!pg::validateAssetDefinition(d, &err)) return false;
+    mcp::ToolHost host = app_.document().makeToolHost();
+    if (!host.meshDataResolver) return false;
+    host.scene = &previewScene_;
+    host.commands = nullptr; // not undoable, not in the log: the preview is no document content
+    host.meshArena = &previewMeshes_;
+    host.meshDataArena = &previewData_;
+    io::Json args = jObj();
+    args.obj["definition"] = pg::assetDefinitionToJson(d);
+    args.obj["attach"] = jBool(true);
+    args.obj["name"] = jStr("preview");
+    const io::Json r = mcp::callTool("asset_generate", args, host, &err);
+    if (r.isNull() || !r.at("attached").asBool()) {
+        clearPreview();
+        return false;
+    }
+    previewHas_ = true;
+    if (previewFrame_) {
+        previewFrame_ = false;
+        frameCamera(r);
+    }
+    return true;
+}
+
+void CatalogPanel::appendToFrame(scene::FrameData& frame, const fuhgl::Camera& cam, int w, int h) {
+    if (!previewHas_ || !tabShown()) return;
+    previewScene_.updateWorldTransforms();
+    scene::FrameData g;
+    previewScene_.fillFrame(g, &cam, w, h, false);
+    frame.view.items.insert(frame.view.items.end(), g.view.items.begin(), g.view.items.end());
+    frame.materialIds.insert(frame.materialIds.end(), g.materialIds.begin(), g.materialIds.end());
+    frame.castShadow.insert(frame.castShadow.end(), g.castShadow.begin(), g.castShadow.end());
+    frame.skins.insert(frame.skins.end(), g.skins.begin(), g.skins.end());
+    frame.subsurface.insert(frame.subsurface.end(), g.subsurface.begin(), g.subsurface.end());
+}
+
+void CatalogPanel::frameCamera(const io::Json& r) {
+    for (const char* key : {"mesh", "walls", "rock"}) {
+        const io::Json& m = r.at(key);
+        if (!m.isObject()) continue;
+        const io::Json& lo = m.at("boundsMin");
+        const io::Json& hi = m.at("boundsMax");
+        if (lo.size() < 3 || hi.size() < 3) continue;
+        float c[3], ext = 0.f;
+        for (int i = 0; i < 3; ++i) {
+            c[i] = static_cast<float>(lo.arr[static_cast<std::size_t>(i)].asNumber() + hi.arr[static_cast<std::size_t>(i)].asNumber()) * .5f;
+            ext = std::max(ext, static_cast<float>(hi.arr[static_cast<std::size_t>(i)].asNumber() - lo.arr[static_cast<std::size_t>(i)].asNumber()));
+        }
+        app_.viewport().frame({c[0], c[1], c[2]}, std::max(1.5f, ext * 0.6f));
+        return;
     }
 }
 
@@ -117,11 +214,13 @@ void CatalogPanel::say(const std::string& s) { app_.logMessage(s); }
 void CatalogPanel::setGenerator(int index) {
     generator_ = std::clamp(index, 0, generatorCount() - 1);
     kind_ = 0;
+    previewFrame_ = true;
     resetParams();
 }
 
 void CatalogPanel::setKind(int index) {
     kind_ = std::clamp(index, 0, static_cast<int>(genInfo(generator_).kinds.size()) - 1);
+    previewFrame_ = true;
     revalidate();
     dirty_ = true;
 }
@@ -165,6 +264,7 @@ void CatalogPanel::revalidate() {
     const pg::AssetDefinition d = definition();
     status_ = pg::validateAssetDefinition(d, &err) ? "ok: " + pg::assetTypeId(d) : err;
     if (info_) info_->text.set(status_);
+    markPreviewDirty(); // every change of the definition goes through here
 }
 
 void CatalogPanel::rebuildGrid() {
@@ -181,6 +281,7 @@ void CatalogPanel::rebuildGrid() {
         }
     });
     grid_->addEnum("c.kind", "Kind", g.kinds, kind_, [this](int v) { setKind(v); });
+    grid_->addBool("c.preview", "Live preview", previewOn_, [this](bool v) { setPreviewEnabled(v); });
     grid_->addInt("c.seed", "Seed", static_cast<int>(std::min<unsigned>(seed_, 2147483647u)),
                   [this](int v) { setSeed(static_cast<unsigned>(std::max(v, 0))); }, 0, 2147483647);
     grid_->beginCategory("Parameters");
@@ -253,22 +354,10 @@ bool CatalogPanel::create() {
     }
     say("catalog: added " + name + " (" + r.at("typeId").asString() + ", " + r.at("contentHash").asString() + ")");
     app_.selectNode(name);
-    // frame what was made: the bounds of its main mesh
-    for (const char* key : {"mesh", "walls", "rock"}) {
-        const io::Json& m = r.at(key);
-        if (!m.isObject()) continue;
-        const io::Json& lo = m.at("boundsMin");
-        const io::Json& hi = m.at("boundsMax");
-        if (lo.size() < 3 || hi.size() < 3) continue;
-        const float c[3] = {static_cast<float>(lo[0].asNumber() + hi[0].asNumber()) * .5f,
-                            static_cast<float>(lo[1].asNumber() + hi[1].asNumber()) * .5f,
-                            static_cast<float>(lo[2].asNumber() + hi[2].asNumber()) * .5f};
-        const float ext = std::max({static_cast<float>(hi[0].asNumber() - lo[0].asNumber()),
-                                    static_cast<float>(hi[1].asNumber() - lo[1].asNumber()),
-                                    static_cast<float>(hi[2].asNumber() - lo[2].asNumber())});
-        app_.viewport().frame({c[0], c[1], c[2]}, std::max(1.5f, ext * 0.6f));
-        break;
-    }
+    clearPreview(); // the real asset stands where the preview was
+    previewDirty_ = false;
+    previewSuppressed_ = true; // no new preview until the definition changes
+    frameCamera(r);
     return true;
 }
 

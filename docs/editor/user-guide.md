@@ -230,10 +230,14 @@ The line under the rows says `ok: <type>` or why the values are refused (nothing
 
 | Button | Does |
 |---|---|
+| Live preview (checkbox) | draws the current definition in the viewport 0.2 s after the last change; it is **not** in the scene tree and has no undo step. Invalid values show no preview |
 | Create | generates the asset and adds it as **one group node** (`prop_medieval_chest`, children `mesh` ...), selects it and frames the camera; **one** `Ctrl+Z` removes it |
 | New seed | picks a random seed |
 | Defaults | resets all parameters of the generator |
 | Save .fgasset | writes the definition into the folder of the Assets tab; the [asset pipeline](../developer/asset-pipeline.md) imports it |
+
+The preview disappears when you press *Create* (the real asset stands there) or switch to another tab; the camera frames
+it when you change generator or kind.
 
 The tab is the last one (index 7 for `--tab`) so the tab numbers of the other tabs stay the same.
 

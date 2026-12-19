@@ -70,6 +70,7 @@ EditorApp::~EditorApp() {
     input_.reset();
     if (glReady_) {
         panels_->release();
+        catalog_->release();
         panels_.reset(); // GL meshes of the ambient-life layer go while the context is still alive
         gizmo_.release();
     }
@@ -941,7 +942,7 @@ void EditorApp::frame(float dt) {
     syncFromDocument();
     doc_.tickAnimation(dt);
     panels_->tick(dt, viewport_->camera.eye());
-    catalog_->tick();
+    catalog_->tick(dt);
     if (animLabel_ && doc_.animationPlaying()) {
         char buf[96];
         std::snprintf(buf, sizeof buf, "%s  %s  t = %.2f s", doc_.animationPaused() ? "paused" : "playing", doc_.animationClip().c_str(), doc_.animationTime());
@@ -970,6 +971,7 @@ void EditorApp::frame(float dt) {
         gizmo_.appendToFrame(frame, viewport_->camera, width_, height_);
     }
     panels_->appendToFrame(frame, viewport_->camera, width_, height_);
+    catalog_->appendToFrame(frame, viewport_->camera, width_, height_);
     frame.effects.applyTo(*renderer_);
     if (frame.weather) renderer_->skyTime += dt; // clouds drift while the scene has a weather node
     renderer_->render(frame.view, &frame.materialIds, &frame.castShadow, nullptr, nullptr, &frame.decals, frame.water,
