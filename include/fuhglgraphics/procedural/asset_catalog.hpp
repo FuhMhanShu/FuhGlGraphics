@@ -43,13 +43,15 @@ inline constexpr int kAssetDefinitionFormatVersion = 1;
 
 /// One accepted parameter of a generator, with the range the generator really enforces.
 struct AssetParamSpec {
-    enum class Type { Int, Float, Bool, Enum };
+    /// RoomRoles: a list `[{"room": 3, "type": "vault"}, ...]` (dungeon room role overrides; `values` = the
+    /// accepted role names, `max` = the longest list, default = empty, stored sorted by room).
+    enum class Type { Int, Float, Bool, Enum, RoomRoles };
     std::string key;
     Type type = Type::Float;
     double min = 0.0;                 ///< Int / Float: inclusive lower bound
-    double max = 0.0;                 ///< Int / Float: inclusive upper bound
+    double max = 0.0;                 ///< Int / Float: inclusive upper bound (RoomRoles: longest list)
     double def = 0.0;                 ///< default (Bool: 0/1; Enum: index into `values`)
-    std::vector<std::string> values;  ///< Enum: the accepted names, in enumerator order
+    std::vector<std::string> values;  ///< Enum: the accepted names, in enumerator order (RoomRoles: the role names)
     std::string doc;
 };
 

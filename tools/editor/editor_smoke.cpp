@@ -430,6 +430,27 @@ int main() {
         EXPECT(doc.scene().root().childCount() == before);
         cp.resetParams();
         EXPECT(cp.status().rfind("ok:", 0) == 0);
+        // room roles: a list parameter; a role for a room that does not exist is refused with its position
+        {
+            using fuhglgraphics::io::Json;
+            Json list;
+            list.type = Json::Type::Array;
+            Json e;
+            e.type = Json::Type::Object;
+            e.obj["room"].type = Json::Type::Number;
+            e.obj["room"].number = 3;
+            e.obj["type"].type = Json::Type::String;
+            e.obj["type"].str = "vault";
+            list.arr.push_back(e);
+            cp.setParam("roomTypes", list);
+            EXPECT(cp.status().rfind("ok:", 0) == 0);
+            EXPECT(cp.flushPreview() && cp.previewActive());
+            list.arr[0].obj["room"].number = 40; // beyond roomCount 9
+            cp.setParam("roomTypes", list);
+            EXPECT(cp.status().find("roomTypes[0].room") != std::string::npos);
+            list.arr[0].obj["room"].number = 3;
+            cp.setParam("roomTypes", list);
+        }
         EXPECT(cp.create());
         frames(app, 2);
         app.setLanguage(ui::Language::German);

@@ -1181,6 +1181,33 @@ void testCatalogTools() {
                       host, &err);
     CHECK(r.at("output").asString() == "cave_level" && r.at("chambers").asInt() == 3 && r.at("contentHash").asString().size() == 16);
 
+    // per-room roles: listed by asset_catalog, applied by asset_generate, echoed in the complete definition
+    {
+        const io::Json cat = mcp::callTool("asset_catalog", obj({{"generator", jsonString("level.dungeon")}}), host, &err);
+        bool listed = false;
+        for (const io::Json& g : cat.at("generators").arr)
+            for (const io::Json& p : g.at("params").arr)
+                if (p.at("key").asString() == "roomTypes")
+                    listed = p.at("type").asString() == "room_roles" && p.at("default").arr.empty() && p.at("values").arr.size() == 5;
+        CHECK(listed);
+        io::Json role = obj({{"room", jsonNumber(2)}, {"type", jsonString("vault")}});
+        r = mcp::callTool("asset_generate",
+                          obj({{"definition", obj({{"generator", jsonString("level.dungeon")}, {"kind", jsonString("level")},
+                                                   {"seed", jsonNumber(5)},
+                                                   {"params", obj({{"roomCount", jsonNumber(4)},
+                                                                   {"roomTypes", jsonArray({role})}})}})}}),
+                          host, &err);
+        CHECK(r.at("rooms").asInt() == 4);
+        CHECK(r.at("definition").at("params").at("roomTypes").arr.size() == 1);
+        err.clear();
+        CHECK(mcp::callTool("asset_generate",
+                            obj({{"definition", obj({{"generator", jsonString("level.dungeon")}, {"kind", jsonString("level")},
+                                                     {"params", obj({{"roomCount", jsonNumber(4)},
+                                                                     {"roomTypes", jsonArray({obj({{"room", jsonNumber(4)}, {"type", jsonString("hall")}})})}})}})}}),
+                            host, &err).isNull());
+        CHECK(err.find("params.roomTypes[0].room: 4 is not below roomCount (4)") != std::string::npos);
+    }
+
     // errors name the offender and change nothing
     auto expectErr = [&](const io::Json& def, const char* msg) {
         err.clear();

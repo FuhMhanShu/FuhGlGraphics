@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -50,6 +51,11 @@ io::Json defaultValue(const pg::AssetParamSpec& s) {
     switch (s.type) {
     case Type::Bool: return jBool(s.def != 0.0);
     case Type::Enum: return jStr(s.values[static_cast<std::size_t>(s.def)]);
+    case Type::RoomRoles: {
+        io::Json a;
+        a.type = io::Json::Type::Array;
+        return a;
+    }
     default: return jNum(s.def);
     }
 }
@@ -57,6 +63,47 @@ io::Json defaultValue(const pg::AssetParamSpec& s) {
 const pg::AssetGeneratorInfo& genInfo(int index) {
     const auto& all = pg::assetGenerators();
     return all[static_cast<std::size_t>(std::clamp(index, 0, static_cast<int>(all.size()) - 1))];
+}
+
+/// "2:vault, 5:workshop" <-> [{"room":2,"type":"vault"}, ...]
+std::string rolesToText(const io::Json& list) {
+    std::string t;
+    for (const io::Json& e : list.arr) {
+        if (!t.empty()) t += ", ";
+        t += std::to_string(e.at("room").asInt()) + ":" + e.at("type").asString();
+    }
+    return t;
+}
+
+bool rolesFromText(const std::string& text, io::Json& out, std::string& err) {
+    out = io::Json{};
+    out.type = io::Json::Type::Array;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        std::size_t e = text.find(',', i);
+        if (e == std::string::npos) e = text.size();
+        std::string item = text.substr(i, e - i);
+        i = e + 1;
+        item.erase(0, item.find_first_not_of(" \t"));
+        item.erase(item.find_last_not_of(" \t") + 1 > item.size() ? item.size() : item.find_last_not_of(" \t") + 1);
+        if (item.empty()) continue;
+        const std::size_t colon = item.find(':');
+        if (colon == std::string::npos) {
+            err = "roomTypes: write room:role, e.g. 3:vault, 5:workshop (got '" + item + "')";
+            return false;
+        }
+        std::string room = item.substr(0, colon), role = item.substr(colon + 1);
+        role.erase(0, role.find_first_not_of(" \t"));
+        if (room.empty() || room.find_first_not_of("0123456789") != std::string::npos || room.size() > 3) {
+            err = "roomTypes: '" + room + "' is not a room number";
+            return false;
+        }
+        io::Json o = jObj();
+        o.obj["room"] = jNum(std::atoi(room.c_str()));
+        o.obj["type"] = jStr(role);
+        out.arr.push_back(std::move(o));
+    }
+    return true;
 }
 
 ui::Container& makeBar(ui::Container& page) {
@@ -236,6 +283,7 @@ void CatalogPanel::setParam(const std::string& key, const io::Json& value) {
 }
 
 void CatalogPanel::resetParams() {
+    roleError_.clear();
     values_ = jObj();
     for (const pg::AssetParamSpec& s : genInfo(generator_).params) values_.obj[s.key] = defaultValue(s);
     revalidate();
@@ -262,7 +310,9 @@ pg::AssetDefinition CatalogPanel::definition() const {
 void CatalogPanel::revalidate() {
     std::string err;
     const pg::AssetDefinition d = definition();
-    status_ = pg::validateAssetDefinition(d, &err) ? "ok: " + pg::assetTypeId(d) : err;
+    status_ = !roleError_.empty()                          ? roleError_
+              : pg::validateAssetDefinition(d, &err) ? "ok: " + pg::assetTypeId(d)
+                                                      : err;
     if (info_) info_->text.set(status_);
     markPreviewDirty(); // every change of the definition goes through here
 }
@@ -302,6 +352,23 @@ void CatalogPanel::rebuildGrid() {
             grid_->addBool(key, s.key, cur ? cur->asBool(s.def != 0.0) : s.def != 0.0,
                            [this, k](bool v) { setParam(k, jBool(v)); });
             break;
+        case Type::RoomRoles: {
+            std::string roles;
+            for (const std::string& v : s.values) roles += (roles.empty() ? "" : "|") + v;
+            grid_->addString(key, s.key + " (" + roles + ")", cur ? rolesToText(*cur) : std::string(),
+                             [this, k](const std::string& text) {
+                                 io::Json list;
+                                 std::string perr;
+                                 if (rolesFromText(text, list, perr)) {
+                                     roleError_.clear();
+                                     setParam(k, list);
+                                 } else {
+                                     roleError_ = perr; // shown in the status line, nothing is changed
+                                     revalidate();
+                                 }
+                             });
+            break;
+        }
         case Type::Enum: {
             int idx = static_cast<int>(s.def);
             if (cur && cur->isString())

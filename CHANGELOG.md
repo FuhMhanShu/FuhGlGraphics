@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (per-room role overrides in the dungeon definition, roadmap increment PA-3b)
+
+- `level.dungeon` accepts `roomTypes`: `[{"room": 3, "type": "vault"}, ...]` (new parameter type `AssetParamSpec::Type::RoomRoles`, MCP type `room_roles`). Validated per entry, stored sorted by room; an empty list is not part of the instance key, so existing keys stay valid. Catalog tab row `3:vault, 5:workshop`.
+
 ### Added (live preview in the editor Catalog tab)
 
 - The Catalog tab draws the current definition in the viewport (private scene, not in the document, no undo step), regenerated 0.2 s after the last change; *Live preview* checkbox. Removed by *Create* or by leaving the tab; invalid definitions show nothing.

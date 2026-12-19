@@ -28,6 +28,7 @@ const char* typeName(pg::AssetParamSpec::Type t) {
     case pg::AssetParamSpec::Type::Float: return "number";
     case pg::AssetParamSpec::Type::Bool: return "boolean";
     case pg::AssetParamSpec::Type::Enum: return "enum";
+    case pg::AssetParamSpec::Type::RoomRoles: return "room_roles";
     }
     return "";
 }
@@ -45,6 +46,14 @@ io::Json paramJson(const pg::AssetParamSpec& s) {
     io::Json p = payload({{"key", jsonString(s.key)}, {"type", jsonString(typeName(s.type))}, {"doc", jsonString(s.doc)}});
     switch (s.type) {
     case pg::AssetParamSpec::Type::Bool: p.obj["default"] = jsonBool(s.def != 0.0); break;
+    case pg::AssetParamSpec::Type::RoomRoles: {
+        p.obj["default"] = jsonArray({});
+        std::vector<io::Json> v;
+        for (const std::string& n : s.values) v.push_back(jsonString(n));
+        p.obj["values"] = jsonArray(std::move(v));
+        p.obj["max"] = jsonNumber(s.max);
+        break;
+    }
     case pg::AssetParamSpec::Type::Enum: {
         p.obj["default"] = jsonString(s.values[static_cast<std::size_t>(s.def)]);
         std::vector<io::Json> v;
