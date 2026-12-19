@@ -114,6 +114,7 @@ add_library(fuhglgraphics STATIC
     src/mcp/jsonrpc.cpp
     src/mcp/tool_catalog.cpp
     src/mcp/tool_catalog_procedural.cpp
+    src/mcp/tool_catalog_assets.cpp
     src/mcp/tool_catalog_scene_query.cpp
     src/mcp/mcp_server.cpp
     src/particles/particle_system.cpp

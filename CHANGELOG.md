@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (MCP: generator catalog tools)
+
+- `asset_catalog`: the generator catalog as JSON (id, version, output type, kinds, typed parameters with range, default, enum values and documentation); `generator` returns one.
+- `asset_generate`: one asset from a definition `{generator, kind, seed, params}`; strict validation with the catalog's messages, result with `typeId`, `instanceKey`, `contentHash`, the complete `definition`, `stale` and statistics; `attach:true` adds the geometry as nodes (props: one LOD 0 mesh; dungeon and cave: one node per part). Tests: `tests/test_mcp.cpp` (`testCatalogTools`).
+
 ### Added (generator catalog, roadmap increment PA-3a: levels)
 
 - `asset_catalog.hpp`: `level.dungeon` and `level.cave` join the catalog (single kind `level`; every `DungeonLevelParams` / `CaveLevelParams` field except the dungeon room-type overrides as a typed parameter with the generator's range). New `AssetOutput` and `generateAsset` overloads for `DungeonLevel&` and `CaveLevel&`; the cross-parameter rules of the generators (room count versus grid, portal versus wall height, corridor versus interior, radii, spacing, cutaway) are checked with their messages. Tests extended.

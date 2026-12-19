@@ -145,6 +145,24 @@ the key (`params.wrldSize: unknown parameter`).
 
 ![A generated landscape in the editor](../images/editor/editor_world.png)
 
+### Props and levels from the generator catalog
+
+`asset_catalog` lists the generators with their kinds and parameters (type, range, default); `asset_generate`
+takes a definition made from it, checks it strictly and returns the cache key, the content hash and the complete
+definition to store.
+
+```text
+asset_catalog {"generator":"prop.medieval"}
+  -> {"formatVersion":1,"generators":[{"id":"prop.medieval","kinds":["trestle_table",...,"chest",...],"params":[{"key":"wear","min":0,"max":1,"default":0.25,...},...],...}]}
+asset_generate {"definition":{"generator":"prop.medieval","kind":"chest","seed":7,"params":{"wear":0.6}},"attach":true,"name":"crate"}
+  -> {"attached":true,"contentHash":"...","instanceKey":"prop.medieval:chest@v1#...","typeId":"prop.medieval:chest","lods":3,...}
+asset_generate {"definition":{"generator":"level.dungeon","kind":"level","params":{"roomCount":40}}}
+  -> error: params.roomCount: 40 is more than gridWidth * gridDepth (36)
+```
+
+Props attach as one mesh (LOD 0); a dungeon as `<name>_floors`, `_walls`, `_trim`, `_ceilings`; a cave as `<name>_rock`,
+`_floor`, `_stones`, `_formations`, `_water`, `_flow`, `_crystals`, `_fungi`. Details: [generator catalog](../world/asset-catalog.md).
+
 ## Water
 
 ```text

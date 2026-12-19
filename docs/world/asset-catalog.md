@@ -111,11 +111,17 @@ load or `generateAsset` leaves its output untouched.
 necessarily the same asset, so a cached result has to be rebuilt and the user told. A newer version than the build is
 rejected. `formatVersion` versions the file layout itself.
 
+## MCP tools
+
+`asset_catalog` (the list above as JSON, optionally one generator) and `asset_generate` (a definition in, the
+instance key, content hash, complete definition, `stale` flag and statistics out; `attach: true` adds the geometry to
+the scene) go through the same validation and `generateAsset` as the C++ API: there is no second generation path.
+Examples: [console cookbook](../editor/console-cookbook.md#props-and-levels-from-the-generator-catalog).
+
 ## Not yet (next slices)
 
 - The `AssetDatabase` cache keyed by `assetInstanceKey`, and `.fasset` / glTF export of generated assets.
-- Shared preview and undoable editor / MCP commands on top of the catalog (the MCP tools must reuse this
-  validation, not add another generation path).
+- Undoable editor commands and a shared preview on top of the catalog (the MCP tools already exist).
 - Migration of definitions between generator versions (there is only version 1 so far).
 
 Tests: `tests/test_asset_catalog.cpp` (all 90 prop kinds and both level generators: definition round trip, same
