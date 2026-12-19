@@ -86,7 +86,7 @@ document each one, and `assetGenerators()` carries the range and one line per pa
 
 - `level.dungeon`: `era` (`modern|medieval|antique`), `gridWidth`, `gridDepth`, `roomCount`, `loops`,
   `largeRoomChance`, `cellSize`, `corridorLength`, `corridorWidth`, `wallHeight`, `wallThickness`, `portalHeight`,
-  `doorChance`, `ornate`, `furnish`, `ceilings`.
+  `doorChance`, `ornate`, `furnish`, `ceilings`, `roomTypes` (a list, see below).
 - `level.cave`: `era`, `chamberCount`, `loops`, `spacing`, `minRadius`, `maxRadius`, `heightVariation`,
   `terraceChance`, `wetness`, `stoneDensity`, `formations`, `furnish`, `cutawayHeight`, `voxelSize`,
   `shellThickness`, `river`, `crystals`, `mushrooms`, `drips`, `fog`.
@@ -94,8 +94,24 @@ document each one, and `assetGenerators()` carries the range and one line per pa
 Some rules tie parameters together; the catalog checks them with the same arithmetic as the generators and names
 the offender: `roomCount` at most `gridWidth * gridDepth`; `portalHeight` at most `wallHeight - 0.3`; a single-cell
 room needs 4 m of interior (`cellSize - corridorLength - 2 * wallThickness`) and `corridorWidth` at most that interior
-minus 1.6; `maxRadius` at least `minRadius`; `cutawayHeight` is 0 or 2..10; `spacing` at least `1.6 * maxRadius`. The
-manual per-room role overrides of the dungeon (`DungeonLevelParams::roomTypes`) are not part of the definition yet.
+minus 1.6; `maxRadius` at least `minRadius`; `cutawayHeight` is 0 or 2..10; `spacing` at least `1.6 * maxRadius`. 
+
+### Room roles (`roomTypes`)
+
+The dungeon definition can set the role of single rooms after the generator chose one:
+
+```json
+"params": { "roomCount": 9, "roomTypes": [ {"room": 3, "type": "vault"}, {"room": 5, "type": "workshop"} ] }
+```
+
+`type` is `hall`, `chamber`, `storage`, `vault` or `workshop`; the entrance (room 0) and the exit cannot be changed and
+cannot become another room's role. Every entry has exactly the keys `room` and `type`, a room is listed at most once,
+and `room` must be below `roomCount`; the error names the entry (`params.roomTypes[1].room: room 2 is listed twice`).
+The room graph stays the same (`topologyHash`), furnishing, lights and doors follow the role
+([room type overrides](dungeon-levels.md#room-type-overrides)). The list is stored **sorted by room**, so the order you
+write never changes the asset or its instance key, and an empty list (the default) is not part of the key: definitions
+made before the parameter existed keep their keys. In the editor's Catalog tab the row takes `3:vault, 5:workshop`.
+
 A level that fails only while generating (for example a cave volume too large for the voxel size) reports the
 generator's own message from `generateAsset`.
 
@@ -157,7 +173,6 @@ Examples: [console cookbook](../editor/console-cookbook.md#props-and-levels-from
 
 ## Not yet (next slices)
 
-- Per-room overrides (`roomTypes`) in the dungeon definition.
 - Migration of definitions between generator versions (there is only version 1 so far).
 
 Tests: `tests/test_generated_asset.cpp` (importer, cache hits, re-import, errors, glb round trip) and

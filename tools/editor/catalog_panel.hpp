@@ -116,6 +116,7 @@ private:
     unsigned seed_ = 1;
     io::Json values_;      ///< object: every parameter of the current generator
     std::string status_;
+    std::string roleError_; ///< text of the roomTypes row that could not be parsed
     bool dirty_ = false;
     // live preview
     scene::Scene previewScene_;

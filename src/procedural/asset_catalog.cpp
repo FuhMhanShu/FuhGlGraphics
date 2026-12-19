@@ -3,9 +3,11 @@
 #include <fuhglgraphics/procedural/medieval_props.hpp>
 #include <fuhglgraphics/procedural/period_props.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <set>
 
 namespace fuhglgraphics::procedural {
 namespace {
@@ -38,6 +40,11 @@ Json jStr(const std::string& s) {
 Json jObj() {
     Json j;
     j.type = Json::Type::Object;
+    return j;
+}
+Json jArr() {
+    Json j;
+    j.type = Json::Type::Array;
     return j;
 }
 
@@ -115,6 +122,22 @@ AssetParamSpec eraParam(const char* doc) {
     return s;
 }
 
+// Roles a room can be switched to: everything but the structural entrance and exit
+// (DungeonRoomTypeOverride in dungeon_level.hpp).
+AssetParamSpec roomRolesParam() {
+    AssetParamSpec s;
+    s.key = "roomTypes";
+    s.type = Type::RoomRoles;
+    s.max = 64;
+    for (int i = 0; i < kDungeonRoomTypeCount; ++i) {
+        const DungeonRoomType t = static_cast<DungeonRoomType>(i);
+        if (t != DungeonRoomType::Entrance && t != DungeonRoomType::Exit) s.values.push_back(dungeonRoomTypeName(t));
+    }
+    s.doc = "room role overrides [{\"room\": id, \"type\": role}], one per room; furnishing, lights and doors follow "
+            "the role; the entrance (room 0) and the exit cannot be changed";
+    return s;
+}
+
 // Ranges as enforced by validParams() in dungeon_level.cpp; the cross-parameter rules are in
 // checkCross() below.
 std::vector<AssetParamSpec> dungeonParams() {
@@ -135,6 +158,7 @@ std::vector<AssetParamSpec> dungeonParams() {
         bParam("ornate", true, "tiles, masonry courses, pilasters, cornices, door frames"),
         bParam("furnish", true, "place furniture, containers, tools and lights"),
         bParam("ceilings", false, "close the rooms with ceilings (off for isometric previews)"),
+        roomRolesParam(),
     };
 }
 
@@ -253,6 +277,29 @@ bool checkParam(const AssetParamSpec& s, const Json& v, std::string* err) {
         if (!v.isString() || enumIndex(s, v.str) < 0) return bad(err, where + "expected one of " + enumList(s));
         return true;
     }
+    case Type::RoomRoles: {
+        if (v.type != Json::Type::Array) return bad(err, where + "expected a list of {\"room\": n, \"type\": role}");
+        if (static_cast<double>(v.arr.size()) > s.max)
+            return bad(err, where + "at most " + fmtNum(s.max) + " entries");
+        std::set<int> rooms;
+        for (std::size_t i = 0; i < v.arr.size(); ++i) {
+            const Json& e = v.arr[i];
+            const std::string at = "params." + s.key + "[" + std::to_string(i) + "]";
+            if (!e.isObject()) return bad(err, at + ": expected {\"room\": n, \"type\": role}");
+            for (const auto& kv : e.obj)
+                if (kv.first != "room" && kv.first != "type") return bad(err, at + "." + kv.first + ": unknown key");
+            const Json* room = e.find("room");
+            const Json* type = e.find("type");
+            if (!room || !room->isNumber() || room->number != std::floor(room->number) || room->number < 0 || room->number >= s.max)
+                return bad(err, at + ".room: expected a room id (integer 0.." + fmtNum(s.max - 1) + ")");
+            if (!type || !type->isString() || enumIndex(s, type->str) < 0)
+                return bad(err, at + ".type: expected one of " + enumList(s));
+            if (!rooms.insert(static_cast<int>(room->number)).second)
+                return bad(err, at + ".room: room " + fmtNum(room->number) + " is listed twice");
+            if (room->number == 0) return bad(err, at + ".room: room 0 is the entrance and keeps its role");
+        }
+        return true;
+    }
     case Type::Int:
     case Type::Float: {
         if (!v.isNumber()) return bad(err, where + (s.type == Type::Int ? "expected an integer" : "expected a number"));
@@ -272,6 +319,7 @@ Json defaultOf(const AssetParamSpec& s) {
     case Type::Enum: return jStr(s.values[static_cast<std::size_t>(s.def)]);
     case Type::Int:
     case Type::Float: return jNum(s.def);
+    case Type::RoomRoles: return jArr();
     }
     return Json{};
 }
@@ -298,6 +346,13 @@ float fv(const Json& r, const char* key) { return static_cast<float>(r.at(key).a
 bool checkCross(const AssetGeneratorInfo& info, const Json& r, std::string* err) {
     if (info.output == AssetOutput::DungeonLevel) {
         const int cells = r.at("gridWidth").asInt() * r.at("gridDepth").asInt();
+        const Json& roles = r.at("roomTypes");
+        for (std::size_t i = 0; i < roles.arr.size(); ++i) {
+            const int room = roles.arr[i].at("room").asInt();
+            if (room >= r.at("roomCount").asInt())
+                return bad(err, "params.roomTypes[" + std::to_string(i) + "].room: " + std::to_string(room) +
+                                    " is not below roomCount (" + std::to_string(r.at("roomCount").asInt()) + ")");
+        }
         if (r.at("roomCount").asInt() > cells)
             return bad(err, "params.roomCount: " + std::to_string(r.at("roomCount").asInt()) +
                                 " is more than gridWidth * gridDepth (" + std::to_string(cells) + ")");
@@ -335,6 +390,9 @@ Json resolveUnchecked(const AssetGeneratorInfo& info, const AssetDefinition& def
     for (const AssetParamSpec& s : info.params) {
         const Json* given = def.params.find(s.key);
         r.obj[s.key] = given ? *given : defaultOf(s);
+        if (s.type == Type::RoomRoles) // stored sorted: the order of the list never changes the asset or its key
+            std::stable_sort(r.obj[s.key].arr.begin(), r.obj[s.key].arr.end(),
+                             [](const Json& a, const Json& b) { return a.at("room").number < b.at("room").number; });
     }
     return r;
 }
@@ -417,8 +475,11 @@ std::string assetInstanceKey(const AssetDefinition& def) {
     const AssetGeneratorInfo* info = findAssetGenerator(def.generator);
     const unsigned version = def.generatorVersion ? def.generatorVersion : info->version;
     const std::string type = def.generator + ":" + def.kind;
+    Json resolved = resolveAssetParams(def);
+    // an empty override list is not part of the key: the keys of definitions made before it existed stay valid
+    if (const Json* rt = resolved.find("roomTypes"); rt && rt->arr.empty()) resolved.obj.erase("roomTypes");
     const std::string canon = type + "|v" + std::to_string(version) + "|seed" + std::to_string(def.seed) + "|" +
-                              io::writeJson(resolveAssetParams(def), 0);
+                              io::writeJson(resolved, 0);
     return type + "@v" + std::to_string(version) + "#" + hex16(fnv1a(canon));
 }
 
@@ -519,6 +580,14 @@ bool generateAsset(const AssetDefinition& def, DungeonLevel& out, std::string* e
     p.ornate = r.at("ornate").asBool();
     p.furnish = r.at("furnish").asBool();
     p.ceilings = r.at("ceilings").asBool();
+    for (const Json& o : r.at("roomTypes").arr) {
+        DungeonRoomTypeOverride ov;
+        ov.room = static_cast<unsigned>(o.at("room").asInt());
+        for (int i = 0; i < kDungeonRoomTypeCount; ++i)
+            if (o.at("type").asString() == dungeonRoomTypeName(static_cast<DungeonRoomType>(i)))
+                ov.type = static_cast<DungeonRoomType>(i);
+        p.roomTypes.push_back(ov);
+    }
     return generateDungeonLevel(p, out, err);
 }
 

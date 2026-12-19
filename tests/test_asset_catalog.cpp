@@ -439,6 +439,99 @@ void levelValidation() {
     CHECK(!generateAsset(dungeon("roomCount", num(40)), lvl, &err) && err.find("gridWidth * gridDepth") != std::string::npos);
 }
 
+io::Json roleList(std::initializer_list<std::pair<int, const char*>> items) {
+    io::Json a;
+    a.type = io::Json::Type::Array;
+    for (const auto& it : items) {
+        io::Json o = object();
+        o.obj["room"] = num(it.first);
+        o.obj["type"] = str(it.second);
+        a.arr.push_back(o);
+    }
+    return a;
+}
+
+// per-room role overrides: same graph, other roles, strict validation, order-independent identity
+void roomRoleOverrides() {
+    const AssetDefinition base = def("level.dungeon", "level", 7u);
+    DungeonLevel plain;
+    CHECK(generateAsset(base, plain));
+    // pick two ordinary rooms of the generated level and change them to a role they do not have
+    std::vector<unsigned> ordinary;
+    for (const DungeonLevelRoom& r : plain.rooms)
+        if (r.type != DungeonRoomType::Entrance && r.type != DungeonRoomType::Exit) ordinary.push_back(r.id);
+    CHECK(ordinary.size() >= 2);
+    const int a = static_cast<int>(ordinary[0]), b = static_cast<int>(ordinary[1]);
+
+    AssetDefinition withRoles = base;
+    withRoles.params = object();
+    withRoles.params.obj["roomTypes"] = roleList({{b, "workshop"}, {a, "vault"}});
+    DungeonLevel changed;
+    CHECK(generateAsset(withRoles, changed));
+    CHECK(changed.rooms[static_cast<std::size_t>(a)].type == DungeonRoomType::Vault);
+    CHECK(changed.rooms[static_cast<std::size_t>(b)].type == DungeonRoomType::Workshop);
+    CHECK(changed.rooms[static_cast<std::size_t>(a)].generatedType == plain.rooms[static_cast<std::size_t>(a)].type);
+    CHECK(changed.topologyHash == plain.topologyHash); // the graph stays
+    CHECK(changed.contentHash != plain.contentHash);   // the furnishing does not
+
+    // the same list in another order is the same asset and the same key (stored sorted)
+    AssetDefinition sorted = base;
+    sorted.params = object();
+    sorted.params.obj["roomTypes"] = roleList({{std::min(a, b), a < b ? "vault" : "workshop"}, {std::max(a, b), a < b ? "workshop" : "vault"}});
+    CHECK(assetInstanceKey(sorted) == assetInstanceKey(withRoles));
+    // an empty list is the default and keeps the keys of definitions made before the parameter existed
+    AssetDefinition empty = base;
+    empty.params = object();
+    empty.params.obj["roomTypes"] = roleList({});
+    CHECK(assetInstanceKey(empty) == assetInstanceKey(base));
+    CHECK(assetInstanceKey(base) != assetInstanceKey(withRoles));
+    CHECK(assetDefinitionToJson(withRoles).at("params").at("roomTypes").arr.size() == 2);
+    CHECK(assetDefinitionToJson(base).at("params").at("roomTypes").arr.empty());
+
+    // file round trip
+    AssetDefinition back;
+    std::string err;
+    CHECK(assetDefinitionFromString(assetDefinitionToString(withRoles), back, &err));
+    CHECK(assetInstanceKey(back) == assetInstanceKey(withRoles));
+
+    // refusals name the entry
+    auto refused = [&](const io::Json& list, const std::string& expect) {
+        AssetDefinition d = base;
+        d.params = object();
+        d.params.obj["roomTypes"] = list;
+        std::string e;
+        CHECK(!validateAssetDefinition(d, &e));
+        CHECK(e.find(expect) != std::string::npos);
+        if (e.find(expect) == std::string::npos) std::printf("  got: %s\n", e.c_str());
+    };
+    refused(roleList({{2, "vault"}, {2, "hall"}}), "params.roomTypes[1].room: room 2 is listed twice");
+    refused(roleList({{0, "vault"}}), "room 0 is the entrance");
+    refused(roleList({{2, "exit"}}), "params.roomTypes[0].type: expected one of hall|chamber|storage|vault|workshop");
+    refused(roleList({{2, "entrance"}}), "params.roomTypes[0].type");
+    refused(roleList({{9, "vault"}}), "params.roomTypes[0].room: 9 is not below roomCount (9)");
+    refused(num(3), "params.roomTypes: expected a list");
+    {
+        io::Json bad = roleList({{2, "vault"}});
+        bad.arr[0].obj["extra"] = num(1);
+        refused(bad, "params.roomTypes[0].extra: unknown key");
+    }
+    {
+        io::Json frac = roleList({{2, "vault"}});
+        frac.arr[0].obj["room"] = num(2.5);
+        refused(frac, "params.roomTypes[0].room: expected a room id");
+    }
+    // a room beyond the rooms that were generated is refused by the generator (roomCount 9 builds 9 rooms, 8 is the last)
+    AssetDefinition ok = base;
+    ok.params = object();
+    ok.params.obj["roomTypes"] = roleList({{8, "storage"}});
+    CHECK(validateAssetDefinition(ok));
+    // the catalog lists the parameter for the editor and the MCP tools
+    bool listed = false;
+    for (const AssetParamSpec& sp : findAssetGenerator("level.dungeon")->params)
+        if (sp.key == "roomTypes") listed = sp.type == AssetParamSpec::Type::RoomRoles && sp.values.size() == 5 && sp.max == 64;
+    CHECK(listed);
+}
+
 void staleness() {
     AssetDefinition d = def("prop.medieval", "chest");
     CHECK(!assetDefinitionStale(d));               // 0 = current
@@ -459,6 +552,7 @@ int main() {
     writtenFileIsComplete();
     levelsMatchTheGenerators();
     levelValidation();
+    roomRoleOverrides();
     staleness();
     std::printf("asset_catalog: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
     return fuhglgraphicstest::failures() ? 1 : 0;
