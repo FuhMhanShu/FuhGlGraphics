@@ -37,7 +37,7 @@ generation must also work.
 
 | Increment | Goal | Consumer and acceptance |
 | --- | --- | --- |
-| PA-3a | Reusable generator/asset schema, stable IDs and versioned parameters | Standalone assets round-trip; Engine M3 project import. **First slice done (2026-12-19):** [generator catalog](../world/asset-catalog.md) for the 90 props; dungeon/cave levels, cache and export follow |
+| PA-3a | Reusable generator/asset schema, stable IDs and versioned parameters | Standalone assets round-trip; Engine M3 project import. **Done (2026-12-19):** [generator catalog](../world/asset-catalog.md) for the 90 props and the dungeon and cave levels; cache and export follow |
 | PA-1a | Connected room graph, corridors, portals and modular dungeon geometry | CPU reproducibility + connectivity checks; headless dungeon preview |
 | PA-2a | Standalone object generators for Antique, Medieval and Modern profiles | Valid geometry/materials and a preview lineup; existing worlds unchanged |
 | PA-3b | Catalog, shared generator UI/commands, export and overrides | Engine M3 uses the same content data, no second graphics editor |

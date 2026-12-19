@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (generator catalog, roadmap increment PA-3a: levels)
+
+- `asset_catalog.hpp`: `level.dungeon` and `level.cave` join the catalog (single kind `level`; every `DungeonLevelParams` / `CaveLevelParams` field except the dungeon room-type overrides as a typed parameter with the generator's range). New `AssetOutput` and `generateAsset` overloads for `DungeonLevel&` and `CaveLevel&`; the cross-parameter rules of the generators (room count versus grid, portal versus wall height, corridor versus interior, radii, spacing, cutaway) are checked with their messages. Tests extended.
+
 ### Added (generator catalog, roadmap increment PA-3a, first slice)
 
 - `procedural/asset_catalog.hpp`: the catalog of the content generators — `assetGenerators()` / `findAssetGenerator()` with kinds, generator version and typed parameters (key, type, range, default, enum values, doc) — and `AssetDefinition` (generator + kind + seed + parameters). First slice: `prop.medieval`, `prop.antique`, `prop.modern` (30 kinds each).

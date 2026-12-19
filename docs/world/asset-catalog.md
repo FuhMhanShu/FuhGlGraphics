@@ -8,9 +8,17 @@ definition gives the same asset on every machine (CPU only, no GL).
 > Naming: the roadmap calls this increment PA-3a. The changelog also uses "PA-3a ... PA-3f" for the shipped
 > weathering / overgrowth / ruins / cave features (see the note in the [content-track plan](procedural-game-assets.md)).
 
-First slice: the three standalone prop generators, 30 kinds each (`prop.medieval`, `prop.antique`,
-`prop.modern`; see [medieval props](medieval-props.md) and [period props](period-props.md)). Dungeon and cave levels
-follow the same contract in later slices.
+Generators in the catalog:
+
+| Id | Output | Kinds | Docs |
+| --- | --- | --- | --- |
+| `prop.medieval`, `prop.antique`, `prop.modern` | `PropAsset` | 30 each | [medieval props](medieval-props.md), [period props](period-props.md) |
+| `level.dungeon` | `DungeonLevel` | one: `level` | [dungeon levels](dungeon-levels.md) |
+| `level.cave` | `CaveLevel` | one: `level` | [cave levels](cave-levels.md) |
+
+`AssetGeneratorInfo::output` says which `generateAsset` overload runs a generator (`PropAsset&`, `DungeonLevel&`,
+`CaveLevel&`); the wrong overload is an error and changes nothing. A level has no "kind", so its single kind is
+`level`, which keeps the definition layout the same for every generator.
 
 ## What a definition holds
 
@@ -61,6 +69,8 @@ geometry) stays the check that two builds really produced the same asset.
 maximum, default, enum values, one line of documentation), so a UI can build its controls from the catalog instead of
 hard-coding them. The ranges are the ones the generators enforce.
 
+Props (all three generators take the same seven parameters):
+
 | Parameter | Type | Range / values | Default |
 | --- | --- | --- | --- |
 | `scale` | float | 0.25 .. 4 | 1 |
@@ -70,6 +80,24 @@ hard-coding them. The ranges are the ones the generators enforce.
 | `radialSegments` | int | 6 .. 48 | 16 |
 | `lodCount` | int | 1 .. 3 | 3 |
 | `lit` | bool | | true |
+
+Levels (parameter names are the field names of `DungeonLevelParams` / `CaveLevelParams`; the generator headers
+document each one, and `assetGenerators()` carries the range and one line per parameter):
+
+- `level.dungeon`: `era` (`modern|medieval|antique`), `gridWidth`, `gridDepth`, `roomCount`, `loops`,
+  `largeRoomChance`, `cellSize`, `corridorLength`, `corridorWidth`, `wallHeight`, `wallThickness`, `portalHeight`,
+  `doorChance`, `ornate`, `furnish`, `ceilings`.
+- `level.cave`: `era`, `chamberCount`, `loops`, `spacing`, `minRadius`, `maxRadius`, `heightVariation`,
+  `terraceChance`, `wetness`, `stoneDensity`, `formations`, `furnish`, `cutawayHeight`, `voxelSize`,
+  `shellThickness`, `river`, `crystals`, `mushrooms`, `drips`, `fog`.
+
+Some rules tie parameters together; the catalog checks them with the same arithmetic as the generators and names
+the offender: `roomCount` at most `gridWidth * gridDepth`; `portalHeight` at most `wallHeight - 0.3`; a single-cell
+room needs 4 m of interior (`cellSize - corridorLength - 2 * wallThickness`) and `corridorWidth` at most that interior
+minus 1.6; `maxRadius` at least `minRadius`; `cutawayHeight` is 0 or 2..10; `spacing` at least `1.6 * maxRadius`. The
+manual per-room role overrides of the dungeon (`DungeonLevelParams::roomTypes`) are not part of the definition yet.
+A level that fails only while generating (for example a cave volume too large for the voxel size) reports the
+generator's own message from `generateAsset`.
 
 Validation is **strict**: an unknown generator, kind or parameter, a wrong type, a fraction in an integer, an
 out-of-range value, an unknown enum name, an unknown file key, or a file or generator version newer than the build is
@@ -85,11 +113,10 @@ rejected. `formatVersion` versions the file layout itself.
 
 ## Not yet (next slices)
 
-- Dungeon and cave levels in the catalog (same contract: definition, version, validation).
 - The `AssetDatabase` cache keyed by `assetInstanceKey`, and `.fasset` / glTF export of generated assets.
 - Shared preview and undoable editor / MCP commands on top of the catalog (the MCP tools must reuse this
   validation, not add another generation path).
 - Migration of definitions between generator versions (there is only version 1 so far).
 
-Tests: `tests/test_asset_catalog.cpp` (all 90 kinds: definition round trip, same `contentHash` as the generator
-called directly; strictness; identity). Roadmap: [content track](procedural-game-assets.md#pa-3--content-catalog-editing-and-export).
+Tests: `tests/test_asset_catalog.cpp` (all 90 prop kinds and both level generators: definition round trip, same
+`contentHash` as the generator called directly; strictness and cross-parameter rules; identity). Roadmap: [content track](procedural-game-assets.md#pa-3--content-catalog-editing-and-export).

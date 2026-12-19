@@ -4,6 +4,8 @@
 
 #include <fuhglgraphics/io/json.hpp>
 #include <fuhglgraphics/procedural/asset_catalog.hpp>
+#include <fuhglgraphics/procedural/cave_level.hpp>
+#include <fuhglgraphics/procedural/dungeon_level.hpp>
 #include <fuhglgraphics/procedural/medieval_props.hpp>
 #include <fuhglgraphics/procedural/period_props.hpp>
 
@@ -74,7 +76,7 @@ std::uint64_t directHash(const std::string& generator, int kindIndex, unsigned s
 
 void catalogShape() {
     const std::vector<AssetGeneratorInfo>& g = assetGenerators();
-    CHECK(g.size() == 3);
+    CHECK(g.size() == 5);
     CHECK(findAssetGenerator("prop.medieval") != nullptr);
     CHECK(findAssetGenerator("prop.antique") != nullptr);
     CHECK(findAssetGenerator("prop.modern") != nullptr);
@@ -86,6 +88,16 @@ void catalogShape() {
     std::set<std::string> ids;
     for (const AssetGeneratorInfo& info : g) {
         ids.insert(info.id);
+        if (info.output != AssetOutput::Prop) {
+            CHECK(info.kinds.size() == 1 && info.kinds[0] == "level");
+            CHECK(info.params.size() >= 16);
+            for (const AssetParamSpec& s : info.params) {
+                CHECK(!s.key.empty() && !s.doc.empty());
+                if (s.type == AssetParamSpec::Type::Int || s.type == AssetParamSpec::Type::Float)
+                    CHECK(s.min <= s.def && s.def <= s.max);
+            }
+            continue;
+        }
         CHECK(info.kinds.size() == 30);
         CHECK(std::set<std::string>(info.kinds.begin(), info.kinds.end()).size() == 30); // unique kind keys
         CHECK(info.params.size() == 7);
@@ -97,13 +109,18 @@ void catalogShape() {
             }
         }
     }
-    CHECK(ids.size() == 3);
+    CHECK(ids.size() == 5);
+    CHECK(findAssetGenerator("level.dungeon")->version == kDungeonLevelGeneratorVersion);
+    CHECK(findAssetGenerator("level.cave")->version == kCaveLevelGeneratorVersion);
+    CHECK(findAssetGenerator("level.dungeon")->output == AssetOutput::DungeonLevel);
+    CHECK(findAssetGenerator("level.cave")->output == AssetOutput::CaveLevel);
     CHECK(findAssetGenerator("prop.medieval")->kinds[0] == "trestle_table");
 }
 
 // every kind of every generator: valid, JSON round trip, same asset as the generator itself
 void everyKind() {
     for (const AssetGeneratorInfo& info : assetGenerators()) {
+        if (info.output != AssetOutput::Prop) continue;
         for (std::size_t i = 0; i < info.kinds.size(); ++i) {
             const AssetDefinition d = def(info.id, info.kinds[i], 7u);
             std::string err;
@@ -310,6 +327,118 @@ void writtenFileIsComplete() {
     CHECK(assetDefinitionToString(def("prop.antique", "nope")) == "null");
 }
 
+// the catalog's defaults are the generators' own defaults, so a plain definition builds the same level
+void levelsMatchTheGenerators() {
+    std::string err;
+    AssetDefinition dd = def("level.dungeon", "level", 42u);
+    CHECK(validateAssetDefinition(dd, &err));
+    CHECK(assetTypeId(dd) == "level.dungeon:level");
+    DungeonLevel viaCatalog, direct;
+    CHECK(generateAsset(dd, viaCatalog, &err));
+    DungeonLevelParams dp;                         // seed 42 is the generator default
+    CHECK(generateDungeonLevel(dp, direct, &err));
+    CHECK(viaCatalog.contentHash != 0 && viaCatalog.contentHash == direct.contentHash);
+    CHECK(viaCatalog.rooms.size() == 9);
+
+    // changed parameters reach the generator; the file round trip keeps them
+    AssetDefinition d2 = def("level.dungeon", "level", 9u);
+    d2.params = object();
+    d2.params.obj["era"] = str("antique");
+    d2.params.obj["roomCount"] = num(5);
+    d2.params.obj["gridWidth"] = num(4);
+    d2.params.obj["gridDepth"] = num(4);
+    d2.params.obj["furnish"] = boolean(false);
+    d2.params.obj["ceilings"] = boolean(true);
+    AssetDefinition back;
+    CHECK(assetDefinitionFromString(assetDefinitionToString(d2), back, &err));
+    DungeonLevel a, b, c;
+    CHECK(generateAsset(d2, a, &err) && generateAsset(back, b, &err));
+    DungeonLevelParams p2;
+    p2.seed = 9u; p2.era = Era::Antique; p2.roomCount = 5; p2.gridWidth = 4; p2.gridDepth = 4;
+    p2.furnish = false; p2.ceilings = true;
+    CHECK(generateDungeonLevel(p2, c, &err));
+    CHECK(a.contentHash == b.contentHash && a.contentHash == c.contentHash);
+    CHECK(a.rooms.size() == 5 && a.props.empty());
+    CHECK(assetInstanceKey(dd) != assetInstanceKey(d2));
+    CHECK(assetInstanceKey(dd).rfind("level.dungeon:level@v1#", 0) == 0);
+
+    // cave: coarse and small, to keep the test fast
+    AssetDefinition cd = def("level.cave", "level", 7u);
+    cd.params = object();
+    cd.params.obj["chamberCount"] = num(3);
+    cd.params.obj["voxelSize"] = num(0.6);
+    cd.params.obj["river"] = boolean(true);
+    cd.params.obj["crystals"] = num(0.5);
+    CaveLevel cave, caveBack, caveDirect;
+    CHECK(generateAsset(cd, cave, &err));
+    CHECK(assetDefinitionFromString(assetDefinitionToString(cd), back, &err));
+    CHECK(generateAsset(back, caveBack, &err));
+    CaveLevelParams cp;
+    cp.seed = 7u; cp.chamberCount = 3; cp.voxelSize = 0.6f; cp.river = true; cp.crystals = 0.5f;
+    CHECK(generateCaveLevel(cp, caveDirect, &err));
+    CHECK(cave.contentHash != 0);
+    CHECK(cave.contentHash == caveBack.contentHash && cave.contentHash == caveDirect.contentHash);
+    CHECK(cave.chambers.size() == 3 && !cave.streams.empty());
+    CHECK(assetInstanceKey(cd).rfind("level.cave:level@v2#", 0) == 0);
+
+    // the output type has to match the generator; a mismatch changes nothing
+    PropAsset prop;
+    prop.id = "keep";
+    CHECK(!generateAsset(dd, prop, &err) && err.find("does not produce a PropAsset") != std::string::npos);
+    CHECK(prop.id == "keep");
+    CHECK(!generateAsset(def("prop.medieval", "chest"), a, &err) && err.find("does not produce a DungeonLevel") != std::string::npos);
+    CHECK(!generateAsset(dd, cave, &err) && err.find("does not produce a CaveLevel") != std::string::npos);
+    CHECK(!generateAsset(def("level.dungeon", "chest"), a, &err) && err.find("kind: 'chest' is not a level.dungeon kind") != std::string::npos);
+}
+
+void levelValidation() {
+    auto dungeon = [](const char* key, io::Json v) {
+        AssetDefinition d = def("level.dungeon", "level");
+        d.params = object();
+        d.params.obj[key] = std::move(v);
+        return d;
+    };
+    auto cave = [](const char* key, io::Json v) {
+        AssetDefinition d = def("level.cave", "level");
+        d.params = object();
+        d.params.obj[key] = std::move(v);
+        return d;
+    };
+    auto expectBad = [](const AssetDefinition& d, const char* msg) {
+        std::string err;
+        CHECK(!validateAssetDefinition(d, &err));
+        CHECK(err.find(msg) != std::string::npos);
+        if (err.find(msg) == std::string::npos) std::fprintf(stderr, "  expected \"%s\" in \"%s\"\n", msg, err.c_str());
+    };
+    expectBad(dungeon("gridWidth", num(1)), "params.gridWidth: 1 is below the minimum 2");
+    expectBad(dungeon("gridWidth", num(25)), "params.gridWidth: 25 is above the maximum 24");
+    expectBad(dungeon("era", str("future")), "params.era: expected one of modern|medieval|antique");
+    expectBad(dungeon("roomCount", num(40)), "params.roomCount: 40 is more than gridWidth * gridDepth (36)");
+    expectBad(dungeon("portalHeight", num(3.5)), "params.portalHeight: 3.5 is above wallHeight - 0.3 (3.3)");
+    expectBad(dungeon("cellSize", num(6)), "params.cellSize: a single-cell room would have only 3.2 m of interior");
+    AssetDefinition narrow = dungeon("cellSize", num(7));   // interior 4.2 m: corridors up to 2.6 m
+    narrow.params.obj["corridorWidth"] = num(3);
+    expectBad(narrow, "params.corridorWidth: 3 is above 2.6");
+    expectBad(dungeon("seedless", num(1)), "params.seedless: unknown parameter for level.dungeon");
+    expectBad(cave("maxRadius", num(3)), "params.maxRadius: 3 is below minRadius (4)");
+    expectBad(cave("cutawayHeight", num(1)), "params.cutawayHeight: 1 is neither 0");
+    expectBad(cave("spacing", num(10)), "params.spacing: 10 is below 1.6 * maxRadius (12)");
+    expectBad(cave("chamberCount", num(33)), "params.chamberCount: 33 is above the maximum 32");
+    expectBad(cave("voxelSize", num(0.1)), "params.voxelSize: 0.1 is below the minimum 0.15");
+    expectBad(cave("river", num(1)), "params.river: expected true or false");
+
+    // what validation accepts the generator accepts: both defaults and the corners
+    std::string err;
+    CHECK(validateAssetDefinition(def("level.dungeon", "level"), &err));
+    CHECK(validateAssetDefinition(def("level.cave", "level"), &err));
+    CHECK(validateAssetDefinition(cave("cutawayHeight", num(0)), &err));
+    CHECK(validateAssetDefinition(cave("cutawayHeight", num(2)), &err));
+    CHECK(validateAssetDefinition(dungeon("roomCount", num(36)), &err));
+    // a cross-rule failure also stops generation, with the same message
+    DungeonLevel lvl;
+    CHECK(!generateAsset(dungeon("roomCount", num(40)), lvl, &err) && err.find("gridWidth * gridDepth") != std::string::npos);
+}
+
 void staleness() {
     AssetDefinition d = def("prop.medieval", "chest");
     CHECK(!assetDefinitionStale(d));               // 0 = current
@@ -328,6 +457,8 @@ int main() {
     validationNamesTheOffender();
     strictFiles();
     writtenFileIsComplete();
+    levelsMatchTheGenerators();
+    levelValidation();
     staleness();
     std::printf("asset_catalog: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
     return fuhglgraphicstest::failures() ? 1 : 0;

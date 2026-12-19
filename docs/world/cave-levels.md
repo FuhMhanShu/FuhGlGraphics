@@ -163,3 +163,6 @@ water, the waterfall is higher than 1.5 m, both pools exist, props stay out of
 the stream, crystals and fungi exist with emissive materials, drips and fog
 are valid, and the defaults produce none of them). GL smoke tests:
 `fuhglgraphics_gl_smoke_cave_level`, `_cave_chamber` and `_cave_river`.
+
+The [generator catalog](asset-catalog.md) lists this generator as `level.cave` (validated parameters,
+version, JSON definition).
