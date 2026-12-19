@@ -22,7 +22,7 @@ one grid; editor, console and MCP share one undoable command stack. Details:
 | Remaining mutual pairs: `anim↔scene`, `gpu↔render`, `gpu↔world`, `io↔scene`, `particles↔render`, `scene↔weather` | layering report | open, listed in the roadmap |
 | MCP tools `sim_*`, `weather_*`, `asset_*` are in the catalogue but no shipped host binds them | run against the built server: `no simulation in host` | documented; roadmap phase 4 |
 | Headless `fuhglgraphics_mcp_server` creates shape nodes without meshes (`attached:false`), so `scene_set_material` fails | run against the built server | documented |
-| Determinism is real but bounded: golden hashes, `-ffp-contract=off`, `math::dmath`; creature generators are not on `dmath`; no world-version constant; `WorldGenParams` is not JSON-serialisable | code + `test_worldgen_determinism` | documented honestly in [Procedural worlds](../concepts/procedural-worlds.md) |
+| Determinism is real but bounded: golden hashes, `-ffp-contract=off`, `math::dmath`; creature generators are not on `dmath`; `kWorldVersion` is pinned next to the golden hash (2026-12-19) and `WorldGenParams` has a bit-exact JSON form | code + `test_worldgen_determinism`, `test_worldgen_json` | documented honestly in [Procedural worlds](../concepts/procedural-worlds.md) |
 | Several overlapping material concepts, no shared `Material` | code survey | proposal only: [Materials](../concepts/materials.md) |
 | Docs contradicted the code in places (CMake 3.16, Qt module map, "34 toggleable effects", renderer limitations, a dead `ASSET_CREATOR.md` reference) | cross-check | **fixed** |
 
@@ -62,15 +62,15 @@ the API only (the repository ships no model); remaining snippets in rendering / 
 
 - The mutual module pairs above, and the strongly connected component.
 - The MCP gaps (simulation / weather / assets not bound in any shipped host; no screenshot tool).
-- No world-version constant; `WorldGenParams` has no JSON form; creature generators outside `dmath`.
+- Creature generators outside `dmath`. (World-version constant and `WorldGenParams` JSON: done 2026-12-19.)
 - Streaming → GPU-driven draw path not closed (a draw-record array built from the runtime view is the next step).
 - Editor UI has no material, effect or world-generation panels (console only).
 - Doc snippets are not compiled in CI.
 
 ## Recommended Next Steps
 
-Follow the [roadmap](roadmap.md): (2) break `scene↔weather`, `gpu→render/world`, `io↔scene`; (3) world-version
-constant and `WorldGenParams` JSON; (4) bind simulation / weather / assets in the shipped hosts; (5) editor panels on
+Follow the [roadmap](roadmap.md): (2) break `scene↔weather`, `gpu→render/world`, `io↔scene`; (3) creature generators on `dmath` and
+the streaming → GPU-driven draw path (world version and `WorldGenParams` JSON are done); (4) bind simulation / weather / assets in the shipped hosts; (5) editor panels on
 top of the existing commands; add a CI job that compiles the tutorial programs.
 
 ## Breaking Changes

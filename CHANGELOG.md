@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (world version + `WorldGenParams` JSON)
+
+- `procedural::kWorldVersion` (`worldgen.hpp`, currently 1): the version of the world-generation result, pinned next to the golden hash in `test_worldgen_determinism` — re-pinning the hash means bumping it in the same change.
+- `procedural/worldgen_json.hpp`: `worldGenParamsToJson` / `worldGenParamsFromJson` and the text forms `worldGenParamsToString` / `worldGenParamsFromString`. The file (`{"format": "fuhglgraphics.worldgen", "worldVersion": 1, "params": {...}}`) holds every value member incl. the nested `roads` / `bridges`, `clutterParams` and `wind`; the round trip is bit-exact (the loaded params give the same `worldHash`). Loading is strict (unknown key, wrong type, fraction in an integer member, unknown enum name → error naming the key, `out` untouched), members that are absent keep the value of `out` (a partial file overrides a preset), a newer `worldVersion` is rejected. Runtime-only members (`progress`, `cancel`, `stageHooks`, `importedTerrain`, `geoFeatures`) are not saved. One field list per struct serves both directions.
+- Tests: `tests/test_worldgen_json.cpp` (layout, defaults and unusual params round trip, golden hash after a round trip, partial files, strictness, versions).
+- Docs: [Procedural worlds](docs/concepts/procedural-worlds.md#saving-a-world); roadmap phase 3 and the improvement report no longer list the two items as open.
+
 ### Added (WG1b: reference scenes in the browser)
 
 - `examples/web_scenes`: terrain (G20 LOD terrain, 600 CPU-culled rock instances), dungeon (`generateDungeonLevel`, period props, clustered lights), a generated human walking with CPU skinning every frame, and a medieval prop lineup, rendered by the G3 renderer in WebGL 2; `?scene=` selects one, `&gbuffer=4` forces the WG1a fallback.
