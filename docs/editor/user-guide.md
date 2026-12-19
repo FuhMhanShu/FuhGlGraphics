@@ -55,11 +55,12 @@ The window title is `<project name> - FuhGlGraphics Editor`, with a leading `* `
 unsaved changes.
 
 **Resizing the panels.** The dividers between the panels can be dragged. Do this at the start: with the
-default proportions the tab row only fits about four tabs (at 1920 px wide: *Inspector, Assets,
-Animation* and a clipped *Profiler*), so **Console** and **Log** are hidden until you drag the divider
-between viewport and tab panel to the left. About 620 px of panel width shows all six tabs.
+default proportions the tab row only fits about five tabs (at 1920 px wide: *Inspector, World, Assets,
+Animation, Profiler* and a clipped *Console*), so **Log** and **Catalog** are hidden and **Console** is
+hard to read until you drag the divider between viewport and tab panel to the left. A wider panel
+shows all eight tabs.
 
-![Wide tab panel showing all six tabs](../images/editor/editor_menu_file.png)
+![Wide tab panel showing all tabs](../images/editor/editor_menu_file.png)
 
 The 3D scene is rendered over the **whole window** and the panels are drawn on top of it. A wide tab
 panel therefore *covers* part of the scene; if an object ends up under a panel, pan the camera

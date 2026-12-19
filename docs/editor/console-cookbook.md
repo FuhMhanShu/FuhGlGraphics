@@ -123,7 +123,7 @@ A whole world:
 
 ```text
 procedural_worldgen {"mode":"landscape","attach":true,"name":"world","seed":7,"terrainGrid":96,"worldSize":120,"treeCount":120,"rockCount":30}
-  -> {"attachedNodes":207,"buildings":15,"bushes":60,"cities":0,...,"settlements":3,"stages":[{"ms":7.1,"stage":"terrain"}, ...],"trees":85,"worldHash":"9fd5a46b2fd13474"}
+  -> {"attachedNodes":207,"buildings":15,"bushes":60,"cities":0,...,"settlements":3,"stages":[{"ms":7.1,"stage":"terrain"}, ...],"trees":85,"worldHash":"88e7d69b48b0c041"}
 ```
 
 `mode` is `landscape`, `city` or `world`. The result lists the time of each stage, a `worldHash`
