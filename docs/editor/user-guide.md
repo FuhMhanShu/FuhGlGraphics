@@ -48,7 +48,7 @@ directional light.
 | **Menu bar** (top) | File, Edit, Add, View |
 | **Scene** panel (left, 20 %) | the node tree |
 | **Viewport** (centre) | the 3D view of the document |
-| **Tab panel** (right) | Inspector, World, Assets, Animation, Profiler, Console, Log |
+| **Tab panel** (right) | Inspector, World, Assets, Animation, Profiler, Console, Log, Catalog |
 | **Status bar** (bottom) | the last message: `picked hero`, `gizmo x`, `saved ...`, errors |
 
 The window title is `<project name> - FuhGlGraphics Editor`, with a leading `* ` while there are
@@ -183,6 +183,7 @@ Paths are relative to the working directory the editor was started from.
 | Box / Sphere / Quad / Cylinder / Cone / Torus | a shape named like the item at position `(0, 0.6, 0)` |
 | CSG shape | a node built from the recipe of the **World > CSG** tab |
 | Generate world... / Weather... | opens the matching inner tab of the **World** tab |
+| Asset from catalog... | opens the **Catalog** tab |
 | Point / Directional / Spot light | a light named `point_light` / `directional_light` / `spot_light` with default parameters |
 
 Shapes and lights added from this menu are **not selected automatically** — click them in the tree or
@@ -219,6 +220,22 @@ typing is discarded instead of being re-applied.
 
 CSG recipes, world generator with humans and creatures, weather and ambient life: see
 [World generation, CSG, weather and life](world-generation.md).
+
+## Catalog tab
+
+Props (medieval, antique, modern), dungeon and cave levels from the [generator catalog](../world/asset-catalog.md).
+Pick the **Generator**, the **Kind** and a **Seed**; the rows below are the parameters of that generator with their
+ranges and defaults (they come from the catalog itself, so new parameters appear here without editor changes).
+The line under the rows says `ok: <type>` or why the values are refused (nothing is clamped silently).
+
+| Button | Does |
+|---|---|
+| Create | generates the asset and adds it as **one group node** (`prop_medieval_chest`, children `mesh` ...), selects it and frames the camera; **one** `Ctrl+Z` removes it |
+| New seed | picks a random seed |
+| Defaults | resets all parameters of the generator |
+| Save .fgasset | writes the definition into the folder of the Assets tab; the [asset pipeline](../developer/asset-pipeline.md) imports it |
+
+The tab is the last one (index 7 for `--tab`) so the tab numbers of the other tabs stay the same.
 
 ## Assets tab
 

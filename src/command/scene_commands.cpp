@@ -158,6 +158,45 @@ bool CreateNodeCommand::toJson(io::Json& out) const {
     return true;
 }
 
+// --- AttachSubtreeCommand ------------------------------------------------------------------------
+
+AttachSubtreeCommand::AttachSubtreeCommand(const scene::Scene& scene, scene::Node* parent,
+                                           std::unique_ptr<scene::Node> subtree)
+    : parent_(parent), kept_(std::move(subtree)) {
+    (void)scene;
+    node_ = kept_.get();
+}
+
+bool AttachSubtreeCommand::validate(std::string* err) const {
+    if (parent_ == nullptr) {
+        if (err) *err = "attachSubtree: no parent node";
+        return false;
+    }
+    if (node_ == nullptr) {
+        if (err) *err = "attachSubtree: no subtree";
+        return false;
+    }
+    return true;
+}
+
+bool AttachSubtreeCommand::execute(std::string* err) {
+    if (attached_) return true; // idempotent
+    if (!validate(err)) return false;
+    if (!kept_) {
+        if (err) *err = "attachSubtree: the subtree is gone";
+        return false;
+    }
+    parent_->addChild(std::move(kept_));
+    attached_ = true;
+    return true;
+}
+
+void AttachSubtreeCommand::undo() {
+    if (!attached_ || node_ == nullptr) return;
+    kept_ = parent_->takeChild(node_); // stays alive for redo
+    attached_ = false;
+}
+
 // --- DeleteNodeCommand ---------------------------------------------------------------------------
 
 DeleteNodeCommand::DeleteNodeCommand(const scene::Scene& scene, scene::Node* node)

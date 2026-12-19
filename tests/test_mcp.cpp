@@ -1162,8 +1162,9 @@ void testCatalogTools() {
 
     // attach
     r = mcp::callTool("asset_generate", obj({{"definition", propDef}, {"attach", jsonBool(true)}, {"name", jsonString("crate")}}), host, &err);
-    CHECK(r.at("attached").asBool() && r.at("attachedMeshes").asInt() == 1);
-    CHECK(hasNode(scene.root(), "crate_mesh"));
+    CHECK(r.at("attached").asBool() && r.at("attachedMeshes").asInt() == 1 && r.at("node").asString() == "crate");
+    CHECK(!r.at("undoable").asBool(true));               // no command stack bound: added directly
+    CHECK(hasNode(scene.root(), "crate") && hasNode(scene.root(), "mesh"));
 
     // levels
     r = mcp::callTool("asset_generate",
@@ -1173,7 +1174,7 @@ void testCatalogTools() {
                            {"attach", jsonBool(true)}, {"name", jsonString("dg")}}),
                       host, &err);
     CHECK(r.at("output").asString() == "dungeon_level" && r.at("rooms").asInt() == 4 && r.at("props").asInt() > 0);
-    CHECK(r.at("attachedMeshes").asInt() >= 2 && hasNode(scene.root(), "dg_floors"));
+    CHECK(r.at("attachedMeshes").asInt() >= 2 && hasNode(scene.root(), "dg") && hasNode(scene.root(), "floors"));
     r = mcp::callTool("asset_generate",
                       obj({{"definition", obj({{"generator", jsonString("level.cave")}, {"kind", jsonString("level")},
                                                {"params", obj({{"chamberCount", jsonNumber(3)}, {"voxelSize", jsonNumber(0.6)}})}})}}),
@@ -1199,6 +1200,24 @@ void testCatalogTools() {
     CHECK(mcp::callTool("asset_generate", jsonObject({}), host, &err).isNull() && err.find("definition: expected an object") != std::string::npos);
     CHECK(mcp::callTool("asset_generate", obj({{"definition", jsonString("chest")}}), host, &err).isNull());
     CHECK(scene.root().childCount() == childrenBefore);
+
+    // with a command stack the group is ONE undo step; redo brings back the same nodes
+    scene::Scene scene2;
+    mcp::ToolHost host2 = makeHost(scene2);
+    std::vector<std::unique_ptr<fuhgl::render::Mesh>> arena2;
+    std::vector<std::unique_ptr<fuhgl::render::MeshData>> dataArena2;
+    host2.meshArena = &arena2;
+    host2.meshDataArena = &dataArena2;
+    command::CommandStack stack;
+    host2.commands = &stack;
+    r = mcp::callTool("asset_generate", obj({{"definition", obj({{"generator", jsonString("level.dungeon")}, {"kind", jsonString("level")},
+                                                                 {"params", obj({{"roomCount", jsonNumber(3)}})}})},
+                                             {"attach", jsonBool(true)}, {"name", jsonString("dungeon1")}}), host2, &err);
+    CHECK(r.at("attached").asBool() && r.at("undoable").asBool());
+    CHECK(stack.depth() == 1 && hasNode(scene2.root(), "dungeon1") && hasNode(scene2.root(), "walls"));
+    CHECK(stack.undo(&err) && !hasNode(scene2.root(), "dungeon1") && !hasNode(scene2.root(), "walls"));
+    CHECK(stack.redo(&err) && hasNode(scene2.root(), "dungeon1") && hasNode(scene2.root(), "walls"));
+    CHECK(stack.log().back().command == "attachSubtree");
 }
 
 void runMcpTests() {
