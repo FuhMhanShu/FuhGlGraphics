@@ -6,6 +6,7 @@
 // Skips cleanly with exit code 77 when no GL >= 3.3 context is available.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
@@ -33,7 +34,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_gltf: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_gltf: context below GL 3.3 — SKIP\n");
         return false;
     }
@@ -145,10 +146,8 @@ int main() {
     }
 
     // material-ID attachment: the quad's running id at a pixel where the quad is
-    fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0);
-    fuhgl::gl::functions().glBindTexture(fuhgl::gl::GL_TEXTURE_2D, renderer.texMaterialId().id());
     std::vector<unsigned char> matId(256 * 256 * 4, 0);
-    fuhgl::gl::getTexImage(fuhgl::gl::GL_TEXTURE_2D, 0, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, matId.data());
+    fuhglgraphics::test::readTexture(renderer.texMaterialId(), fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, matId.data());
     const std::uint32_t id = render::unpackMaterialId(&matId[(128 * 256 + 128) * 4]);
     std::fprintf(stderr, "gl_smoke_gltf: center materialId=%u (ground=99)\n", id);
     if (id != 99u && id != frame.materialIds[quadIdx]) {

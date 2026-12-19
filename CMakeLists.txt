@@ -2,8 +2,10 @@ cmake_minimum_required(VERSION 3.20)
 project(FuhGlGraphics VERSION 0.1.0 LANGUAGES CXX)
 
 if(EMSCRIPTEN)
-    # W3b: browser build — library + examples/web_demo; tests and tools are native-only
+    # W3b: browser build — library + web examples; the native test suite and tools stay native-only.
+    # WG2a: the gl_smoke tests are built as browser pages instead (FUHGLGRAPHICS_BUILD_WEB_TESTS).
     set(FUHGLGRAPHICS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    option(FUHGLGRAPHICS_BUILD_WEB_TESTS "Build the gl_smoke tests as browser pages (WG2a)" ON)
     set(FUHGLGRAPHICS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 endif()
 option(FUHGLGRAPHICS_BUILD_TESTS "Build FuhGlGraphics tests" ON)
@@ -297,6 +299,11 @@ endif()
 option(FUHGLGRAPHICS_BUILD_TOOLS "Build the tools/ executables (editor, MCP server)" ON)
 if(FUHGLGRAPHICS_BUILD_TOOLS)
     add_subdirectory(tools)
+endif()
+
+# --- WG2a: the native gl_smoke tests as browser pages -----------------------------------
+if(EMSCRIPTEN AND FUHGLGRAPHICS_BUILD_WEB_TESTS)
+    add_subdirectory(tests/web_gl_smoke)
 endif()
 
 # --- examples -----------------------------------------------------------------------

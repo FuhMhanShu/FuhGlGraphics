@@ -8,6 +8,7 @@
 // Skips cleanly with exit code 77 when no GL >= 3.3 context is available.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
@@ -32,7 +33,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_scene: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_scene: context below GL 3.3 — SKIP\n");
         return false;
     }
@@ -97,6 +98,7 @@ int main() {
             px[i * 4 + 2] = 255;
             px[i * 4 + 3] = 255;
         }
+        normalTex.bind(); // setImage2D works on the bound texture (WebGL caught an immutable renderer target here)
         normalTex.setImage2D(0, fuhgl::gl::GL_RGBA8, 4, 4, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE,
                              px.data());
         normalTex.setParameteri(fuhgl::gl::GL_TEXTURE_MIN_FILTER, fuhgl::gl::GL_LINEAR);
@@ -199,11 +201,8 @@ int main() {
     }
 
     // material-ID attachment at the center pixel must be the box's id (7)
-    fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0);
-    fuhgl::gl::functions().glBindTexture(fuhgl::gl::GL_TEXTURE_2D, renderer.texMaterialId().id());
     std::vector<unsigned char> matId(W * H * 4, 0);
-    fuhgl::gl::getTexImage(fuhgl::gl::GL_TEXTURE_2D, 0, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE,
-                           matId.data());
+    fuhglgraphics::test::readTexture(renderer.texMaterialId(), fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, matId.data());
     const std::size_t c = (static_cast<std::size_t>(H / 2) * W + W / 2) * 4;
     const std::uint32_t id = render::unpackMaterialId(&matId[c]);
     std::fprintf(stderr, "gl_smoke_scene: center materialId=%u\n", id);

@@ -5,6 +5,7 @@
 // Skips (77) without GL >= 3.3.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 #include <fuhglgraphics/gpu/gpu_resources.hpp>
 #include <fuhgl/gl/debug.hpp>
 #include <fuhglgraphics/render/render_graph_info.hpp>
@@ -32,7 +33,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_gpu_resources: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_gpu_resources: context below GL 3.3 — SKIP\n");
         return false;
     }
@@ -80,9 +81,12 @@ int main() {
         renderer.render(scene);
         std::fprintf(stderr, "%s", gpu::formatGpuMemory(reg, 6).c_str());
 
-        // G-buffer: 4x RGBA8 (albedo, normal, pbr, matid) + RGBA16F + RG16F + D24 per pixel
+        // G-buffer: 4x RGBA8 (albedo, normal, pbr, matid) + RGBA16F + RG16F + D24 per pixel;
+        // GLES/WebGL 2 add the decal source copies (albedo, normal, D24: 12 B/px, WG1a) because
+        // the decal pass may not sample what it renders into there
         const std::size_t px = static_cast<std::size_t>(W) * H;
-        expect(gb() == px * (4 * 4 + 8 + 4 + 4), "G-buffer bytes = 32 B/px");
+        const std::size_t gbPerPx = 32 + (fuhglgraphics::test::isGles() ? 12 : 0);
+        expect(gb() == px * gbPerPx, "G-buffer bytes = 32 B/px (+12 on GLES/WebGL)");
         expect(reg.stats(gpu::ResourceCategory::Output).bytes == px * 4, "output RGBA8");
         expect(reg.stats(gpu::ResourceCategory::Reflection).bytes > 0, "reflection targets");
         expect(reg.stats(gpu::ResourceCategory::Shadow).bytes == 512u * 512u * 4u, "512^2 D24 shadow map");
@@ -108,7 +112,7 @@ int main() {
         const std::uint32_t liveBefore = reg.liveCount();
         renderer.resize(2 * W, 2 * H);
         renderer.render(scene);
-        expect(gb() == 4 * px * 32, "G-buffer bytes follow resize");
+        expect(gb() == 4 * px * gbPerPx, "G-buffer bytes follow resize");
         expect(reg.liveCount() == liveBefore, "same number of registrations after resize");
         expect(reg.peakBytes() >= reg.totalBytes(), "peak >= live");
 
@@ -125,7 +129,13 @@ int main() {
     {
         DeferredRenderer msaa;
         msaa.setGpuRegistry(&reg);
-        if (msaa.create(160, 90, 4)) {
+        if (msaa.create(160, 90, 4) && fuhglgraphics::test::isGles()) {
+            // GLES/WebGL 2: no multisampled textures -> the renderer drops MSAA (plain G-buffer)
+            expect(fuhgl::gl::functions().glGetError() == 0, "MSAA request without GL error (GLES)");
+            msaa.render(scene);
+            expect(!msaa.effectEnabled(fuhglgraphics::render::Effect::Msaa), "MSAA off on GLES/WebGL 2");
+            expect(gb() == 160u * 90u * 44u, "single-sampled G-buffer bytes (GLES)");
+        } else if (msaa.effectEnabled(fuhglgraphics::render::Effect::Msaa)) {
             expect(fuhgl::gl::functions().glGetError() == 0, "MSAA create without GL error");
             msaa.render(scene);
             bool rb = false;

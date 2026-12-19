@@ -439,6 +439,7 @@ private:
     };
     void syncInstanceBatches();
     void protoWorkerLoop();
+    ChunkMeshData buildPrototypeLods(int id) const; ///< LOD chain of one prototype (worker or WG2a single-thread path)
     // prototype LOD chains are simplified off the GL thread (first use would stall it ~200 ms)
     std::thread protoWorker_;
     std::mutex protoMutex_;

@@ -4,6 +4,7 @@
 // the G3 DeferredRenderer (lit pixels, no GL errors). Skips cleanly with exit code 77 without GL.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 #include <fuhglgraphics/gpu/gpu_resources.hpp>
 #include <fuhglgraphics/world/simulation.hpp>
 
@@ -39,7 +40,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_streaming: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_streaming: context below GL 3.3 — SKIP\n");
         return false;
     }

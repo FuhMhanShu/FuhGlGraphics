@@ -4,6 +4,7 @@
 // items with 60 materials render over several frames without GL errors. Skips (77) without GL.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 #include <fuhglgraphics/render/material_block.hpp>
 #include <fuhglgraphics/render/render_graph_info.hpp>
 
@@ -31,7 +32,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_materials: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_materials: context below GL 3.3 — SKIP\n");
         return false;
     }
@@ -71,9 +72,7 @@ int main() {
 
     auto albedoAt = [&](int x, int y) {
         std::vector<unsigned char> buf(static_cast<std::size_t>(W) * H * 4, 0);
-        fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0);
-        fuhgl::gl::functions().glBindTexture(fuhgl::gl::GL_TEXTURE_2D, renderer.texAlbedo().id());
-        fuhgl::gl::getTexImage(fuhgl::gl::GL_TEXTURE_2D, 0, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, buf.data());
+        fuhglgraphics::test::readTexture(renderer.texAlbedo(), fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, buf.data());
         const std::size_t c = (static_cast<std::size_t>(y) * W + static_cast<std::size_t>(x)) * 4;
         return std::array<int, 3>{buf[c], buf[c + 1], buf[c + 2]};
     };
