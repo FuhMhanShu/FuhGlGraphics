@@ -116,6 +116,15 @@ public:
     bool actionImportGltf(const std::string& path);
     /// Adds the asset of a `.fgasset` definition file as one group node (one undo step), selects it.
     bool actionAddGenerated(const std::string& path);
+    /// Inspector "Material": sets material values of one mesh entry of the node at `path` as ONE undoable
+    /// command (the same `SetMaterialCommand` as the MCP `scene_set_material`). A null pointer keeps the value.
+    bool actionSetMaterial(const std::string& path, int entry, const float* albedo, const float* metallic,
+                           const float* roughness, const float* ao, const float* emissive);
+    /// Applies a material preset (index into `materialPresetNames()`, 0 = "Preset..." does nothing).
+    bool actionMaterialPreset(const std::string& path, int entry, int preset);
+    static const std::vector<std::string>& materialPresetNames();
+    int materialEntry() const { return materialEntry_; }
+    void setMaterialEntry(int entry);
     bool actionExportGlb(const std::string& path);
     void actionDelete();
     void actionAddShape(const std::string& shape);
@@ -188,6 +197,9 @@ private:
     std::string seenSelection_;
     std::string inspectedPath_;
     bool inspectedLight_ = false;
+    int inspectedMeshCount_ = 0;
+    bool materialDirty_ = false;
+    int materialEntry_ = 0; ///< which mesh entry the Inspector's Material rows edit
     bool syncing_ = false;
     std::vector<std::string> treePaths_;   ///< tree id -> node path (id 0 = root)
     std::vector<std::string> treeShape_;   ///< structure signature of the last tree build

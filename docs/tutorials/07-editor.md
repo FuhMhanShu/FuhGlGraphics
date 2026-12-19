@@ -68,7 +68,7 @@ Type a rotation in the Inspector too: **Rotation Y = 45** (degrees).
 
 ## Step 4 — Give it a material (console)
 
-The inspector has no material panel; the console does. Open the **Console** tab, click the input line
+You can also use the **Material** section of the Inspector (pick a *Preset* or change the numbers). Here the console does the same with one line. Open the **Console** tab, click the input line
 at the bottom and enter:
 
 ```text

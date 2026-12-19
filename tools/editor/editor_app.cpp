@@ -820,10 +820,15 @@ void EditorApp::syncInspector(bool force) {
     const std::string path = doc_.editor().selectedPath();
     const bool isRoot = path.empty();
     const bool hasLight = n && n->find<scene::LightComponent>() != nullptr;
-    if (force || path != inspectedPath_ || hasLight != inspectedLight_) {
+    const scene::MeshComponent* mcNow = n ? n->find<scene::MeshComponent>() : nullptr;
+    const int meshCount = mcNow ? static_cast<int>(mcNow->meshes.size()) : 0;
+    if (force || materialDirty_ || path != inspectedPath_ || hasLight != inspectedLight_ || meshCount != inspectedMeshCount_) {
+        materialDirty_ = false;
+        if (path != inspectedPath_) materialEntry_ = 0;
         rebuildInspector(isRoot ? nullptr : n, path);
         inspectedPath_ = path;
         inspectedLight_ = hasLight;
+        inspectedMeshCount_ = meshCount;
     }
     if (n && !isRoot) refreshInspectorValues(n);
 }
@@ -886,7 +891,85 @@ void EditorApp::rebuildInspector(scene::Node* n, const std::string& path) {
         g.beginCategory("Mesh");
         g.addInt("mcount", "Entries", static_cast<int>(mc->meshes.size()), nullptr);
         g.setReadOnly("mcount", true);
+        if (!mc->meshes.empty()) {
+            materialEntry_ = std::clamp(materialEntry_, 0, static_cast<int>(mc->meshes.size()) - 1);
+            const scene::MeshEntry& me = mc->meshes[static_cast<std::size_t>(materialEntry_)];
+            g.beginCategory("Material");
+            if (mc->meshes.size() > 1)
+                g.addInt("m.entry", "Mesh entry", materialEntry_, [this](int v) { setMaterialEntry(v); }, 0,
+                         static_cast<int>(mc->meshes.size()) - 1);
+            g.addEnum("m.preset", "Preset", materialPresetNames(), 0, [this, path](int v) {
+                actionMaterialPreset(path, materialEntry_, v);
+            });
+            const float col[4] = {me.albedo.x, me.albedo.y, me.albedo.z, 1.f};
+            g.addColor("m.albedo", "Color", col, [this, path](const float* v) {
+                const float rgb[3] = {v[0], v[1], v[2]};
+                actionSetMaterial(path, materialEntry_, rgb, nullptr, nullptr, nullptr, nullptr);
+            });
+            g.addFloat("m.metal", "Metallic", me.metallic, [this, path](float v) {
+                actionSetMaterial(path, materialEntry_, nullptr, &v, nullptr, nullptr, nullptr);
+            }, 0.f, 1.f);
+            g.addFloat("m.rough", "Roughness", me.roughness, [this, path](float v) {
+                actionSetMaterial(path, materialEntry_, nullptr, nullptr, &v, nullptr, nullptr);
+            }, 0.f, 1.f);
+            g.addFloat("m.ao", "Ambient occlusion", me.ao, [this, path](float v) {
+                actionSetMaterial(path, materialEntry_, nullptr, nullptr, nullptr, &v, nullptr);
+            }, 0.f, 1.f);
+            const float em[3] = {me.emissive.x, me.emissive.y, me.emissive.z};
+            g.addVec3("m.emis", "Emissive (glow)", em, [this, path](const float* v) {
+                actionSetMaterial(path, materialEntry_, nullptr, nullptr, nullptr, nullptr, v);
+            });
+        }
     }
+}
+
+void EditorApp::setMaterialEntry(int entry) {
+    materialEntry_ = std::max(0, entry);
+    materialDirty_ = true;     // rebuilt on the next frame: not from inside the row's own handler
+    seenSelection_ = "\x01";   // makes syncFromDocument run the inspector sync
+}
+
+const std::vector<std::string>& EditorApp::materialPresetNames() {
+    static const std::vector<std::string> n = {"Preset...", "Wood", "Stone", "Plastic (red)", "Iron", "Gold", "Rubber", "Glow"};
+    return n;
+}
+
+bool EditorApp::actionSetMaterial(const std::string& path, int entry, const float* albedo, const float* metallic,
+                                  const float* roughness, const float* ao, const float* emissive) {
+    scene::Node* n = command::findNodeByPath(doc_.scene(), path);
+    scene::MeshComponent* mc = n ? n->find<scene::MeshComponent>() : nullptr;
+    if (!mc || entry < 0 || static_cast<std::size_t>(entry) >= mc->meshes.size()) return false;
+    const scene::MeshEntry& me = mc->meshes[static_cast<std::size_t>(entry)];
+    const Vec3 a = albedo ? Vec3{albedo[0], albedo[1], albedo[2]} : me.albedo;
+    const Vec3 em = emissive ? Vec3{emissive[0], emissive[1], emissive[2]} : me.emissive;
+    std::string err;
+    const bool ok = doc_.editor().executeCommand(
+        std::make_unique<command::SetMaterialCommand>(doc_.scene(), n, static_cast<std::size_t>(entry), a,
+                                                      metallic ? *metallic : me.metallic, roughness ? *roughness : me.roughness,
+                                                      ao ? *ao : me.ao, em, albedo != nullptr, metallic != nullptr,
+                                                      roughness != nullptr, ao != nullptr, emissive != nullptr),
+        &err);
+    if (!ok) logMessage("material edit failed: " + err);
+    return ok;
+}
+
+bool EditorApp::actionMaterialPreset(const std::string& path, int entry, int preset) {
+    struct P { float rgb[3]; float metal, rough, emis[3]; };
+    static const P presets[] = {
+        {{0.52f, 0.34f, 0.18f}, 0.f, 0.75f, {0.f, 0.f, 0.f}},    // Wood
+        {{0.48f, 0.47f, 0.45f}, 0.f, 0.95f, {0.f, 0.f, 0.f}},    // Stone
+        {{0.85f, 0.10f, 0.08f}, 0.f, 0.35f, {0.f, 0.f, 0.f}},    // Plastic (red)
+        {{0.56f, 0.57f, 0.58f}, 1.f, 0.40f, {0.f, 0.f, 0.f}},    // Iron
+        {{1.00f, 0.77f, 0.34f}, 1.f, 0.25f, {0.f, 0.f, 0.f}},    // Gold
+        {{0.08f, 0.08f, 0.08f}, 0.f, 0.90f, {0.f, 0.f, 0.f}},    // Rubber
+        {{1.00f, 0.85f, 0.40f}, 0.f, 0.50f, {2.5f, 2.0f, 0.8f}}, // Glow
+    };
+    if (preset < 1 || preset > static_cast<int>(sizeof presets / sizeof presets[0])) return false;
+    const P& p = presets[preset - 1];
+    const float ao = 1.f;
+    const bool ok = actionSetMaterial(path, entry, p.rgb, &p.metal, &p.rough, &ao, p.emis);
+    if (inspector_) inspector_->setEnum("m.preset", 0); // the row is an action: back to "Preset..."
+    return ok;
 }
 
 void EditorApp::refreshInspectorValues(scene::Node* n) {
@@ -898,6 +981,18 @@ void EditorApp::refreshInspectorValues(scene::Node* n) {
     g.setVec3("t", tp);
     g.setVec3("r", rot);
     g.setVec3("s", sp);
+    if (auto* mc = n->find<scene::MeshComponent>()) {
+        if (!mc->meshes.empty() && g.has("m.albedo")) {
+            const scene::MeshEntry& me = mc->meshes[static_cast<std::size_t>(std::clamp(materialEntry_, 0, static_cast<int>(mc->meshes.size()) - 1))];
+            const float col[4] = {me.albedo.x, me.albedo.y, me.albedo.z, 1.f};
+            const float em[3] = {me.emissive.x, me.emissive.y, me.emissive.z};
+            g.setColor("m.albedo", col);
+            g.setFloat("m.metal", me.metallic);
+            g.setFloat("m.rough", me.roughness);
+            g.setFloat("m.ao", me.ao);
+            g.setVec3("m.emis", em);
+        }
+    }
     if (auto* lc = n->find<scene::LightComponent>()) {
         const float col[4] = {lc->light.color.x, lc->light.color.y, lc->light.color.z, 1.f};
         g.setColor("lcolor", col);

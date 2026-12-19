@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (material rows in the editor Inspector)
+
+- Inspector: new **Material** section for mesh nodes (Preset, Color, Metallic, Roughness, Ambient occlusion, Emissive, mesh entry picker). Every edit is one `SetMaterialCommand` (the command of `scene_set_material`), one undo step; presets: Wood, Stone, Plastic (red), Iron, Gold, Rubber, Glow. `EditorApp::actionSetMaterial` / `actionMaterialPreset`.
+
 ### Added (`.fgasset` files in the editor)
 
 - Assets tab: `.fgasset` definition files are listed, get a thumbnail, and a double-click or a drop adds the generated asset as one group node under the root (one undo step, named after the file). A broken file is refused with the catalog's message. New `tools/editor/generated_asset_file.*` (shared by the editor and the thumbnailer).

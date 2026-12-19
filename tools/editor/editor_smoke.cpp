@@ -142,6 +142,49 @@ int main() {
         EXPECT(doc.editor().undo());
     }
 
+    // --- Inspector > Material: typed values and presets are ONE undoable SetMaterialCommand each ---------
+    {
+        EXPECT(doc.editor().selectedPath() == "hero");
+        EXPECT(app.inspector().has("m.albedo") && app.inspector().has("m.metal") && app.inspector().has("m.rough") &&
+               app.inspector().has("m.ao") && app.inspector().has("m.emis") && app.inspector().has("m.preset"));
+        scene::Node* hero = command::findNodeByPath(doc.scene(), "hero");
+        scene::MeshComponent* mc = hero ? hero->find<scene::MeshComponent>() : nullptr;
+        EXPECT(mc && !mc->meshes.empty());
+        if (mc && !mc->meshes.empty()) {
+            const float rough0 = mc->meshes[0].roughness;
+            const fuhgl::math::Vec3 albedo0 = mc->meshes[0].albedo;
+            const auto depth = doc.editor().commands().depth();
+            auto* pr = dynamic_cast<ui::LineEdit*>(app.inspector().editor("m.rough", 0));
+            EXPECT(pr != nullptr);
+            if (pr) {
+                typeInto(app, *pr, "0.9");
+                frames(app);
+                EXPECT(std::fabs(mc->meshes[0].roughness - 0.9f) < 1e-4f);
+                EXPECT(doc.editor().commands().depth() == depth + 1 && doc.editor().commands().log().back().command == "setMaterial");
+                app.ui().focus(nullptr);
+                EXPECT(doc.editor().undo());
+                frames(app);
+                EXPECT(std::fabs(mc->meshes[0].roughness - rough0) < 1e-4f);
+                auto* pr2 = dynamic_cast<ui::LineEdit*>(app.inspector().editor("m.rough", 0));
+                EXPECT(pr2 && std::fabs(std::atof(pr2->text.get().c_str()) - rough0) < 0.01f); // the row follows the undo
+                EXPECT(doc.editor().redo());
+                EXPECT(doc.editor().undo());
+            }
+            // preset: all values in one step (gold = metal 1), the row jumps back to "Preset..."
+            EXPECT(app.actionMaterialPreset("hero", 0, 5));
+            frames(app);
+            EXPECT(mc->meshes[0].metallic == 1.f && mc->meshes[0].albedo.x > 0.9f);
+            EXPECT(doc.editor().commands().depth() == depth + 1);
+            EXPECT(doc.editor().undo());
+            frames(app);
+            EXPECT(mc->meshes[0].metallic == 0.f && std::fabs(mc->meshes[0].albedo.x - albedo0.x) < 1e-5f);
+            EXPECT(!app.actionMaterialPreset("hero", 0, 0) && !app.actionMaterialPreset("hero", 0, 99)); // no preset = no change
+            EXPECT(!app.actionSetMaterial("hero", 7, nullptr, &rough0, nullptr, nullptr, nullptr)); // entry out of range
+            EXPECT(!app.actionSetMaterial("nope", 0, nullptr, &rough0, nullptr, nullptr, nullptr));
+            EXPECT(doc.editor().commands().depth() == depth);
+        }
+    }
+
     // --- keyboard shortcuts: Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z
     {
         auto ctrl = [](int k, int extra = 0) {
