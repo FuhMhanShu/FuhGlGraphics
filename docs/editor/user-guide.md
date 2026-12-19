@@ -131,19 +131,22 @@ fold with the small arrow.
 | **Transform** | Position (x, y, z), Rotation (degrees: x = pitch, y = yaw, z = roll), Scale (x, y, z) |
 | **Light** (light nodes only) | Color (r, g, b + swatch), Intensity (0 .. 10000), Range (0 .. 10000; not shown for directional lights) |
 | **Mesh** (mesh nodes only) | Entries: number of mesh entries (read-only) |
+| **Material** (mesh nodes only) | Preset (Wood, Stone, Plastic (red), Iron, Gold, Rubber, Glow), Color, Metallic (0..1), Roughness (0..1), Ambient occlusion (0..1), Emissive (r, g, b; values above 1 glow). *Mesh entry* appears when the node has several mesh entries and picks the one the rows edit |
 
 Editing: click a field, type a number, press **Enter** (or click elsewhere — leaving a changed field
 commits it). Non-numeric input is ignored. Values show up to four decimals.
 
-- Every commit is one command (`setTransform` or `edit light`) and shows up in the Log.
+- Every commit is one command (`setTransform`, `edit light` or `setMaterial`) and shows up in the Log.
 - A field you are typing in is never overwritten by live updates (for example while a gizmo or an
   animation changes the node).
 - Rotation is shown as Euler angles converted from the stored quaternion (`editor/transform_math.hpp`);
   entering a rotation stores the matching quaternion. Near 90 degrees pitch the three angles are not
   unique, which is a property of Euler angles, not a bug.
-- **Materials and effects have no inspector panel.** Use the console: `scene_set_material`,
-  `scene_set_effect`, `scene_set_effect_param` ([cookbook](console-cookbook.md),
-  [Materials](materials.md)).
+- **Material** rows and presets use the same `SetMaterialCommand` as the console tool `scene_set_material`: one edit,
+  one undo step; a preset sets color, metallic, roughness, occlusion and glow together. An entry that uses an explicit
+  preset material (`MeshEntry::material`) ignores these values. Textures are not edited here.
+- **Effects have no inspector panel.** Use the console: `scene_set_effect`, `scene_set_effect_param`
+  ([cookbook](console-cookbook.md), [Materials](materials.md)).
 
 ## Menus
 

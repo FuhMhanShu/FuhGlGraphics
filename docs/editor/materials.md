@@ -1,6 +1,8 @@
 # Editing materials
 
-There is **no material panel** in the editor UI. Materials are edited through the console or MCP.
+The **Material** section of the Inspector (select a mesh node) edits the PBR values with presets: Preset, Color,
+Metallic, Roughness, Ambient occlusion, Emissive. It uses the same command as the console and MCP tool below, so
+every edit is one undo step. Textures and effects are edited through the console or MCP.
 
 ## How it works
 
