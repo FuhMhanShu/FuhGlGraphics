@@ -139,6 +139,10 @@ if (version != kWorldVersion) /* written by an older generator: the seed may giv
   version so the caller can warn.
 - Not saved (runtime-only): `progress`, `cancel`, `stageHooks`, and the imported data
   (`importedTerrain`, `geoFeatures`; their knobs such as `importedWaterMeters` are saved).
+- **Over MCP**, `procedural_worldgen` takes the same data as `params` (the whole file or just its
+  `params` object) and returns it with `returnParams: true`; the result always carries `worldHash` and
+  `worldVersion`. `params` replaces the individual arguments (it starts from the `WorldGenParams`
+  defaults, not from the tool's argument defaults), and mixing the two is an error.
 
 ## Example
 

@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (MCP: `procedural_worldgen` with saved params)
+
+- `procedural_worldgen` takes `params` — the saved-world format of `worldgen_json.hpp` (the whole file or just its `params` object) — instead of the individual arguments; mixing the two is an error that names the argument, a bad file an error that names the key (`params.wrldSize: unknown parameter`). `attach`, `name`, `parent` and the human/creature arguments still apply next to it. A file saved by an older world version loads with a `warning` in the result.
+- The result always carries `worldVersion`; `returnParams: true` adds the effective params in the saved-world format, so a client can store a world and send it back.
+- `mode` is no longer a required argument of the tool schema (it defaults to `landscape`, as the handler always did; with `params` it comes from the file).
+- Tests: `tests/test_mcp.cpp` (round trip via `returnParams` → `params` gives the same `worldHash`, bare and partial params, mixing, bad files). Docs: console cookbook, G31 tutorial (en/de), Procedural worlds.
+
 ### Added (WG2a: the native effect tests in the browser)
 
 - `tests/web_gl_smoke`: every `gl_smoke_*` test (except `gl_smoke_pi5`) is built as a browser page with Emscripten (`FUHGLGRAPHICS_BUILD_WEB_TESTS`, target `fuhglgraphics_web_gl_smoke`). `tests/web/gl-smoke-suite.mjs` runs them in Chromium, compares each exit code with `tests/web/gl-smoke-expected.json` and fails on WebGL console errors; `web.yml` runs it. Result: 48 pass, 4 skip (GL 4.3 compute).
