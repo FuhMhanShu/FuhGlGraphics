@@ -1,6 +1,6 @@
 # Tech demos
 
-**Every system of the engine, each with a demo you can run.** 61 demos from 56 example programs in [`examples/`](../examples/) (plus the editor), grouped by system. Every picture is real engine output; click it for the full image. Under each: what it shows, the engine systems it uses, the exact command and how long the run took.
+**Every system of the engine, each with a demo you can run.** 63 demos from 58 example programs in [`examples/`](../examples/) (plus the editor), grouped by system. Every picture is real engine output; click it for the full image. Under each: what it shows, the engine systems it uses, the exact command and how long the run took.
 
 > **Timings** are wall-clock seconds for the whole process — scene/world generation, baking, rendering all of its shots and writing the PNGs — measured by [`tools/render_demos.sh`](../tools/render_demos.sh) with **software rendering (Mesa llvmpipe) on a 4-core cloud VM without a GPU** ([raw data](demo_timings.tsv)). On a real GPU the rendering part is much faster; the CPU generation part is the same. Every demo prints its own line, e.g. `[demo] wrote g17_bloom_on.png  1280x720  59 KB  after 2.80 s`.
 
@@ -17,6 +17,7 @@ Build first ([installation](getting-started/installation.md)); headless on Linux
 - [Game content: levels and props](#game-content-levels-and-props) — [Furnished dungeon levels](#dungeon-levels), [Grown cave levels](#cave-levels), [Modular dungeon + era objects](#modular-dungeon), [Period props (medieval, antique, modern)](#props)
 - [Characters and creatures](#characters-and-creatures) — [Character pipeline](#characters), [Strand hair + simulated garments](#hair-cloth), [Procedural creatures](#creatures), [Creature showcase](#creature-showcase), [Humans, zombies, creatures: line-ups](#lineups)
 - [Everything at once](#everything-at-once) — [The end of the valley](#apocalypse), ["Am Milmesgrund" (Plauen): a day with zombies](#milmesgrund)
+- [Browser with WebGL 2](#browser-with-webgl-2) — [G3 demo scene in the browser](#web-demo), [Reference scenes in the browser](#web-scenes)
 - [Editor and AI control](#editor-and-ai-control) — [Editor console = MCP tool calls](#editor-console)
 
 ## Renderer: lighting, shadows, global illumination
@@ -875,6 +876,40 @@ A street in Plauen over a whole day: weather, sunrise/sunset, night lights, allo
 
 ```sh
 ./build/examples/fuhglgraphics_milmesgrund_demo --prefix milmesgrund --only nacht --width 1280 --height 720 --frames 10
+```
+
+## Browser with WebGL 2
+
+<a id="web-demo"></a>
+
+### G3 demo scene in the browser
+
+[![G3 demo scene in the browser](images/demos/web-demo.png)](images/web_demo_webgl2.png)
+
+The G3 demo scene (terrain, PBR props, sunset sky + IBL, CSM sun, point lights, TAA) in Chromium via Emscripten and WebGL 2.  
+**Systems:** `render::DeferredRenderer` on FuhGLCore's web SDK, shared `demo_scene.hpp`  
+**Time:** — · **Read:** [Web demo](en/tutorials/web-demo.md) · [Roadmap: web track](project/roadmap.md)
+
+```sh
+emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Release && cmake --build build-web --parallel
+python3 -m http.server 8000 --directory build-web/examples/web_demo
+# open http://127.0.0.1:8000/fuhglgraphics_web_demo.html
+```
+
+<a id="web-scenes"></a>
+
+### Reference scenes in the browser
+
+[![Reference scenes in the browser](images/demos/web-scenes.png)](images/web_scenes_webgl2.png)
+
+Four scenes in WebGL 2: LOD terrain with 600 CPU-culled rocks, a generated dungeon, a human walking with CPU skinning, medieval props; also on the four-draw-buffer G-buffer fallback.  
+**Systems:** `TerrainComponent`, `InstanceBatch`, `generateDungeonLevel`, `humangen` + `anim::skinMeshCpu`, `medieval_props`  
+**Time:** — · **Read:** [Web demo and reference scenes](en/tutorials/web-demo.md#wg1b-reference-scenes)
+
+```sh
+# same Emscripten build as above, then serve this demo's folder
+python3 -m http.server 8000 --directory build-web/examples/web_scenes
+# open http://127.0.0.1:8000/fuhglgraphics_web_scenes.html?scene=terrain  (dungeon | character | props, add &gbuffer=4 for the fallback)
 ```
 
 ## Editor and AI control

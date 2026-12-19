@@ -165,8 +165,9 @@ Engine:      this version
 (`stopAfter`) reproduced the same prefix of this list. The generators use a libm-free math layer and
 `-ffp-contract=off`, so the hash is meant to hold across machines, not only across runs — a golden hash is
 pinned in [`tests/test_worldgen_determinism.cpp`](tests/test_worldgen_determinism.cpp). Scope and limits
-(creature generators and GPU output are not hashed; a generator change changes the hash on purpose):
-[Determinism](docs/concepts/procedural-worlds.md#determinism).
+(creature generators and GPU output are not hashed; a generator change changes the hash on purpose and bumps
+`kWorldVersion`): [Determinism](docs/concepts/procedural-worlds.md#determinism). The parameters of a world are
+saved as JSON with that version: [Saving a world](docs/concepts/procedural-worlds.md#saving-a-world).
 
 ```cpp
 #include <fuhglgraphics/procedural/worldgen.hpp>

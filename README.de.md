@@ -134,8 +134,10 @@ climate      feb5b81b5fa47cf8        life         d2ad4f0dfc1c87cd  (= worldHash
 ```
 
 Gilt für die CPU-Daten; Kreaturen-Generatoren und die GPU-Ausgabe sind nicht gehasht, und eine Änderung am
-Generator ändert den Hash absichtlich. Ein Golden-Hash ist in
-[`tests/test_worldgen_determinism.cpp`](tests/test_worldgen_determinism.cpp) festgeschrieben.
+Generator ändert den Hash absichtlich (und erhöht `kWorldVersion`). Ein Golden-Hash ist in
+[`tests/test_worldgen_determinism.cpp`](tests/test_worldgen_determinism.cpp) festgeschrieben. Die Parameter einer Welt
+werden zusammen mit dieser Version als JSON gespeichert (`procedural/worldgen_json.hpp`,
+[Saving a world](docs/concepts/procedural-worlds.md#saving-a-world), englisch).
 
 ```cpp
 WorldGenParams p = worldPresetParams(1337);

@@ -18,7 +18,7 @@ browser portability through shared FuhGLCore abstractions, not a separate engine
 | --- | --- | --- |
 | 1. Presentation (done in this restructuring) | Make the engine understandable | README, thematic docs, journey tutorials, showcase mapping, feature index |
 | 2. Engine core | Fewer cycles, one place per concern | break the remaining module cycles (weather → scene, gpu → render / world, io → scene — see the baseline and `tools/check_layering.py --report`); keep the layering guard green |
-| 3. World | Reproducible and streamable worlds | a world-version constant next to the golden hash; JSON round-trip for `WorldGenParams`; move the creature generators onto the deterministic math layer; finish the streaming → GPU-driven draw path ([engine overview](../concepts/engine-overview.md)) |
+| 3. World | Reproducible and streamable worlds | ~~a world-version constant next to the golden hash~~ (done 2026-12-19: `kWorldVersion`); ~~JSON round-trip for `WorldGenParams`~~ (done 2026-12-19: `worldgen_json.hpp`, [Saving a world](../concepts/procedural-worlds.md#saving-a-world)); **open:** move the creature generators onto the deterministic math layer; finish the streaming → GPU-driven draw path ([engine overview](../concepts/engine-overview.md)) |
 | 4. Simulation | Simulation as a normal subsystem | one place that owns `WorldSimulation` + `SimulationRuntime` per world; bind simulation, weather and assets in the shipped hosts so the existing `sim_*`, `weather_*`, `asset_*` MCP tools work |
 | 5. AI-native | Everything a human does, a command can do | commands for terrain brush / worldgen attach / material edits in every host; material and effect panels in the editor on top of the same commands; shared material block proposal ([materials](../concepts/materials.md)) |
 
@@ -49,7 +49,7 @@ phases remain valid; work is sliced to avoid destabilizing existing generators.
 
 ## Complementary web-platform track (planned, 2026-12-15)
 
-**Status 2026-12-18:** first browser spike (W3b) done — the G3 demo scene renders in Chromium with WebGL 2 on FuhGLCore's web SDK, incl. TAA, IBL and CSM ([web demo](../en/tutorials/web-demo.md)). This covers parts of WG1/WG2 for one scene; the increments below stay open.
+**Status 2026-12-18:** first browser spike (W3b) done — the G3 demo scene renders in Chromium with WebGL 2 on FuhGLCore's web SDK, incl. TAA, IBL and CSM ([web demo](../en/tutorials/web-demo.md)). This covers parts of WG1/WG2 for one scene; WG1 itself is complete (below), the other increments stay open.
 **WG1a done (2026-12-18):** G-buffer fallback for four draw buffers (two geometry passes, identical image), float-target check (`EXT_color_buffer_float`), decals without WebGL feedback loops; browser smoke runs both paths. **WG1b done (2026-12-19):** reference terrain (LOD, CPU-culled instances), dungeon, animated character (CPU skinning) and props render in Chromium on both G-buffer paths (`examples/web_scenes`, `tests/web/scenes-smoke.mjs`). WG1 is complete.
 **WG2a done (2026-12-19):** the native `gl_smoke` effect tests run in Chromium on WebGL 2 (`tests/web_gl_smoke`, `tests/web/gl-smoke-suite.mjs`): 48 of 52 pass, 4 skip (GL 4.3 compute). Fixed on the way: MSAA off on GLES/WebGL, a cooperative single-thread path for asset loading, streaming and generator thread pools ([web demo](../en/tutorials/web-demo.md#wg2a-the-native-effect-tests-in-the-browser)). Next in WG2: frame-time/memory/download budgets per effect and browser screenshots.
 
@@ -76,7 +76,7 @@ stdio MCP server or native Python tooling: use browser adapters/explicit service
 rather than bypassing the sandbox. Server-side AI/geo services are optional;
 offline authoring of local assets and ordinary play remain feasible targets.
 Both editors must retain user-facing state, data and Commands across platforms.
-All stages are planned, with no measured browser support yet. Deliver small PRs,
+WG1 is done and measured (see the status above: Chromium with SwiftShader, both G-buffer paths); WG0 (browser reproduction of the pinned world hash) and WG2–WG4 are still planned, and no claim of full browser parity is made. Deliver small PRs,
 unit and browser integration tests, updated tutorials and real screenshots.
 
 Downstream coordination: [FuhGameEngine roadmap](https://github.com/FuhMhanShu/FuhGameEngine/blob/main/docs/roadmap.md).

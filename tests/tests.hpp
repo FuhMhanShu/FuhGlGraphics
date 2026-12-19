@@ -77,6 +77,7 @@ void runWorldSimulationTests();
 void runProceduralLandmarkTests();
 void runMathDeterministicTests();
 void runWorldgenDeterminismTests();
+void runWorldgenJsonTests();
 void runUiWindowInputTests();
 void runUiTreeViewTests();
 void runUiI18nTests();

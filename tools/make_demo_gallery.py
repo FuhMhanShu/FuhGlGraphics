@@ -28,6 +28,7 @@ TIMINGS = DOCS / "demo_timings.tsv"
 #   title   heading                          img   picture under docs/images/
 #   what    one sentence: what you see       sys   engine systems / API used
 #   cmd     arguments after the executable   run   key in demo_timings.tsv (None: not timed)
+#   raw     optional: the complete command text (browser demos, which are not native executables)
 #   docs    [(label, path under docs/)]
 DEMOS = [
     ("Renderer: lighting, shadows, global illumination", [
@@ -297,6 +298,24 @@ DEMOS = [
              cmd="--prefix milmesgrund --only nacht --width 1280 --height 720 --frames 10", run="milmesgrund",
              docs=[("Tech-Demo (de)", "de/tutorials/techdemo_milmesgrund.md")]),
     ]),
+    ("Browser with WebGL 2", [
+        dict(id="web-demo", exe="web_demo", title="G3 demo scene in the browser", img="web_demo_webgl2.png",
+             what="The G3 demo scene (terrain, PBR props, sunset sky + IBL, CSM sun, point lights, TAA) in Chromium via Emscripten and WebGL 2.",
+             sys="`render::DeferredRenderer` on FuhGLCore's web SDK, shared `demo_scene.hpp`",
+             cmd="", run=None,
+             raw="emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Release && cmake --build build-web --parallel\n"
+                 "python3 -m http.server 8000 --directory build-web/examples/web_demo\n"
+                 "# open http://127.0.0.1:8000/fuhglgraphics_web_demo.html",
+             docs=[("Web demo", "en/tutorials/web-demo.md"), ("Roadmap: web track", "project/roadmap.md")]),
+        dict(id="web-scenes", exe="web_scenes", title="Reference scenes in the browser", img="web_scenes_webgl2.png",
+             what="Four scenes in WebGL 2: LOD terrain with 600 CPU-culled rocks, a generated dungeon, a human walking with CPU skinning, medieval props; also on the four-draw-buffer G-buffer fallback.",
+             sys="`TerrainComponent`, `InstanceBatch`, `generateDungeonLevel`, `humangen` + `anim::skinMeshCpu`, `medieval_props`",
+             cmd="", run=None,
+             raw="# same Emscripten build as above, then serve this demo's folder\n"
+                 "python3 -m http.server 8000 --directory build-web/examples/web_scenes\n"
+                 "# open http://127.0.0.1:8000/fuhglgraphics_web_scenes.html?scene=terrain  (dungeon | character | props, add &gbuffer=4 for the fallback)",
+             docs=[("Web demo and reference scenes", "en/tutorials/web-demo.md#wg1b-reference-scenes")]),
+    ]),
     ("Editor and AI control", [
         dict(id="editor-console", exe=None, title="Editor console = MCP tool calls", img="showcase/editor_console.png",
              what="Console lines are the same `tools/call` requests an MCP client sends; every edit is an undoable command.",
@@ -326,6 +345,8 @@ def fmt_time(s):
 
 
 def command(d):
+    if d.get("raw"):
+        return d["raw"]
     if d["exe"] is None:
         return "./build/" + d["cmd"]
     return f"./build/examples/fuhglgraphics_{d['exe']} {d['cmd']}"
