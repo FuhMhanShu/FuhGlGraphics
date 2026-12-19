@@ -22,7 +22,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 ### Added (W3b: web demo with WebGL 2)
 
 - `examples/web_demo`: the G3 demo scene (deferred renderer, TAA, tonemapping, IBL, CSM) in the browser via Emscripten and FuhGLCore's web SDK. The scene code moved to `examples/screenshot/demo_scene.hpp` and is shared with the screenshot tool.
-- Emscripten build: library + web demo only; FuhGLCore pinned via `FUHGLGRAPHICS_FUHGLCORE_WEB_GIT_TAG`. Browser smoke test `tests/web/demo-smoke.mjs` and workflow `web.yml`. Tutorial: `docs/en/tutorials/web-demo.md`.
+- Emscripten build: library + web demo only; FuhGLCore pinned via `FUHGLGRAPHICS_FUHGLCORE_WEB_GIT_TAG` (now `2e5f0ab`, the merge of the web SDK into FuhGLCore `main`). Browser smoke test `tests/web/demo-smoke.mjs` and workflow `web.yml`. Tutorial: `docs/en/tutorials/web-demo.md`.
 
 ### Fixed (WebGL compatibility, all platforms)
 

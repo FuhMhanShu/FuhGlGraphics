@@ -31,7 +31,7 @@ Der Web-Build holt FuhGLCore auf `FUHGLGRAPHICS_FUHGLCORE_WEB_GIT_TAG` (ein gete
 Web-SDK). Native Builds nutzen weiter `FUHGLGRAPHICS_FUHGLCORE_GIT_TAG`. Pin vorziehen: gegen den
 neuen Commit bauen und den Smoke-Test laufen lassen, dann den Cache-Default in `CMakeLists.txt`
 ändern. Für einen einzelnen Build: `-DFUHGLGRAPHICS_FUHGLCORE_WEB_GIT_TAG=<sha>`. Der aktuelle Pin
-liegt auf einem noch nicht gemergten FuhGLCore-Branch; nach dem Merge auf den Merge-Commit setzen.
+ist `2e5f0ab`, der Merge des Web-SDK (FuhGLCore PR #67) nach `main`.
 
 ## Was die Seite prüft
 
