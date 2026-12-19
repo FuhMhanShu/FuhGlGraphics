@@ -9,6 +9,7 @@
 // Skips cleanly with exit code 77 when no GL >= 3.3 context is available.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
@@ -64,7 +65,7 @@ int main() {
     if (!std::getenv("FUHGL_BACKEND")) setenv("FUHGL_BACKEND", "surfaceless", 0);
 #endif
     fuhgl::Window window;
-    if (!window.create("gl_smoke_fx", 64, 64) || !fuhgl::gl::version().atLeast(3, 3)) {
+    if (!window.create("gl_smoke_fx", 64, 64) || !fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_fx: no GL >= 3.3 context — SKIP\n");
         return kSkip;
     }

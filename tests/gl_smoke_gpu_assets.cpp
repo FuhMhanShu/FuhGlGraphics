@@ -5,6 +5,7 @@
 // release/clear and the registry accounting. Skips (77) without GL >= 3.3.
 
 #include <fuhglgraphics/assets/mesh_pack.hpp>
+#include "gl_smoke_support.hpp"
 #include <fuhglgraphics/assets/asset_database.hpp>
 #include <fuhglgraphics/gpu/gpu_assets.hpp>
 #include <fuhgl/gl/debug.hpp>
@@ -41,7 +42,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_gpu_assets: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_gpu_assets: context below GL 3.3 — SKIP\n");
         return false;
     }

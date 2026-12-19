@@ -5,6 +5,7 @@
 // Prints the G-buffer timings. Skips (77) without GL >= 3.3.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 #include <fuhglgraphics/render/instance_batch.hpp>
 #include <fuhgl/render/lod.hpp>
 #include <fuhglgraphics/scene/component.hpp>
@@ -36,7 +37,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_instancing: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_instancing: context below GL 3.3 — SKIP\n");
         return false;
     }

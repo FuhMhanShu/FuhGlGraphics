@@ -96,9 +96,47 @@ Der Aufbau der Figur (Marching-Cubes-Oberfläche, Skin-Gewichte) ist in WebAssem
 Schritt. Partikel behalten ihren CPU-Pfad (G5, nativ `gl_smoke_particles`); sie sind nicht Teil
 dieser Szenen.
 
+## WG2a: die nativen Effekt-Tests im Browser
+
+WG2 bringt die Effekte nacheinander in den Browser. Der erste Schritt prüft alle auf einmal: Die
+nativen `gl_smoke_*`-Tests (je Effekt oder Subsystem einer) werden ein zweites Mal mit Emscripten
+gebaut, eine Seite pro Test (`tests/web_gl_smoke`), und laufen in Chromium auf WebGL 2. Es sind
+dieselben Quellen mit denselben Prüfungen; `tests/gl_smoke_support.hpp` ersetzt nur zwei
+Desktop-GL-Annahmen (`glAtLeast33()` statt `gl::version()`, das auf WebGL 0.0 ist, und
+`readTexture()` statt `glGetTexImage`, das WebGL nicht hat).
+
+```sh
+emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Release   # FUHGLGRAPHICS_BUILD_WEB_TESTS=ON
+cmake --build build-web --target fuhglgraphics_web_gl_smoke
+python3 -m http.server 8001 --bind 127.0.0.1 --directory build-web/web_gl_smoke &
+node tests/web/gl-smoke-suite.mjs build-web/web_gl_smoke http://127.0.0.1:8001/ build-web/artifacts
+```
+
+Jede Seite führt `main()` synchron aus und meldet den Exit-Code. Die Suite vergleicht jedes
+Ergebnis mit `tests/web/gl-smoke-expected.json` und schlägt bei jedem WebGL-Fehler in der Konsole
+fehl. Sie schreibt `gl-smoke-results.json` / `.md` (Ergebnis und Zeit je Test); `web.yml` führt sie aus.
+
+Ergebnis in Chromium (SwiftShader, 19.12.2026): **48 von 52 Tests bestehen, 4 überspringen sich**.
+
+| Ergebnis | Tests |
+| --- | --- |
+| bestanden (48) | anim, atmosphere, bloom, ca, clusters, comic, decals, flame, flare, fx, g10, gbuffer_split, gi, gltf, gpu_assets, gpu_resources, hair_cloth, hbao, instancing, lighting, material_permutations, materials, parallax, particles, picking, probes, procedural, profiler, render, scan_asset, scene, serialize, shader_library, sim_fields, ssao, ssr, sss, streaming, surface_layers, temporal, terrain, tonemap, ui, vegetation, volumetric, water, weather, wetness |
+| übersprungen (4), brauchen GL-4.3-Compute | culling (Hi-Z), gpu_skin (SSBO-Palette), shader_variants (Compute-Varianten), voxel_gi |
+
+`gl_smoke_pi5` wird nicht gebaut (misst Raspberry-Pi-5-Treiber). Die ganze Suite dauert etwa
+6 Minuten; am langsamsten sind `shader_library` (43 s, kompiliert jeden Shader), `streaming`
+(21 s) und `gbuffer_split` (15 s). Diese Zeiten stammen von einem Software-Renderer und sind kein
+Frame-Zeit-Budget; das misst WG2 gesondert.
+
+Der Port fand außerdem zwei Testfehler, behoben in den Testquellen: `gl_smoke_scene` lud seine
+Normal-Map hoch, ohne sie zu binden (auf Desktop-GL überschrieb das still eine Renderer-Textur;
+WebGL lehnte es ab, weil diese Textur unveränderlich ist), und `gl_smoke_clusters` verlangte ein
+Helligkeitsverhältnis nach dem Tonemapping von 1,2, das nativ bei 1,21 lag; jetzt prüft er, dass
+der UBO-Pfad exakt den ersten 64 Lichtern entspricht und die übrigen 236 Licht beitragen.
+
 ## Gefundene Fehler
 
-WebGL ist strenger als Desktop-GL. Drei Fehler sind im Renderer für alle Plattformen behoben:
+WebGL ist strenger als Desktop-GL. Diese Fehler sind für alle Plattformen behoben:
 
 | Problem | Lösung |
 | --- | --- |
@@ -106,5 +144,7 @@ WebGL ist strenger als Desktop-GL. Drei Fehler sind im Renderer für alle Plattf
 | Alle Effekte aus: `gl::version()` ist auf ES/WebGL 0.0 | `effectGlLevel()` behandelt ES 3.0+ (WebGL 2) beim Effekt-Gating wie GL 3.3; `effectSupported(e, DeviceInfo)` nutzt bei ES die API |
 | Dummy-Schatten-Cubemap abgelehnt: `DEPTH_COMPONENT24` mit `GL_FLOAT` | Upload-Typ `GL_UNSIGNED_INT` |
 | Decals lasen den G-Buffer, in den sie schrieben (WebGL-Feedback-Loop) | auf GLES / WebGL Kopien lesen (WG1) |
+| MSAA legte Multisample-Texturen an, die GLES / WebGL 2 nicht haben (GL-Fehler, schwarzes Bild) | MSAA ist auf GLES / WebGL mit Meldung aus; das Bild gleicht dem ohne MSAA (WG2a) |
+| Asset-Laden, World-Streaming und die Thread-Pools der Generatoren starten `std::thread`; ohne pthreads bricht die Seite ab | `threading.hpp`: ohne Threads läuft alles im aufrufenden Thread (Streaming im synchronen Modus, `loadAsync` liefert eine fertige Future) (WG2a) |
 
 GPU-Skinning (braucht GL 4.3) bleibt im Browser aus; der Renderer gibt dazu eine Warnung aus.

@@ -5,6 +5,7 @@
 // bleeds in. Skips (77) without a GL >= 3.3 context.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
@@ -37,7 +38,7 @@ int main() {
     if (!std::getenv("FUHGL_BACKEND")) _putenv_s("FUHGL_BACKEND", "surfaceless");
 #endif
     fuhgl::Window window;
-    if (!window.create("gl_smoke_temporal", 64, 64) || !fuhgl::gl::version().atLeast(3, 3)) {
+    if (!window.create("gl_smoke_temporal", 64, 64) || !fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_temporal: no GL >= 3.3 context - SKIP\n");
         return kSkip;
     }

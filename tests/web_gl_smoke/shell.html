@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" data-result="loading">
+<head><meta charset="utf-8"><link rel="icon" href="data:,"><title>@FUHGL_WEB_TITLE@</title>
+<style>html,body{margin:0;background:#101923;color:#e8f0f5;font:13px monospace}
+canvas{display:block;width:256px;height:256px}#log{white-space:pre-wrap;padding:6px}</style></head>
+<body>
+<canvas id="canvas" width="256" height="256"></canvas>
+<pre id="log"></pre>
+<script>
+// WG2a: a native gl_smoke test compiled for the browser. main() runs synchronously on the WebGL 2
+// context of #canvas; stdout/stderr are collected and the exit code ends up in the dataset
+// (result = exit | aborted | unsupported, code = main's return value) for tests/web/gl-smoke-suite.mjs.
+var logLines=[];
+function out(t){logLines.push(t);console.log(t);}
+var Module={canvas:document.getElementById('canvas'),print:out,printErr:out,
+  onExit:function(code){var d=document.documentElement.dataset;d.code=String(code);d.result='exit';
+    document.getElementById('log').textContent=logLines.join('\n');},
+  onAbort:function(reason){var d=document.documentElement.dataset;d.result='aborted';d.reason=String(reason);
+    document.getElementById('log').textContent=logLines.join('\n');}};
+window.fuhglLog=logLines;
+if(!document.createElement('canvas').getContext('webgl2'))document.documentElement.dataset.result='unsupported';
+</script>
+{{{ SCRIPT }}}
+</body></html>

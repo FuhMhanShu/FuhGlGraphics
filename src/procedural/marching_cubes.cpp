@@ -3,6 +3,7 @@
 // per-(cell, edge) vertex cache so adjacent triangles share vertices (indexed MeshData).
 
 #include <fuhglgraphics/procedural/marching_cubes.hpp>
+#include <fuhglgraphics/threading.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -311,7 +312,7 @@ VolumeGrid sampleFieldAdaptive(const std::function<float(const fuhgl::math::Vec3
     if (nx < 2 || ny < 2 || nz < 2) return g;
     g.values.assign(g.size(), 0.f);
     block = std::max(1, block);
-    unsigned nt = threads ? threads : std::max(1u, std::thread::hardware_concurrency());
+    unsigned nt = usableThreads(threads);
     nt = std::min(nt, 64u);
     // parallel for over [0, n) in contiguous chunks
     const auto parallel = [nt](int n, const std::function<void(int, int)>& fn) {

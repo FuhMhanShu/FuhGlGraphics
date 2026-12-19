@@ -205,6 +205,20 @@ void GpuProfiler::create(bool useGl, int framesInFlight) {
         // that resolved the entry points anyway must not make the profiler issue unsupported calls.
         im.timers = f.glGenQueries && f.glDeleteQueries && f.glQueryCounter && f.glGetQueryObjectui64v &&
                     fuhgl::gl::queryDeviceInfo().features.timerQuery;
+        // WG2a: the profiler brackets scopes with GL_TIMESTAMP queries, which need timestamp bits.
+        // On GLES / WebGL 2 timestamps are an extension that browsers disable (Chrome's
+        // EXT_disjoint_timer_query_webgl2 reports 0 bits and every timestamp reads 0), and the
+        // EXT query entry point throws there (the WebGL 2 extension has no getQueryEXT), so GPU
+        // timing is off on GLES/WebGL. Desktop GL asks for the bits.
+        if (im.timers) {
+            bool es = false;
+#if defined(FUHGL_GL_API_FAMILY_W2A)
+            es = fuhgl::gl::api().es();
+#endif
+            fuhgl::gl::GLint bits = -1;
+            if (!es && f.glGetQueryiv) f.glGetQueryiv(fuhgl::gl::GL_TIMESTAMP, fuhgl::gl::GL_QUERY_COUNTER_BITS, &bits);
+            if (es || bits == 0) im.timers = false; // desktop: -1 (not queryable) keeps the old behaviour
+        }
     } else {
         im.timers = false;
     }

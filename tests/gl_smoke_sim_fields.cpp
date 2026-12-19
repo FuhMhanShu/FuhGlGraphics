@@ -7,6 +7,7 @@
 // Skips cleanly with exit code 77 without GL >= 3.3.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 #include <fuhglgraphics/gpu/sim_fields.hpp>
 #include <fuhglgraphics/world/simulation.hpp>
 
@@ -35,7 +36,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_sim_fields: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_sim_fields: context below GL 3.3 — SKIP\n");
         return false;
     }
@@ -58,9 +59,7 @@ double renderGbufferAlbedo(fuhglgraphics::scene::Scene& scene, fuhgl::FirstPerso
                         &frame.subsurface, frame.weather, &frame.simTint);
     }
     std::vector<unsigned char> px(static_cast<std::size_t>(W) * H * 4, 0);
-    renderer.texAlbedo().bind(fuhgl::gl::GL_TEXTURE0);
-    fuhgl::gl::functions().glGetTexImage(fuhgl::gl::GL_TEXTURE_2D, 0, fuhgl::gl::GL_RGBA,
-                                         fuhgl::gl::GL_UNSIGNED_BYTE, px.data());
+    fuhglgraphics::test::readTexture(renderer.texAlbedo(), fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, px.data());
     double sum = 0;
     int count = 0;
     for (int y = H / 2; y < H; ++y)
