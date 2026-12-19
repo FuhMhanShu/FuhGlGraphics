@@ -3,6 +3,7 @@
 // material descriptors). Pure CPU, deterministic per seed, multi-threaded projection.
 
 #include <fuhglgraphics/character/character_bake.hpp>
+#include <fuhglgraphics/threading.hpp>
 #include <fuhglgraphics/character/character_skinning.hpp>
 #include <fuhglgraphics/procedural/hairgen.hpp>
 
@@ -32,9 +33,8 @@ namespace {
 // --- small helpers ----------------------------------------------------------------------
 
 unsigned threadCount(unsigned requested) {
-    if (requested > 0) return requested;
-    const unsigned hc = std::thread::hardware_concurrency();
-    return hc == 0 ? 1u : std::min(hc, 32u);
+    if (requested > 0) return usableThreads(requested);
+    return std::min(hardwareThreads(), 32u);
 }
 
 /// @brief Runs fn(begin, end) over [0, n) in contiguous chunks on up to `threads` threads.

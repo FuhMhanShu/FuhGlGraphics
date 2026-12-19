@@ -15,6 +15,7 @@
 #include <fuhglgraphics/mcp/jsonrpc.hpp>
 #include <fuhglgraphics/mcp/mcp_server.hpp>
 #include <fuhglgraphics/mcp/tool_catalog.hpp>
+#include <fuhglgraphics/procedural/worldgen.hpp>
 #include <fuhglgraphics/scene/component.hpp>
 #include <fuhglgraphics/scene/scene_query.hpp>
 #include <fuhglgraphics/scene/serialize.hpp>
@@ -631,6 +632,41 @@ void testProceduralTools() {
     CHECK(pr.at("trees").asNumber() == 0);
     preview.obj["stopAfter"] = jsonString("bogus");
     CHECK(mcp::callTool("procedural_worldgen", preview, host, &err).isNull() && err.find("stopAfter") != std::string::npos);
+
+    // saved worlds: returnParams -> params gives the very same world (worldgen_json.hpp)
+    CHECK(fullRun.at("worldVersion").asInt() == procedural::kWorldVersion);
+    CHECK(!fullRun.contains("params")); // only on request
+    io::Json asked = small;
+    asked.obj["returnParams"] = jsonBool(true);
+    const io::Json withParams = mcp::callTool("procedural_worldgen", asked, host, &err);
+    CHECK(withParams.at("params").at("format").asString() == "fuhglgraphics.worldgen");
+    CHECK(withParams.at("params").at("params").at("seed").asInt() == 9);
+    CHECK(withParams.at("params").at("params").at("terrainGrid").asInt() == 33);
+    const io::Json viaFile = mcp::callTool("procedural_worldgen", obj({{"params", withParams.at("params")}}), host, &err);
+    CHECK(viaFile.at("worldHash").asString() == fullRun.at("worldHash").asString());
+    CHECK(viaFile.at("mode").asString() == "landscape");
+    CHECK(!viaFile.contains("warning"));
+    // the bare params object works too, and a partial one fills the rest with the engine defaults
+    const io::Json viaBare =
+        mcp::callTool("procedural_worldgen", obj({{"params", withParams.at("params").at("params")}}), host, &err);
+    CHECK(viaBare.at("worldHash").asString() == fullRun.at("worldHash").asString());
+    const io::Json partial = mcp::callTool(
+        "procedural_worldgen",
+        obj({{"params", obj({{"seed", jsonNumber(5)}, {"worldSize", jsonNumber(60)}, {"terrainGrid", jsonNumber(33)},
+                             {"treeCount", jsonNumber(2)}, {"bushCount", jsonNumber(0)}, {"rockCount", jsonNumber(0)},
+                             {"clutterCount", jsonNumber(0)}})}}), host, &err);
+    CHECK(partial.at("gridW").asInt() == 33 && partial.at("seed").asInt() == 5);
+    // mixing the two descriptions, or a bad file, is an error that names the culprit
+    CHECK(mcp::callTool("procedural_worldgen", obj({{"params", withParams.at("params")}, {"seed", jsonNumber(1)}}), host, &err).isNull() &&
+          err.find("'seed'") != std::string::npos);
+    CHECK(mcp::callTool("procedural_worldgen", obj({{"params", obj({{"wrldSize", jsonNumber(5)}})}}), host, &err).isNull() &&
+          err.find("params.wrldSize") != std::string::npos);
+    CHECK(mcp::callTool("procedural_worldgen", obj({{"params", jsonString("nope")}}), host, &err).isNull() &&
+          err.find("params: expected an object") != std::string::npos);
+    // attach / name still work next to params (no resolver in this host: nothing attached, but no error)
+    const io::Json attachedFile = mcp::callTool(
+        "procedural_worldgen", obj({{"params", withParams.at("params")}, {"attach", jsonBool(false)}, {"name", jsonString("w2")}}), host, &err);
+    CHECK(attachedFile.at("worldHash").asString() == fullRun.at("worldHash").asString());
 }
 
 // --- world-state + undoable world generation (13d save/load, 13e GenerateWorldCommand) ------

@@ -5,6 +5,7 @@
 // paths. Skips (77) without a GL >= 3.3 context.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
@@ -48,7 +49,7 @@ int main() {
     if (!std::getenv("FUHGL_BACKEND")) _putenv_s("FUHGL_BACKEND", "surfaceless");
 #endif
     fuhgl::Window window;
-    if (!window.create("gl_smoke_clusters", 64, 64) || !fuhgl::gl::version().atLeast(3, 3)) {
+    if (!window.create("gl_smoke_clusters", 64, 64) || !fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_clusters: no GL >= 3.3 context - SKIP\n");
         return kSkip;
     }
@@ -165,8 +166,21 @@ int main() {
     std::fprintf(stderr, "gl_smoke_clusters: 300 lights: UBO lum %.1f vs clustered lum %.1f; clusters %d, entries %d, avg %.2f, max %d, build %.2f ms\n",
                  meanLum(ubo300), meanLum(clu300), st.clusters, st.entries, st.avgPerCluster, st.maxPerCluster, st.buildMs);
     expect(st.active && st.lights == 300 && st.globalLights == 1, "300 lights binned");
-    expect(meanLum(clu300) > meanLum(ubo300) * 1.2, "all 300 lights contribute (UBO path only sees 64)");
     expect(st.avgPerCluster < 30.f && st.maxPerCluster < 300, "cluster lists are far shorter than the light count");
+    {   // the UBO path sees the first 64 lights only: it must match the clustered path with exactly
+        // those 64 (makeLights is deterministic, a prefix), and the other 236 must add visible light.
+        // (Compared directly instead of a fixed UBO/clustered ratio, which saturates in the tonemap.)
+        scene.lights = makeLights(64);
+        renderer.render(scene); // still clustered
+        const auto clu64 = grab();
+        int maxD = 0;
+        double meanD = 0.0;
+        diff(ubo300, clu64, maxD, meanD);
+        std::fprintf(stderr, "gl_smoke_clusters: UBO/300 vs clustered/64: max diff %d, mean %.4f; clustered lum 64 %.1f -> 300 %.1f\n",
+                     maxD, meanD, meanLum(clu64), meanLum(clu300));
+        expect(meanD < 0.002, "the UBO path with 300 lights equals the first 64 lights");
+        expect(meanLum(clu300) > meanLum(clu64) * 1.1, "all 300 lights contribute (UBO path only sees 64)");
+    }
 
     // --- 4. timing (informational): UBO loop vs clustered at 64 lights, clustered at 300 ------
     scene.lights = makeLights(64);

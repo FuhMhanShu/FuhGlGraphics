@@ -7,6 +7,7 @@
 #include "test_framework.hpp"
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
@@ -33,7 +34,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_ui: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_ui: context below GL 3.3 — SKIP\n");
         return false;
     }
@@ -75,9 +76,7 @@ struct ScissorProbe : fuhglgraphics::ui::Widget {
 
 std::vector<unsigned char> readTex(const fuhgl::Texture& tex, int w, int h) {
     std::vector<unsigned char> buf(static_cast<std::size_t>(w) * h * 4, 0);
-    fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0);
-    fuhgl::gl::functions().glBindTexture(fuhgl::gl::GL_TEXTURE_2D, tex.id());
-    fuhgl::gl::getTexImage(fuhgl::gl::GL_TEXTURE_2D, 0, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, buf.data());
+    fuhglgraphics::test::readTexture(tex, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, buf.data());
     return buf;
 }
 

@@ -5,6 +5,7 @@
 // edited override file — a broken edit keeps the previous programs. Skips (77) without GL 3.3.
 
 #include <fuhglgraphics/assets/asset_database.hpp>
+#include "gl_smoke_support.hpp"
 #include <fuhglgraphics/graphics.hpp>
 #include <fuhglgraphics/shader/shader_library.hpp>
 #include <filesystem>
@@ -38,7 +39,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_shader_library: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_shader_library: context below GL 3.3 — SKIP\n");
         return false;
     }

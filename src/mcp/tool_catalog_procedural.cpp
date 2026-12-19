@@ -14,6 +14,7 @@
 #include "fuhglgraphics/procedural/voronoi.hpp"
 #include "fuhglgraphics/procedural/wfc.hpp"
 #include "fuhglgraphics/procedural/worldgen.hpp"
+#include "fuhglgraphics/procedural/worldgen_json.hpp"
 
 #include <functional>
 
@@ -636,15 +637,12 @@ io::Json tWorldSpawnLife(const io::Json& a, ToolHost& host, std::string* err) {
     return r;
 }
 
-io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err) {
-    const std::string mode = argStr(a, "mode", "landscape");
-    if (mode != "landscape" && mode != "city" && mode != "world") {
-        if (err) *err = "unknown mode: " + mode + " (landscape|city|world)";
-        return jsonNull();
-    }
+/// @brief The original way to describe a world to `procedural_worldgen`: individual tool arguments
+/// on top of the defaults (or, for mode "world", on top of worldPresetParams). Returns false + `err`.
+bool worldParamsFromArgs(const io::Json& a, const std::string& mode, procedural::WorldGenParams& p, std::string* err) {
     const bool world = mode == "world";
     // world: start from the ready-made composition preset, the args below override it
-    procedural::WorldGenParams p = world ? procedural::worldPresetParams(static_cast<unsigned>(argInt(a, "seed", 1)))
+    p = world ? procedural::worldPresetParams(static_cast<unsigned>(argInt(a, "seed", 1)))
                                          : procedural::WorldGenParams{};
     p.mode = world ? procedural::WorldGenParams::Mode::World
                    : mode == "city" ? procedural::WorldGenParams::Mode::City : procedural::WorldGenParams::Mode::Landscape;
@@ -672,7 +670,7 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
         procedural::Era e;
         if (!procedural::eraFromName(argStr(a, "era").c_str(), e)) {
             if (err) *err = "unknown era: " + argStr(a, "era") + " (modern|medieval|antique)";
-            return jsonNull();
+            return false;
         }
         p.era = e;
     }
@@ -703,7 +701,7 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
         else if (rs == "dirt") p.roadSurface = procedural::RoadSurface::Dirt;
         else {
             if (err) *err = "unknown roadSurface: " + rs + " (asphalt|cobble|paving|dirt)";
-            return jsonNull();
+            return false;
         }
     }
     numArg("windSpeed", p.wind.baseSpeed, 0.f, 40.f);
@@ -712,10 +710,6 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
         const float wd = clampFloat(static_cast<float>(argNum(a, "windDirection", 0.0)), 0.f, math::dmath::kTwoPi);
         p.wind.baseDir = Vec3{math::dmath::sin(wd), 0.f, math::dmath::cos(wd)};
     }
-    // humans / creatures to project into the generated world (needs attach:true; see world_spawn_life)
-    int spawnRes = 48;
-    bool spawnHair = true;
-    const procedural::SpawnParams spawnParams = spawnParamsFrom(a, p.seed, 0, 0, &spawnRes, &spawnHair);
     // Phase 11: stop after a pipeline stage (fast previews: "terrain", "climate", ...)
     const std::string stopAfter = argStr(a, "stopAfter", "");
     if (!stopAfter.empty()) {
@@ -728,9 +722,63 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
         if (!known) {
             if (err) *err = "unknown stopAfter stage: " + stopAfter +
                             " (terrain|hydrology|climate|settlements|vegetation|life|city|done)";
-            return jsonNull();
+            return false;
         }
     }
+    return true;
+}
+
+/// @brief Tool arguments that do NOT describe the world itself (placement, naming, life, output):
+/// allowed next to `params`; every other argument would be a second, conflicting description.
+bool isNonWorldArg(const std::string& k) {
+    static const char* const kNon[] = {"params", "returnParams", "attach", "name", "parent", "humans", "creatures",
+                                       "humanVariants", "creatureVariants", "spawnSeed", "spawnResolution", "spawnHair"};
+    for (const char* n : kNon)
+        if (k == n) return true;
+    return false;
+}
+
+io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err) {
+    procedural::WorldGenParams p;
+    std::string mode;
+    std::string paramsWarning;
+    if (a.contains("params")) {
+        // `params`: the saved-world format of procedural/worldgen_json.hpp (the whole file or just its
+        // "params" object). It replaces the individual arguments instead of mixing with them.
+        for (const auto& kv : a.obj)
+            if (!isNonWorldArg(kv.first)) {
+                if (err) *err = "params describes the whole world: remove the argument '" + kv.first +
+                                "' or put it into params";
+                return jsonNull();
+            }
+        const io::Json& pj = a.at("params");
+        if (!pj.isObject()) {
+            if (err) *err = "params: expected an object (the worldgen JSON, see worldgen_json.hpp)";
+            return jsonNull();
+        }
+        io::Json file;
+        if (pj.contains("params") || pj.contains("format") || pj.contains("worldVersion")) file = pj;
+        else file.type = io::Json::Type::Object, file.obj["params"] = pj;
+        int fileVersion = procedural::kWorldVersion;
+        if (!procedural::worldGenParamsFromJson(file, p, err, &fileVersion)) return jsonNull();
+        if (fileVersion < procedural::kWorldVersion)
+            paramsWarning = "params were saved with world version " + std::to_string(fileVersion) +
+                            "; this engine is at " + std::to_string(procedural::kWorldVersion) +
+                            ", so the seed may give a different world";
+        mode = p.mode == procedural::WorldGenParams::Mode::World ? "world"
+               : p.mode == procedural::WorldGenParams::Mode::City ? "city" : "landscape";
+    } else {
+        mode = argStr(a, "mode", "landscape");
+        if (mode != "landscape" && mode != "city" && mode != "world") {
+            if (err) *err = "unknown mode: " + mode + " (landscape|city|world)";
+            return jsonNull();
+        }
+        if (!worldParamsFromArgs(a, mode, p, err)) return jsonNull();
+    }
+    // humans / creatures to project into the generated world (needs attach:true; see world_spawn_life)
+    int spawnRes = 48;
+    bool spawnHair = true;
+    const procedural::SpawnParams spawnParams = spawnParamsFrom(a, p.seed, 0, 0, &spawnRes, &spawnHair);
     procedural::WorldGenReport report;
     int attached = 0;
     scene::Node* parent = host.scene ? findNode(*host.scene, argStr(a, "parent", "root")) : nullptr;
@@ -769,7 +817,7 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
             return jsonNull();
         }
     }
-    return payload({{"mode", jsonString(mode)}, {"seed", jsonNumber(p.seed)},
+    io::Json res = payload({{"mode", jsonString(mode)}, {"seed", jsonNumber(p.seed)},
                     {"gridW", jsonNumber(w->gridW)}, {"gridH", jsonNumber(w->gridH)},
                     {"heightScale", jsonNumber(w->heightScale)},
                     {"waterLevelWorld", jsonNumber(w->waterLevelWorld)},
@@ -795,6 +843,12 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
                                                       {"ms", jsonNumber(r.ms)}}));
                          return jsonArray(std::move(st));
                      }()}});
+    // the world is (worldVersion, params): the version it was generated with, and on request the
+    // effective params in the saved-world format, so a client can store the world and send it back
+    res.obj["worldVersion"] = jsonNumber(procedural::kWorldVersion);
+    if (!paramsWarning.empty()) res.obj["warning"] = jsonString(paramsWarning);
+    if (argBool(a, "returnParams", false)) res.obj["params"] = procedural::worldGenParamsToJson(p);
+    return res;
 }
 
 } // namespace tc

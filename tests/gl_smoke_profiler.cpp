@@ -7,6 +7,7 @@
 // the measurement baseline for the render-graph work. Skips (77) without GL >= 3.3.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 #include <fuhglgraphics/render/gpu_profiler.hpp>
 #include <fuhglgraphics/render/render_graph_info.hpp>
 
@@ -33,7 +34,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_profiler: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_profiler: context below GL 3.3 — SKIP\n");
         return false;
     }
@@ -215,10 +216,8 @@ int main() {
         expect(renderer.postGraphInfo().findPass("ssao")->ranLastFrame, "ssao runs once to neutralize");
         renderer.render(scene);
         expect(!renderer.postGraphInfo().findPass("ssao")->ranLastFrame, "ssao skipped afterwards");
-        fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0);
-        fuhgl::gl::functions().glBindTexture(fuhgl::gl::GL_TEXTURE_2D, renderer.texSsao().id());
         std::vector<float> ao(static_cast<std::size_t>(W) * H * 2, 0.f);
-        fuhgl::gl::getTexImage(fuhgl::gl::GL_TEXTURE_2D, 0, fuhgl::gl::GL_RG, fuhgl::gl::GL_FLOAT, ao.data());
+        fuhglgraphics::test::readTexture(renderer.texSsao(), fuhgl::gl::GL_RG, fuhgl::gl::GL_FLOAT, ao.data());
         expect(ao[(static_cast<std::size_t>(H / 2) * W + W / 2) * 2] == 1.f, "ssao target holds 1.0 when off");
         renderer.setEffectEnabled(Effect::Ssao, true);
         renderer.render(scene);

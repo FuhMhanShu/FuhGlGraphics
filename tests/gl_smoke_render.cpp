@@ -5,6 +5,7 @@
 // Skips cleanly with exit code 77 when no GL >= 3.3 context is available.
 
 #include <fuhglgraphics/graphics.hpp>
+#include "gl_smoke_support.hpp"
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
@@ -29,7 +30,7 @@ bool headlessContext(fuhgl::Window& window) {
         std::fprintf(stderr, "gl_smoke_render: no GL context — SKIP\n");
         return false;
     }
-    if (!fuhgl::gl::version().atLeast(3, 3)) {
+    if (!fuhglgraphics::test::glAtLeast33()) {
         std::fprintf(stderr, "gl_smoke_render: context below GL 3.3 — SKIP\n");
         return false;
     }
@@ -84,10 +85,8 @@ int main() {
                  center[2], center[3], corner[0], corner[1], corner[2], corner[3]);
     // debug: dump G-buffer + HDR at the center pixel via getTexImage
     auto dumpTex = [&](const char* name, const fuhgl::Texture& tex, fuhgl::gl::GLenum format) {
-        fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0);
-        fuhgl::gl::functions().glBindTexture(fuhgl::gl::GL_TEXTURE_2D, tex.id());
         std::vector<unsigned char> buf(W * H * 4, 0);
-        fuhgl::gl::getTexImage(fuhgl::gl::GL_TEXTURE_2D, 0, format, fuhgl::gl::GL_UNSIGNED_BYTE, buf.data());
+        fuhglgraphics::test::readTexture(tex, format, fuhgl::gl::GL_UNSIGNED_BYTE, buf.data());
         const std::size_t c = (static_cast<std::size_t>(H / 2) * W + W / 2) * 4;
         std::fprintf(stderr, "  %s center=(%d,%d,%d,%d)\n", name, buf[c], buf[c + 1], buf[c + 2], buf[c + 3]);
     };
@@ -108,10 +107,8 @@ int main() {
     }
 
     // material-ID attachment must carry the box's id at the center pixel
-    fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0);
-    fuhgl::gl::functions().glBindTexture(fuhgl::gl::GL_TEXTURE_2D, renderer.texMaterialId().id());
     std::vector<unsigned char> matId(W * H * 4, 0);
-    fuhgl::gl::getTexImage(fuhgl::gl::GL_TEXTURE_2D, 0, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, matId.data());
+    fuhglgraphics::test::readTexture(renderer.texMaterialId(), fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, matId.data());
     const std::size_t c = (static_cast<std::size_t>(H / 2) * W + W / 2) * 4;
     const std::uint32_t id = fuhglgraphics::render::unpackMaterialId(&matId[c]);
     std::fprintf(stderr, "gl_smoke_render: center materialId=%u\n", id);
@@ -209,7 +206,11 @@ int main() {
         fuhgl::Framebuffer::unbind();
         fuhgl::gl::functions().glGetError(); // clear
         fuhglgraphics::render::DeferredRenderer msaaRenderer;
-        if (!msaaRenderer.create(W, H, 4) || !msaaRenderer.effectEnabled(fuhglgraphics::render::Effect::Msaa)) {
+        // GLES/WebGL 2 have no multisampled textures: the renderer drops MSAA there, and the
+        // frame must still come out without a GL error and match the single-sampled one
+        const bool msaaExpected = !fuhglgraphics::test::isGles();
+        if (!msaaRenderer.create(W, H, 4) ||
+            msaaRenderer.effectEnabled(fuhglgraphics::render::Effect::Msaa) != msaaExpected) {
             std::fprintf(stderr, "gl_smoke_render: FAIL (MSAA create)\n");
             return 1;
         }

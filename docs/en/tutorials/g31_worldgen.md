@@ -103,7 +103,9 @@ for (const auto& c : w.cities) {
 ![G31 world: meadow at eye level — G37 grass tufts (with flowers), trees and shrubs from the vegetation system](../../images/g31_worldgen_world_meadow.png)
 
 The MCP tool `procedural_worldgen` accepts `mode: "world"` (+ `cityCount`, `villageCount`,
-`housesPerVillage`) and attaches each city under its own node.
+`housesPerVillage`) and attaches each city under its own node. Instead of the individual arguments it also
+takes `params` (the saved world, see [Saving a world](../../concepts/procedural-worlds.md#saving-a-world));
+`returnParams: true` returns it.
 
 ## Landscape mode
 

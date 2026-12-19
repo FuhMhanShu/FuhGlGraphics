@@ -8,6 +8,7 @@
 // (Mesh::setMeshData + node transforms).
 
 #include <fuhglgraphics/procedural/worldgen.hpp>
+#include <fuhglgraphics/threading.hpp>
 #include <fuhglgraphics/procedural/heightmap_import.hpp>
 #include <fuhglgraphics/procedural/geo_features.hpp>
 #include <fuhglgraphics/procedural/citygen.hpp>
@@ -2067,9 +2068,9 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 appendMeshData(meshes[j], vm.leaves); // one vertex-colored mesh per plant
             }
         };
-        const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+        const unsigned hw = hardwareThreads();
         const unsigned threads = std::min<unsigned>(
-            p.workerThreads > 0 ? static_cast<unsigned>(p.workerThreads) : std::min(hw, 8u),
+            p.workerThreads > 0 ? usableThreads(static_cast<unsigned>(p.workerThreads)) : std::min(hw, 8u),
             static_cast<unsigned>(std::max<std::size_t>(vegJobs.size(), 1)));
         std::vector<std::thread> pool;
         for (unsigned t = 1; t < threads; ++t) pool.emplace_back(work);
