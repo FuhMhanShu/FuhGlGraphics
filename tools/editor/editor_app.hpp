@@ -114,6 +114,8 @@ public:
     bool actionSave();
     bool actionSaveAs(const std::string& path);
     bool actionImportGltf(const std::string& path);
+    /// Adds the asset of a `.fgasset` definition file as one group node (one undo step), selects it.
+    bool actionAddGenerated(const std::string& path);
     bool actionExportGlb(const std::string& path);
     void actionDelete();
     void actionAddShape(const std::string& shape);

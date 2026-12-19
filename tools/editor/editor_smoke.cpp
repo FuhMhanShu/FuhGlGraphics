@@ -9,6 +9,7 @@
 #include <fuhglgraphics/ui/widgets.hpp>
 
 #include <fuhglgraphics/command/scene_commands.hpp>
+#include <fuhglgraphics/procedural/asset_catalog.hpp>
 #include <fuhglgraphics/weather/weather.hpp>
 #include <fuhglgraphics/ui/property_grid.hpp>
 #include <fuhglgraphics/ui/text_area.hpp>
@@ -21,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -276,6 +278,49 @@ int main() {
         for (std::size_t i = 0; i < app.assetList().items.size(); ++i)
             if (app.assetList().items[i] == "smoke.fasset") found = static_cast<int>(i);
         EXPECT(found >= 0);
+    }
+    // --- .fgasset files: listed, thumbnail, double click / drop adds one undoable group node ---
+    {
+        app.actionNew();
+        frames(app);
+        fuhglgraphics::procedural::AssetDefinition ad;
+        ad.generator = "prop.medieval";
+        ad.kind = "chest";
+        ad.seed = 11;
+        {
+            std::ofstream out(dir / "wooden chest.fgasset", std::ios::binary);
+            out << fuhglgraphics::procedural::assetDefinitionToString(ad);
+        }
+        {
+            std::ofstream out(dir / "broken.fgasset", std::ios::binary);
+            out << "{\"format\":\"fuhglgraphics.asset\",\"generator\":\"prop.medieval\",\"kind\":\"spaceship\"}";
+        }
+        app.browseTo(dir.string());
+        app.refreshAssets();
+        int iChest = -1, iBroken = -1;
+        for (std::size_t i = 0; i < app.assetList().items.size(); ++i) {
+            if (app.assetList().items[i] == "wooden chest.fgasset") iChest = static_cast<int>(i);
+            if (app.assetList().items[i] == "broken.fgasset") iBroken = static_cast<int>(i);
+        }
+        EXPECT(iChest >= 0 && iBroken >= 0);
+        app.previewAsset(iChest);
+        EXPECT(app.previewTexture() != nullptr); // a thumbnail of the generated chest
+        const auto kids = doc.scene().root().childCount();
+        const auto depth = doc.editor().commands().depth();
+        EXPECT(app.openAsset(iChest));
+        frames(app);
+        EXPECT(command::findNodeByPath(doc.scene(), "wooden_chest") != nullptr); // the file name, made a valid node name
+        EXPECT(doc.editor().commands().depth() == depth + 1 && doc.scene().root().childCount() == kids + 1);
+        EXPECT(app.dropFiles({(dir / "wooden chest.fgasset").string()}) == 1);
+        EXPECT(command::findNodeByPath(doc.scene(), "wooden_chest_2") != nullptr); // a second one gets a free name
+        app.actionUndo();
+        app.actionUndo();
+        frames(app);
+        EXPECT(doc.scene().root().childCount() == kids && command::findNodeByPath(doc.scene(), "wooden_chest") == nullptr);
+        // a broken file is refused with the catalog's message and changes nothing
+        EXPECT(!app.openAsset(iBroken));
+        EXPECT(doc.scene().root().childCount() == kids && doc.editor().commands().depth() == depth);
+        app.actionNew();
     }
     // --- water: every console call gets a fresh tool host, so the surface made by water_add_to_scene
     // must be found again by the following water_* calls ---

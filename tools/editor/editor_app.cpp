@@ -1,5 +1,6 @@
 #include "editor_app.hpp"
 
+#include "generated_asset_file.hpp"
 #include "profiler.hpp"
 
 #include <fuhglgraphics/command/command.hpp>
@@ -523,6 +524,7 @@ bool EditorApp::openAsset(int index) {
     const bool glb = f.size() > 4 && f.compare(f.size() - 4, 4, ".glb") == 0;
     const bool gltf = f.size() > 5 && f.compare(f.size() - 5, 5, ".gltf") == 0;
     if (glb || gltf) return actionImportGltf(f);
+    if (f.size() > 8 && f.compare(f.size() - 8, 8, ".fgasset") == 0) return actionAddGenerated(f);
     return false;
 }
 
@@ -543,6 +545,8 @@ int EditorApp::dropFiles(const std::vector<std::string>& paths) {
             if (actionOpen(p)) ++handled;
         } else if (endsWith(p, ".glb") || endsWith(p, ".gltf")) {
             if (actionImportGltf(p)) ++handled;
+        } else if (endsWith(p, ".fgasset")) {
+            if (actionAddGenerated(p)) ++handled;
         } else {
             logMessage("drop: unsupported file " + p);
         }
@@ -625,6 +629,18 @@ bool EditorApp::actionExportGlb(const std::string& path) {
         return false;
     }
     logMessage("exported " + path + " (" + std::to_string(skipped) + " mesh-less entries skipped)");
+    return true;
+}
+
+bool EditorApp::actionAddGenerated(const std::string& path) {
+    std::string name, err;
+    if (!addGeneratedAssetFile(doc_, path, &name, &err)) {
+        logMessage("add failed: " + err);
+        return false;
+    }
+    doc_.markChanged();
+    selectPath(name);
+    logMessage("added " + name + " from " + path);
     return true;
 }
 

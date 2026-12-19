@@ -1,5 +1,7 @@
 #include "asset_thumbnailer.hpp"
 
+#include "generated_asset_file.hpp"
+
 #include <fuhglgraphics/editor/document.hpp>
 #include <fuhglgraphics/io/image.hpp>
 #include <fuhglgraphics/render/deferred_renderer.hpp>
@@ -63,7 +65,7 @@ AssetThumbnailer::~AssetThumbnailer() = default;
 
 bool AssetThumbnailer::supported(const std::string& path) {
     const std::string e = lowerExt(path);
-    return e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".glb" || e == ".gltf" || e == ".fasset";
+    return e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".glb" || e == ".gltf" || e == ".fasset" || e == ".fgasset";
 }
 
 bool AssetThumbnailer::makeImage(const std::string& path, std::vector<unsigned char>& rgba) {
@@ -93,7 +95,10 @@ bool AssetThumbnailer::makeModel(const std::string& path, std::vector<unsigned c
     doc_->newDocument(false);
     const std::string e = lowerExt(path);
     std::string err;
-    const bool ok = e == ".fasset" ? doc_->open(path, &err) : doc_->loadGltf(path, nullptr, &err);
+    bool ok = false;
+    if (e == ".fasset") ok = doc_->open(path, &err);
+    else if (e == ".fgasset") ok = addGeneratedAssetFile(*doc_, path, nullptr, &err);
+    else ok = doc_->loadGltf(path, nullptr, &err);
     if (!ok) return false;
 
     scene::Scene& sc = doc_->scene();
