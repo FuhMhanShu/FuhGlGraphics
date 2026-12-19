@@ -208,7 +208,8 @@ inline void makeRainEmitter(particles::ParticleSystem& system, const WeatherPara
     system.setEmitter(rainEmitterConfig(w));
 }
 
-/// @brief G26-based lightning bolt mesh (A6): a branching L-system grown along +Y and
+/// @brief Lightning bolt mesh (A6): a jagged main channel (midpoint displacement) with thin,
+/// pointed forks, grown along +Y and
 /// rotated onto `dir` (normalized, usually steeply downward), `length` world units long.
 /// Tapered cylinders, 11 floats/vertex (pos/normal/color/uv). Deterministic per seed;
 /// render it as an emissive MeshEntry during a flash (bloom G17 picks it up).

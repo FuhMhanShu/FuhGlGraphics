@@ -117,6 +117,7 @@ FlowPhase flowPhase(float t, float cycle);
 struct FlowVertex {
     fuhgl::math::Vec3 pos, normal, velocity;
     float foam = 0.f, depth = 0.f;
+    float edge = 0.f; ///< curtains only: 0 = middle of the sheet .. 1 = side edge (stored as |normal| - 1)
 };
 FlowVertex flowVertex(const fuhgl::render::MeshData& mesh, std::size_t index);
 

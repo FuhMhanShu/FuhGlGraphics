@@ -392,7 +392,9 @@ void buildRiverMeshes(River& r, const RiverParams& p) {
     // --- waterfall curtains: ballistic sheets from the lip to the pool surface ----------
     // Vertex encoding (read by the flow-water pass): velocity.y = -g * t is the fall time
     // t since the lip (the shader animates the wobble / start / stop front with it),
-    // uv.x = aeration (white water), uv.y = sheet thickness (m, continuity q / |v|).
+    // uv.x = aeration (white water), uv.y = sheet thickness (m, continuity q / |v|), and the
+    // sideways position (0 middle .. 1 edge) as the normal's length |n| = 1 + edge (the shader
+    // frays the sheet's side edges with it; the shader normalizes, flowVertex() decodes).
     for (const Waterfall& wf : r.falls) {
         const Vec2 perp{-wf.dir.y, wf.dir.x};
         const float v0 = wf.speed;
@@ -418,7 +420,7 @@ void buildRiverMeshes(River& r, const RiverParams& p) {
                 const float curl = -0.25f * edge * edge * std::min(1.f, t * 2.f);
                 const Vec3 pos{wf.lip.x + wf.dir.x * (v0 * t + curl) + perp.x * o, wf.lip.y - fall,
                                wf.lip.z + wf.dir.y * (v0 * t + curl) + perp.y * o};
-                pushVertex(r.curtains, pos, nrm, vel, std::clamp(aer + 0.2f * edge, 0.f, 1.f), thick * (1.f - 0.6f * edge));
+                pushVertex(r.curtains, pos, nrm * (1.f + edge), vel, std::clamp(aer + 0.2f * edge, 0.f, 1.f), thick * (1.f - 0.6f * edge));
             }
         }
         for (int rI = 0; rI < rows; ++rI)
