@@ -65,7 +65,8 @@ public:
 
 } // namespace
 
-EditorApp::EditorApp() : panels_(std::make_unique<WorldPanels>(*this)), catalog_(std::make_unique<CatalogPanel>(*this)) {}
+EditorApp::EditorApp() : panels_(std::make_unique<WorldPanels>(*this)), catalog_(std::make_unique<CatalogPanel>(*this)),
+      effects_(std::make_unique<EffectsPanel>(*this)) {}
 
 EditorApp::~EditorApp() {
     input_.reset();
@@ -278,6 +279,7 @@ void EditorApp::buildUi() {
         log_->sizeHint.stretch = 1.f;
     }
     catalog_->build(*rightTabs_); // last: keeps the indices of the tabs before it
+    effects_->build(*rightTabs_);
 
     status_ = &root.add<ui::Label>();
     status_->sizeHint.prefH = 18.f;
@@ -345,6 +347,7 @@ void EditorApp::buildMenus() {
     add.add("Generate world...", [this] { panels_->showTab(1); });
     add.add("Weather...", [this] { panels_->showTab(2); });
     add.add("Asset from catalog...", [this] { catalog_->show(); });
+    add.add("Effects...", [this] { effects_->show(); });
     add.addSeparator();
     add.add("Point light", [this] { actionAddLight("point"); });
     add.add("Directional light", [this] { actionAddLight("directional"); });
@@ -1054,6 +1057,7 @@ void EditorApp::frame(float dt) {
     doc_.tickAnimation(dt);
     panels_->tick(dt, viewport_->camera.eye());
     catalog_->tick(dt);
+    effects_->tick();
     if (animLabel_ && doc_.animationPlaying()) {
         char buf[96];
         std::snprintf(buf, sizeof buf, "%s  %s  t = %.2f s", doc_.animationPaused() ? "paused" : "playing", doc_.animationClip().c_str(), doc_.animationTime());

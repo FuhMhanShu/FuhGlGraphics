@@ -9,6 +9,7 @@
 #include <fuhglgraphics/ui/widgets.hpp>
 
 #include <fuhglgraphics/command/scene_commands.hpp>
+#include <fuhglgraphics/scene/serialize.hpp>
 #include <fuhglgraphics/procedural/asset_catalog.hpp>
 #include <fuhglgraphics/weather/weather.hpp>
 #include <fuhglgraphics/ui/property_grid.hpp>
@@ -544,6 +545,53 @@ int main() {
         app.setLanguage(ui::Language::German);
         frames(app);
         app.setLanguage(ui::Language::English);
+        app.actionNew();
+        frames(app, 2);
+    }
+    // --- Effects tab: switches and parameters of the root effect stack are undoable commands ---------------
+    {
+        app.actionNew();
+        frames(app);
+        editor::EffectsPanel& ep = app.effectsPanel();
+        EXPECT(ep.switchCount() >= 25 && ep.paramCount() >= 25);
+        ep.show();
+        frames(app, 2);
+        const auto depth = doc.editor().commands().depth();
+        const bool bloom0 = ep.effectEnabled(fuhglgraphics::render::Effect::Bloom);
+        EXPECT(ep.setEffectEnabled(fuhglgraphics::render::Effect::Bloom, !bloom0));
+        EXPECT(ep.effectEnabled(fuhglgraphics::render::Effect::Bloom) == !bloom0);
+        EXPECT(doc.editor().commands().depth() == depth + 1 && doc.editor().commands().log().back().command == "setEffectEnabled");
+        EXPECT(ep.setEffectEnabled(fuhglgraphics::render::Effect::Bloom, !bloom0)); // already so: no empty undo step
+        EXPECT(doc.editor().commands().depth() == depth + 1);
+        app.actionUndo();
+        EXPECT(ep.effectEnabled(fuhglgraphics::render::Effect::Bloom) == bloom0);
+        // a typed parameter value: one command, the row follows undo
+        auto* edit = dynamic_cast<ui::LineEdit*>(ep.grid().editor("p.bloomStrength", 0));
+        EXPECT(edit != nullptr);
+        if (edit) {
+            typeInto(app, *edit, "1.75");
+            frames(app);
+            EXPECT(std::fabs(doc.scene().root().effects.params.bloomStrength - 1.75f) < 1e-4f);
+            EXPECT(doc.editor().commands().depth() == depth + 1 && doc.editor().commands().log().back().command == "setEffectParam");
+            app.ui().focus(nullptr);
+            app.actionUndo();
+            frames(app);
+            EXPECT(std::fabs(doc.scene().root().effects.params.bloomStrength - 0.6f) < 1e-4f);
+            auto* e2 = dynamic_cast<ui::LineEdit*>(ep.grid().editor("p.bloomStrength", 0));
+            EXPECT(e2 && std::fabs(std::atof(e2->text.get().c_str()) - 0.6f) < 0.01f);
+        }
+        // every parameter row names a real parameter (the command refuses unknown names)
+        for (const std::string& name : ep.paramNames()) {
+            const double cur = fuhglgraphics::scene::effectParamToJson(doc.scene().root().effects.params, name).asNumber(-1e9);
+            EXPECT(cur > -1e8);
+            if (!(cur > -1e8)) std::fprintf(stderr, "  unknown effect parameter row: %s\n", name.c_str());
+        }
+        EXPECT(!ep.setParam("noSuchParam", 1.0));
+        // console and panel agree: a console change shows in the switches too
+        app.runCommand("scene_set_effect {\"effect\":\"vignette\",\"enabled\":true}");
+        EXPECT(ep.effectEnabled(fuhglgraphics::render::Effect::Vignette));
+        while (doc.editor().canUndo()) app.actionUndo();
+        frames(app);
         app.actionNew();
         frames(app, 2);
     }

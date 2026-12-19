@@ -48,7 +48,7 @@ directional light.
 | **Menu bar** (top) | File, Edit, Add, View |
 | **Scene** panel (left, 20 %) | the node tree |
 | **Viewport** (centre) | the 3D view of the document |
-| **Tab panel** (right) | Inspector, World, Assets, Animation, Profiler, Console, Log, Catalog |
+| **Tab panel** (right) | Inspector, World, Assets, Animation, Profiler, Console, Log, Catalog, Effects |
 | **Status bar** (bottom) | the last message: `picked hero`, `gizmo x`, `saved ...`, errors |
 
 The window title is `<project name> - FuhGlGraphics Editor`, with a leading `* ` while there are
@@ -145,8 +145,8 @@ commits it). Non-numeric input is ignored. Values show up to four decimals.
 - **Material** rows and presets use the same `SetMaterialCommand` as the console tool `scene_set_material`: one edit,
   one undo step; a preset sets color, metallic, roughness, occlusion and glow together. An entry that uses an explicit
   preset material (`MeshEntry::material`) ignores these values. Textures are not edited here.
-- **Effects have no inspector panel.** Use the console: `scene_set_effect`, `scene_set_effect_param`
-  ([cookbook](console-cookbook.md), [Materials](materials.md)).
+- **Effects** are switched in the **Effects tab** (below); the console tools `scene_set_effect` and
+  `scene_set_effect_param` do the same ([cookbook](console-cookbook.md), [Materials](materials.md)).
 
 ## Menus
 
@@ -187,6 +187,7 @@ Paths are relative to the working directory the editor was started from.
 | CSG shape | a node built from the recipe of the **World > CSG** tab |
 | Generate world... / Weather... | opens the matching inner tab of the **World** tab |
 | Asset from catalog... | opens the **Catalog** tab |
+| Effects... | opens the **Effects** tab |
 | Point / Directional / Spot light | a light named `point_light` / `directional_light` / `spot_light` with default parameters |
 
 Shapes and lights added from this menu are **not selected automatically** — click them in the tree or
@@ -242,7 +243,19 @@ The line under the rows says `ok: <type>` or why the values are refused (nothing
 The preview disappears when you press *Create* (the real asset stands there) or switch to another tab; the camera frames
 it when you change generator or kind.
 
-The tab is the last one (index 7 for `--tab`) so the tab numbers of the other tabs stay the same.
+The tab is one of the last ones (index 7 for `--tab`) so the tab numbers of the other tabs stay the same.
+
+## Effects tab
+
+Switches for the renderer effects of the scene (the effect stack of the root node), grouped by what they do:
+**Look** (tonemap, bloom, vignette, comic look, depth of field ...), **Light and shadows**, **Air and weather**,
+**World and surfaces** and **Quality and speed** (the last two are collapsed). Under each switch sit the main
+parameters of that effect (for example Bloom: threshold, strength, radius). Effects that the graphics driver cannot
+run (they need OpenGL 4.3) are not listed; *Msaa* is fixed when the window is created and has no switch.
+
+Every switch and every value is one undoable command, the same as `scene_set_effect` / `scene_set_effect_param`:
+`Ctrl+Z` takes it back, the rows follow undo, redo and console changes. `Add > Effects...` opens the tab. It is
+index 8 for `--tab`.
 
 ## Assets tab
 

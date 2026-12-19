@@ -2,7 +2,7 @@
 
 The **Material** section of the Inspector (select a mesh node) edits the PBR values with presets: Preset, Color,
 Metallic, Roughness, Ambient occlusion, Emissive. It uses the same command as the console and MCP tool below, so
-every edit is one undo step. Textures and effects are edited through the console or MCP.
+every edit is one undo step. Effects have their own **Effects** tab; textures are edited through the console or MCP.
 
 ## How it works
 

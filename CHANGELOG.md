@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (Effects tab in the editor)
+
+- New **Effects** tab (index 8, `Add > Effects...`): switches for the renderer effects of the root effect stack, grouped (Look, Light and shadows, Air and weather, World and surfaces, Quality and speed) with the main parameters under each effect. Every edit is one undo step through `SetEffectEnabledCommand` / `SetEffectParamCommand` (the commands of `scene_set_effect` / `scene_set_effect_param`); the rows follow undo, redo and console changes; effects the GL version cannot run are not listed. New `tools/editor/effects_panel.*`.
+
 ### Added (material rows in the editor Inspector)
 
 - Inspector: new **Material** section for mesh nodes (Preset, Color, Metallic, Roughness, Ambient occlusion, Emissive, mesh entry picker). Every edit is one `SetMaterialCommand` (the command of `scene_set_material`), one undo step; presets: Wood, Stone, Plastic (red), Iron, Gold, Rubber, Glow. `EditorApp::actionSetMaterial` / `actionMaterialPreset`.
