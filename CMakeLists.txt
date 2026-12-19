@@ -164,6 +164,7 @@ add_library(fuhglgraphics STATIC
     src/procedural/prop_builder.cpp
     src/procedural/antique_props.cpp
     src/procedural/modern_props.cpp
+    src/procedural/asset_catalog.cpp
     src/procedural/roadgen.cpp
     src/procedural/bridgegen.cpp
     src/procedural/clutter.cpp

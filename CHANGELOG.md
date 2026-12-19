@@ -7,6 +7,14 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (generator catalog, roadmap increment PA-3a, first slice)
+
+- `procedural/asset_catalog.hpp`: the catalog of the content generators — `assetGenerators()` / `findAssetGenerator()` with kinds, generator version and typed parameters (key, type, range, default, enum values, doc) — and `AssetDefinition` (generator + kind + seed + parameters). First slice: `prop.medieval`, `prop.antique`, `prop.modern` (30 kinds each).
+- Stable identity: `assetTypeId` (`prop.medieval:chest`) and `assetInstanceKey` (`prop.medieval:chest@v1#<16 hex>`: type + generator version + hash of seed and the resolved parameters, so omitted and explicit defaults share it).
+- Validation without clamping (`validateAssetDefinition`; errors name the key: `params.scale: 9 is above the maximum 4`), `resolveAssetParams`, `assetDefinitionStale`, `generateAsset` (same `contentHash` as calling the generator directly).
+- Strict JSON definition (`assetDefinitionToJson/FromJson/ToString/FromString`; file layout `fuhglgraphics.asset`, `formatVersion` 1; the written file is complete).
+- Tests: `tests/test_asset_catalog.cpp` (all 90 kinds round-trip and match the generators). Docs: [asset catalog](docs/world/asset-catalog.md), content-track plan, feature index, roadmap.
+
 ### Added (world version + `WorldGenParams` JSON)
 
 - `procedural::kWorldVersion` (`worldgen.hpp`, currently 1): the version of the world-generation result, pinned next to the golden hash in `test_worldgen_determinism` — re-pinning the hash means bumping it in the same change.
