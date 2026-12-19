@@ -54,6 +54,9 @@ procedural::GeneratedWorld w = procedural::generateWorld(p);
 Via MCP: tool `procedural_worldgen` (modes `landscape | city | world`, `attach: true` adds terrain and
 placements as scene nodes in a GL-bound host).
 
+Save and reload the parameters (with `kWorldVersion`) as JSON with `worldGenParamsToString` /
+`worldGenParamsFromString` from `procedural/worldgen_json.hpp`: [Saving a world](../concepts/procedural-worlds.md#saving-a-world).
+
 ## Example
 
 [G31 tutorial](../en/tutorials/g31_worldgen.md) (landscape, city, village, world mode),

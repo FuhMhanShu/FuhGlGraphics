@@ -123,6 +123,9 @@ void testGoldenWorldHash() {
     std::printf("\n");
     CHECK(h.hex() == "ba2a615f535c61b2"); // quantized: robust against last-bit jitter
     CHECK(h.exact == 0xea7adcb6dbcc6967ull); // bit-identical world (dmath + no contraction)
+    // The two hashes above belong to world version 1. Re-pinning them means the world of existing
+    // params changed: bump kWorldVersion (worldgen.hpp) in the same change and update this line.
+    CHECK(kWorldVersion == 1);
 }
 
 // PI-5: progress callback (monotonic, ends at 1) and cooperative cancel between stages. Neither may

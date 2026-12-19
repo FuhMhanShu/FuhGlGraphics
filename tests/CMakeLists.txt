@@ -81,6 +81,7 @@ add_executable(fuhglgraphics_tests
     test_procedural_landmarks.cpp
     test_math_deterministic.cpp
     test_worldgen_determinism.cpp
+    test_worldgen_json.cpp
 )
 target_link_libraries(fuhglgraphics_tests PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_tests COMMAND fuhglgraphics_tests)

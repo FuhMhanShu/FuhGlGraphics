@@ -39,6 +39,14 @@
 
 namespace fuhglgraphics::procedural {
 
+/// @brief Version of the world-generation result. A world is identified by (kWorldVersion,
+/// WorldGenParams): the same params give the same world only under the same version. Bump it in
+/// the SAME change that deliberately re-pins the golden hash in tests/test_worldgen_determinism.cpp
+/// (any generator change that alters the world of existing params). Saved params
+/// (worldgen_json.hpp) record the version they were written with, so a loader can tell that a
+/// stored seed no longer reproduces the world it was made for.
+inline constexpr int kWorldVersion = 1;
+
 /// @brief Street surface material — selects slab color + uv scale in the generator; the app
 /// attaches the matching texture set (asphalt / cobblestone with POM parallax / paving stones /
 /// dirt-mud). Wet roads (WorldGenParams::wetRoads) are rendered dark + reflective app-side.
@@ -87,6 +95,10 @@ struct WorldGenReport {
     WorldStage firstDivergence(const WorldGenReport& other) const;
 };
 
+/// Every value member is saved by worldgen_json.hpp (worldGenParamsToJson); a NEW value member
+/// must be added to the field lists in src/procedural/worldgen_json.cpp, or it silently drops
+/// out of saved worlds. Runtime-only members (progress, cancel, stageHooks, importedTerrain,
+/// geoFeatures) are not saved.
 struct WorldGenParams {
     /// Landscape: terrain + hamlets + roads + vegetation. City: a WFC city on a ground plate.
     /// World: "aus einem Guss" — the landscape pipeline with a settlement hierarchy (cities as

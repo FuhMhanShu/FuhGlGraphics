@@ -86,11 +86,14 @@ What it does **not** cover:
 - The creature/human asset generators (not part of the world hash; their transcendental calls are
   not yet on `dmath`).
 - Anything the GPU renders — images can differ between drivers; only the CPU data is fingerprinted.
-- The engine has no explicit "world version" constant: a world is reproducible for the same
-  parameters **and the same engine version**. A change to a generator changes the hash (that is what
-  the golden hash is for) — treat the hash as part of a world's identity and re-pin it deliberately.
-- There is no on-disk world format: a world *is* its `WorldGenParams`. Params are not yet
-  serializable to JSON as a struct (the MCP tool `procedural_worldgen` takes them as arguments).
+- A world is reproducible for the same parameters **and the same world version**
+  (`procedural::kWorldVersion`, currently 1). A change to a generator changes the hash (that is what
+  the golden hash is for); in the same change the version is bumped and the golden hash re-pinned
+  deliberately. The version only says *that* the world of old params changed, not how: there is no
+  migration of old seeds to the new generator.
+- There is no separate world file: a world *is* its `WorldGenParams`, saved as JSON together with the
+  version (see [Saving a world](#saving-a-world)). Scene content, simulation state and edits made after
+  generation are not part of it (simulation state has its own `sim_save` / `sim_load`).
 
 ## Usage
 
@@ -108,6 +111,34 @@ for (const WorldStageRecord& s : report.stages)      // per-stage time + cumulat
                 static_cast<unsigned long long>(s.hash));
 std::printf("world %s\n", worldHash(w).hex().c_str());
 ```
+
+## Saving a world
+
+`procedural/worldgen_json.hpp` writes and reads the whole `WorldGenParams` as JSON — including the
+nested `roads` / `bridges`, `clutterParams` and `wind` — together with `kWorldVersion`:
+
+```cpp
+#include <fuhglgraphics/procedural/worldgen_json.hpp>
+
+std::string text = worldGenParamsToString(p);          // {"format": "fuhglgraphics.worldgen", "worldVersion": 1, "params": {...}}
+
+WorldGenParams q = worldPresetParams(1);                // a partial file overrides this preset
+int version = 0;
+std::string err;
+if (!worldGenParamsFromString(text, q, &err, &version)) /* err names the key, q is untouched */;
+if (version != kWorldVersion) /* written by an older generator: the seed may give another world */;
+```
+
+- The round trip is **bit-exact** (floats are stored as shortest-exact numbers): the loaded params give
+  the same `worldHash`, which `tests/test_worldgen_json.cpp` checks against the golden hash.
+- Loading is **strict**: an unknown key, a wrong type, a fraction in an integer member or an unknown
+  enum name (`"era": "medievel"`) is an error that names the key (`params.roads.bridges.techLevel: …`).
+  Members that are missing keep their value in the argument, so `{"params": {"seed": 99}}` on top of a
+  preset changes only the seed.
+- A file with a **newer** `worldVersion` than the engine is rejected; an older one loads and reports its
+  version so the caller can warn.
+- Not saved (runtime-only): `progress`, `cancel`, `stageHooks`, and the imported data
+  (`importedTerrain`, `geoFeatures`; their knobs such as `importedWaterMeters` are saved).
 
 ## Example
 
@@ -140,6 +171,7 @@ one unique mesh per tree or house.
 ## Source / Implementation
 
 `include/fuhglgraphics/procedural/worldgen.hpp`, `src/procedural/worldgen.cpp`,
+`include/fuhglgraphics/procedural/worldgen_json.hpp`, `src/procedural/worldgen_json.cpp`,
 `include/fuhglgraphics/math/deterministic.hpp`, `tests/test_worldgen_determinism.cpp`,
-`tests/test_procedural_worldgen.cpp`. Determinism background:
+`tests/test_worldgen_json.cpp`, `tests/test_procedural_worldgen.cpp`. Determinism background:
 [developer/architecture.md](../developer/architecture.md) §10.

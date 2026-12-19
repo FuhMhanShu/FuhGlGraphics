@@ -147,6 +147,7 @@ add_library(fuhglgraphics STATIC
     src/procedural/garment.cpp
     src/procedural/scan_asset.cpp
     src/procedural/worldgen.cpp
+    src/procedural/worldgen_json.cpp
     src/procedural/heightmap_import.cpp
     src/procedural/geo_features.cpp
     src/procedural/footprint_building.cpp
