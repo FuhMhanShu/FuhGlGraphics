@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (human faces and individual proportions)
+
+- Chin: the pogonion now sits in the plane of the lower lip (it was ~0.075 head heights behind it: a receding, beak-like profile). The projection is seeded (+-0.03 head heights), women slightly less pronounced; the mandible line follows. Lips stand 0.012 head heights further out of the face and are 15 % fuller (they sank into it).
+- Brows and brow ridge are narrower (a flat shelf ran across both eyes).
+- Individual spread of the proportions around the sheet averages, seeded: head size +-3.5 %, leg length +-3 % (was 1.5 %), neck length +-15 %, arm length +-3 %, hand size +-4 %. The sheet figure stays the mean, so one seed's body still follows the measurement sheet.
+- `character_screenshot <prefix> facefast`: quick face design loop (one LOD, no morph targets, no hair, about 40 s per sex; `FUHGL_FACE_SEX=m|f`, `FUHGL_FACE_AGE`, `FUHGL_FACE_DIST`).
+
 ### Added (effect looks / presets)
 
 - `scene/looks.hpp`: nine named looks (Clean, Cinematic, Comic, Dreamy, Rainy day, Foggy morning, Golden hour, Horror night, Retro) as a table of effect switches and parameter values. `applyLook` first resets everything any look can touch, then sets the look's values, so looks never pile up; other effects stay untouched.

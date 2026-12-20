@@ -682,6 +682,40 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    if (argc > 2 && std::string(argv[2]) == "facefast") { // quick design loop: one LOD, no morph targets, no hair
+        // FUHGL_FACE_SEX = m / f (default: both), FUHGL_FACE_AGE overrides the age
+        const char* sx = std::getenv("FUHGL_FACE_SEX");
+        const char* ag = std::getenv("FUHGL_FACE_AGE");
+        const char* fd = std::getenv("FUHGL_FACE_DIST");
+        const float dist = fd ? static_cast<float>(std::atof(fd)) : 1.0f;
+        for (const bool male : {true, false}) {
+            if (sx && (sx[0] == 'm') != male) continue;
+            pg::HumanTraits t = male ? man : woman;
+            if (ag) t.ageYears = static_cast<float>(std::atof(ag));
+            t.hair = pg::HairStyle::Bald;
+            ch::CharacterBakeOptions o;
+            o.lodResolutions = {260};
+            o.lodDistances = {1e9f};
+            o.headResolutions = {260};
+            o.hairStrands = {};
+            o.bodyTargets = false;
+            o.faceTargets = false;
+            o.expressions = false;
+            o.correctives = false;
+            const ch::CharacterAsset a = ch::bakeHumanCharacter(t, male ? 5u : 11u, o);
+            const m::Vec3 head = a.skeleton.bindPos[static_cast<std::size_t>(a.skeleton.find("head"))];
+            const std::vector<AssetGpu> g = {uploadAsset(a)};
+            const Instance i{&a, "idle", 0.f, {}, m::Mat4{}};
+            const char* names[3] = {"front", "side", "q"};
+            const float yaws[3] = {0.f, 1.5708f, 0.6f};
+            for (int v = 0; v < 3; ++v) {
+                const m::Vec3 eye = head + m::Vec3{-std::sin(yaws[v]) * dist, 0.0f, std::cos(yaws[v]) * dist};
+                const std::string fn = prefix + "_face_" + (male ? "m_" : "f_") + names[v] + ".png";
+                if (!render(fn.c_str(), 700, 700, {i}, g, eye, head + m::Vec3{0.f, -0.04f, 0.f}, 15.f, true)) return 1;
+            }
+        }
+        return 0;
+    }
     if (argc > 2 && std::string(argv[2]) == "faces") { // head close-ups: front, side, 3/4 (bald, like the reference heads)
         for (const bool male : {true, false}) {
             pg::HumanTraits t = male ? man : woman;
