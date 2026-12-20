@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (stairs in landmarks, world version 5)
+
+- Manor, school and palace (modern castle) have hollow upper storeys with zig-zag stairs (stairwell openings with
+  head room); temple front stair and basilica porch steps are climbable; the manor cornice is a ring instead of a
+  closed block. `kWorldVersion = 5` (worlds with such landmarks change; golden hashes unchanged). The landmark
+  walkability test is now 3D (standing heights, steps, head room) and also reaches every upper floor and step.
+
 ### Added (single houses: procedural_house + house_fit)
 
 - MCP / console tools `procedural_house` (one walkable house, slot list, switches `fitDoors` / `fitWindows` / `furnish`)

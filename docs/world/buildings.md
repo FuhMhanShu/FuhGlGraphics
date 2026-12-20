@@ -96,13 +96,18 @@ doorway (no door leaf): the church has nave, choir and a tower hall, the temple 
 has a wide middle bay), the manor, school, basilica, shopping hall and palace a ground-floor hall, the
 castle a hall in the palas and in the keep (courtyard and gate are open). Floors are in
 `LandmarkMesh::interior`, which the world generator passes on as `PlacedMesh::interiorMesh`. The medieval
-market hall is an open arcade and walkable as it is. `tests/test_procedural_landmarks.cpp` checks with a
-0.5 m wide person on a 0.25 m grid that every room can be reached from outside.
+market hall is an open arcade and walkable as it is. The manor, the school and the palace (modern castle)
+have hollow upper storeys joined by zig-zag stairs along the back wall (slabs have a stairwell opening with
+head room); the temple has a real front stair and the basilica two steps up to its porch. If the plan is
+too small for the stairs (very small lots), the upper storeys stay solid. `tests/test_procedural_landmarks.cpp`
+checks with a 0.5 m wide, 1.8 m tall person on a 0.25 m grid (one step up at most 0.36 m) that every floor slab
+and every stair step can be reached from outside. The church tower, castle keep and palas still have only
+a ground hall.
 
 ## Limitations
 
 Footprints are rectangular (L-shapes come only from the annex feature); no curved or irregular
-buildings. Civic landmarks are walkable on the ground floor only (see below); their upper storeys stay solid and have no stairs. The generator produces meshes and a spec — textures and materials are chosen by the
+buildings. Civic landmarks are walkable inside; stairs lead to the upper storeys only in the manor, school and palace (see above). The generator produces meshes and a spec — textures and materials are chosen by the
 application (the library only tells which set fits).
 
 ## Related systems

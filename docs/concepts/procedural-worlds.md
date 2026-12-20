@@ -120,7 +120,7 @@ nested `roads` / `bridges`, `clutterParams` and `wind` — together with `kWorld
 ```cpp
 #include <fuhglgraphics/procedural/worldgen_json.hpp>
 
-std::string text = worldGenParamsToString(p);          // {"format": "fuhglgraphics.worldgen", "worldVersion": 4, "params": {...}}
+std::string text = worldGenParamsToString(p);          // {"format": "fuhglgraphics.worldgen", "worldVersion": 5, "params": {...}}
 
 WorldGenParams q = worldPresetParams(1);                // a partial file overrides this preset
 int version = 0;

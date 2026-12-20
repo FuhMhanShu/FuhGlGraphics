@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <queue>
 #include <vector>
 
@@ -122,23 +123,18 @@ void testEraCities() {
 }
 
 
-// --- walkability: can a person walk from outside to the middle of the interior at head height? ---
-// A 2D grid (0.25 m) over the building; a cell is blocked when a triangle of walls / roof / details
-// reaches into the head slab [floor + 0.9, floor + 1.8] there (triangle bounding boxes: all
-// landmark parts are axis-aligned boxes, columns and cones, so this is only slightly conservative).
+// --- walkability: can a person walk from outside to every floor of the building? ---
+// A 0.25 m grid over the building. Every cell has a few standing heights: the ground (0), the tops of all
+// slabs and steps in `interior` and low horizontal faces (threshold, outside steps) of walls / details. A person
+// (0.5 m wide, 1.8 m tall) may stand at (cell, height) when no triangle of any part reaches into
+// [height + 0.6, height + 1.8] in that cell or its eight neighbours; from there it walks to a neighbouring cell
+// whose standing height differs by at most 0.36 m (one step). Triangle bounding boxes are used for blocking (all
+// landmark parts are axis-aligned boxes, columns and cones, so this is only slightly conservative). Every
+// floor slab and every stair step (= every box in `interior`) must be reached, so upper storeys need stairs.
 bool reachableInside(const LandmarkMesh& lm) {
     if (lm.interior.vertexCount() == 0) return false;
-    // floor level = top of the lowest floor slab
-    float floorY = 1e9f;
-    for (std::size_t i = 0; i < lm.interior.vertexCount(); ++i) {
-        const float y = lm.interior.vertices[i * 11 + 1];
-        // slab tops: the lowest `top` among slabs = the lowest vertex plus the slab height (0.08)
-        floorY = std::min(floorY, y);
-    }
-    floorY += 0.08f;
-    const float lo = floorY + 0.9f, hi = floorY + 1.8f;
+    const fuhgl::render::MeshData* parts[4] = {&lm.walls, &lm.roof, &lm.details, &lm.interior};
     float bx0 = 1e9f, bx1 = -1e9f, bz0 = 1e9f, bz1 = -1e9f;
-    const fuhgl::render::MeshData* parts[3] = {&lm.walls, &lm.roof, &lm.details};
     for (const auto* md : parts)
         for (std::size_t i = 0; i < md->vertexCount(); ++i) {
             const float* v = &md->vertices[i * 11];
@@ -147,60 +143,114 @@ bool reachableInside(const LandmarkMesh& lm) {
     const float cs = 0.25f, pad = 3.f;
     bx0 -= pad; bx1 += pad; bz0 -= pad; bz1 += pad;
     const int nx = static_cast<int>((bx1 - bx0) / cs) + 1, nz = static_cast<int>((bz1 - bz0) / cs) + 1;
-    std::vector<char> blocked(static_cast<std::size_t>(nx) * nz, 0);
-    for (const auto* md : parts)
+    const std::size_t cells = static_cast<std::size_t>(nx) * nz;
+    std::vector<std::vector<std::pair<float, float>>> blockers(cells);
+    std::vector<std::vector<float>> heights(cells);
+    for (auto& h : heights) h.push_back(0.f); // open ground
+    auto cellRange = [&](float a0, float a1, float lo, int n, int& i0, int& i1) {
+        i0 = std::max(0, static_cast<int>((a0 - lo) / cs));
+        i1 = std::min(n - 1, static_cast<int>((a1 - lo) / cs));
+    };
+    for (int pi = 0; pi < 4; ++pi) {
+        const auto* md = parts[pi];
         for (std::size_t t = 0; t + 2 < md->indices.size(); t += 3) {
-            float tx0 = 1e9f, tx1 = -1e9f, tz0 = 1e9f, tz1 = -1e9f, ty0 = 1e9f, ty1 = -1e9f;
+            float tx0 = 1e9f, tx1 = -1e9f, tz0 = 1e9f, tz1 = -1e9f, ty0 = 1e9f, ty1 = -1e9f, ny = 0.f;
             for (int k = 0; k < 3; ++k) {
                 const float* v = &md->vertices[md->indices[t + k] * 11];
                 tx0 = std::min(tx0, v[0]); tx1 = std::max(tx1, v[0]); tz0 = std::min(tz0, v[2]); tz1 = std::max(tz1, v[2]);
                 ty0 = std::min(ty0, v[1]); ty1 = std::max(ty1, v[1]);
+                ny += v[4] / 3.f;
             }
-            if (ty1 < lo || ty0 > hi) continue;
-            const int ix0 = std::max(0, static_cast<int>((tx0 - bx0) / cs)), ix1 = std::min(nx - 1, static_cast<int>((tx1 - bx0) / cs));
-            const int iz0 = std::max(0, static_cast<int>((tz0 - bz0) / cs)), iz1 = std::min(nz - 1, static_cast<int>((tz1 - bz0) / cs));
+            int ix0, ix1, iz0, iz1;
+            cellRange(tx0, tx1, bx0, nx, ix0, ix1);
+            cellRange(tz0, tz1, bz0, nz, iz0, iz1);
+            const bool upFace = ty1 - ty0 < 1e-4f && ny > 0.9f;
+            // standing surfaces: every slab / step top, and only low tops (thresholds, outside steps) of walls and details
+            const bool stand = upFace && pi != 1 && (pi == 3 || ty1 <= 1.6f);
+            const bool block = ty1 >= 0.6f;
+            if (!stand && !block) continue;
             for (int iz = iz0; iz <= iz1; ++iz)
-                for (int ix = ix0; ix <= ix1; ++ix) blocked[static_cast<std::size_t>(iz) * nx + ix] = 1;
-        }
-    // the person is 0.5 m wide: grow the blocked cells by one cell (0.25 m) on each side
-    std::vector<char> grown = blocked;
-    for (int iz = 0; iz < nz; ++iz)
-        for (int ix = 0; ix < nx; ++ix)
-            if (blocked[static_cast<std::size_t>(iz) * nx + ix])
-                for (int dz = -1; dz <= 1; ++dz)
-                    for (int dx = -1; dx <= 1; ++dx) {
-                        const int jx = ix + dx, jz = iz + dz;
-                        if (jx >= 0 && jz >= 0 && jx < nx && jz < nz) grown[static_cast<std::size_t>(jz) * nx + jx] = 1;
-                    }
-    // flood fill from outside; every floor slab (= room) must be reached at its middle
-    std::vector<char> seen(grown.size(), 0);
-    std::queue<std::pair<int, int>> q;
-    q.push({0, 0});
-    seen[0] = 1;
-    while (!q.empty()) {
-        const auto [cx, cz] = q.front();
-        q.pop();
-        const int dxs[4] = {1, -1, 0, 0}, dzs[4] = {0, 0, 1, -1};
-        for (int k = 0; k < 4; ++k) {
-            const int jx = cx + dxs[k], jz = cz + dzs[k];
-            if (jx < 0 || jz < 0 || jx >= nx || jz >= nz) continue;
-            const std::size_t id = static_cast<std::size_t>(jz) * nx + jx;
-            if (seen[id] || grown[id]) continue;
-            seen[id] = 1;
-            q.push({jx, jz});
+                for (int ix = ix0; ix <= ix1; ++ix) {
+                    const std::size_t id = static_cast<std::size_t>(iz) * nx + ix;
+                    if (block) blockers[id].push_back({ty0, ty1});
+                    if (stand) heights[id].push_back(ty1);
+                }
         }
     }
-    const std::size_t boxes = lm.interior.indices.size() / 36; // each floor slab is one box
+    std::vector<std::size_t> first(cells + 1, 0);
+    for (std::size_t c = 0; c < cells; ++c) {
+        auto& h = heights[c];
+        std::sort(h.begin(), h.end());
+        h.erase(std::unique(h.begin(), h.end(), [](float a, float b) { return std::fabs(a - b) < 0.005f; }), h.end());
+        first[c + 1] = first[c] + h.size();
+    }
+    std::vector<char> seen(first[cells], 0);
+    auto standable = [&](int ix, int iz, float h) {
+        for (int dz = -1; dz <= 1; ++dz)
+            for (int dx = -1; dx <= 1; ++dx) {
+                const int jx = ix + dx, jz = iz + dz;
+                if (jx < 0 || jz < 0 || jx >= nx || jz >= nz) continue;
+                for (const auto& b : blockers[static_cast<std::size_t>(jz) * nx + jx])
+                    if (b.second > h + 0.6f + 1e-3f && b.first < h + 1.8f - 1e-3f) return false;
+            }
+        return true;
+    };
+    struct Node { int ix, iz; std::size_t k; };
+    std::queue<Node> q;
+    if (standable(0, 0, 0.f)) {
+        seen[first[0]] = 1;
+        q.push({0, 0, 0});
+    }
+    const int dxs[4] = {1, -1, 0, 0}, dzs[4] = {0, 0, 1, -1};
+    while (!q.empty()) {
+        const Node n = q.front();
+        q.pop();
+        const std::size_t c = static_cast<std::size_t>(n.iz) * nx + n.ix;
+        const float h = heights[c][n.k];
+        for (int d = 0; d < 4; ++d) {
+            const int jx = n.ix + dxs[d], jz = n.iz + dzs[d];
+            if (jx < 0 || jz < 0 || jx >= nx || jz >= nz) continue;
+            const std::size_t cj = static_cast<std::size_t>(jz) * nx + jx;
+            for (std::size_t k = 0; k < heights[cj].size(); ++k) {
+                if (seen[first[cj] + k] || std::fabs(heights[cj][k] - h) > 0.36f) continue;
+                if (!standable(jx, jz, heights[cj][k])) continue;
+                seen[first[cj] + k] = 1;
+                q.push({jx, jz, k});
+            }
+        }
+    }
+    const std::size_t boxes = lm.interior.indices.size() / 36; // every slab and every step is one box
     if (boxes == 0) return false;
     const std::size_t per = lm.interior.vertexCount() / boxes;
     for (std::size_t b = 0; b < boxes; ++b) {
-        float sx0 = 1e9f, sx1 = -1e9f, sz0 = 1e9f, sz1 = -1e9f;
+        float sx0 = 1e9f, sx1 = -1e9f, sz0 = 1e9f, sz1 = -1e9f, top = -1e9f;
         for (std::size_t i = b * per; i < (b + 1) * per; ++i) {
             const float* v = &lm.interior.vertices[i * 11];
             sx0 = std::min(sx0, v[0]); sx1 = std::max(sx1, v[0]); sz0 = std::min(sz0, v[2]); sz1 = std::max(sz1, v[2]);
+            top = std::max(top, v[1]);
         }
-        const int tx = static_cast<int>((0.5f * (sx0 + sx1) - bx0) / cs), tz = static_cast<int>((0.5f * (sz0 + sz1) - bz0) / cs);
-        if (!seen[static_cast<std::size_t>(tz) * nx + tx]) return false;
+        // reached when someone stands on this box's top within half a metre of its outline
+        int ix0, ix1, iz0, iz1;
+        cellRange(sx0 - 0.5f, sx1 + 0.5f, bx0, nx, ix0, ix1);
+        cellRange(sz0 - 0.5f, sz1 + 0.5f, bz0, nz, iz0, iz1);
+        bool hit = false;
+        for (int iz = iz0; iz <= iz1 && !hit; ++iz)
+            for (int ix = ix0; ix <= ix1 && !hit; ++ix) {
+                const std::size_t c = static_cast<std::size_t>(iz) * nx + ix;
+                for (std::size_t k = 0; k < heights[c].size(); ++k)
+                    if (seen[first[c] + k] && std::fabs(heights[c][k] - top) < 0.02f) { hit = true; break; }
+            }
+        if (!hit) {
+            std::fprintf(stderr, "  unreached slab/step: x %.2f..%.2f z %.2f..%.2f top %.2f\n", sx0, sx1, sz0, sz1, top);
+            if (std::getenv("LM_DEBUG")) {
+                const int cx = static_cast<int>((0.5f * (sx0 + sx1) - bx0) / cs), cz = static_cast<int>((0.5f * (sz0 + sz1) - bz0) / cs);
+                for (int dz = -1; dz <= 1; ++dz)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        for (const auto& bl : blockers[static_cast<std::size_t>(cz + dz) * nx + cx + dx])
+                            if (bl.second > top + 0.6f && bl.first < top + 1.8f) std::fprintf(stderr, "   blocker cell %d,%d: %.2f..%.2f\n", dx, dz, bl.first, bl.second);
+            }
+            return false;
+        }
     }
     return true;
 }
