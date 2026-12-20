@@ -312,6 +312,60 @@ const RoadPath* pathWithSpan(const RoadNetwork& net, const BridgeSpan** spanOut)
     return nullptr;
 }
 
+/// @brief A river between a high and a low shore: the deck rises/falls from anchor to anchor, so it meets the
+/// road at both heads (a flat deck at the higher shore left a step at the lower one), and the hillside is
+/// filled up to the deck height at each end.
+void testBridgeDeckFollowsShores() {
+    for (const float lowBank : {0.50f, 0.20f}) { // 1 m and 3 m lower than the high bank (heightScale 10)
+        const int g = 81;
+        FlatWorld w = flatWorld(g, 160.f, 10.f, 0.1f, 0.60f);
+        for (int z = 0; z < g; ++z)
+            for (int x = 0; x < g; ++x) {
+                if (x >= 40 && x <= 42) w.h[static_cast<std::size_t>(x) + g * z] = 0.02f; // narrow channel
+                else if (x > 42) w.h[static_cast<std::size_t>(x) + g * z] = lowBank;
+            }
+        w.in.sites = {{{-40.f, 0.f}, 0.9f, 0}, {{40.f, 0.f}, 0.9f, 1}};
+        RoadGenParams p;
+        p.seed = 9u;
+        RoadGenerator rg;
+        const RoadNetwork net = rg.generate(w.in, p);
+        const BridgeSpan* span = nullptr;
+        CHECK(pathWithSpan(net, &span) != nullptr);
+        if (!span) return;
+        CHECK(span->sloped);
+        const float drop = std::fabs(span->anchorA.y - span->anchorB.y);
+        CHECK(drop > 0.5f); // the two shores really differ
+        // both deck ends sit on their own shore (+7 cm), unless the grade cap lifted the lower end
+        const float cap = p.bridges.maxDeckGrade * span->span;
+        const float diff = std::fabs(span->deckA - span->deckB);
+        CHECK(diff <= cap + 1e-4f);
+        const bool aHigher = span->anchorA.y > span->anchorB.y;
+        const float high = aHigher ? span->deckA : span->deckB, highAnchor = aHigher ? span->anchorA.y : span->anchorB.y;
+        CHECK_NEAR(high, highAnchor + 0.07f, 1e-4f);
+        if (drop <= cap) {
+            CHECK_NEAR(span->deckA, span->anchorA.y + 0.07f, 1e-4f);
+            CHECK_NEAR(span->deckB, span->anchorB.y + 0.07f, 1e-4f);
+        } else {
+            CHECK_NEAR(diff, cap, 1e-4f); // steeper than allowed: capped
+        }
+        CHECK_NEAR(BridgeGenerator::deckHeightAt(*span, 0.f), span->deckA, 1e-5f);
+        CHECK_NEAR(BridgeGenerator::deckHeightAt(*span, 1.f), span->deckB, 1e-5f);
+        CHECK(BridgeGenerator::deckHeightAt(*span, 0.5f) >= std::min(span->deckA, span->deckB) - 1e-5f);
+        CHECK_NEAR(span->deckY, std::max(span->deckA, span->deckB), 1e-6f);
+        // the hillside at each head is filled up to ITS deck end (not to the other, higher one)
+        std::vector<float> carved = w.h;
+        rg.carveTerrain(carved, net, p);
+        const auto nearestCell = [&](const fuhgl::math::Vec3& a) {
+            const int x = static_cast<int>(std::lround((a.x / w.in.sizeX + 0.5f) * (g - 1)));
+            const int z = static_cast<int>(std::lround((a.z / w.in.sizeZ + 0.5f) * (g - 1)));
+            return static_cast<std::size_t>(x) + g * z;
+        };
+        const float endA = carved[nearestCell(span->anchorA)] * w.in.heightScale;
+        const float endB = carved[nearestCell(span->anchorB)] * w.in.heightScale;
+        CHECK(endA <= span->deckA + 0.35f && endB <= span->deckB + 0.35f);
+    }
+}
+
 void testBridgeSpansTypesAndGeometry() {
     // --- scenario A: narrow navigable river -> WoodBeam (Holzsteg) with clearance rise ---
     {
@@ -597,6 +651,7 @@ void runProceduralRoadgenTests() {
     testGenerateHierarchyAndBridge();
     testGenerateEmptyAndSingleSite();
     testBridgeSpansTypesAndGeometry();
+    testBridgeDeckFollowsShores();
     testRibbonQuality();
     testRoadEras();
 }

@@ -45,7 +45,7 @@ namespace fuhglgraphics::procedural {
 /// (any generator change that alters the world of existing params). Saved params
 /// (worldgen_json.hpp) record the version they were written with, so a loader can tell that a
 /// stored seed no longer reproduces the world it was made for.
-inline constexpr int kWorldVersion = 1;
+inline constexpr int kWorldVersion = 2; // 2: bridge decks follow both shores (2026-12-20)
 
 /// @brief Street surface material — selects slab color + uv scale in the generator; the app
 /// attaches the matching texture set (asphalt / cobblestone with POM parallax / paving stones /

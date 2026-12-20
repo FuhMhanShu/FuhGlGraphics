@@ -170,10 +170,12 @@ normal roads), the crossing becomes a bridge run:
    the algorithm walks outward to the first **stable shore point** above
    `waterLevelWorld + floodMargin` (Hochwasser-Abstand) — or, for a dry ravine, above
    `bankHeight − ravineDepth/2` — bounded by `maxAnchorSearch`. Those two points are the
-   **abutments (Widerlager)**; the arc distance between them is the **span**. The deck base is
-   `max(anchor heights, waterLevelWorld + deckClearance)`. When the river is **navigable**
+   **abutments (Widerlager)**; the arc distance between them is the **span**. The deck rises
+   linearly from anchor A to anchor B (each end at its own shore height `+ 0.07`, at least
+   `waterLevelWorld + deckClearance`; a very uneven pair is capped at `maxDeckGrade` and the lower end is lifted),
+   so the deck meets the road at both heads (up to world version 1 it was flat at the higher shore). When the river is **navigable**
    (`flow ≥ navigableFlow` at the run center) the deck middle is lifted by a **parabolic arch**
-   (`deckY + rise·4s(1−s)`, s ∈ [0,1] along the span) for the Durchfahrtshöhe.
+   (`lerp(deckA, deckB, s) + rise·4s(1−s)`, s ∈ [0,1] along the span) for the Durchfahrtshöhe.
 2. **Type selection** from span, tech level (`bridges.techLevel` — worldgen sets it to the
    average settlement importance = Wohlstand) and the local biome (resources):
    - span `< woodSpanMax` (10 m) and village/forest/low tech → **WoodBeam** (Holzsteg:

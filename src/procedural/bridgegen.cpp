@@ -284,9 +284,17 @@ std::vector<BridgeSpan> BridgeGenerator::analyzeRuns(const RoadPath& path, const
         const Vec3& pb = path.points[last];
         span.anchorA = {pa.x, heightWorld(in, pa.x, pa.z), pa.z};
         span.anchorB = {pb.x, heightWorld(in, pb.x, pb.z), pb.z};
-        // flat deck at the anchors, at least water + clearance above the water level
-        span.deckY = std::max(std::max(span.anchorA.y, span.anchorB.y),
-                              waterWorld + bp.deckClearance) + 0.07f;
+        // the deck meets the road at BOTH shores: it rises linearly from anchor A to anchor B (at least
+        // water + clearance above the water level). A very uneven pair of shores is capped at
+        // maxDeckGrade: the lower end is lifted and the hillside is filled up to it (blendShoreTerrain).
+        const float waterClear = waterWorld + bp.deckClearance;
+        span.deckA = std::max(span.anchorA.y, waterClear) + 0.07f;
+        span.deckB = std::max(span.anchorB.y, waterClear) + 0.07f;
+        const float maxDrop = std::max(bp.maxDeckGrade, 0.f) * std::max(span.span, 1.f);
+        if (span.deckA - span.deckB > maxDrop) span.deckB = span.deckA - maxDrop;
+        else if (span.deckB - span.deckA > maxDrop) span.deckA = span.deckB - maxDrop;
+        span.sloped = true;
+        span.deckY = std::max(span.deckA, span.deckB);
         // navigable river (high flow at the run center) -> parabolic clearance rise in the middle
         const Vec3& mid = path.points[(first + last) / 2];
         span.navigable = flowAt(in, mid.x, mid.z) >= bp.navigableFlow;
@@ -322,7 +330,8 @@ std::vector<BridgeSpan> BridgeGenerator::analyzeRuns(const RoadPath& path, const
 
 float BridgeGenerator::deckHeightAt(const BridgeSpan& span, float s) {
     const float u = clamp01(s);
-    return span.deckY + span.rise * 4.f * u * (1.f - u); // Parabel-Bogen (schiffbare Durchfahrt)
+    const float base = span.sloped ? span.deckA + (span.deckB - span.deckA) * u : span.deckY;
+    return base + span.rise * 4.f * u * (1.f - u); // Parabel-Bogen (schiffbare Durchfahrt)
 }
 
 void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadProp>& props,
@@ -709,7 +718,8 @@ void BridgeGenerator::blendShoreTerrain(std::vector<float>& heightmap, const Roa
         for (const BridgeSpan& span : path.spans) {
             for (int end = 0; end < 2; ++end) {
                 const Vec3& a = end == 0 ? span.anchorA : span.anchorB;
-                const float deckN = span.deckY * roadNorm; // deck approach height (normalized)
+                const float endDeck = !span.sloped ? span.deckY : (end == 0 ? span.deckA : span.deckB);
+                const float deckN = endDeck * roadNorm; // deck approach height at this shore (normalized)
                 const float u = clamp01(a.x / net.sizeX + 0.5f) * (gw - 1);
                 const float v = clamp01(a.z / net.sizeZ + 0.5f) * (gh - 1);
                 const int ccx = static_cast<int>(u), ccz = static_cast<int>(v);
