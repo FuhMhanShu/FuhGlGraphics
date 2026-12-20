@@ -1038,6 +1038,22 @@ void testTerrainPalette() {
             if (s[3] > 240 && s[0] < 10) CHECK(c.x > 0.6f && c.z > 0.6f); // snow cell: bright
         }
     CHECK(terrainAlbedoAt(w, -5, -5).x == terrainAlbedoAt(w, 0, 0).x);
+    // the era tints the grass: same terrain, other colour (Modern unchanged), world echoes the era
+    {
+        WorldGenParams pa = p;
+        pa.era = Era::Antique;
+        GeneratedWorld wa = generateWorld(pa);
+        CHECK(wa.era == Era::Antique && w.era == Era::Modern);
+        wa.era = Era::Modern; // compare the same cells with and without the era tint
+        GeneratedWorld wt = wa;
+        wt.era = Era::Antique;
+        int differs = 0;
+        for (int i = 0; i < wa.gridW; i += 5) {
+            const auto a = terrainAlbedoAt(wa, i, 7), t = terrainAlbedoAt(wt, i, 7);
+            if (a.x != t.x || a.y != t.y || a.z != t.z) ++differs;
+        }
+        CHECK(differs > 0);
+    }
     GeneratedWorld bare;
     bare.gridW = bare.gridH = 2;
     bare.heightmap = {0.f, 0.f, 1.f, 1.f};

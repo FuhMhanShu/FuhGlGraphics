@@ -383,6 +383,7 @@ struct GeneratedWorld {
     fuhgl::render::MeshData districts;     ///< voronoi district plates (empty when blocksPerDistrict == 0)
     RoadSurface roadSurface = RoadSurface::Asphalt; ///< echo of WorldGenParams::roadSurface (texture choice)
     bool wetRoads = false;                 ///< echo of WorldGenParams::wetRoads
+    Era era = Era::Modern;                 ///< echo of WorldGenParams::era (terrainAlbedoAt tints the ground by it)
 
     // --- placed objects ---
     std::vector<PlacedMesh> trees;         ///< landscape: G37 vegetation trees (branches+leaves merged; species/crown from the site environment)

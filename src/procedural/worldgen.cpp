@@ -614,6 +614,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
     w.heightScale = p.terrainHeight;
     w.roadSurface = p.roadSurface;
     w.wetRoads = p.wetRoads;
+    w.era = p.era;
     w.waterLevelWorld = p.waterLevel > 0.f ? p.waterLevel * p.terrainHeight : 0.f;
     w.heightmap.resize(static_cast<std::size_t>(g) * g);
     const float expo = std::max(0.05f, p.heightExponent);
