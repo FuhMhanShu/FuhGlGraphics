@@ -564,6 +564,30 @@ void testWalkable() {
     CHECK(houses == 60);
 }
 
+// Roof variety: town houses of a normal climate also get the barn-style gambrel roof; its mesh rises to the
+// stated height and its gable ends are closed (the roof, walls and trim stay finite and non-empty).
+void testGambrelRoof() {
+    HouseGenerator gen;
+    int counts[5] = {0, 0, 0, 0, 0};
+    for (unsigned seed = 1; seed <= 120; ++seed) {
+        HouseGenerator::Params p = HouseGenerator::randomParams(HouseStyle::Town, 12.f, seed);
+        p.floors = 2;
+        const HouseMesh hm = gen.generate(p);
+        ++counts[static_cast<int>(hm.spec.roofType)];
+        if (hm.spec.roofType != RoofType::Gambrel) continue;
+        CHECK(hm.roof.vertexCount() > 0 && hm.roof.indices.size() % 3 == 0);
+        float top = 0.f;
+        for (std::size_t i = 0; i < hm.roof.vertexCount(); ++i) {
+            for (int c = 0; c < 11; ++c) CHECK(std::isfinite(hm.roof.vertices[i * 11 + c]));
+            top = std::max(top, hm.roof.vertices[i * 11 + 1]);
+        }
+        CHECK(top > hm.spec.wallHeight + 0.8f * hm.spec.roofHeight);
+        CHECK(top < hm.spec.wallHeight + hm.spec.roofHeight + 0.5f);
+    }
+    CHECK(counts[static_cast<int>(RoofType::Gambrel)] > 0);
+    CHECK(counts[static_cast<int>(RoofType::Gable)] > 0 && counts[static_cast<int>(RoofType::Hipped)] > 0);
+}
+
 // Slots + fit-out switches: furniture slots are recorded whether or not the pieces are placed, doors and
 // windows can be left as bare openings, and the builders produce the parts for a later fit.
 void testSlotsAndFitOut() {
@@ -804,4 +828,5 @@ void runProceduralHouseTests() {
     testEraRules();
     testWalkable();
     testSlotsAndFitOut();
+    testGambrelRoof();
 }

@@ -16,7 +16,7 @@ density and era.
 `HouseGenerator::generate(Params)` returns a `HouseMesh` in local space (base at y = 0, front door
 towards +z):
 
-- **Styles**: `HouseStyle::Village | Town | Highrise`. Roof shapes `Gable | Shed | Hipped | Flat`;
+- **Styles**: `HouseStyle::Village | Town | Highrise`. Roof shapes `Gable | Shed | Hipped | Flat | Gambrel` (barn-style double pitch, town houses);
   features such as bay window, dormers, side annex, porch canopy, chimney, timber frame, balcony
   railing, solar panels, roof windows, ivy and stilts are chosen from seed and context.
 - **Context rules**: `Params::context` (a `BuildingContext`: climate, biome, humidity, wealth, density,

@@ -28,8 +28,8 @@ enum class HouseStyle { Village, Town, Highrise };
 
 // Era (historical rule layer): see era.hpp
 
-/// @brief Roof shape of a generated house.
-enum class RoofType { Gable = 0, Shed = 1, Hipped = 2, Flat = 3 };
+/// @brief Roof shape of a generated house. Gambrel = barn-style double-pitch roof (steep lower, shallow upper slope).
+enum class RoofType { Gable = 0, Shed = 1, Hipped = 2, Flat = 3, Gambrel = 4 };
 
 /// @brief Facade material — selects the geometry detail level and tells the app which
 /// texture/POM set to attach to the walls (brick = Backstein POM, plaster = Rauhputz,

@@ -191,6 +191,51 @@ fuhgl::render::MeshData gableRoof(float w, float d, float h, const fuhgl::math::
     return md;
 }
 
+/// @brief Gambrel (barn) roof: ridge along x like the gable roof, but every side has a steep lower and a shallow
+/// upper slope (knee at 55 % of the half depth, 62 % of the height). The gable ends are convex polygons.
+fuhgl::render::MeshData gambrelRoof(float w, float d, float h, const fuhgl::math::Vec3& col,
+                                    float overhang = 0.14f, fuhgl::render::MeshData* trim = nullptr,
+                                    fuhgl::render::MeshData* walls = nullptr,
+                                    const fuhgl::math::Vec3& trimCol = {0.3f, 0.2f, 0.12f},
+                                    const fuhgl::math::Vec3& wallCol = {0.8f, 0.8f, 0.8f}) {
+    using V = fuhgl::math::Vec3;
+    const float hw = w * 0.5f + overhang, hd = d * 0.5f + overhang;
+    const float th = 0.16f;
+    const float k = hd * 0.55f, h1 = h * 0.62f;
+    fuhgl::render::MeshData md;
+    addQuad(md, {-hw, 0.f, hd}, {hw, 0.f, hd}, {hw, h1, k}, {-hw, h1, k}, col);      // south, steep lower
+    addQuad(md, {-hw, h1, k}, {hw, h1, k}, {hw, h, 0.f}, {-hw, h, 0.f}, col);        // south, shallow upper
+    addQuad(md, {hw, 0.f, -hd}, {-hw, 0.f, -hd}, {-hw, h1, -k}, {hw, h1, -k}, col);  // north, steep lower
+    addQuad(md, {hw, h1, -k}, {-hw, h1, -k}, {-hw, h, 0.f}, {hw, h, 0.f}, col);      // north, shallow upper
+    // gable end polygon (convex) at x = s * xe: eave corners, knee points, ridge
+    const auto endPoly = [&](float xe, float zEave, float yEave, float yb, float kneeScale, fuhgl::render::MeshData& dst,
+                             const V& c, const V& out) {
+        const V v[7] = {{xe, yb, -zEave}, {xe, yb, zEave}, {xe, yEave, zEave}, {xe, h1 * kneeScale, k},
+                        {xe, h * kneeScale, 0.f}, {xe, h1 * kneeScale, -k}, {xe, yEave, -zEave}};
+        for (int i = 1; i < 6; ++i) addTriOut(dst, v[0], v[i], v[i + 1], out, c);
+    };
+    const float x = w * 0.5f, z = d * 0.5f;
+    // roof underside at the wall plane z = d/2 on the steep lower slope
+    const float ye = std::max(0.f, h1 * overhang / (hd - k) - th);
+    for (int s = -1; s <= 1; s += 2) {
+        const V out{static_cast<float>(s), 0.f, 0.f};
+        if (!walls) endPoly(s * hw, hd, 0.f, 0.f, 1.f, md, col, out);
+        else endPoly(s * x, z, ye, 0.f, (h - th) / h, *walls, wallCol, out);
+    }
+    roofSlabUnder(trim, {-hw, 0.f, hd}, {hw, 0.f, hd}, {hw, h1, k}, {-hw, h1, k}, th, trimCol);
+    roofSlabUnder(trim, {hw, 0.f, -hd}, {-hw, 0.f, -hd}, {-hw, h1, -k}, {hw, h1, -k}, th, trimCol);
+    roofEdgeBoard(trim, {-hw, 0.f, hd}, {hw, 0.f, hd}, {0.f, 0.f, 1.f}, th, trimCol);   // eave fascia
+    roofEdgeBoard(trim, {hw, 0.f, -hd}, {-hw, 0.f, -hd}, {0.f, 0.f, -1.f}, th, trimCol);
+    for (int s = -1; s <= 1; s += 2) { // verge boards along the broken rake
+        const V out{static_cast<float>(s), 0.f, 0.f};
+        roofEdgeBoard(trim, {s * hw, 0.f, hd}, {s * hw, h1, k}, out, th, trimCol);
+        roofEdgeBoard(trim, {s * hw, h1, k}, {s * hw, h, 0.f}, out, th, trimCol);
+        roofEdgeBoard(trim, {s * hw, h, 0.f}, {s * hw, h1, -k}, out, th, trimCol);
+        roofEdgeBoard(trim, {s * hw, h1, -k}, {s * hw, 0.f, -hd}, out, th, trimCol);
+    }
+    return md;
+}
+
 fuhgl::render::MeshData shedRoof(float w, float d, float h, const fuhgl::math::Vec3& col,
                                   float overhang = 0.14f, fuhgl::render::MeshData* trim = nullptr,
                                   fuhgl::render::MeshData* walls = nullptr,
@@ -1964,6 +2009,17 @@ HouseMesh HouseGenerator::generate(const Params& pIn) const {
         shiftY(ends, wallH);
         appendTransformed(hm.details, trim, fuhgl::math::translate({0.f, 0.f, 0.f}));
         appendTransformed(hm.walls, ends, fuhgl::math::translate({0.f, 0.f, 0.f}));
+    } else if (!antique && roofRoll < 0.84f && der.roofPitchMul <= 1.2f && p.style == HouseStyle::Town &&
+               p.context.wealth >= 0.3f) {
+        fuhgl::render::MeshData trim, ends;
+        hm.roof = gambrelRoof(w, d, roofH * 1.2f, pal.roof, oh, &trim, &ends, trimCol, pal.wall);
+        hm.spec.roofType = RoofType::Gambrel;
+        hm.spec.roofHeight = roofH * 1.2f;
+        shiftY(hm.roof, wallH);
+        shiftY(trim, wallH);
+        shiftY(ends, wallH);
+        appendTransformed(hm.details, trim, fuhgl::math::translate({0.f, 0.f, 0.f}));
+        appendTransformed(hm.walls, ends, fuhgl::math::translate({0.f, 0.f, 0.f}));
     } else {
         fuhgl::render::MeshData trim;
         hm.roof = hippedRoof(w, d, roofH, pal.roof, oh, &trim, trimCol);
@@ -2080,7 +2136,7 @@ HouseMesh HouseGenerator::generate(const Params& pIn) const {
         shiftY(bayRoof, 0.3f + bh);
         appendTransformed(hm.roof, bayRoof, fuhgl::math::translate({0.f, 0.f, d * 0.5f + bd * 0.5f}));
     }
-    if (rng.nextf() < 0.3f && hm.spec.roofType != RoofType::Shed) {
+    if (rng.nextf() < 0.3f && hm.spec.roofType != RoofType::Shed && hm.spec.roofType != RoofType::Gambrel) {
         // Dachgaube (dormer) on the front slope
         hm.spec.hasDormers = true;
         const float dw = 0.8f, dh = 1.0f, dd = 0.5f;

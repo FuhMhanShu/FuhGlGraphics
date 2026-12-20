@@ -12,6 +12,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - Every house is walkable down to a 1.9 m cabin (was 2.6 m); houses with two or more bedrooms get a bathroom (before, baths and storage rooms practically never appeared).
 - Furniture is built from crisp boxes instead of low-resolution CSG (tables, tubs and shelves came out empty, wardrobes sank into the floor) and is only placed where it fits its room without overlaps. New pieces: sofa, bedside table, toilet; the tub lies along the wall.
 - Slots for fitting out later: `Floorplan::furniture` (`FurnitureSlot`), `Params::fitDoors` / `fitWindows` / `furnish`, `HouseGenerator::buildDoor` / `buildWindow` / `buildFurniture` / `furnitureHalfExtents`. Defaults reproduce the previous houses apart from the furniture changes above.
+- New roof shape `RoofType::Gambrel` (barn-style double-pitch roof) for town houses of normal climate and some wealth.
 - The side annex and the garage are hollow and open at the front (a walkable shed / garage with a lintel and a rolled-up roller door) instead of solid blocks.
 - `kWorldVersion` is now **3** (houses of existing worlds differ). The golden hash is re-pinned (quantized `67c2df33e1228ea7`, exact `eb14d8665723207d`) and the bench hash in `ci.yml` / `raspberry-pi-5.yml` is now `f3a92e86cd592e02`.
 
