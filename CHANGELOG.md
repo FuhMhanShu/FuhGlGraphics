@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (editor: House tab)
+
+- World tab > **House**: build a single walkable house and put doors, windows and furniture into its slots one by one
+  or all at once (`WorldPanels::houseBuild/houseFit/houseFitAll`). Covered by `editor_smoke`, described in
+  `docs/editor/world-generation.md`.
+
 ### Changed (stairs in landmarks, world version 5)
 
 - Manor, school and palace (modern castle) have hollow upper storeys with zig-zag stairs (stairwell openings with

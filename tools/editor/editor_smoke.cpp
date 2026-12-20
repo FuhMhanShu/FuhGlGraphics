@@ -524,6 +524,16 @@ int main() {
         EXPECT(wp.lifeActive() && wp.lifeEntities() > 0); // ambient life runs on the generated world
         EXPECT(wp.populateWorld());
         EXPECT(command::findNodeByPath(doc.scene(), "world/world_life_2") != nullptr);
+        // house tab: build one house, fit parts into its slots, bad slots are refused
+        EXPECT(wp.houseBuild());
+        EXPECT(!wp.houseNode().empty() && wp.houseSlots(0) > 0 && wp.houseSlots(1) > 0 && wp.houseSlots(2) > 0);
+        EXPECT(command::findNodeByPath(doc.scene(), wp.houseNode()) != nullptr);
+        EXPECT(wp.houseFit(0, 0));
+        EXPECT(command::findNodeByPath(doc.scene(), wp.houseNode() + "/door_0") != nullptr);
+        EXPECT(!wp.houseFit(0, 9999));
+        EXPECT(wp.houseFit(2, 0, 7)); // swap the piece: sofa
+        EXPECT(wp.houseFitAll(1) == wp.houseSlots(1));
+        frames(app);
         // weather: add, change type + one parameter (undoable), remove
         EXPECT(doc.weatherSystem() == nullptr);
         EXPECT(wp.weatherAdd() && doc.weatherSystem() != nullptr);
