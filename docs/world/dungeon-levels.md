@@ -44,8 +44,9 @@ if (pg::generateDungeonLevel(params, level, &error)) {
 2. **Roles.** A BFS from the entrance gives each room its `depth`. The exit is
    the deepest room. Rooms of 2×2 cells become halls. Up to two 1×1 dead ends
    at depth ≥ 2 become vaults. The other rooms become halls, workshops,
-   chambers or storage rooms, chosen by a hashed roll. `roomTypes` then
-   replaces the role of single rooms (see below).
+   chambers or storage rooms, chosen by a hashed roll. `roomMix` can then turn
+   a share of the ordinary rooms into chapels, prisons and kitchens (see
+   below), and `roomTypes` replaces the role of single rooms.
 3. **Doors.** A passage gets a period door prop with probability `doorChance`.
    Passages into vaults and the exit always get one. The door sits in the wall
    of the deeper room, faces the corridor, and the wall opening is cut to the
@@ -115,7 +116,30 @@ if (pg::generateDungeonLevel(params, level, &error)) {
 | `ornate` | bool | Tiles, masonry, trims (false: plain slabs, about half the triangles) |
 | `furnish` | bool | Props and lights (false: architecture only) |
 | `ceilings` | bool | Ceiling slabs and hanging lights |
+| `roomMix` | `chapel`, `prison`, `kitchen`: 0–1 each | Share of the ordinary rooms that get the role (default 0 = none) |
+| `maxPerType` | 1–16 | Most rooms per mixed-in role (default 2) |
 | `roomTypes` | ≤ 1 per room | Role overrides `{room, type}` |
+
+### Chapels, prisons and kitchens (generator version 2)
+
+`roomMix` turns a share of the ordinary rooms (everything except the entrance
+and the exit) into three more roles. Each value is the share of those rooms,
+rounded to whole rooms and capped by `maxPerType`. With all values at 0
+(the default) nothing changes. The roles are chosen in the order chapel,
+prison, kitchen, and a room has one role only.
+
+| Role | Prefers | Furnishing (medieval) |
+| --- | --- | --- |
+| `chapel` | rooms of 2 cells or more | `altar` against a wall with two candles on it, pews (`bench`) in two columns facing the altar (more rows in larger rooms), a `lectern`, pricket stands, wall lights |
+| `prison` | deep dead ends | cell block along a wall without openings: `shackles` on the wall, bunks, a bucket, and `cell_grille` bar panels in front with a doorway of at least 1.15 m at the end; a guard table opposite. Passages into prisons always get a door |
+| `kitchen` | rooms next to a hall | `hearth` against a wall with a cauldron in front, a work table with small items and tools, a `chopping_block`, shelves, barrels and crates in the corners |
+
+The antique and modern eras use the same layouts with their own props (antique:
+`ara` as the altar, `krater` as the pot); only the medieval era has the bar
+panels, shackles, hearth and chopping block so far. Prison walls use the plain
+wall style of storage rooms and workshops. Mixed-in roles count as generated
+roles, so they are part of `topologyHash`; an override in `roomTypes` still
+wins over the mix.
 
 ### Room type overrides
 

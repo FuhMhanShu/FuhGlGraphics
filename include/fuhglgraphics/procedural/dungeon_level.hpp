@@ -7,6 +7,9 @@
 /// pilasters, door frames, column halls, stairs) and placements of the standalone
 /// period props (doors in the walls, furniture, containers, tools, lights) from
 /// medieval_props.hpp and period_props.hpp. CPU only, no GL, no engine/ECS types.
+/// Version 2 adds the room roles chapel, prison (cells with bar partitions) and
+/// kitchen, mixed in through DungeonLevelParams::roomMix (default: none, so a
+/// level without a mix is the same as in version 1).
 /// The classic single-room-size generator generateDungeon() is unchanged.
 ///
 /// Conventions: meters, Y up, floor top at y = 0. Meshes are world-space,
@@ -22,12 +25,12 @@
 
 namespace fuhglgraphics::procedural {
 
-inline constexpr unsigned kDungeonLevelGeneratorVersion = 1;
+inline constexpr unsigned kDungeonLevelGeneratorVersion = 2;
 
 /// Role of a room in the level graph. Stable order; append only.
-enum class DungeonRoomType { Entrance = 0, Exit, Hall, Chamber, Storage, Vault, Workshop };
-inline constexpr int kDungeonRoomTypeCount = 7;
-/// "entrance", "exit", "hall", "chamber", "storage", "vault", "workshop".
+enum class DungeonRoomType { Entrance = 0, Exit, Hall, Chamber, Storage, Vault, Workshop, Chapel, Prison, Kitchen };
+inline constexpr int kDungeonRoomTypeCount = 10;
+/// "entrance", "exit", "hall", "chamber", "storage", "vault", "workshop", "chapel", "prison", "kitchen".
 const char* dungeonRoomTypeName(DungeonRoomType type);
 
 /// Replaces the generated role of one room (furnishing, lights, trim and door
@@ -36,6 +39,16 @@ const char* dungeonRoomTypeName(DungeonRoomType type);
 struct DungeonRoomTypeOverride {
     unsigned room = 0;
     DungeonRoomType type = DungeonRoomType::Chamber;
+};
+
+/// How many of the ordinary rooms become the special roles. Each value is the share (0..1)
+/// of the eligible rooms (everything but entrance and exit) that gets the role; 0 = none.
+/// The count per role is capped by DungeonLevelParams::maxPerType. Chapels prefer large rooms,
+/// prisons deep dead ends, kitchens rooms next to a hall.
+struct DungeonRoomMix {
+    float chapel = 0;
+    float prison = 0;
+    float kitchen = 0;
 };
 
 struct DungeonLevelParams {
@@ -55,6 +68,8 @@ struct DungeonLevelParams {
     bool ornate = true;                 ///< tiles, masonry courses, pilasters, cornices, frames
     bool furnish = true;                ///< place furniture, containers, tools and lights
     bool ceilings = false;              ///< omit for isometric previews
+    DungeonRoomMix roomMix;             ///< shares 0..1 of chapels, prisons and kitchens (default: none)
+    int maxPerType = 2;                 ///< 1..16, most rooms per mixed-in role
     /// Room role overrides by room id (unique, at most one per room). They keep
     /// the room/portal graph and topologyHash; an id beyond the generated rooms
     /// fails the generation.

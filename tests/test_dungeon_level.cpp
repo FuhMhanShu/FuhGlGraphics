@@ -357,6 +357,113 @@ void roomTypeOverrides() {
     rejected({{target, DungeonRoomType::Hall}, {target, DungeonRoomType::Storage}});
     rejected({{target, static_cast<DungeonRoomType>(42)}});
 }
+
+std::size_t countOf(const DungeonLevel& d, DungeonRoomType t) {
+    return static_cast<std::size_t>(std::count_if(d.rooms.begin(), d.rooms.end(), [&](const DungeonLevelRoom& r) { return r.type == t; }));
+}
+std::size_t propsIn(const DungeonLevel& d, unsigned room, const std::string& id) {
+    return static_cast<std::size_t>(std::count_if(d.props.begin(), d.props.end(),
+                                                  [&](const DungeonPropPlacement& pl) { return pl.room == room && pl.assetId == id; }));
+}
+
+void roomMixes() {
+    // Default: no chapels, prisons or kitchens, and the level does not depend on the mix fields.
+    for (unsigned seed = 1; seed <= 6; ++seed) {
+        DungeonLevelParams p;
+        p.seed = seed; p.roomCount = 12;
+        DungeonLevel d;
+        CHECK(generateDungeonLevel(p, d));
+        for (DungeonRoomType t : {DungeonRoomType::Chapel, DungeonRoomType::Prison, DungeonRoomType::Kitchen}) CHECK(countOf(d, t) == 0);
+    }
+    int chapels = 0, prisons = 0, kitchens = 0, altars = 0, pews = 0, bars = 0, shackles = 0, hearths = 0, blocks = 0;
+    for (Era era : kEras) {
+        for (unsigned seed = 1; seed <= 8; ++seed) {
+            DungeonLevelParams p;
+            p.era = era; p.seed = seed; p.roomCount = 14; p.gridWidth = 6; p.gridDepth = 6;
+            p.roomMix = {1.f, 1.f, 1.f};
+            p.maxPerType = 2;
+            DungeonLevel d;
+            std::string error;
+            CHECK(generateDungeonLevel(p, d, &error));
+            checkLevel(p, d, seed <= 2);
+            // Each role: at most maxPerType rooms, never the entrance or exit.
+            for (DungeonRoomType t : {DungeonRoomType::Chapel, DungeonRoomType::Prison, DungeonRoomType::Kitchen}) {
+                CHECK(countOf(d, t) <= 2u);
+                CHECK(countOf(d, t) >= 1u);
+                for (const auto& r : d.rooms) if (r.type == t) CHECK(r.id != d.entrance && r.id != d.exit && r.generatedType == t);
+            }
+            chapels += static_cast<int>(countOf(d, DungeonRoomType::Chapel));
+            prisons += static_cast<int>(countOf(d, DungeonRoomType::Prison));
+            kitchens += static_cast<int>(countOf(d, DungeonRoomType::Kitchen));
+            DungeonLevel again;
+            CHECK(generateDungeonLevel(p, again) && again.contentHash == d.contentHash && again.topologyHash == d.topologyHash);
+            // Furnishing follows the roles (medieval specials; other eras use their own props).
+            if (era != Era::Medieval) continue;
+            for (const auto& r : d.rooms) {
+                if (r.type == DungeonRoomType::Chapel) {
+                    altars += static_cast<int>(propsIn(d, r.id, "medieval/furniture/altar"));
+                    pews += static_cast<int>(propsIn(d, r.id, "medieval/furniture/bench"));
+                }
+                if (r.type == DungeonRoomType::Prison) {
+                    bars += static_cast<int>(propsIn(d, r.id, "medieval/furniture/cell_grille"));
+                    shackles += static_cast<int>(propsIn(d, r.id, "medieval/tool/shackles"));
+                }
+                if (r.type == DungeonRoomType::Kitchen) {
+                    hearths += static_cast<int>(propsIn(d, r.id, "medieval/lighting/hearth"));
+                    blocks += static_cast<int>(propsIn(d, r.id, "medieval/furniture/chopping_block"));
+                }
+            }
+        }
+    }
+    CHECK(chapels >= 24 && prisons >= 24 && kitchens >= 24);
+    CHECK(altars >= 8 && pews >= 16);
+    CHECK(bars >= 6 && shackles >= 6);
+    CHECK(hearths >= 8 && blocks >= 4);
+    std::printf("room mix: chapels %d (altars %d, pews %d), prisons %d (bars %d, shackles %d), kitchens %d (hearths %d, blocks %d)\n",
+                chapels, altars, pews, prisons, bars, shackles, kitchens, hearths, blocks);
+
+    // The share and the cap: a small share rounds down, maxPerType limits the count.
+    DungeonLevelParams p;
+    p.seed = 3; p.roomCount = 16; p.gridWidth = 6; p.gridDepth = 6;
+    DungeonLevel base;
+    CHECK(generateDungeonLevel(p, base));
+    p.roomMix.chapel = .03f;
+    DungeonLevel none;
+    CHECK(generateDungeonLevel(p, none) && countOf(none, DungeonRoomType::Chapel) == 0 && none.contentHash == base.contentHash);
+    p.roomMix.chapel = 1.f; p.maxPerType = 1;
+    DungeonLevel one;
+    CHECK(generateDungeonLevel(p, one) && countOf(one, DungeonRoomType::Chapel) == 1 && one.topologyHash != base.topologyHash);
+    p.maxPerType = 5;
+    DungeonLevel five;
+    CHECK(generateDungeonLevel(p, five) && countOf(five, DungeonRoomType::Chapel) == 5);
+    // An explicit override beats the mix.
+    unsigned chapel = 0;
+    for (const auto& r : five.rooms) if (r.type == DungeonRoomType::Chapel) { chapel = r.id; break; }
+    p.roomTypes = {{chapel, DungeonRoomType::Vault}};
+    DungeonLevel over;
+    CHECK(generateDungeonLevel(p, over) && over.rooms[chapel].type == DungeonRoomType::Vault &&
+          over.rooms[chapel].generatedType == DungeonRoomType::Chapel && countOf(over, DungeonRoomType::Chapel) == 4);
+    checkLevel(p, over, false);
+    // The new roles are valid override targets too.
+    p.roomMix = {};
+    p.roomTypes = {{chapel, DungeonRoomType::Prison}};
+    DungeonLevel viaOverride;
+    CHECK(generateDungeonLevel(p, viaOverride) && viaOverride.rooms[chapel].type == DungeonRoomType::Prison);
+    checkLevel(p, viaOverride, false);
+    // Invalid mixes are rejected.
+    DungeonLevelParams ok;
+    DungeonLevel d;
+    auto rejects = [&](DungeonLevelParams q) {
+        std::string message;
+        CHECK(!generateDungeonLevel(q, d, &message) && !message.empty());
+    };
+    DungeonLevelParams q;
+    q = ok; q.roomMix.chapel = 1.5f; rejects(q);
+    q = ok; q.roomMix.prison = -.1f; rejects(q);
+    q = ok; q.roomMix.kitchen = std::numeric_limits<float>::quiet_NaN(); rejects(q);
+    q = ok; q.maxPerType = 0; rejects(q);
+    q = ok; q.maxPerType = 17; rejects(q);
+}
 void invalid() {
     DungeonLevelParams ok;
     DungeonLevel d;
@@ -401,6 +508,7 @@ int main() {
     eraIsASkin();
     options();
     roomTypeOverrides();
+    roomMixes();
     invalid();
     std::printf("dungeon_level: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
     return fuhglgraphicstest::failures() ? 1 : 0;

@@ -86,7 +86,8 @@ document each one, and `assetGenerators()` carries the range and one line per pa
 
 - `level.dungeon`: `era` (`modern|medieval|antique`), `gridWidth`, `gridDepth`, `roomCount`, `loops`,
   `largeRoomChance`, `cellSize`, `corridorLength`, `corridorWidth`, `wallHeight`, `wallThickness`, `portalHeight`,
-  `doorChance`, `ornate`, `furnish`, `ceilings`, `roomTypes` (a list, see below).
+  `doorChance`, `ornate`, `furnish`, `ceilings`, `mixChapel`, `mixPrison`, `mixKitchen` (shares 0..1 of rooms that
+  become chapels, prisons and kitchens), `maxPerType`, `roomTypes` (a list, see below).
 - `level.cave`: `era`, `chamberCount`, `loops`, `spacing`, `minRadius`, `maxRadius`, `heightVariation`,
   `terraceChance`, `wetness`, `stoneDensity`, `formations`, `furnish`, `cutawayHeight`, `voxelSize`,
   `shellThickness`, `river`, `crystals`, `mushrooms`, `drips`, `fog`.
@@ -104,7 +105,7 @@ The dungeon definition can set the role of single rooms after the generator chos
 "params": { "roomCount": 9, "roomTypes": [ {"room": 3, "type": "vault"}, {"room": 5, "type": "workshop"} ] }
 ```
 
-`type` is `hall`, `chamber`, `storage`, `vault` or `workshop`; the entrance (room 0) and the exit cannot be changed and
+`type` is `hall`, `chamber`, `storage`, `vault`, `workshop`, `chapel`, `prison` or `kitchen`; the entrance (room 0) and the exit cannot be changed and
 cannot become another room's role. Every entry has exactly the keys `room` and `type`, a room is listed at most once,
 and `room` must be below `roomCount`; the error names the entry (`params.roomTypes[1].room: room 2 is listed twice`).
 The room graph stays the same (`topologyHash`), furnishing, lights and doors follow the role

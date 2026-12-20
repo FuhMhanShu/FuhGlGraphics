@@ -158,6 +158,10 @@ std::vector<AssetParamSpec> dungeonParams() {
         bParam("ornate", true, "tiles, masonry courses, pilasters, cornices, door frames"),
         bParam("furnish", true, "place furniture, containers, tools and lights"),
         bParam("ceilings", false, "close the rooms with ceilings (off for isometric previews)"),
+        fParam("mixChapel", 0, 1, 0, "share of the ordinary rooms that become chapels (altar, pews, candles); 0 = none"),
+        fParam("mixPrison", 0, 1, 0, "share of the ordinary rooms that become prisons (cells with bars, bunks, shackles); 0 = none"),
+        fParam("mixKitchen", 0, 1, 0, "share of the ordinary rooms that become kitchens (hearth, work table, shelves); 0 = none"),
+        iParam("maxPerType", 1, 16, 2, "most chapels, prisons and kitchens each (the mix shares are capped by this)"),
         roomRolesParam(),
     };
 }
@@ -580,6 +584,10 @@ bool generateAsset(const AssetDefinition& def, DungeonLevel& out, std::string* e
     p.ornate = r.at("ornate").asBool();
     p.furnish = r.at("furnish").asBool();
     p.ceilings = r.at("ceilings").asBool();
+    p.roomMix.chapel = fv(r, "mixChapel");
+    p.roomMix.prison = fv(r, "mixPrison");
+    p.roomMix.kitchen = fv(r, "mixKitchen");
+    p.maxPerType = r.at("maxPerType").asInt();
     for (const Json& o : r.at("roomTypes").arr) {
         DungeonRoomTypeOverride ov;
         ov.room = static_cast<unsigned>(o.at("room").asInt());

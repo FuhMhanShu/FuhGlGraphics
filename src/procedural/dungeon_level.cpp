@@ -93,7 +93,8 @@ void appendMeshes(const Builder& b, MeshData& out) {
 /// Period prop kinds by role (values of the era's kind enum).
 struct EraCatalog {
     std::vector<int> table, seat, lounge, bed, store, chest, bulk, small, tools, work, surfaceLight, floorLight,
-        wallLight, hangLight, doors, floorDoor, throne;
+        wallLight, hangLight, doors, floorDoor, throne,
+        altar, pulpit, hearth, chopBlock, shackles, cellGrille, pot; ///< chapel, prison and kitchen specials (may be empty)
 };
 const EraCatalog& catalog(Era era) {
     using MK = MedievalPropKind;
@@ -106,14 +107,17 @@ const EraCatalog& catalog(Era era) {
         L({I(MK::Shelf), I(MK::Lectern)}), L({I(MK::Chest)}), L({I(MK::Barrel), I(MK::Crate), I(MK::Sack), I(MK::Cauldron)}),
         L({I(MK::Bucket)}), L({I(MK::Hammer), I(MK::Axe), I(MK::Pitchfork), I(MK::Shovel), I(MK::Scythe)}),
         L({I(MK::Anvil), I(MK::Grindstone)}), L({I(MK::Candlestick), I(MK::Lantern)}), L({I(MK::Brazier), I(MK::PricketStand)}), L({I(MK::WallTorch)}), L({I(MK::Chandelier)}),
-        L({I(MK::PlankDoor), I(MK::ArchedDoor), I(MK::Portcullis)}), L({I(MK::Trapdoor)}), L({})};
+        L({I(MK::PlankDoor), I(MK::ArchedDoor), I(MK::Portcullis)}), L({I(MK::Trapdoor)}), L({}),
+        L({I(MK::Altar)}), L({I(MK::Lectern)}), L({I(MK::Hearth)}), L({I(MK::ChoppingBlock)}), L({I(MK::Shackles)}),
+        L({I(MK::CellGrille)}), L({I(MK::Cauldron)})};
     static const EraCatalog antique{
         L({I(AK::TripodTable), I(AK::Cartibulum)}), L({I(AK::Klismos), I(AK::SellaCurulis)}), L({I(AK::Kline)}), L({I(AK::Kline)}),
         L({I(AK::Armarium)}), L({I(AK::Arca)}), L({I(AK::Pithos), I(AK::Amphora), I(AK::Basket), I(AK::Krater)}),
         L({I(AK::Hydria), I(AK::Libra)}), L({I(AK::Sickle), I(AK::Dolabra), I(AK::Hoe), I(AK::Trident)}), L({I(AK::Quern)}),
         L({I(AK::OilLamp), I(AK::Laterna)}), L({I(AK::Candelabrum), I(AK::TripodBrazier)}), L({I(AK::LampBracket)}),
         L({I(AK::Polycandelon)}), L({I(AK::PanelDoor), I(AK::LatticeGate), I(AK::TempleDoor)}), L({I(AK::Hatch)}),
-        L({I(AK::Throne)})};
+        L({I(AK::Throne)}),
+        L({I(AK::Ara)}), L({}), L({}), L({}), L({}), L({}), L({I(AK::Krater)})};
     static const EraCatalog modern{
         L({I(OK::Desk)}), L({I(OK::OfficeChair), I(OK::BarStool)}), L({I(OK::Sofa)}), L({I(OK::Bed)}),
         L({I(OK::Bookcase), I(OK::FilingCabinet)}), L({I(OK::Toolbox)}),
@@ -122,7 +126,8 @@ const EraCatalog& catalog(Era era) {
         L({I(OK::StepLadder), I(OK::Wheelbarrow)}),
         L({I(OK::DeskLamp)}), L({I(OK::FloorLamp), I(OK::WorkLight)}), L({I(OK::WallSconce)}),
         L({I(OK::PendantLamp)}), L({I(OK::FlushDoor), I(OK::GlassDoor), I(OK::SlidingDoor)}), L({I(OK::FloorHatch)}),
-        L({})};
+        L({}),
+        L({}), L({}), L({}), L({}), L({}), L({}), L({})};
 #undef I
     return era == Era::Antique ? antique : era == Era::Modern ? modern : medieval;
 }
@@ -186,6 +191,9 @@ bool validParams(const DungeonLevelParams& p) {
     if (!inRange(p.largeRoomChance, 0, 1) || !inRange(p.cellSize, 6, 20) || !inRange(p.corridorLength, 1, 4) ||
         !inRange(p.corridorWidth, 1.2f, 3) || !inRange(p.wallHeight, 3, 8) || !inRange(p.wallThickness, .2f, 1) ||
         !inRange(p.portalHeight, 2, p.wallHeight - .3f) || !inRange(p.doorChance, 0, 1))
+        return false;
+    if (!inRange(p.roomMix.chapel, 0, 1) || !inRange(p.roomMix.prison, 0, 1) || !inRange(p.roomMix.kitchen, 0, 1) ||
+        p.maxPerType < 1 || p.maxPerType > 16)
         return false;
     // Interior of a single-cell room must keep room for stairs and furniture.
     return p.cellSize - p.corridorLength - 2 * p.wallThickness >= 4.f &&
@@ -361,7 +369,8 @@ void planDoors(Ctx& c, std::vector<PortalPlan>& plans) {
         const bool intoB = rb.depth >= ra.depth;
         const unsigned owner = intoB ? q.b : q.a;
         const auto ownerType = c.rooms[owner].room.type;
-        const bool forced = ownerType == DungeonRoomType::Vault || ownerType == DungeonRoomType::Exit;
+        const bool forced = ownerType == DungeonRoomType::Vault || ownerType == DungeonRoomType::Exit ||
+                            ownerType == DungeonRoomType::Prison;
         const float roll = hashf(p.seed, 101, portal.id);
         Opening plainA, plainB;
         if (p.furnish && (forced || roll < p.doorChance) && !cat.doors.empty()) {
@@ -487,7 +496,8 @@ private:
     // ---------------- materials per era / room
     bool concrete(const RoomPlan& r) const {
         const auto t = r.room.type;
-        return t == DungeonRoomType::Storage || t == DungeonRoomType::Workshop || t == DungeonRoomType::Vault;
+        return t == DungeonRoomType::Storage || t == DungeonRoomType::Workshop || t == DungeonRoomType::Vault ||
+               t == DungeonRoomType::Prison;
     }
     Vec3 dyeFor(M m, Vec3 target) const {
         const Vec3 b = kMaterials[static_cast<int>(m)].color;
@@ -1041,6 +1051,9 @@ public:
             case DungeonRoomType::Storage: storage(r); break;
             case DungeonRoomType::Vault: vault(r); break;
             case DungeonRoomType::Workshop: workshop(r); break;
+            case DungeonRoomType::Chapel: chapel(r); break;
+            case DungeonRoomType::Prison: prison(r); break;
+            case DungeonRoomType::Kitchen: kitchen(r); break;
             }
             fill(r);
             ensureLight(r);
@@ -1253,7 +1266,12 @@ private:
         for (int i = 0; i < extra; ++i) {
             const unsigned k = static_cast<unsigned>(i) * 8u;
             const int corner = static_cast<int>(hashf(p.seed, 810u + k, r.room.id) * 4.f) & 3;
-            if (t == DungeonRoomType::Hall || t == DungeonRoomType::Chamber) {
+            if (t == DungeonRoomType::Chapel || t == DungeonRoomType::Prison) {
+                // Bigger chapels and prisons get light, not clutter (pews and cells scale in their own routines).
+                lightNearWall(r);
+                continue;
+            }
+            if (t == DungeonRoomType::Hall || t == DungeonRoomType::Chamber || t == DungeonRoomType::Kitchen) {
                 const Vec3 anchor{r.inner.x0 + (r.inner.x1 - r.inner.x0) * (.2f + .6f * hashf(p.seed, 811u + k, r.room.id)), 0,
                                   r.inner.z0 + (r.inner.z1 - r.inner.z0) * (.2f + .6f * hashf(p.seed, 812u + k, r.room.id))};
                 const int table = centered(r, pick(cat.table, r, 60u + k), anchor, longYaw(r), .9f);
@@ -1366,6 +1384,144 @@ private:
         if (hashf(p.seed, 808, r.room.id) < .4f) centered(r, pick(cat.floorDoor, r, 47), r.room.center, 0, .3f);
         lightNearWall(r);
     }
+
+    // ---- PA-1b v2: chapel, prison and kitchen
+    /// First choice, or the fallback list when the era has no special prop for it.
+    int pickOr(const std::vector<int>& primary, const std::vector<int>& fallback, const RoomPlan& r, unsigned salt) {
+        return primary.empty() ? pick(fallback, r, salt) : pick(primary, r, salt);
+    }
+    /// One exact spot (no search): returns the placement index or -1.
+    int placeAt(RoomPlan& r, int kind, Vec3 pos, float yaw, float margin = .05f) {
+        if (kind < 0) return -1;
+        auto pl = makePlacement(p.era, kind, nextSeed(r));
+        const PropInfo info = propInfo(pl);
+        if (!info.ok) return -1;
+        pl.position = pos; pl.yaw = yaw;
+        if (!freeAt(r, placedBox(info.bounds, pl.position, pl.yaw), margin)) return -1;
+        return commit(r, pl, info);
+    }
+    /// Against one given wall side near tangent offset u0 (tries u0, then both ways in 0.2 m steps).
+    int againstSide(RoomPlan& r, int s, int kind, float u0, float y = 0, float gap = .03f, bool mount = false) {
+        if (kind < 0) return -1;
+        auto pl = makePlacement(p.era, kind, nextSeed(r));
+        const PropInfo info = propInfo(pl);
+        if (!info.ok) return -1;
+        const auto& side = r.sides[static_cast<std::size_t>(s)];
+        const Vec3 inward = side.normal * -1.f;
+        const float halfLen = s < 2 ? (r.inner.z1 - r.inner.z0) * .5f : (r.inner.x1 - r.inner.x0) * .5f;
+        const float faceDist = s < 2 ? (r.inner.x1 - r.inner.x0) * .5f : (r.inner.z1 - r.inner.z0) * .5f;
+        const float back = mount ? 0.f : -info.bounds.minimum.z;
+        pl.yaw = yawFacing(inward);
+        for (int k = 0; k < 30; ++k) {
+            const float u = u0 + ((k % 2) ? 1.f : -1.f) * .2f * static_cast<float>((k + 1) / 2);
+            if (std::fabs(u) > halfLen) continue;
+            const Vec3 face = r.room.center + side.tangent * u + side.normal * faceDist;
+            pl.position = face + inward * (back + gap) + Vec3{0, y, 0};
+            if (freeAt(r, placedBox(info.bounds, pl.position, pl.yaw), .08f)) return commit(r, pl, info);
+        }
+        return -1;
+    }
+
+    void chapel(RoomPlan& r) {
+        const int altar = againstWall(r, pickOr(cat.altar, cat.store, r, 70u));
+        if (altar >= 0) {
+            const DungeonPropPlacement a = c.out.props[static_cast<std::size_t>(altar)];
+            const Vec3 fwd = rotateYaw({0, 0, 1}, a.yaw), right = rotateYaw({1, 0, 0}, a.yaw);
+            onSurface(r, pick(cat.surfaceLight, r, 71u), altar, -.6f);
+            onSurface(r, pick(cat.surfaceLight, r, 72u), altar, .6f);
+            // Pews in two columns facing the altar; larger chapels get more rows.
+            // Half the altar's extent along its facing direction (box projection), then the first pew row.
+            const float apse = .5f * (std::fabs(fwd.x) * (a.footprint.maximum.x - a.footprint.minimum.x) +
+                                      std::fabs(fwd.z) * (a.footprint.maximum.z - a.footprint.minimum.z));
+            const int rows = 2 + r.room.cellsX * r.room.cellsZ;
+            for (int row = 0; row < rows; ++row)
+                for (float col : {-1.f, 1.f})
+                    placeAt(r, pick(cat.lounge, r, 73u + static_cast<unsigned>(row)),
+                            a.position + fwd * (apse + 1.5f + 1.05f * static_cast<float>(row)) + right * (col * 1.1f), a.yaw + kPi);
+            // Reading desk beside the altar.
+            placeAt(r, pickOr(cat.pulpit, cat.store, r, 79u), a.position + fwd * 1.1f + right * 1.7f, a.yaw + kPi, .1f);
+        }
+        lightNearWall(r);
+        lightNearWall(r);
+        const int corner = static_cast<int>(hashf(p.seed, 820, r.room.id) * 4.f) & 3;
+        nearCorner(r, pick(cat.floorLight, r, 74u), corner, 0);
+        nearCorner(r, pick(cat.floorLight, r, 75u), (corner + 3) & 3, 0);
+        hanging(r, r.room.center);
+    }
+
+    void prison(RoomPlan& r) {
+        // Cell block along a wall without openings: bunks and shackles at the wall, bars in front.
+        const int rot = static_cast<int>(hashf(p.seed, 830, r.room.id) * 4.f) & 3;
+        int s = -1;
+        for (int k = 0; k < 4 && s < 0; ++k) {
+            const int cand = (k + rot) & 3;
+            if (r.sides[static_cast<std::size_t>(cand)].openings.empty()) s = cand;
+        }
+        if (s >= 0) {
+            const auto& side = r.sides[static_cast<std::size_t>(s)];
+            const float halfLen = s < 2 ? (r.inner.z1 - r.inner.z0) * .5f : (r.inner.x1 - r.inner.x0) * .5f;
+            const float faceDist = s < 2 ? (r.inner.x1 - r.inner.x0) * .5f : (r.inner.z1 - r.inner.z0) * .5f;
+            const Vec3 wallFace = r.room.center + side.normal * faceDist;
+            std::vector<int> inside;
+            inside.push_back(againstSide(r, s, pick(cat.shackles, r, 80u), -halfLen + 1.f, .45f, .03f, true));
+            inside.push_back(againstSide(r, s, pick(cat.bed, r, 81u), -halfLen * .35f));
+            inside.push_back(againstSide(r, s, pick(cat.bed, r, 82u), halfLen * .15f));
+            inside.push_back(againstSide(r, s, pick(cat.small, r, 83u), -halfLen + .45f));
+            // How deep the cell furniture reaches into the room decides where the bars stand.
+            float reach = 0;
+            for (int i : inside) {
+                if (i < 0) continue;
+                const auto& fp = c.out.props[static_cast<std::size_t>(i)].footprint;
+                const Vec3 far = {s < 2 ? (s == 0 ? fp.minimum.x : fp.maximum.x) : 0.f, 0,
+                                  s < 2 ? 0.f : (s == 2 ? fp.minimum.z : fp.maximum.z)};
+                reach = std::max(reach, std::fabs(fuhgl::math::dot(far - wallFace, side.normal)));
+            }
+            const float strip = std::max(2.2f, reach + .4f);
+            if (!cat.cellGrille.empty() && strip < faceDist * 2.f - 2.2f) {
+                // Bar panels leave a doorway of at least 1.15 m at the far end of the wall.
+                const int kind = cat.cellGrille.front();
+                auto probe = makePlacement(p.era, kind, 1);
+                const PropInfo info = propInfo(probe);
+                const float w = info.ok ? info.bounds.maximum.x - info.bounds.minimum.x : 2.2f;
+                const Vec3 inward = side.normal * -1.f;
+                for (int k = 0;; ++k) {
+                    const float u = -halfLen + .1f + w * (static_cast<float>(k) + .5f);
+                    if (u + w * .5f > halfLen - 1.15f) break;
+                    placeAt(r, kind, r.room.center + side.tangent * u + side.normal * (faceDist - strip), yawFacing(inward), .02f);
+                }
+            }
+        }
+        // Guard post on the opposite side of the room.
+        const int table = centered(r, pick(cat.table, r, 84u), r.room.center, longYaw(r), .7f);
+        seatsAround(r, table, 1, true);
+        onSurface(r, pick(cat.surfaceLight, r, 85u), table, .4f);
+        againstWall(r, pick(cat.chest, r, 86u));
+        lightNearWall(r);
+        lightNearWall(r);
+        hanging(r, r.room.center);
+    }
+
+    void kitchen(RoomPlan& r) {
+        const int hearthKind = pick(cat.hearth, r, 90u);
+        const int hearth = hearthKind >= 0 ? againstWall(r, hearthKind) : againstWall(r, pick(cat.floorLight, r, 91u), 0, .25f);
+        if (hearth >= 0) {
+            const DungeonPropPlacement h = c.out.props[static_cast<std::size_t>(hearth)];
+            const Vec3 fwd = rotateYaw({0, 0, 1}, h.yaw);
+            placeAt(r, pickOr(cat.pot, cat.bulk, r, 92u), h.position + fwd * 1.15f, 0.f, .02f);
+        }
+        const int table = centered(r, pick(cat.table, r, 93u), r.room.center, longYaw(r), .8f);
+        onSurface(r, pick(cat.small, r, 94u), table, -.45f);
+        onSurface(r, pick(cat.tools, r, 95u), table, .35f);
+        onSurface(r, pick(cat.surfaceLight, r, 96u), table, 0.f);
+        centered(r, pick(cat.chopBlock, r, 97u), r.room.center + Vec3{longYaw(r) == 0.f ? 0.f : 1.3f, 0, longYaw(r) == 0.f ? 1.3f : 0.f}, 0.f, .2f);
+        againstWall(r, pick(cat.store, r, 98u));
+        againstWall(r, pick(cat.store, r, 99u));
+        const int corner = static_cast<int>(hashf(p.seed, 840, r.room.id) * 4.f) & 3;
+        for (int i = 0; i < 3; ++i) nearCorner(r, pick(cat.bulk, r, 100u + static_cast<unsigned>(i)), (corner + i) & 3);
+        nearCorner(r, pick(cat.small, r, 104u), corner);
+        nearCorner(r, pick(cat.tools, r, 105u), (corner + 2) & 3, 2.f);
+        lightNearWall(r);
+    }
 };
 
 std::uint64_t fnv(std::uint64_t h, const void* data, std::size_t size) {
@@ -1394,6 +1550,9 @@ const char* dungeonRoomTypeName(DungeonRoomType type) {
     case DungeonRoomType::Storage: return "storage";
     case DungeonRoomType::Vault: return "vault";
     case DungeonRoomType::Workshop: return "workshop";
+    case DungeonRoomType::Chapel: return "chapel";
+    case DungeonRoomType::Prison: return "prison";
+    case DungeonRoomType::Kitchen: return "kitchen";
     }
     return nullptr;
 }
@@ -1477,6 +1636,40 @@ bool generateDungeonLevel(const DungeonLevelParams& params, DungeonLevel& result
             else if (area == 2) room.type = roll < .55f ? DungeonRoomType::Hall : DungeonRoomType::Workshop;
             else room.type = roll < .4f ? DungeonRoomType::Chamber : roll < .7f ? DungeonRoomType::Storage : DungeonRoomType::Workshop;
             room.generatedType = room.type;
+        }
+        // Mixed-in roles: each takes its best-scoring share of the ordinary rooms. All zeros: nothing changes.
+        {
+            int maxDepth = 1;
+            for (std::size_t i = 0; i < n; ++i) maxDepth = std::max(maxDepth, depth[i]);
+            std::vector<unsigned> eligible;
+            for (std::size_t i = 1; i < n; ++i) if (i != far) eligible.push_back(static_cast<unsigned>(i));
+            struct Role { DungeonRoomType type; float share; unsigned salt; };
+            for (const Role role : {Role{DungeonRoomType::Chapel, p.roomMix.chapel, 910u},
+                                    Role{DungeonRoomType::Prison, p.roomMix.prison, 920u},
+                                    Role{DungeonRoomType::Kitchen, p.roomMix.kitchen, 930u}}) {
+                const int count = std::min(p.maxPerType,
+                                           static_cast<int>(std::lround(role.share * static_cast<float>(eligible.size()))));
+                if (count <= 0 || eligible.empty()) continue;
+                std::vector<std::pair<float, unsigned>> scored;
+                for (const unsigned id : eligible) {
+                    const auto& room = c.rooms[id].room;
+                    float score = hashf(p.seed, role.salt, id);
+                    if (role.type == DungeonRoomType::Chapel && room.cellsX * room.cellsZ >= 2) score += .6f;
+                    if (role.type == DungeonRoomType::Prison)
+                        score += .5f * static_cast<float>(depth[id]) / static_cast<float>(maxDepth) + (adj[id].size() == 1 ? .3f : 0.f);
+                    if (role.type == DungeonRoomType::Kitchen)
+                        for (const unsigned nb : adj[id]) if (c.rooms[nb].room.type == DungeonRoomType::Hall) { score += .5f; break; }
+                    scored.push_back({-score, id});
+                }
+                std::sort(scored.begin(), scored.end());
+                for (int k = 0; k < count && k < static_cast<int>(scored.size()); ++k) {
+                    c.rooms[scored[static_cast<std::size_t>(k)].second].room.type = role.type;
+                    c.rooms[scored[static_cast<std::size_t>(k)].second].room.generatedType = role.type;
+                }
+                eligible.erase(std::remove_if(eligible.begin(), eligible.end(),
+                                              [&](unsigned id) { return c.rooms[id].room.type == role.type; }),
+                               eligible.end());
+            }
         }
         std::vector<bool> overridden(n, false);
         for (const auto& o : p.roomTypes) {

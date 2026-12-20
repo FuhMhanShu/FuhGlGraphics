@@ -98,8 +98,9 @@ void catalogShape() {
             }
             continue;
         }
-        CHECK(info.kinds.size() == 30);
-        CHECK(std::set<std::string>(info.kinds.begin(), info.kinds.end()).size() == 30); // unique kind keys
+        const std::size_t expectedKinds = info.id == "prop.medieval" ? static_cast<std::size_t>(kMedievalPropKindCount) : 30u;
+        CHECK(info.kinds.size() == expectedKinds);
+        CHECK(std::set<std::string>(info.kinds.begin(), info.kinds.end()).size() == expectedKinds); // unique kind keys
         CHECK(info.params.size() == 7);
         for (const AssetParamSpec& s : info.params) {
             CHECK(!s.key.empty() && !s.doc.empty());
@@ -360,7 +361,7 @@ void levelsMatchTheGenerators() {
     CHECK(a.contentHash == b.contentHash && a.contentHash == c.contentHash);
     CHECK(a.rooms.size() == 5 && a.props.empty());
     CHECK(assetInstanceKey(dd) != assetInstanceKey(d2));
-    CHECK(assetInstanceKey(dd).rfind("level.dungeon:level@v1#", 0) == 0);
+    CHECK(assetInstanceKey(dd).rfind("level.dungeon:level@v" + std::to_string(kDungeonLevelGeneratorVersion) + "#", 0) == 0);
 
     // cave: coarse and small, to keep the test fast
     AssetDefinition cd = def("level.cave", "level", 7u);
@@ -528,7 +529,7 @@ void roomRoleOverrides() {
     // the catalog lists the parameter for the editor and the MCP tools
     bool listed = false;
     for (const AssetParamSpec& sp : findAssetGenerator("level.dungeon")->params)
-        if (sp.key == "roomTypes") listed = sp.type == AssetParamSpec::Type::RoomRoles && sp.values.size() == 5 && sp.max == 64;
+        if (sp.key == "roomTypes") listed = sp.type == AssetParamSpec::Type::RoomRoles && sp.values.size() == static_cast<std::size_t>(kDungeonRoomTypeCount - 2) && sp.max == 64;
     CHECK(listed);
 }
 
