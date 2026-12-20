@@ -12,6 +12,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - World tab > **House**: build a single walkable house and put doors, windows and furniture into its slots one by one
   or all at once (`WorldPanels::houseBuild/houseFit/houseFitAll`). Covered by `editor_smoke`, described in
   `docs/editor/world-generation.md`.
+### Changed (stairs in landmarks, world version 5)
+
+- Manor, school and palace (modern castle) have hollow upper storeys with zig-zag stairs (stairwell openings with
+  head room); temple front stair and basilica porch steps are climbable; the manor cornice is a ring instead of a
+  closed block. `kWorldVersion = 5` (worlds with such landmarks change; golden hashes unchanged). The landmark
+  walkability test is now 3D (standing heights, steps, head room) and also reaches every upper floor and step.
 
 ### Added (single houses: procedural_house + house_fit)
 

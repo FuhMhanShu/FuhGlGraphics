@@ -231,11 +231,35 @@ void windowRow(MeshData& md, float x0, float x1, float z, float y, float ww, flo
 /// world coordinate along the wall (x for sides 0/1, z for 2/3), `height` is measured from the floor.
 struct Doorway { int side; float center, width, height; };
 
+/// A rectangular opening (stairwell) in a floor or ceiling slab, in world x/z.
+struct Hole { float x0, x1, z0, z1; };
+
+/// Axis-aligned slab [x0,x1] x [z0,z1] from yBot to yTop with an optional rectangular opening: one box without a
+/// hole, otherwise four boxes around it.
+void slabBox(MeshData& md, float x0, float x1, float z0, float z1, float yBot, float yTop, const Vec3& col, const Hole* hole) {
+    auto put = [&](float ax0, float ax1, float az0, float az1) {
+        if (ax1 - ax0 < 0.01f || az1 - az0 < 0.01f) return;
+        box(md, {(ax1 - ax0) * 0.5f, (yTop - yBot) * 0.5f, (az1 - az0) * 0.5f},
+            {(ax0 + ax1) * 0.5f, (yTop + yBot) * 0.5f, (az0 + az1) * 0.5f}, col);
+    };
+    if (!hole) {
+        put(x0, x1, z0, z1);
+        return;
+    }
+    const float hx0 = std::max(x0, hole->x0), hx1 = std::min(x1, hole->x1);
+    const float hz0 = std::max(z0, hole->z0), hz1 = std::min(z1, hole->z1);
+    put(x0, hx0, z0, z1);
+    put(hx1, x1, z0, z1);
+    put(hx0, hx1, z0, hz0);
+    put(hx0, hx1, hz1, z1);
+}
+
 /// Hollow, walkable room: four walls of thickness `t` from floor `y0` to `y1` (with the doorways cut
 /// through, lintels above them), a floor slab in `lm.interior` and an optional ceiling (`ceilY` > 0,
 /// a slab just below that height). The wall faces inside are the box faces, so no extra inner mesh.
 void hollowRoom(LandmarkMesh& lm, float x0, float x1, float z0, float z1, float y0, float y1, float t,
-                const Vec3& wallCol, const Vec3& floorCol, float ceilY, const std::vector<Doorway>& doors) {
+                const Vec3& wallCol, const Vec3& floorCol, float ceilY, const std::vector<Doorway>& doors,
+                const Hole* floorHole = nullptr, const Hole* ceilHole = nullptr) {
     auto run = [&](int side, float a0, float a1, float fixed, bool alongX) {
         // collect the doorways of this side, sorted, then fill the gaps and the lintels
         std::vector<Doorway> ds;
@@ -261,9 +285,81 @@ void hollowRoom(LandmarkMesh& lm, float x0, float x1, float z0, float z1, float 
     run(1, x0, x1, z0 + t * 0.5f, true);
     run(2, z0 + t, z1 - t, x1 - t * 0.5f, false);
     run(3, z0 + t, z1 - t, x0 + t * 0.5f, false);
-    box(lm.interior, {(x1 - x0) * 0.5f - t, 0.04f, (z1 - z0) * 0.5f - t}, {(x0 + x1) * 0.5f, y0 + 0.04f, (z0 + z1) * 0.5f}, floorCol);
-    if (ceilY > 0.f)
-        box(lm.walls, {(x1 - x0) * 0.5f, 0.1f, (z1 - z0) * 0.5f}, {(x0 + x1) * 0.5f, ceilY - 0.1f, (z0 + z1) * 0.5f}, wallCol * 0.95f);
+    if (floorHole)
+        slabBox(lm.interior, x0 + t, x1 - t, z0 + t, z1 - t, y0, y0 + 0.08f, floorCol, floorHole);
+    else
+        box(lm.interior, {(x1 - x0) * 0.5f - t, 0.04f, (z1 - z0) * 0.5f - t}, {(x0 + x1) * 0.5f, y0 + 0.04f, (z0 + z1) * 0.5f}, floorCol);
+    if (ceilY > 0.f) {
+        if (ceilHole)
+            slabBox(lm.walls, x0, x1, z0, z1, ceilY - 0.2f, ceilY, wallCol * 0.95f, ceilHole);
+        else
+            box(lm.walls, {(x1 - x0) * 0.5f, 0.1f, (z1 - z0) * 0.5f}, {(x0 + x1) * 0.5f, ceilY - 0.1f, (z0 + z1) * 0.5f}, wallCol * 0.95f);
+    }
+}
+
+/// One straight flight of solid steps (in `lm.interior`, so they count as walkable surface) from the floor top
+/// `yFloor` up by `rise`, starting at x = xs and rising towards +x (dir = 1) or -x (dir = -1), centred on z = zc.
+/// Returns the opening the slab above needs: it begins where the head would touch the ceiling and ends flush
+/// with the last step, so the climber arrives on the upper floor.
+Hole stairFlight(LandmarkMesh& lm, float xs, int dir, float zc, float width, float yFloor, float rise, const Vec3& col) {
+    const float run = 0.28f;
+    const int n = std::max(3, static_cast<int>(rise / 0.19f + 0.5f));
+    const float r = rise / static_cast<float>(n);
+    for (int k = 1; k < n; ++k) {
+        const float xa = xs + dir * (k - 1) * run, xb = xs + dir * k * run;
+        const float top = yFloor + k * r;
+        box(lm.interior, {run * 0.5f, (top - yFloor + 0.04f) * 0.5f, width * 0.5f}, {(xa + xb) * 0.5f, (top + yFloor - 0.04f) * 0.5f, zc}, col);
+    }
+    // head room: the ceiling slab's underside is 0.28 m below the upper floor top
+    const int kHole = std::max(1, static_cast<int>((rise - 2.18f) / r) + 1);
+    const float hs = xs + dir * std::max(0, kHole - 2) * run, he = xs + dir * (n - 1) * run;
+    return {std::min(hs, he), std::max(hs, he), zc - width * 0.5f, zc + width * 0.5f};
+}
+
+/// Hollow storeys with stairs: rooms [x0,x1] x [z0,z1] with wall thickness t, stacked from the floor level `yBase`
+/// in storeys whose walls are `storeyH[i]` high, joined by zig-zag flights along the back (-z) wall (the first
+/// flight rises towards +x, the next towards -x, ...). `firstDoors` are the doorways of the first storey. When the
+/// plan is too small for the flights nothing is built and false is returned (the caller keeps its solid block).
+bool stairStoreys(LandmarkMesh& lm, float x0, float x1, float z0, float z1, float t, float yBase,
+                  const std::vector<float>& storeyH, const Vec3& wallCol, const Vec3& floorCol,
+                  const std::vector<Doorway>& firstDoors) {
+    const int count = static_cast<int>(storeyH.size());
+    if (count < 2) return false;
+    const float width = 1.2f, run = 0.28f;
+    const float zA = z0 + t + 0.25f + width * 0.5f, zB = zA + width + 0.5f;
+    const float xStart = x0 + t + 1.0f;
+    auto steps = [](float rise) { return std::max(3, static_cast<int>(rise / 0.19f + 0.5f)); };
+    // plan check: all flights have to fit between the side walls, and both lanes between back and front wall
+    float xs = xStart, lo = xStart, hi = xStart;
+    for (int f = 0; f + 1 < count; ++f) {
+        const float xe = xs + ((f % 2 == 0) ? 1.f : -1.f) * (steps(storeyH[static_cast<std::size_t>(f)]) - 1) * run;
+        lo = std::min({lo, xs, xe});
+        hi = std::max({hi, xs, xe});
+        xs = xe;
+    }
+    const float zTop = (count > 2 ? zB : zA) + width * 0.5f;
+    if (lo < x0 + t + 0.3f || hi > x1 - t - 1.0f || zTop > z1 - t - 0.3f) return false;
+    // flights bottom to top; each one's opening cuts the ceiling below and the floor above it
+    std::vector<Hole> holes;
+    xs = xStart;
+    float yf = yBase;
+    for (int f = 0; f + 1 < count; ++f) {
+        const float rise = storeyH[static_cast<std::size_t>(f)];
+        const int dir = (f % 2 == 0) ? 1 : -1;
+        holes.push_back(stairFlight(lm, xs, dir, (f % 2 == 0) ? zA : zB, width, yf + 0.08f, rise, floorCol));
+        xs += dir * (steps(rise) - 1) * run;
+        yf += rise;
+    }
+    yf = yBase;
+    for (int f = 0; f < count; ++f) {
+        const float hh = storeyH[static_cast<std::size_t>(f)];
+        const Hole* below = f > 0 ? &holes[static_cast<std::size_t>(f - 1)] : nullptr;
+        const Hole* above = f + 1 < count ? &holes[static_cast<std::size_t>(f)] : nullptr;
+        hollowRoom(lm, x0, x1, z0, z1, yf, yf + hh, t, wallCol, floorCol, yf + hh, f == 0 ? firstDoors : std::vector<Doorway>{},
+                   below, above);
+        yf += hh;
+    }
+    return true;
 }
 
 /// Door frame (two jambs + a lintel board) around a doorway, `depth` thick, on the wall face at z / x.
@@ -393,8 +489,11 @@ LandmarkMesh makeTemple(float lotSize, unsigned seed) {
         box(lm.walls, {pw * 0.5f - shrink, 0.22f, pl * 0.5f - shrink}, {0.f, y + 0.22f, 0.f}, marble * (0.97f + 0.02f * st));
         y += 0.44f;
     }
-    for (int st = 0; st < 5; ++st)
-        box(lm.walls, {pw * 0.3f, 0.13f * (5 - st), 0.25f}, {0.f, 0.13f * (5 - st), pl * 0.5f + 0.25f + 0.5f * st}, marble);
+    // front stair: seven low steps from the ground up to the top tier (the tiers are too high to climb one by one)
+    for (int st = 0; st < 6; ++st) {
+        const float top = y / 7.f * static_cast<float>(st + 1), zEdge = pl * 0.5f - 0.9f + 0.4f * static_cast<float>(5 - st);
+        box(lm.walls, {pw * 0.3f, top * 0.5f, 0.2f}, {0.f, top * 0.5f, zEdge + 0.2f}, marble * 1.01f);
+    }
     const float topW = pw - 0.9f * 2.f, topL = pl - 0.9f * 2.f;
     // peripteral colonnade: fluted shafts with base (torus discs) and Doric capital
     // (echinus disc + square abacus)
@@ -484,11 +583,20 @@ LandmarkMesh makeManor(Era era, float lotSize, unsigned seed) {
     // ground storey: a hollow hall (the doorway sits behind the central projection), storeys above stay solid
     const float baseH = 0.7f;
     box(lm.walls, {w * 0.5f + 0.1f, baseH * 0.5f, d * 0.5f + 0.1f}, {0.f, baseH * 0.5f, 0.f}, wall * 0.8f); // rusticated base = floor
-    hollowRoom(lm, -w * 0.5f, w * 0.5f, -d * 0.5f, d * 0.5f, baseH, fh, 0.5f, wall, Vec3{0.45f, 0.36f, 0.28f}, fh,
-               {{0, 0.f, 1.6f, 2.1f}});
-    box(lm.walls, {w * 0.5f, (h - fh) * 0.5f, d * 0.5f}, {0.f, fh + (h - fh) * 0.5f, 0.f}, wall);
+    // with room for stairs every storey is hollow and reachable, otherwise the upper storeys stay solid
+    std::vector<float> storeys{fh - baseH};
+    for (int f = 1; f < floors; ++f) storeys.push_back(fh);
+    if (!stairStoreys(lm, -w * 0.5f, w * 0.5f, -d * 0.5f, d * 0.5f, 0.5f, baseH, storeys, wall, Vec3{0.45f, 0.36f, 0.28f},
+                      {{0, 0.f, 1.6f, 2.1f}})) {
+        hollowRoom(lm, -w * 0.5f, w * 0.5f, -d * 0.5f, d * 0.5f, baseH, fh, 0.5f, wall, Vec3{0.45f, 0.36f, 0.28f}, fh,
+                   {{0, 0.f, 1.6f, 2.1f}});
+        box(lm.walls, {w * 0.5f, (h - fh) * 0.5f, d * 0.5f}, {0.f, fh + (h - fh) * 0.5f, 0.f}, wall);
+    }
     for (int f = 1; f <= floors; ++f)
-        box(lm.details, {w * 0.5f + 0.06f, 0.07f, d * 0.5f + 0.06f}, {0.f, f * fh - 0.05f, 0.f}, trim); // cornices
+        for (int a = -1; a <= 1; a += 2) { // cornices: a ring around the facade (hollow, so it does not close the rooms)
+            box(lm.details, {w * 0.5f + 0.06f, 0.07f, 0.16f}, {0.f, f * fh - 0.05f, a * (d * 0.5f - 0.04f)}, trim);
+            box(lm.details, {0.16f, 0.07f, d * 0.5f + 0.06f}, {a * (w * 0.5f - 0.04f), f * fh - 0.05f, 0.f}, trim);
+        }
     // central projection with pediment
     const float rw = w * 0.3f;
     // projection: two jambs beside the doorway on the ground storey, solid above
@@ -571,6 +679,9 @@ LandmarkMesh makeMarketHall(Era era, float lotSize, unsigned seed) {
         const Vec3 marble{0.88f, 0.85f, 0.78f}, tiles{0.62f, 0.33f, 0.22f}, dark{0.08f, 0.07f, 0.06f};
         const float w = s * 0.86f, d = s * 0.5f, h = 4.2f, ch = 3.f;
         box(lm.walls, {w * 0.5f, 0.3f, d * 0.5f + 0.6f}, {0.f, 0.3f, 0.f}, marble * 0.95f);
+        // two steps up to the porch (the base is 0.6 m high)
+        box(lm.walls, {2.2f, 0.2f, 0.175f}, {0.f, 0.2f, d * 0.5f + 0.6f + 0.175f}, marble * 0.97f);
+        box(lm.walls, {2.2f, 0.1f, 0.175f}, {0.f, 0.1f, d * 0.5f + 0.6f + 0.525f}, marble * 0.97f);
         hollowRoom(lm, -w * 0.5f + 0.2f, w * 0.5f - 0.2f, -d * 0.5f + 0.6f, d * 0.5f - 0.6f, 0.6f, 0.6f + h, 0.5f, marble,
                    marble * 0.8f, 0.6f + h, {{0, 0.f, 3.2f, 3.4f}});
         box(lm.walls, {w * 0.5f - 0.2f, ch * 0.5f, d * 0.22f}, {0.f, 0.6f + h + ch * 0.5f, 0.f}, marble * 0.97f);
@@ -623,9 +734,12 @@ LandmarkMesh makeSchool(float lotSize, unsigned seed) {
     const Vec3 glass{0.30f, 0.40f, 0.52f}, roof{0.36f, 0.36f, 0.38f}, white{0.92f, 0.92f, 0.90f};
     const float w = s * 0.9f, d = s * 0.38f, fh = 3.3f;
     const int floors = 3;
-    // ground floor: hollow, entrance in the middle of the front (under the canopy); upper floors solid
-    hollowRoom(lm, -w * 0.5f, w * 0.5f, -d * 0.5f, d * 0.5f, 0.f, fh, 0.4f, wall, band * 0.8f, fh, {{0, -w * 0.15f, 2.4f, 2.5f}});
-    box(lm.walls, {w * 0.5f, (floors - 1) * fh * 0.5f, d * 0.5f}, {0.f, fh + (floors - 1) * fh * 0.5f, 0.f}, wall);
+    // hollow storeys with stairs, entrance in the front (under the canopy); solid when the plan is too small
+    if (!stairStoreys(lm, -w * 0.5f, w * 0.5f, -d * 0.5f, d * 0.5f, 0.4f, 0.f, std::vector<float>(static_cast<std::size_t>(floors), fh),
+                      wall, band * 0.8f, {{0, -w * 0.15f, 2.4f, 2.5f}})) {
+        hollowRoom(lm, -w * 0.5f, w * 0.5f, -d * 0.5f, d * 0.5f, 0.f, fh, 0.4f, wall, band * 0.8f, fh, {{0, -w * 0.15f, 2.4f, 2.5f}});
+        box(lm.walls, {w * 0.5f, (floors - 1) * fh * 0.5f, d * 0.5f}, {0.f, fh + (floors - 1) * fh * 0.5f, 0.f}, wall);
+    }
     doorFrame(lm, true, d * 0.5f + 0.03f, -w * 0.15f, 2.4f, 0.f, 2.5f, 0.05f, white);
     for (int f = 0; f < floors; ++f)
         for (int face = -1; face <= 1; face += 2) {
@@ -659,8 +773,10 @@ LandmarkMesh makeCastle(Era era, float size, unsigned seed) {
         auto wing = [&](float x0, float x1, float z0, float z1, bool hall = false) {
             if (hall) { // the main wing has a hollow ground storey with the entrance in the middle of the courtyard side
                 const float gh = 4.5f;
-                hollowRoom(lm, x0, x1, z0, z1, 0.f, gh, 0.6f, wall, wall * 0.6f, gh, {{0, 0.f, 2.6f, 3.4f}});
-                box(lm.walls, {0.5f * (x1 - x0), (h - gh) * 0.5f, 0.5f * (z1 - z0)}, {0.5f * (x0 + x1), gh + (h - gh) * 0.5f, 0.5f * (z0 + z1)}, wall);
+                if (!stairStoreys(lm, x0, x1, z0, z1, 0.6f, 0.f, {gh, h - gh}, wall, wall * 0.6f, {{0, 0.f, 2.6f, 3.4f}})) {
+                    hollowRoom(lm, x0, x1, z0, z1, 0.f, gh, 0.6f, wall, wall * 0.6f, gh, {{0, 0.f, 2.6f, 3.4f}});
+                    box(lm.walls, {0.5f * (x1 - x0), (h - gh) * 0.5f, 0.5f * (z1 - z0)}, {0.5f * (x0 + x1), gh + (h - gh) * 0.5f, 0.5f * (z0 + z1)}, wall);
+                }
             } else {
                 box(lm.walls, {0.5f * (x1 - x0), h * 0.5f, 0.5f * (z1 - z0)}, {0.5f * (x0 + x1), h * 0.5f, 0.5f * (z0 + z1)}, wall);
             }
