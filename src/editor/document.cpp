@@ -109,6 +109,7 @@ void EditorDocument::resetContent() {
     activeWater_ = nullptr;
     worlds_.clear();
     lastWorld_.clear();
+    simulation_ = world::WorldSimulation{};
     editor_.clearSelection();
     editor_.commands().clear();
     cmdAtReset_ = cmdRevision();
@@ -467,6 +468,7 @@ mcp::ToolHost EditorDocument::makeToolHost() {
     activeWater_ = findWaterSurface(scene_.root());
     host.water = activeWater_;
     host.weather = findWeather(scene_.root()); // weather_get / weather_set follow the scene's WeatherComponent
+    host.simulation = &simulation_;            // sim_* tools; the grid starts with sim_init
     host.worldPublish = [this](const std::string& node, std::shared_ptr<const procedural::GeneratedWorld> w) {
         worlds_[node] = std::move(w);
         lastWorld_ = node;

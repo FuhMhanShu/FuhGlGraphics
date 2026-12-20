@@ -759,6 +759,108 @@ void testWorldCommandTools() {
 
 // --- terrain tools (13f: query + undoable brush) ---------------------------------------------
 
+// sim_init + weather_advance: the hosts that offer a simulation object (stdio server, editor document) start
+// without a grid; the tools say so, sim_init builds it, the weather can be run without a renderer.
+void testSimInitAndWeatherAdvance() {
+    using fuhglgraphics::weather::WeatherSystem;
+    using fuhglgraphics::world::WorldSimulation;
+    scene::Scene scene;
+    std::string err;
+
+    mcp::ToolHost bare = makeHost(scene); // no simulation, no weather
+    CHECK(mcp::callTool("sim_init", obj({{"seed", jsonNumber(1)}}), bare, &err).isNull());
+    CHECK(err.find("no simulation in host") != std::string::npos);
+    CHECK(mcp::callTool("weather_advance", obj({{"seconds", jsonNumber(1)}}), bare, &err).isNull());
+    CHECK(err.find("no weather system") != std::string::npos);
+
+    WorldSimulation sim;
+    WeatherSystem weather(5u);
+    mcp::ToolHost host = makeHost(scene);
+    host.simulation = &sim;
+    host.weather = &weather;
+    CHECK(mcp::callTool("sim_stats", obj({}), host, &err).isNull()); // object bound, grid not started
+    CHECK(err.find("sim_init") != std::string::npos);
+    CHECK(mcp::callTool("sim_step", obj({{"steps", jsonNumber(1)}}), host, &err).isNull());
+    CHECK(mcp::callTool("sim_ignite", obj({{"x", jsonNumber(0)}, {"z", jsonNumber(0)}}), host, &err).isNull());
+
+    // unknown published world / bad mode are refused and start nothing
+    CHECK(mcp::callTool("sim_init", obj({{"world", jsonString("nowhere")}}), host, &err).isNull());
+    CHECK(err.find("nowhere") != std::string::npos);
+    CHECK(mcp::callTool("sim_init", obj({{"mode", jsonString("city")}}), host, &err).isNull());
+    CHECK(sim.width() == 0);
+
+    // generate here and start
+    io::Json r = mcp::callTool("sim_init", obj({{"seed", jsonNumber(3)}, {"worldSize", jsonNumber(60)}}), host, &err);
+    CHECK(r.isObject() && r.at("started").asBool());
+    CHECK(sim.width() > 0 && r.at("cells").asNumber() > 0);
+    const std::uint64_t h0 = sim.hash();
+    r = mcp::callTool("sim_stats", obj({}), host, &err);
+    CHECK(r.isObject() && r.at("steps").asNumber() == 0);
+    // same seed -> same grid (deterministic)
+    WorldSimulation sim2;
+    mcp::ToolHost host2 = makeHost(scene);
+    host2.simulation = &sim2;
+    CHECK(mcp::callTool("sim_init", obj({{"seed", jsonNumber(3)}, {"worldSize", jsonNumber(60)}}), host2, &err).isObject());
+    CHECK(sim2.hash() == h0);
+
+    // a published world can be used by name
+    auto pub = std::make_shared<fuhglgraphics::procedural::GeneratedWorld>(
+        fuhglgraphics::procedural::generateWorld([] {
+            fuhglgraphics::procedural::WorldGenParams p;
+            p.seed = 3;
+            p.worldSize = 60.f;
+            return p;
+        }(), nullptr));
+    host2.worldLookup = [pub](const std::string& n) -> std::shared_ptr<const fuhglgraphics::procedural::GeneratedWorld> {
+        return n == "world" ? pub : nullptr;
+    };
+    CHECK(mcp::callTool("sim_init", obj({{"world", jsonString("world")}}), host2, &err).isObject());
+    CHECK(sim2.width() > 0);
+
+    // weather without a renderer: set -> nothing arrives until time passes
+    CHECK(mcp::callTool("weather_set", obj({{"type", jsonString("rain")}}), host, &err).isObject());
+    r = mcp::callTool("weather_get", obj({}), host, &err);
+    CHECK(r.at("rainIntensity").asNumber() < 0.01);
+    CHECK(mcp::callTool("weather_advance", obj({{"seconds", jsonNumber(0)}}), host, &err).isNull());
+    CHECK(mcp::callTool("weather_advance", obj({{"seconds", jsonNumber(100000)}}), host, &err).isNull());
+    r = mcp::callTool("weather_advance", obj({{"seconds", jsonNumber(60)}}), host, &err);
+    CHECK(r.isObject() && r.at("rainIntensity").asNumber() > 0.3);
+    CHECK(r.at("targetType").asString() == "rain");
+
+    // sim_step advanceWeather: moisture rises under rain; without it the weather stays where it is
+    WeatherSystem still(5u);
+    WorldSimulation simStill;
+    mcp::ToolHost host3 = makeHost(scene);
+    host3.simulation = &simStill;
+    host3.weather = &still;
+    CHECK(mcp::callTool("sim_init", obj({{"seed", jsonNumber(3)}, {"worldSize", jsonNumber(60)}}), host3, &err).isObject());
+    CHECK(mcp::callTool("weather_set", obj({{"type", jsonString("rain")}}), host3, &err).isObject());
+    CHECK(mcp::callTool("sim_step", obj({{"steps", jsonNumber(40)}}), host3, &err).isObject());
+    CHECK(still.params().rainIntensity < 0.01f); // nobody ticked the weather
+    WeatherSystem live(5u);
+    WorldSimulation simLive;
+    mcp::ToolHost host4 = makeHost(scene);
+    host4.simulation = &simLive;
+    host4.weather = &live;
+    CHECK(mcp::callTool("sim_init", obj({{"seed", jsonNumber(3)}, {"worldSize", jsonNumber(60)}}), host4, &err).isObject());
+    CHECK(mcp::callTool("weather_set", obj({{"type", jsonString("rain")}}), host4, &err).isObject());
+    CHECK(mcp::callTool("sim_step", obj({{"steps", jsonNumber(200)}, {"advanceWeather", jsonBool(true)}}), host4, &err).isObject());
+    CHECK(live.params().rainIntensity > 0.3f);
+    CHECK(simLive.stats().meanSurfaceWet > simStill.stats().meanSurfaceWet);
+
+    // sim_load works on a host whose simulation has no grid yet
+    const std::string path = (std::filesystem::temp_directory_path() / "fuhgl_mcp_siminit.fgws").string();
+    CHECK(mcp::callTool("sim_save", obj({{"path", jsonString(path)}}), host4, &err).isObject());
+    WorldSimulation fresh;
+    WeatherSystem freshWeather(5u);
+    mcp::ToolHost host5 = makeHost(scene);
+    host5.simulation = &fresh;
+    host5.weather = &freshWeather;
+    CHECK(mcp::callTool("sim_load", obj({{"path", jsonString(path)}}), host5, &err).isObject());
+    CHECK(fresh.width() == simLive.width() && fresh.hash() == simLive.hash());
+    std::filesystem::remove(path);
+}
+
 void testTerrainTools() {
     scene::Scene scene;
     mcp::ToolHost host = makeHost(scene);
@@ -1303,6 +1405,7 @@ void runMcpTests() {
     testCommandBackedSceneTools();
     testSimWeatherTools();
     testWorldCommandTools();
+    testSimInitAndWeatherAdvance();
     testTerrainTools();
     testMaterialEffectTools();
     testRenderTools();

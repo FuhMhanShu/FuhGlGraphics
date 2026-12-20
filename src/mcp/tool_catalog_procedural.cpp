@@ -1,5 +1,6 @@
 #include "tool_catalog_internal.hpp"
 
+#include "fuhglgraphics/world/simulation.hpp"
 #include "fuhglgraphics/math/deterministic.hpp"
 #include "fuhglgraphics/procedural/creature.hpp"
 #include "fuhglgraphics/procedural/creature_rig.hpp"
@@ -736,6 +737,42 @@ bool isNonWorldArg(const std::string& k) {
     for (const char* n : kNon)
         if (k == n) return true;
     return false;
+}
+
+io::Json tSimInit(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) {
+        if (err) *err = "no simulation in host (this host does not offer one)";
+        return jsonNull();
+    }
+    std::shared_ptr<const procedural::GeneratedWorld> world;
+    std::string source;
+    if (a.contains("world")) {
+        source = argStr(a, "world");
+        world = host.worldLookup ? host.worldLookup(source) : nullptr;
+        if (!world) {
+            if (err) *err = "no published world named '" + source + "' (make one with procedural_worldgen attach:true, or leave out `world` to generate here)";
+            return jsonNull();
+        }
+    } else {
+        const std::string mode = argStr(a, "mode", "landscape");
+        if (mode != "landscape" && mode != "world") {
+            if (err) *err = "unknown mode: " + mode + " (landscape|world: the simulation needs landscape maps)";
+            return jsonNull();
+        }
+        procedural::WorldGenParams p;
+        if (!worldParamsFromArgs(a, mode, p, err)) return jsonNull();
+        world = std::make_shared<procedural::GeneratedWorld>(procedural::generateWorld(p, nullptr));
+        source = "generated (" + mode + ", seed " + std::to_string(p.seed) + ")";
+    }
+    if (!host.simulation->init(*world)) {
+        if (err) *err = "this world has no landscape maps to simulate";
+        return jsonNull();
+    }
+    const world::SimStats s = host.simulation->stats();
+    return payload({{"started", jsonBool(true)}, {"source", jsonString(source)},
+                    {"gridW", jsonNumber(host.simulation->width())}, {"gridH", jsonNumber(host.simulation->height())},
+                    {"cells", jsonNumber(s.cells)}, {"waterCells", jsonNumber(s.waterCells)},
+                    {"hash", jsonNumber(static_cast<double>(host.simulation->hash()))}});
 }
 
 io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err) {
