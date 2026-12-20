@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (single houses: procedural_house + house_fit)
+
+- MCP / console tools `procedural_house` (one walkable house, slot list, switches `fitDoors` / `fitWindows` / `furnish`)
+  and `house_fit` (puts one door, window or piece of furniture into a slot of an attached house, `kind` swaps the
+  furniture piece). Test in `tests/test_mcp.cpp`, section in `docs/world/buildings.md`.
+
 ### Changed (walkable landmarks, world version 4)
 
 - Church, temple, manor, school, market hall, basilica, shopping hall, palace and castle are hollow on the ground floor with an

@@ -968,5 +968,216 @@ io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err
     return res;
 }
 
+
+// --- single houses: procedural_house + house_fit ----------------------------------------------------
+
+namespace {
+
+const char* kFurnitureNames[] = {"table", "chair", "bed", "wardrobe", "tub", "basin", "shelf", "sofa", "nightstand", "toilet"};
+
+bool furnitureKindFromName(const std::string& n, procedural::FurnitureKind& out) {
+    for (int i = 0; i < 10; ++i)
+        if (n == kFurnitureNames[i]) { out = static_cast<procedural::FurnitureKind>(i); return true; }
+    return false;
+}
+
+/// The generation arguments of the houses made by `procedural_house`, kept per house node so that
+/// `house_fit` can rebuild the same plan (generation is deterministic) and put one part into it.
+struct HouseRecord {
+    procedural::HouseGenerator::Params params;
+    const scene::Node* node = nullptr;
+};
+std::map<std::string, HouseRecord>& houseRecords() {
+    static std::map<std::string, HouseRecord> r; // tools run on one thread (the host's)
+    return r;
+}
+
+bool houseParamsFromArgs(const io::Json& a, procedural::HouseGenerator::Params& p, std::string* err) {
+    using procedural::HouseGenerator;
+    p.seed = static_cast<unsigned>(std::max(0, argInt(a, "seed", 1)));
+    p.width = clampFloat(static_cast<float>(argNum(a, "width", 7.0)), 1.0f, 40.f);
+    p.depth = clampFloat(static_cast<float>(argNum(a, "depth", 6.0)), 1.0f, 40.f);
+    p.floors = clampInt(argInt(a, "floors", 2), 1, 8);
+    p.floorHeight = clampFloat(static_cast<float>(argNum(a, "floorHeight", 2.8)), 2.2f, 5.f);
+    const std::string style = argStr(a, "style", "town");
+    if (style == "village") p.style = procedural::HouseStyle::Village;
+    else if (style == "town") p.style = procedural::HouseStyle::Town;
+    else if (style == "highrise") p.style = procedural::HouseStyle::Highrise;
+    else { if (err) *err = "unknown style: " + style + " (village|town|highrise)"; return false; }
+    const std::string facade = argStr(a, "facade", "brick");
+    static const char* fn[] = {"brick", "plaster", "stone", "wood", "adobe", "concrete"};
+    int fi = -1;
+    for (int i = 0; i < 6; ++i) if (facade == fn[i]) fi = i;
+    if (fi < 0) { if (err) *err = "unknown facade: " + facade + " (brick|plaster|stone|wood|adobe|concrete)"; return false; }
+    p.facade = static_cast<procedural::FacadeMaterial>(fi);
+    p.context.wealth = clampFloat(static_cast<float>(argNum(a, "wealth", 0.5)), 0.f, 1.f);
+    p.context.density = clampFloat(static_cast<float>(argNum(a, "density", 0.5)), 0.f, 1.f);
+    p.context.temperature = clampFloat(static_cast<float>(argNum(a, "temperature", 0.5)), 0.f, 1.f);
+    p.context.precipitation = clampFloat(static_cast<float>(argNum(a, "precipitation", 0.5)), 0.f, 1.f);
+    p.context.humidity = clampFloat(static_cast<float>(argNum(a, "humidity", 0.5)), 0.f, 1.f);
+    if (a.contains("era")) {
+        procedural::Era e;
+        if (!procedural::eraFromName(argStr(a, "era").c_str(), e)) {
+            if (err) *err = "unknown era: " + argStr(a, "era");
+            return false;
+        }
+        p.context.era = e;
+    }
+    p.interior = argBool(a, "interior", true);
+    p.fitDoors = argBool(a, "fitDoors", true);
+    p.fitWindows = argBool(a, "fitWindows", true);
+    p.furnish = argBool(a, "furnish", true);
+    return true;
+}
+
+io::Json slotListJson(const procedural::Floorplan& fp) {
+    std::vector<io::Json> doors, windows, furn;
+    for (std::size_t i = 0; i < fp.doors.size(); ++i) {
+        const procedural::PlanDoor& d = fp.doors[i];
+        doors.push_back(jsonObject({{"index", jsonNumber(static_cast<double>(i))}, {"exterior", jsonBool(d.exterior)},
+                                    {"axis", jsonNumber(d.axis)}, {"fixed", jsonNumber(d.fixed)}, {"center", jsonNumber(d.center)},
+                                    {"width", jsonNumber(d.width)}, {"height", jsonNumber(d.height)},
+                                    {"floor0", jsonNumber(d.floor0)}, {"floor1", jsonNumber(d.floor1)}}));
+    }
+    for (std::size_t i = 0; i < fp.windows.size(); ++i) {
+        const procedural::PlanWindow& w = fp.windows[i];
+        windows.push_back(jsonObject({{"index", jsonNumber(static_cast<double>(i))}, {"room", jsonNumber(w.room)},
+                                      {"axis", jsonNumber(w.axis)}, {"fixed", jsonNumber(w.fixed)}, {"center", jsonNumber(w.center)},
+                                      {"width", jsonNumber(w.width)}, {"sill", jsonNumber(w.sill)}, {"height", jsonNumber(w.height)},
+                                      {"floor0", jsonNumber(w.floor0)}, {"floor1", jsonNumber(w.floor1)}}));
+    }
+    for (std::size_t i = 0; i < fp.furniture.size(); ++i) {
+        const procedural::FurnitureSlot& f = fp.furniture[i];
+        furn.push_back(jsonObject({{"index", jsonNumber(static_cast<double>(i))},
+                                   {"kind", jsonString(kFurnitureNames[static_cast<int>(f.kind)])},
+                                   {"room", jsonNumber(f.room)}, {"floor", jsonNumber(f.floor)},
+                                   {"position", jsonArray({jsonNumber(f.x), jsonNumber(f.y), jsonNumber(f.z)})},
+                                   {"rotY", jsonNumber(f.rotY)}, {"placed", jsonBool(f.placed)}}));
+    }
+    return payload({{"doors", jsonArray(std::move(doors))}, {"windows", jsonArray(std::move(windows))},
+                    {"furniture", jsonArray(std::move(furn))}});
+}
+
+/// Appends `src` moved by `m` (positions + normals) to `dst`.
+void appendMoved(MeshData& dst, const MeshData& src, const fuhgl::math::Mat4& m) {
+    const fuhgl::math::Mat3 m3(m);
+    const std::uint32_t base = static_cast<std::uint32_t>(dst.vertexCount());
+    for (std::size_t i = 0; i < src.vertexCount(); ++i) {
+        const float* v = &src.vertices[i * MeshData::kFloatsPerVertex];
+        const fuhgl::math::Vec4 q = m * fuhgl::math::Vec4{v[0], v[1], v[2], 1.f};
+        const Vec3 n = fuhgl::math::normalize(m3 * Vec3{v[3], v[4], v[5]});
+        dst.vertices.insert(dst.vertices.end(), {q.x, q.y, q.z, n.x, n.y, n.z});
+        for (int k = 6; k < MeshData::kFloatsPerVertex; ++k) dst.vertices.push_back(v[k]);
+    }
+    for (std::uint32_t idx : src.indices) dst.indices.push_back(base + idx);
+}
+
+} // namespace
+
+io::Json tProceduralHouse(const io::Json& a, ToolHost& host, std::string* err) {
+    procedural::HouseGenerator::Params p;
+    if (!houseParamsFromArgs(a, p, err)) return jsonNull();
+    const procedural::HouseMesh hm = procedural::HouseGenerator{}.generate(p);
+    const std::string name = argStr(a, "name", "house");
+    io::Json res = payload({{"seed", jsonNumber(p.seed)},
+                            {"roofType", jsonNumber(static_cast<int>(hm.spec.roofType))},
+                            {"floors", jsonNumber(hm.spec.floors)},
+                            {"rooms", jsonNumber(hm.spec.roomCount)},
+                            {"doorCount", jsonNumber(hm.spec.doorCount)},
+                            {"windowCount", jsonNumber(hm.spec.windowCount)},
+                            {"furniture", jsonNumber(hm.spec.furniture)},
+                            {"walkable", jsonBool(hm.spec.hasInterior)},
+                            {"vertices", jsonNumber(static_cast<double>(hm.walls.vertexCount() + hm.roof.vertexCount() +
+                                                                        hm.details.vertexCount() + hm.glass.vertexCount() +
+                                                                        hm.interior.vertexCount() + hm.doors.vertexCount()))}});
+    res.obj["slots"] = slotListJson(hm.floorplan);
+    if (argBool(a, "attach", false)) {
+        scene::Node* parent = host.scene ? findNode(*host.scene, argStr(a, "parent", "root")) : nullptr;
+        if (!parent || !host.meshDataResolver || !host.meshArena) {
+            if (err) *err = "procedural_house: no scene or GL mesh resolver in this host (attach needs both)";
+            return jsonNull();
+        }
+        scene::Node* hn = &parent->createChild(name);
+        hn->translation = argVec3(a, "translation", Vec3{0.f, 0.f, 0.f});
+        hn->rotation = fuhgl::math::fromEuler(static_cast<float>(argNum(a, "rotY", 0.0)), 0.f, 0.f);
+        const Vec3 wallTint = procedural::facadeAverageColor(hm.spec.facade);
+        const Vec3 roofTint = procedural::roofAverageColor(hm.spec.roofMaterial);
+        struct Part { const char* name; const MeshData* md; Vec3 tint; };
+        const Part parts[] = {{"walls", &hm.walls, wallTint}, {"roof", &hm.roof, roofTint}, {"details", &hm.details, {1.f, 1.f, 1.f}},
+                              {"glass", &hm.glass, {1.f, 1.f, 1.f}}, {"interior", &hm.interior, {1.f, 1.f, 1.f}},
+                              {"doors", &hm.doors, {1.f, 1.f, 1.f}}};
+        for (const Part& part : parts) {
+            if (part.md->vertexCount() == 0) continue;
+            MeshData md = *part.md;
+            for (std::size_t i = 0; i < md.vertexCount(); ++i) {
+                float* c = &md.vertices[i * MeshData::kFloatsPerVertex + 6];
+                c[0] *= part.tint.x; c[1] *= part.tint.y; c[2] *= part.tint.z;
+            }
+            attachMeshData(host, part.name, md, hn, Vec3{0.f, 0.f, 0.f});
+        }
+        houseRecords()[name] = HouseRecord{p, hn};
+        res.obj["node"] = jsonString(name);
+    }
+    return res;
+}
+
+io::Json tHouseFit(const io::Json& a, ToolHost& host, std::string* err) {
+    const std::string houseName = argStr(a, "house");
+    scene::Node* hn = host.scene ? findNode(*host.scene, houseName) : nullptr;
+    const auto it = houseRecords().find(houseName);
+    if (houseName.empty() || !hn || it == houseRecords().end() || it->second.node != hn) {
+        if (err) *err = "house_fit: '" + houseName + "' is not a house made by procedural_house attach:true in this session";
+        return jsonNull();
+    }
+    const std::string what = argStr(a, "part");
+    procedural::HouseGenerator::Params p = it->second.params;
+    p.fitDoors = p.fitWindows = true; // plan + slots do not depend on the switches (same random stream)
+    const procedural::HouseMesh hm = procedural::HouseGenerator{}.generate(p);
+    const procedural::Floorplan& fp = hm.floorplan;
+    const int index = argInt(a, "index", -1);
+    if (index < 0) {
+        if (err) *err = "house_fit: `index` is needed (see the slots of procedural_house)";
+        return jsonNull();
+    }
+    std::string nodeName;
+    if (what == "door") {
+        if (index >= static_cast<int>(fp.doors.size())) { if (err) *err = "house_fit: no door " + std::to_string(index); return jsonNull(); }
+        MeshData frame, leaf;
+        procedural::HouseGenerator::buildDoor(fp.doors[index], fp.wallThickness, p.floorHeight, frame, leaf,
+                                              static_cast<float>(argNum(a, "openAngle", 0.3)));
+        nodeName = "door_" + std::to_string(index);
+        scene::Node* n = &hn->createChild(nodeName);
+        attachMeshData(host, "frame", frame, n, Vec3{0.f, 0.f, 0.f});
+        if (leaf.vertexCount()) attachMeshData(host, "leaf", leaf, n, Vec3{0.f, 0.f, 0.f});
+    } else if (what == "window") {
+        if (index >= static_cast<int>(fp.windows.size())) { if (err) *err = "house_fit: no window " + std::to_string(index); return jsonNull(); }
+        MeshData frame, glass;
+        procedural::HouseGenerator::buildWindow(fp.windows[index], fp.wallThickness, p.floorHeight, frame, glass,
+                                                argBool(a, "shutters", false));
+        nodeName = "window_" + std::to_string(index);
+        scene::Node* n = &hn->createChild(nodeName);
+        attachMeshData(host, "frame", frame, n, Vec3{0.f, 0.f, 0.f});
+        if (glass.vertexCount()) attachMeshData(host, "glass", glass, n, Vec3{0.f, 0.f, 0.f});
+    } else if (what == "furniture") {
+        if (index >= static_cast<int>(fp.furniture.size())) { if (err) *err = "house_fit: no furniture slot " + std::to_string(index); return jsonNull(); }
+        const procedural::FurnitureSlot& f = fp.furniture[index];
+        procedural::FurnitureKind kind = f.kind;
+        if (a.contains("kind") && !furnitureKindFromName(argStr(a, "kind"), kind)) {
+            if (err) *err = "house_fit: unknown furniture kind: " + argStr(a, "kind");
+            return jsonNull();
+        }
+        MeshData piece;
+        appendMoved(piece, procedural::HouseGenerator::buildFurniture(kind),
+                    fuhgl::math::translate({f.x, f.y, f.z}) * fuhgl::math::rotateY(f.rotY));
+        nodeName = std::string("furniture_") + std::to_string(index) + "_" + kFurnitureNames[static_cast<int>(kind)];
+        attachMeshData(host, nodeName, piece, hn, Vec3{0.f, 0.f, 0.f});
+    } else {
+        if (err) *err = "house_fit: unknown part '" + what + "' (door|window|furniture)";
+        return jsonNull();
+    }
+    return payload({{"house", jsonString(houseName)}, {"part", jsonString(what)}, {"index", jsonNumber(index)},
+                    {"node", jsonString(nodeName)}});
+}
+
 } // namespace tc
 } // namespace fuhglgraphics::mcp

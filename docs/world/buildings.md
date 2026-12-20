@@ -72,6 +72,23 @@ roofs, windows, door leaves and rooms are all there. Civic landmarks (`landmark_
 attached as well. Without texture sets the mean facade / roof colour (`facadeAverageColor`,
 `roofAverageColor`) is baked into the vertex colours.
 
+### One house, fitted out later (MCP / console)
+
+`procedural_house` builds a single house (`seed`, `width`, `depth`, `floors`, `style`, `facade`, `wealth`,
+`era` ...) and lists its slots: `doors`, `windows` and `furniture` with an `index`, position and kind. With
+`fitDoors:false`, `fitWindows:false`, `furnish:false` the openings and rooms stay empty. `house_fit` then puts
+one part into a slot of a house made with `attach:true`:
+
+```
+procedural_house {"seed":4,"width":8,"depth":7,"name":"hh","fitDoors":false,"fitWindows":false,"furnish":false,"attach":true}
+house_fit {"house":"hh","part":"door","index":0}
+house_fit {"house":"hh","part":"window","index":1,"shutters":true}
+house_fit {"house":"hh","part":"furniture","index":0,"kind":"sofa"}
+```
+
+The part becomes a child node of the house (`door_N`, `window_N`, `furniture_N_kind`). The plan and slots are
+the same whatever the switches are, so a bare house and a full house of the same seed match.
+
 ## Walkable landmarks
 
 Every civic landmark (`makeCivicBuilding`, `LandmarkMesh`) has a hollow ground-floor room with an open

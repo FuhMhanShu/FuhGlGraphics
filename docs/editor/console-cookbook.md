@@ -111,6 +111,8 @@ Effect settings are saved in the `.fasset` of the node that carries them, usuall
 These tools generate meshes; `"attach":true` adds the result to the scene as a node.
 
 ```text
+procedural_house {"seed":4,"name":"hh","fitDoors":false,"fitWindows":false,"furnish":false,"attach":true}   # empty shell + slot list
+house_fit {"house":"hh","part":"window","index":0}                                                       # put a window into slot 0
 procedural_sdf {"primitive":"mandelbulb","attach":true,"name":"fractal","resolution":48,"size":2,"translation":[0,1.5,-3]}
   -> {"attached":true,"boundsMax":[1,1,1],"boundsMin":[-1,-1,-1],"node":"fractal","primitive":"mandelbulb","triangles":34282,"vertices":17522}
 procedural_lsystem {"preset":"tree","attach":true,"name":"tree1","translation":[4,0,0]}
