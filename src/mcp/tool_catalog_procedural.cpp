@@ -338,6 +338,34 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
         t.skinTone = clampFloat(static_cast<float>(argNum(a, "skinTone", 0.35)), 0.f, 1.f);
         t.hairTone = clampFloat(static_cast<float>(argNum(a, "hairTone", 0.5)), 0.f, 1.f);
         t.bodyFat = clampFloat(static_cast<float>(argNum(a, "bodyFat", 0.35)), 0.f, 1.f);
+        t.muscle = clampFloat(static_cast<float>(argNum(a, "muscle", 0.5)), 0.f, 1.f);
+        t.heightScale = clampFloat(static_cast<float>(argNum(a, "heightScale", 1.0)), 0.8f, 1.25f);
+        t.dimorphism = clampFloat(static_cast<float>(argNum(a, "dimorphism", 1.25)), 0.f, 1.5f);
+        t.frame = clampFloat(static_cast<float>(argNum(a, "frame", 0.5)), 0.f, 1.f);
+        t.fatDistribution = clampFloat(static_cast<float>(argNum(a, "fatDistribution", 0.0)), -1.f, 1.f);
+        t.breastSize = clampFloat(static_cast<float>(argNum(a, "breastSize", -1.0)), -1.f, 1.f);
+        {
+            // face shape sliders -1 .. 1 (0 = unchanged), added to the seeded variation
+            struct Slider { const char* name; float procedural::HumanFace::*field; };
+            static const Slider kFace[] = {
+                {"faceWidth", &procedural::HumanFace::width},          {"faceLength", &procedural::HumanFace::length},
+                {"faceJaw", &procedural::HumanFace::jaw},              {"faceChin", &procedural::HumanFace::chin},
+                {"faceChinWidth", &procedural::HumanFace::chinWidth},  {"faceCheekbones", &procedural::HumanFace::cheekbones},
+                {"eyeSize", &procedural::HumanFace::eyeSize},          {"eyeSpacing", &procedural::HumanFace::eyeSpacing},
+                {"eyeOpening", &procedural::HumanFace::eyeOpening},    {"browHeight", &procedural::HumanFace::browHeight},
+                {"noseLength", &procedural::HumanFace::noseLength},    {"noseWidth", &procedural::HumanFace::noseWidth},
+                {"noseBridge", &procedural::HumanFace::noseBridge},    {"lipFullness", &procedural::HumanFace::lipFullness},
+                {"mouthWidth", &procedural::HumanFace::mouthWidth},    {"earSize", &procedural::HumanFace::earSize}};
+            for (const Slider& s : kFace) t.face.*(s.field) = clampFloat(static_cast<float>(argNum(a, s.name, 0.0)), -1.f, 1.f);
+            t.faceVariation = clampFloat(static_cast<float>(argNum(a, "faceVariation", 1.5)), 0.f, 3.f);
+        }
+        {
+            const std::string hs = argStr(a, "hairStyle", "auto");
+            t.hair = hs == "bald" ? procedural::HairStyle::Bald : hs == "short" ? procedural::HairStyle::Short
+                     : hs == "long" ? procedural::HairStyle::Long : procedural::HairStyle::Auto;
+            t.hairLength = clampFloat(static_cast<float>(argNum(a, "hairLength", -1.0)), -1.f, 0.7f);
+            t.hairCurl = clampFloat(static_cast<float>(argNum(a, "hairCurl", -1.0)), -1.f, 1.f);
+        }
         procedural::HumanBlueprint hb = procedural::deriveHumanBlueprint(t, seed);
         hb.strandHair = argBool(a, "hair", true);
         procedural::Skeleton skel = procedural::buildHumanSkeleton(hb);
