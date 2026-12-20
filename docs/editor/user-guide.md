@@ -323,7 +323,7 @@ real hardware values.
 
 ![Console tab](../images/editor/editor_console.png)
 
-A command line on the **in-process MCP catalog**: the same 54 tools an external AI client sees, running
+A command line on the **in-process MCP catalog**: the same 56 tools an external AI client sees, running
 on your document.
 
 ```text
@@ -338,9 +338,11 @@ tools                 list all tool names
 - Errors are plain text: `unknown tool (try 'tools')`, `bad JSON: ...`, `error: node not found: x`.
 - Edits made through scene tools are **commands**: `Ctrl+Z` and `command_undo` undo them, and they show
   in the Log.
-- The console binds scene, effects, water, commands, the GL mesh resolvers and the renderer snapshot.
-  `sim_*`, `weather_*` and `asset_*` tools are **not bound** in the editor and answer
-  `no simulation in host` / `no weather system in host` / `no open asset database in host`.
+- The console binds scene, effects, water, commands, the GL mesh resolvers, the renderer snapshot and the
+  document's simulation. `sim_*` tools answer `simulation not started: call sim_init first` until **`sim_init`**
+  has built the grid on a generated world (`New` / `Open` reset it). `weather_*` works on the **Weather node** of the
+  scene (World tab) and says so when there is none. `asset_*` tools are **not bound** and answer
+  `no open asset database in host`.
 - `scene_select` keeps a *tool* selection for scripting; it is **independent** of the selection in the
   tree and viewport.
 - `render_set_effect`, `render_set_param(s)` and `render_get_settings` operate on the **root effect

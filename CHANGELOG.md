@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (simulation and weather in the shipped MCP hosts)
+
+- `fuhglgraphics_mcp_server` binds a weather system and a world simulation (as plain data); the editor document binds its own simulation (reset by *New* / *Open*). The grid starts empty: new tool **`sim_init`** builds it on a published world (`world`) or on a freshly generated one (`seed`, `mode` landscape|world, `worldSize`). The other `sim_*` tools answer `simulation not started: call sim_init first` until then; `sim_load` works on an empty simulation.
+- New tool **`weather_advance`** (run the weather for 0..86400 s) and `sim_step` option `advanceWeather` (the weather runs alongside), because a host without a renderer has nobody who ticks the weather. `weather_*` without a Weather node in the editor now says how to get one. The catalog has 56 tools.
+
 ### Added (effect looks / presets)
 
 - `scene/looks.hpp`: nine named looks (Clean, Cinematic, Comic, Dreamy, Rainy day, Foggy morning, Golden hour, Horror night, Retro) as a table of effect switches and parameter values. `applyLook` first resets everything any look can touch, then sets the look's values, so looks never pile up; other effects stay untouched.

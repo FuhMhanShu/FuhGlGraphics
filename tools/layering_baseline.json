@@ -28,7 +28,8 @@
       "command",
       "io",
       "mcp",
-      "scene"
+      "scene",
+      "world"
     ],
     "gpu": [
       "anim",
@@ -93,7 +94,6 @@
       "io",
       "math",
       "particles",
-      "procedural",
       "scene"
     ],
     "world": [

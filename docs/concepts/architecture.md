@@ -76,7 +76,7 @@ Module → module edges from `#include` (71 edges; `--public` restricts the scan
 | character | anim, procedural, shader *(src)* |
 | command | io, render, scene |
 | content | assets, io, procedural, scene |
-| editor | anim, command, io, mcp, scene |
+| editor | anim, command, io, mcp, scene, world *(owns the document's `WorldSimulation` for the `sim_*` tools)* |
 | gpu | anim, assets, render *(src)*, world *(src)* |
 | io | anim, math, scene |
 | mcp | assets, command, io, math, procedural, render, scene, water, weather, world |

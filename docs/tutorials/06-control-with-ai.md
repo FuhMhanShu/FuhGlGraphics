@@ -5,16 +5,16 @@ list the tools, change render settings, generate a world.
 
 ## What you need to know
 
-The engine exposes **54 tools** over MCP (JSON-RPC 2.0, one message per line on stdio). A tool call becomes
+The engine exposes **56 tools** over MCP (JSON-RPC 2.0, one message per line on stdio). A tool call becomes
 a `command::Command` where the host has a command stack, so edits are undoable and logged:
 `AI → MCP → Command → Engine`. What a tool can reach depends on what the host binds
 ([Automation](../editor/automation.md) has the table):
 
 | Host | Can do |
 | --- | --- |
-| `fuhglgraphics_mcp_server` (headless) | scene graph data, render settings, water parameters, all `procedural_*` generators |
-| editor console | additionally undo/redo, GL meshes (`scene_add_shape` with geometry, `scene_set_material`), water |
-| `sim_*`, `weather_*`, `asset_*` | only in an application that binds simulation / weather / assets into `mcp::ToolHost` |
+| `fuhglgraphics_mcp_server` (headless) | scene graph data, render settings, water parameters, all `procedural_*` generators, **weather and the world simulation** (`weather_*`, `sim_init`, `sim_*`) |
+| editor console | additionally undo/redo, GL meshes (`scene_add_shape` with geometry, `scene_set_material`), water, the simulation (`sim_init` ...) and the weather of a Weather node |
+| `asset_*` | only in an application that binds an asset database into `mcp::ToolHost` |
 
 ## A scripted session
 
@@ -46,20 +46,25 @@ print(len(tools), "tools, e.g.", [t["name"] for t in tools[:4]])
 print(call("render_set_effect", effect="bloom", enabled=True)[1])
 err, world = call("procedural_worldgen", mode="landscape", seed=7, stopAfter="terrain", terrainGrid=65)
 print("worldgen:", world["mode"], world["gridW"], "x", world["gridH"], "seed", world["seed"])
-print(call("sim_stats"))
+print(call("sim_stats")[1]["error"][:40])                 # the grid does not exist yet
+print(call("sim_init", seed=7, worldSize=60)[1]["cells"], "cells")
+call("weather_set", type="rain")
+print(call("sim_step", steps=100, advanceWeather=True)[1]["meanMoisture"] > 0.3)
 server.stdin.close()
 ```
 
 Output of one real run:
 
 ```
-54 tools, e.g. ['scene_list_nodes', 'scene_find', 'scene_select', 'scene_inspect']
+56 tools, e.g. ['scene_list_nodes', 'scene_find', 'scene_select', 'scene_inspect']
 {'effect': 'bloom', 'enabled': True, 'supported': True}
 worldgen: landscape 65 x 65 seed 7
-(True, {'error': 'no simulation in host'})
+simulation not started: call sim_init fi
+16384 cells
+True
 ```
 
-The last line is intentional: it shows what the stock server does *not* have. Tool results are JSON text in
+The `sim_stats` line is intentional: it shows that the simulation grid starts empty and `sim_init` builds it on a generated world (here a fresh one from the seed). `advanceWeather` lets the weather run alongside, because a headless server has no renderer that would tick it. Tool results are JSON text in
 `content[0].text`; `isError` marks failures with a readable message.
 
 ## In the editor

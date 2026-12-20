@@ -171,7 +171,7 @@ MCP client                  stdio, JSON-RPC 2.0, one message per line
  ↓
 fuhglgraphics_mcp_server    initialize · tools/list · tools/call  (mcp/mcp_server.hpp)
  ↓
-mcp::callTool               54 tools (mcp/tool_catalog.hpp)
+mcp::callTool               56 tools (mcp/tool_catalog.hpp)
  ↓
 Command (when the host binds a CommandStack)
  ↓

@@ -188,8 +188,8 @@ Removing the node removes the surface. `water_add_to_scene` is **not undoable**.
 
 | Tool family | Console answer |
 |---|---|
-| `sim_*` | `error: no simulation in host` |
-| `weather_*` | `error: no weather system in host` |
+| `sim_*` before `sim_init` | `error: simulation not started: call sim_init first ...` |
+| `weather_*` without a Weather node | `error: no weather system in host (editor: add a Weather node in the World tab)` |
 | `asset_*` | `error: no open asset database in host` |
 
 These tools work in hosts that bind a simulation, weather system or asset database, for example your

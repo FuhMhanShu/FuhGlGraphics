@@ -609,6 +609,29 @@ int main() {
         app.actionNew();
         frames(app, 2);
     }
+    // --- simulation in the editor host: starts empty, sim_init builds it, a new document resets it ----------
+    {
+        app.actionNew();
+        frames(app);
+        auto call = [&](const char* tool, const char* args, std::string* err) {
+            fuhglgraphics::io::Json a;
+            fuhglgraphics::io::parseJson(args, a);
+            fuhglgraphics::mcp::ToolHost host = doc.makeToolHost();
+            return fuhglgraphics::mcp::callTool(tool, a, host, err);
+        };
+        std::string err;
+        EXPECT(call("sim_stats", "{}", &err).isNull() && err.find("sim_init") != std::string::npos);
+        EXPECT(call("sim_init", "{\"seed\":3,\"worldSize\":60}", &err).isObject());
+        EXPECT(doc.simulation().width() > 0);
+        fuhglgraphics::io::Json st = call("sim_stats", "{}", &err);
+        EXPECT(st.isObject() && st.at("cells").asNumber() > 0);
+        EXPECT(call("sim_step", "{\"steps\":3}", &err).isObject());
+        EXPECT(call("weather_get", "{}", &err).isNull()); // no Weather node in a new scene: says how to get one
+        EXPECT(err.find("Weather node") != std::string::npos);
+        app.actionNew();
+        frames(app);
+        EXPECT(doc.simulation().width() == 0); // the new document starts without a simulation grid
+    }
     // --- animation tab: import the fixture glb (clip "spin" rotates node "quad"), play, pause, stop ---
     {
         app.actionNew();
