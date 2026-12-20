@@ -203,6 +203,7 @@ template <class P, class V> void visitBridge(P& b, V& v) {
     v.field("cableSag", b.cableSag);
     v.field("hangerEvery", b.hangerEvery);
     v.field("trussHeight", b.trussHeight);
+    v.field("maxDeckGrade", b.maxDeckGrade);
     v.field("abutmentDepth", b.abutmentDepth);
     v.field("abutmentSize", b.abutmentSize);
     v.field("abutmentBlend", b.abutmentBlend);

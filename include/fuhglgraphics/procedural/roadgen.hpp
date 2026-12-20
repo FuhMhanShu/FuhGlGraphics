@@ -139,6 +139,8 @@ struct BridgeParams {
     float cableSag = 1.6f;         ///< Durchhang des Hauptseils in Brueckenmitte (Kettenlinie)
     float hangerEvery = 3.f;       ///< Haenger-Abstand Hauptseil -> Fahrbahn (Haengebruecke)
     float trussHeight = 2.4f;      ///< Fachwerkhoehe ueber dem Deck (Fachwerkbruecke)
+    float maxDeckGrade = 0.12f;    ///< groesste Neigung des Decks (Hoehenunterschied / Spannweite); steilere Ufer-
+                                   ///< unterschiede hebt das niedrigere Ende an, der Hang wird dort aufgeschuettet
 
     // --- Ufer-Verschmelzung (Widerlager / Terrain-Blending) ---
     float abutmentDepth = 2.5f;    ///< Einbindetiefe der Widerlager-Bloecke in den Hang (Welt-Einheiten)
@@ -154,7 +156,9 @@ struct BridgeSpan {
     std::size_t first = 0, last = 0; ///< inkl. Punktbereich des Decks [first..last] (inkl. beider Anker)
     BridgeType type = BridgeType::WoodBeam; ///< gewaehlte Konstruktionsweise
     float span = 0.f;                ///< Abstand der Ufer-Anker entlang des Weges (Welt-Einheiten)
-    float deckY = 0.f;               ///< Deckhoehe an den Ankern (flach; Welt-y)
+    float deckY = 0.f;               ///< hoechste Deckhoehe an den Ankern (Welt-y); bei `sloped` = max(deckA, deckB)
+    float deckA = 0.f, deckB = 0.f;  ///< Deckhoehe am Anker A / B (Welt-y); das Deck steigt linear von A nach B
+    bool sloped = false;             ///< true: deckA/deckB gelten (vom Generator gesetzt); false: flaches Deck auf deckY
     float rise = 0.f;                ///< parabolische Mittelerhoehung (schiffbarer Fluss, Welt-Einheiten)
     float maxDepth = 0.f;            ///< tiefster Boden (Raycast) unter dem Deck entlang des Laufs
     bool navigable = false;          ///< Fluss schiffbar -> Durchfahrtshoehe via Parabel-Bogen

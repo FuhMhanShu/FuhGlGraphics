@@ -414,7 +414,7 @@ writes a PNG and exits. Without a GL context it exits with code 2. More frames l
 
 Extra flags for screenshots: `--world-tab N` shows an inner World tab (0 CSG, 1 Generate, 2 Weather, 3 Life,
 4 Simulation) and `--sim-seconds S` starts the simulation on the newest generated world, sets three fires and
-runs `S` simulated seconds before the picture is taken.
+runs `S` simulated seconds before the picture is taken. `--focus bridge|road` aims the camera at the first bridge or road of the world node named `world`, `--orbit dist,yawDeg,pitchDeg` then sets the orbit.
 
 ## Limitations and gotchas
 
