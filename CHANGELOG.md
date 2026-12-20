@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (natural ground in the editor and MCP worlds)
+
+- Worlds attached through `procedural_worldgen` (editor, MCP) were coloured with the raw splatmap weights (pink, green and blue ground) and had flat up-pointing normals. The terrain mesh now gets per-vertex normals from the height gradient and a natural ground colour from the new `procedural/terrain_palette.hpp` (`terrainAlbedoAt`: Whittaker-blended grass colour, rock strata, sand, snow, dark mud ponds). Slopes are lit as slopes, mountains get snow caps.
+
 ### Changed (bridge decks follow both shores, world version 2)
 
 - A bridge deck is no longer flat at the higher shore: it rises linearly from anchor A to anchor B, so it meets the road at both heads. A very uneven pair of shores is capped at the new `BridgeParams::maxDeckGrade` (0.12, in the world JSON); the lower end is lifted and the hillside is filled up to its own deck end (`blendShoreTerrain`). `BridgeSpan` gained `deckA`, `deckB`, `sloped`; `deckY` stays the higher end.
