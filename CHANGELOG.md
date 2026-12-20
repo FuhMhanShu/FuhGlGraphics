@@ -7,6 +7,15 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (skeleton and body build across ages)
+
+- Pelvis is one closed bone ring: sacrum wedge, iliac crest from the posterior spine to the ASIS, ilium wing fan down to the hip socket, pubis meeting at the symphysis, ischium with sitting-bone tuberosity (before: a loose iliac disc and two floating bars).
+- Scapulae are smaller plates close to the back ribs, with a medial border bar, instead of large discs beside the chest.
+- Children store fat evenly: waist and belly weights shrink while arm, thigh, knee and forearm fat weights grow with age 3 -> 14. Stocky toddlers and children no longer get an adult-style belt at the waist and hips on thin legs.
+- Automatic breast size depends more strongly on body fat (slim adult women get smaller breasts).
+- Docs references `g32_lineup_faces/humans/skinned/walk/wounds/zombies` re-rendered for the new body shapes.
+- `character_screenshot <prefix> agebuilds`: ages 2 / 8 / 15 / 30 / 70 for one build (`FUHGL_BUILD` = 0 slim, 1 average, 2 stocky), man and woman.
+
 ### Added (face shape)
 
 - `HumanTraits::face` (`HumanFace`): 16 sliders from -1 to +1 (0 = unchanged): `width`, `length`, `jaw`, `chin`, `chinWidth`, `cheekbones`, `eyeSize`, `eyeSpacing`, `eyeOpening`, `browHeight`, `noseLength`, `noseWidth`, `noseBridge`, `lipFullness`, `mouthWidth`, `earSize`. `HumanTraits::faceVariation` (default 1.5, 0 .. 3) scales the seeded individual variation that is added to the sliders (0 = every seed gets the same average face plus the sliders). Children get a weaker spread. The skull bones (cheek arch, mandible) follow width, length and jaw.
