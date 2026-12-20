@@ -17,6 +17,7 @@
 #include <fuhglgraphics/io/gltf.hpp>
 
 #include <filesystem>
+#include <tuple>
 
 #include <cmath>
 #include <string>
@@ -697,6 +698,82 @@ void testHumans() {
     CHECK(woman.breast > 0.2f && man.breast == 0.f && girl.breast == 0.f);
     CHECK(man.browRidge > 0.5f && woman.browRidge == 0.f);
     CHECK(girl.puberty < 0.01f && man.puberty > 0.99f);
+    // build traits: dimorphism, frame, fat distribution, breast size (defaults keep the old look)
+    {
+        const auto bpT = [](Sex sx, auto&& edit) {
+            HumanTraits t;
+            t.sex = sx;
+            t.ageYears = 30.f;
+            edit(t);
+            return deriveHumanBlueprint(t, 7u);
+        };
+        const auto none = [](HumanTraits&) {};
+        const auto hipsOverShoulders = [](const HumanBlueprint& b) { return b.hipWidth / b.shoulderWidth; };
+        // dimorphism: 0 = the two sexes meet, higher = further apart; the sex order never flips
+        for (float d : {0.f, 0.75f, 1.f, 1.5f}) {
+            const float f = hipsOverShoulders(bpT(Sex::Female, [d](HumanTraits& t) { t.dimorphism = d; }));
+            const float m = hipsOverShoulders(bpT(Sex::Male, [d](HumanTraits& t) { t.dimorphism = d; }));
+            CHECK(f >= m - 1e-4f);
+        }
+        const auto gap = [&](float d) {
+            const auto e = [d](HumanTraits& t) { t.dimorphism = d; };
+            return hipsOverShoulders(bpT(Sex::Female, e)) - hipsOverShoulders(bpT(Sex::Male, e));
+        };
+        CHECK(gap(0.f) < 0.02f);
+        CHECK(gap(1.5f) > gap(1.f) + 0.03f);
+        CHECK(gap(1.f) > gap(0.5f) + 0.03f);
+        CHECK(bpT(Sex::Male, [](HumanTraits& t) { t.dimorphism = 0.f; }).browRidge < 0.5f * man.browRidge);
+        CHECK(bpT(Sex::Female, [](HumanTraits& t) { t.dimorphism = 0.f; }).breast == 0.f);
+        CHECK(bpT(Sex::Female, [](HumanTraits& t) { t.dimorphism = 1.5f; }).breast >
+              bpT(Sex::Female, none).breast - 1e-4f);
+        // frame: broader shoulders, hips, wrists; the stature does not change
+        const HumanBlueprint slight = bpT(Sex::Male, [](HumanTraits& t) { t.frame = 0.f; });
+        const HumanBlueprint broad = bpT(Sex::Male, [](HumanTraits& t) { t.frame = 1.f; });
+        CHECK(broad.shoulderWidth > slight.shoulderWidth * 1.12f);
+        CHECK(broad.hipWidth > slight.hipWidth * 1.1f);
+        CHECK(broad.wristR > slight.wristR * 1.15f);
+        CHECK_NEAR(broad.stature, slight.stature, 1e-6f);
+        // fat distribution: central fat widens the waist, peripheral fat the hips and thighs
+        const auto fatty = [&](Sex sx, float fd) {
+            return bpT(sx, [fd](HumanTraits& t) { t.bodyFat = 0.85f; t.fatDistribution = fd; });
+        };
+        for (Sex sx : {Sex::Female, Sex::Male}) {
+            const HumanBlueprint apple = fatty(sx, -1.f), mid = fatty(sx, 0.f), pear = fatty(sx, 1.f);
+            CHECK(apple.waistWidth > mid.waistWidth && mid.waistWidth > pear.waistWidth);
+            CHECK(apple.bellyFat > pear.bellyFat);
+            CHECK(pear.hipWidth > mid.hipWidth && mid.hipWidth > apple.hipWidth);
+            CHECK(pear.thighR > apple.thighR);
+            CHECK(mid.waistWidth > bpT(sx, none).waistWidth * 1.2f); // body fat itself still shows
+        }
+        // breast size override for any sex, scaled by puberty
+        CHECK_NEAR(bpT(Sex::Male, [](HumanTraits& t) { t.breastSize = 0.6f; }).breast, 0.6f, 1e-4f);
+        CHECK(bpT(Sex::Female, [](HumanTraits& t) { t.breastSize = 0.f; }).breast == 0.f);
+        CHECK(bpT(Sex::Female, [](HumanTraits& t) { t.breastSize = 1.f; }).breast >
+              bpT(Sex::Female, [](HumanTraits& t) { t.breastSize = 0.3f; }).breast);
+        // muscle shows in the silhouette
+        CHECK(bpT(Sex::Male, [](HumanTraits& t) { t.muscle = 1.f; }).upperArmR >
+              1.2f * bpT(Sex::Male, [](HumanTraits& t) { t.muscle = 0.f; }).upperArmR);
+        // every combination builds a valid, finalized skeleton with mirrored limbs
+        for (Sex sx : {Sex::Female, Sex::Male})
+            for (float d : {0.f, 1.5f})
+                for (float fr : {0.f, 1.f}) {
+                    HumanTraits t;
+                    t.sex = sx;
+                    t.dimorphism = d;
+                    t.frame = fr;
+                    t.bodyFat = 0.9f;
+                    t.fatDistribution = -1.f;
+                    const Skeleton sk = buildHumanSkeleton(deriveHumanBlueprint(t, 3u));
+                    CHECK(sk.finalized());
+                    int l = -1, r = -1;
+                    for (int i = 0; i < static_cast<int>(sk.nodes.size()); ++i) {
+                        if (sk.nodes[static_cast<std::size_t>(i)].name == "hipL") l = i;
+                        if (sk.nodes[static_cast<std::size_t>(i)].name == "hipR") r = i;
+                    }
+                    CHECK(l >= 0 && r >= 0);
+                    CHECK_NEAR(sk.worldPos(l).x, -sk.worldPos(r).x, 1e-4f);
+                }
+    }
     // ageing
     CHECK(oldMan.kyphosis > 0.3f && man.kyphosis == 0.f);
     CHECK(oldMan.elderly > 0.9f);
@@ -1555,6 +1632,109 @@ void testHairAndBigWounds() {
     bool idxOk = true;
     for (unsigned int i : m.indices) idxOk = idxOk && i < m.vertexCount();
     CHECK(idxOk && m.vertexCount() == hairM.vertexCount() + hairB.vertexCount());
+
+    // face shape sliders: exact with faceVariation 0, seeded individuals otherwise, geometry follows
+    {
+        const auto traitsOf = [](auto&& edit) {
+            HumanTraits t;
+            t.sex = Sex::Female;
+            t.ageYears = 30.f;
+            t.faceVariation = 0.f;
+            edit(t);
+            return t;
+        };
+        const auto none = [](HumanTraits&) {};
+        const HumanBlueprint flat = deriveHumanBlueprint(traitsOf(none), 3u);
+        CHECK(flat.face.width == 0.f && flat.face.noseLength == 0.f && flat.face.eyeSpacing == 0.f);
+        const HumanBlueprint wide = deriveHumanBlueprint(traitsOf([](HumanTraits& t) { t.face.width = 1.f; }), 3u);
+        CHECK_NEAR(wide.face.width, 1.f, 1e-5f);
+        CHECK(deriveHumanBlueprint(traitsOf([](HumanTraits& t) { t.face.width = 5.f; }), 3u).face.width == 1.f); // clamped
+        // seeded variation: different seeds differ, faceVariation 0 makes them equal
+        HumanTraits tv;
+        tv.ageYears = 30.f;
+        const HumanBlueprint v1 = deriveHumanBlueprint(tv, 1u), v2 = deriveHumanBlueprint(tv, 2u);
+        CHECK(v1.face.width != v2.face.width || v1.face.noseLength != v2.face.noseLength);
+        CHECK(std::fabs(v1.face.chin) <= 1.5f && std::fabs(v2.face.eyeSize) <= 1.5f);
+        CHECK(deriveHumanBlueprint(traitsOf(none), 1u).face.chin == deriveHumanBlueprint(traitsOf(none), 2u).face.chin);
+        CHECK(std::fabs(deriveHumanBlueprint(tv, 1u).face.width) < 1.5f);
+        // children: the variation is weaker
+        HumanTraits kid = tv;
+        kid.ageYears = 2.f;
+        float spreadKid = 0.f, spreadAdult = 0.f;
+        for (unsigned sd = 1; sd <= 12; ++sd) {
+            spreadKid += std::fabs(deriveHumanBlueprint(kid, sd).face.noseLength);
+            spreadAdult += std::fabs(deriveHumanBlueprint(tv, sd).face.noseLength);
+        }
+        CHECK(spreadKid < spreadAdult);
+        // geometry: every slider moves its feature in the right direction
+        const auto posOf = [](const Skeleton& sk, const char* nm) {
+            for (int i = 0; i < static_cast<int>(sk.nodes.size()); ++i)
+                if (sk.nodes[static_cast<std::size_t>(i)].name == nm) return sk.worldPos(i);
+            return Vec3{};
+        };
+        const auto skOf = [&](auto&& edit) {
+            return buildHumanSkeleton(deriveHumanBlueprint(traitsOf(edit), 3u));
+        };
+        const Skeleton lo = skOf([](HumanTraits& t) { t.face.eyeSpacing = -1.f; t.face.length = -1.f; t.face.noseLength = -1.f;
+                                                       t.face.earSize = -1.f; t.face.cheekbones = -1.f; t.face.chin = -1.f; });
+        const Skeleton hi = skOf([](HumanTraits& t) { t.face.eyeSpacing = 1.f; t.face.length = 1.f; t.face.noseLength = 1.f;
+                                                       t.face.earSize = 1.f; t.face.cheekbones = 1.f; t.face.chin = 1.f; });
+        CHECK(std::fabs(posOf(hi, "eyeR").x - posOf(hi, "eyeL").x) > std::fabs(posOf(lo, "eyeR").x - posOf(lo, "eyeL").x) + 0.003f);
+        CHECK(posOf(hi, "chin").y < posOf(lo, "chin").y - 0.005f);                 // longer face: chin lower
+        const Skeleton chinLo = skOf([](HumanTraits& t) { t.face.chin = -1.f; });
+        const Skeleton chinHi = skOf([](HumanTraits& t) { t.face.chin = 1.f; });
+        CHECK(posOf(chinHi, "chin").z > posOf(chinLo, "chin").z + 0.01f);          // more prominent chin
+        CHECK(posOf(hi, "nose").z > posOf(lo, "nose").z + 0.002f);                 // projecting nose
+        CHECK(std::fabs(posOf(hi, "zygoR").x - posOf(hi, "zygoL").x) > std::fabs(posOf(lo, "zygoR").x - posOf(lo, "zygoL").x));
+        // all extremes still build a valid skeleton
+        CHECK(hi.finalized() && lo.finalized());
+    }
+
+    // hair length / curl traits: clamped per style, longer hair hangs lower, curl changes the
+    // strands, the back closes over the nape (no gap between the two halves), deterministic
+    {
+        const auto hairOf = [&](HairStyle st, float len, float curl) {
+            HumanTraits t;
+            t.sex = Sex::Female;
+            t.ageYears = 30.f;
+            t.hair = st;
+            t.hairLength = len;
+            t.hairCurl = curl;
+            HumanBlueprint b = deriveHumanBlueprint(t, 4u);
+            b.strandHair = true;
+            const Skeleton sk = buildHumanSkeleton(b);
+            return std::make_tuple(generateHair(sk, b, deriveHumanLook(t, 4u), deriveHumanAnatomy(b), hp, 4u), b,
+                                   sk.worldPos(nodeIndex(sk, "head")));
+        };
+        CHECK(std::get<1>(hairOf(HairStyle::Short, 5.f, -1.f)).hairLength == 0.14f);
+        CHECK(std::get<1>(hairOf(HairStyle::Long, 0.001f, -1.f)).hairLength == 0.08f);
+        CHECK(std::get<1>(hairOf(HairStyle::Long, -1.f, -1.f)).hairLength < 0.f);
+        CHECK(std::get<1>(hairOf(HairStyle::Long, 0.3f, 2.f)).hairCurl == 1.f);
+        const auto lowest = [](const std::tuple<fuhgl::render::MeshData, HumanBlueprint, Vec3>& r) {
+            float y = 1e9f;
+            const auto& md = std::get<0>(r);
+            for (std::size_t v = 0; v < md.vertexCount(); ++v) y = std::fmin(y, md.vertices[v * 11 + 1]);
+            return y;
+        };
+        const auto bob = hairOf(HairStyle::Long, 0.12f, 0.f), longest = hairOf(HairStyle::Long, 0.55f, 0.f);
+        CHECK(std::get<0>(bob).vertexCount() > 500);
+        CHECK(lowest(longest) < lowest(bob) - 0.2f);
+        const auto straight = hairOf(HairStyle::Long, 0.3f, 0.f), ringlets = hairOf(HairStyle::Long, 0.3f, 1.f);
+        CHECK(std::get<0>(straight).vertices != std::get<0>(ringlets).vertices);
+        CHECK(std::get<0>(hairOf(HairStyle::Long, 0.3f, 1.f)).vertices == std::get<0>(ringlets).vertices);
+        // centre back, from the crown down to the shoulders: strands everywhere, no vertical gap
+        const auto& lg = longest;
+        const Vec3 hcl = std::get<2>(lg);
+        const float hhl = std::get<1>(lg).headHeight;
+        int bands[6] = {0, 0, 0, 0, 0, 0};
+        const auto& md = std::get<0>(lg);
+        for (std::size_t v = 0; v < md.vertexCount(); ++v) {
+            const Vec3 q = (Vec3{md.vertices[v * 11], md.vertices[v * 11 + 1], md.vertices[v * 11 + 2]} - hcl) / hhl;
+            if (std::fabs(q.x) < 0.1f && q.z < -0.2f && q.y < 0.3f && q.y > -1.8f)
+                ++bands[std::min(5, static_cast<int>((0.3f - q.y) / 0.35f))];
+        }
+        for (int b : bands) CHECK(b > 20);
+    }
 
     // A one-region budget must not always start on the chest. The first
     // selected region is reproducible and is retained as decay/budget grow.
