@@ -7,6 +7,16 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (hair traits)
+
+- `HumanTraits` / `HumanBlueprint`: `hairLength` (metres, < 0 automatic; short 0.01 .. 0.14, long 0.08 .. 0.7: long style at ~0.12 is a bob) and `hairCurl` (< 0 seeded, 0 straight .. 0.35 waves .. 1 tight ringlets). MCP tool `procedural_creature` (human): new args `hairStyle` (auto|bald|short|long), `hairLength`, `hairCurl`.
+- `character_screenshot <prefix> hairfast`: hair design loop (front, side, back; `FUHGL_HAIR_SET=1` automatic cuts, `=2` length/curl overrides; `FUHGL_HAIR_CUTS`, `FUHGL_HAIR_VIEWS` masks).
+
+### Changed (hair)
+
+- Long hair closes over the nape (the two halves used to part into a gap at the back), has layers (shorter around the face, longer at the centre back), root lift for volume, and lock-wide waves instead of per-strand frizz.
+- Short hair: three seeded cuts (swept back, side part with a fringe that hugs the forehead, textured top); a dense short undercoat on the whole scalp so the dark scalp layer no longer shows through as dots; ringlets (curl > 0.35) are coherent per lock; wider ribbons in the baked LODs.
+
 ### Added (human body traits)
 
 - `HumanTraits` / `HumanBlueprint`: `dimorphism` (0 androgynous .. 1 measurement sheets .. 1.5 pronounced), `frame` (0 slight .. 1 broad skeleton), `fatDistribution` (-1 central "apple" .. 1 peripheral "pear"), `breastSize` (< 0 automatic, 0..1 override for any sex). They act on joints, bones, muscles and skin in that order (shoulder/hip/waist widths, limb and neck thickness, hands, feet, jaw, brow ridge, nose, breasts, fat pads).

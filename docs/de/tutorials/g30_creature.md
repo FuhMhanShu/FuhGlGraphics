@@ -250,7 +250,7 @@ Lauf-Clip auf der GPU verformt (gleiche Posen wie im neu vernetzten Lauf-Shot ob
 ![G32 Lineup: Skinning](../../images/g32_lineup_skinned.png)
 
 Das MCP-Tool `procedural_creature` kennt `preset: "g32" | "human"` (+ `massKg`, `locomotion`,
-`diet` / `sex`, `age`, `skinTone`, `hairTone`, `bodyFat`, `muscle`, `heightScale`, `dimorphism`, `frame`, `fatDistribution`, `breastSize`), `zombie: true` (+ `decay`),
+`diet` / `sex`, `age`, `skinTone`, `hairTone`, `hairStyle`, `hairLength`, `hairCurl`, `bodyFat`, `muscle`, `heightScale`, `dimorphism`, `frame`, `fatDistribution`, `breastSize`), `zombie: true` (+ `decay`),
 `mode: none|robot|warrior|vampire` (+ `modeStrength`, exklusiv zu `zombie`) und
 `exportGlb: "<Pfad>"` (geriggtes, geskinntes .glb mit gebackenem Lauf-Clip).
 

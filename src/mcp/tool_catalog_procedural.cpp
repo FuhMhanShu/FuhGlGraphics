@@ -333,6 +333,13 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
         t.frame = clampFloat(static_cast<float>(argNum(a, "frame", 0.5)), 0.f, 1.f);
         t.fatDistribution = clampFloat(static_cast<float>(argNum(a, "fatDistribution", 0.0)), -1.f, 1.f);
         t.breastSize = clampFloat(static_cast<float>(argNum(a, "breastSize", -1.0)), -1.f, 1.f);
+        {
+            const std::string hs = argStr(a, "hairStyle", "auto");
+            t.hair = hs == "bald" ? procedural::HairStyle::Bald : hs == "short" ? procedural::HairStyle::Short
+                     : hs == "long" ? procedural::HairStyle::Long : procedural::HairStyle::Auto;
+            t.hairLength = clampFloat(static_cast<float>(argNum(a, "hairLength", -1.0)), -1.f, 0.7f);
+            t.hairCurl = clampFloat(static_cast<float>(argNum(a, "hairCurl", -1.0)), -1.f, 1.f);
+        }
         procedural::HumanBlueprint hb = procedural::deriveHumanBlueprint(t, seed);
         hb.strandHair = argBool(a, "hair", true);
         procedural::Skeleton skel = procedural::buildHumanSkeleton(hb);

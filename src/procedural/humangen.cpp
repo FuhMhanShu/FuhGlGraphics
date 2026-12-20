@@ -179,6 +179,10 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
         else hs = HairStyle::Short;
     }
     bp.hair = hs;
+    bp.hairLength = t.hairLength < 0.f ? -1.f
+                    : (hs == HairStyle::Long ? std::fmin(0.7f, std::fmax(0.08f, t.hairLength))
+                                             : std::fmin(0.14f, std::fmax(0.01f, t.hairLength)));
+    bp.hairCurl = t.hairCurl < 0.f ? -1.f : clamp01(t.hairCurl);
     // facial hair (adult males): clean-shaven / stubble / full beard, seeded
     if (male && age >= 17.f) {
         const float r = hash01(seed, 9u);

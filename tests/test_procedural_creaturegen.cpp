@@ -17,6 +17,7 @@
 #include <fuhglgraphics/io/gltf.hpp>
 
 #include <filesystem>
+#include <tuple>
 
 #include <cmath>
 #include <string>
@@ -1631,6 +1632,52 @@ void testHairAndBigWounds() {
     bool idxOk = true;
     for (unsigned int i : m.indices) idxOk = idxOk && i < m.vertexCount();
     CHECK(idxOk && m.vertexCount() == hairM.vertexCount() + hairB.vertexCount());
+
+    // hair length / curl traits: clamped per style, longer hair hangs lower, curl changes the
+    // strands, the back closes over the nape (no gap between the two halves), deterministic
+    {
+        const auto hairOf = [&](HairStyle st, float len, float curl) {
+            HumanTraits t;
+            t.sex = Sex::Female;
+            t.ageYears = 30.f;
+            t.hair = st;
+            t.hairLength = len;
+            t.hairCurl = curl;
+            HumanBlueprint b = deriveHumanBlueprint(t, 4u);
+            b.strandHair = true;
+            const Skeleton sk = buildHumanSkeleton(b);
+            return std::make_tuple(generateHair(sk, b, deriveHumanLook(t, 4u), deriveHumanAnatomy(b), hp, 4u), b,
+                                   sk.worldPos(nodeIndex(sk, "head")));
+        };
+        CHECK(std::get<1>(hairOf(HairStyle::Short, 5.f, -1.f)).hairLength == 0.14f);
+        CHECK(std::get<1>(hairOf(HairStyle::Long, 0.001f, -1.f)).hairLength == 0.08f);
+        CHECK(std::get<1>(hairOf(HairStyle::Long, -1.f, -1.f)).hairLength < 0.f);
+        CHECK(std::get<1>(hairOf(HairStyle::Long, 0.3f, 2.f)).hairCurl == 1.f);
+        const auto lowest = [](const std::tuple<fuhgl::render::MeshData, HumanBlueprint, Vec3>& r) {
+            float y = 1e9f;
+            const auto& md = std::get<0>(r);
+            for (std::size_t v = 0; v < md.vertexCount(); ++v) y = std::fmin(y, md.vertices[v * 11 + 1]);
+            return y;
+        };
+        const auto bob = hairOf(HairStyle::Long, 0.12f, 0.f), longest = hairOf(HairStyle::Long, 0.55f, 0.f);
+        CHECK(std::get<0>(bob).vertexCount() > 500);
+        CHECK(lowest(longest) < lowest(bob) - 0.2f);
+        const auto straight = hairOf(HairStyle::Long, 0.3f, 0.f), ringlets = hairOf(HairStyle::Long, 0.3f, 1.f);
+        CHECK(std::get<0>(straight).vertices != std::get<0>(ringlets).vertices);
+        CHECK(std::get<0>(hairOf(HairStyle::Long, 0.3f, 1.f)).vertices == std::get<0>(ringlets).vertices);
+        // centre back, from the crown down to the shoulders: strands everywhere, no vertical gap
+        const auto& lg = longest;
+        const Vec3 hcl = std::get<2>(lg);
+        const float hhl = std::get<1>(lg).headHeight;
+        int bands[6] = {0, 0, 0, 0, 0, 0};
+        const auto& md = std::get<0>(lg);
+        for (std::size_t v = 0; v < md.vertexCount(); ++v) {
+            const Vec3 q = (Vec3{md.vertices[v * 11], md.vertices[v * 11 + 1], md.vertices[v * 11 + 2]} - hcl) / hhl;
+            if (std::fabs(q.x) < 0.1f && q.z < -0.2f && q.y < 0.3f && q.y > -1.8f)
+                ++bands[std::min(5, static_cast<int>((0.3f - q.y) / 0.35f))];
+        }
+        for (int b : bands) CHECK(b > 20);
+    }
 
     // A one-region budget must not always start on the chest. The first
     // selected region is reproducible and is retained as decay/budget grow.

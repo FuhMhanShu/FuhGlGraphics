@@ -18,6 +18,7 @@
 
 #include "../screenshot/png_writer.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -724,6 +725,63 @@ int main(int argc, char** argv) {
             const m::Vec3 tgt{0.f, 0.9f, 0.f};
             const std::string fn = prefix + "_builds" + std::to_string(set) + (male ? "_m.png" : "_f.png");
             if (!render(fn.c_str(), 2400, 900, insts, g, tgt + m::Vec3{0.f, 0.f, 2.5f}, tgt, 15.f, false)) return 1;
+        }
+        return 0;
+    }
+    if (argc > 2 && std::string(argv[2]) == "hairfast") { // hairstyles side by side: front, side, back (one LOD, with hair)
+        // FUHGL_HAIR_SEED_SHIFT = n shifts the seeds (other individuals); FUHGL_HAIR_AGE overrides the age
+        const char* sh = std::getenv("FUHGL_HAIR_SEED_SHIFT");
+        const char* ag = std::getenv("FUHGL_HAIR_AGE");
+        const unsigned shift = sh ? static_cast<unsigned>(std::atoi(sh)) : 0u;
+        struct Cut { bool male; pg::HairStyle style; unsigned seed; float len; float curl; };
+        // FUHGL_HAIR_SET = 1 (automatic cuts, default) | 2 (hairLength / hairCurl overrides)
+        const char* hset = std::getenv("FUHGL_HAIR_SET");
+        const Cut cuts1[5] = {{true, pg::HairStyle::Short, 5u, -1.f, -1.f},  {false, pg::HairStyle::Short, 11u, -1.f, -1.f},
+                              {true, pg::HairStyle::Long, 5u, -1.f, -1.f},   {false, pg::HairStyle::Long, 11u, -1.f, -1.f},
+                              {false, pg::HairStyle::Long, 12u, -1.f, -1.f}};
+        const Cut cuts2[5] = {{true, pg::HairStyle::Short, 5u, 0.02f, 0.f},   {false, pg::HairStyle::Short, 11u, 0.10f, 0.7f},
+                              {false, pg::HairStyle::Long, 11u, 0.12f, 0.f},  {false, pg::HairStyle::Long, 12u, 0.30f, 0.85f},
+                              {false, pg::HairStyle::Long, 11u, 0.55f, 0.3f}};
+        const Cut* cuts = hset && std::atoi(hset) == 2 ? cuts2 : cuts1;
+        // FUHGL_HAIR_CUTS = bit mask of the five cuts (default 31), FUHGL_HAIR_VIEWS = bit mask front/side/back (default 7)
+        const char* cm = std::getenv("FUHGL_HAIR_CUTS");
+        const char* vm = std::getenv("FUHGL_HAIR_VIEWS");
+        const int cutMask = cm ? std::atoi(cm) : 31, viewMask = vm ? std::atoi(vm) : 7;
+        std::vector<ch::CharacterAsset> assets;
+        const auto tBake = std::chrono::steady_clock::now();
+        for (int ci = 0; ci < 5; ++ci) {
+            if (!(cutMask & (1 << ci))) continue;
+            const Cut& c = cuts[ci];
+            pg::HumanTraits t = c.male ? man : woman;
+            if (ag) t.ageYears = static_cast<float>(std::atof(ag));
+            t.hair = c.style;
+            t.hairLength = c.len;
+            t.hairCurl = c.curl;
+            ch::CharacterBakeOptions o;
+            o.lodResolutions = {200};
+            o.lodDistances = {1e9f};
+            o.headResolutions = {260};
+            o.hairStrands = {4200};
+            o.bodyTargets = false;
+            o.faceTargets = false;
+            o.expressions = false;
+            o.correctives = false;
+            assets.push_back(ch::bakeHumanCharacter(t, c.seed + shift, o));
+        }
+        std::printf("[hairfast] bake %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - tBake).count());
+        std::vector<AssetGpu> g;
+        for (const ch::CharacterAsset& a : assets) g.push_back(uploadAsset(a));
+        const m::Vec3 head = assets[0].skeleton.bindPos[static_cast<std::size_t>(assets[0].skeleton.find("head"))];
+        const char* names[3] = {"front", "side", "back"};
+        const float yaws[3] = {0.f, -1.5708f, 3.14159f};
+        for (int v = 0; v < 3; ++v) {
+            if (!(viewMask & (1 << v))) continue;
+            std::vector<Instance> insts;
+            for (std::size_t i = 0; i < assets.size(); ++i)
+                insts.push_back({&assets[i], "idle", 0.f, {}, placeAt((static_cast<float>(i) - 0.5f * static_cast<float>(assets.size() - 1)) * 0.62f, 0.f, yaws[v])});
+            const m::Vec3 tgt = head + m::Vec3{0.f, -0.06f, 0.f};
+            const std::string fn = prefix + "_hair_" + names[v] + ".png";
+            if (!render(fn.c_str(), 2400, 700, insts, g, tgt + m::Vec3{0.f, 0.f, 3.2f}, tgt, 15.f, true)) return 1;
         }
         return 0;
     }

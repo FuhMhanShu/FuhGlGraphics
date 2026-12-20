@@ -245,7 +245,7 @@ clip on the GPU (same poses as the re-meshed walk shot above):
 ![G32 lineup: skinned](../../images/g32_lineup_skinned.png)
 
 The MCP tool `procedural_creature` takes `preset: "g32" | "human"` (+ `massKg`, `locomotion`,
-`diet` / `sex`, `age`, `skinTone`, `hairTone`, `bodyFat`, `muscle`, `heightScale`, `dimorphism`, `frame`, `fatDistribution`, `breastSize`), `zombie: true` (+ `decay`),
+`diet` / `sex`, `age`, `skinTone`, `hairTone`, `hairStyle`, `hairLength`, `hairCurl`, `bodyFat`, `muscle`, `heightScale`, `dimorphism`, `frame`, `fatDistribution`, `breastSize`), `zombie: true` (+ `decay`),
 `mode: none|robot|warrior|vampire` (+ `modeStrength`, exclusive with `zombie`) and
 `exportGlb: "<path>"` (rigged, skinned .glb with a baked walk clip).
 

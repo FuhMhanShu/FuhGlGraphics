@@ -56,6 +56,11 @@ struct HumanTraits {
     float hairTone = 0.5f;     ///< 0 blond .. 0.5 brown .. 1 black (grey added with age)
     float eyeTone = 0.6f;      ///< 0 blue .. 0.5 green/hazel .. 1 dark brown
     HairStyle hair = HairStyle::Auto;
+    /// @brief Hair length [m]; < 0 automatic (style, sex, age). Short: 0.01 .. 0.14, Long: 0.08 .. 0.7
+    /// (long style with ~0.12 m is a bob).
+    float hairLength = -1.f;
+    /// @brief Hair curl: < 0 automatic (seeded), 0 straight .. 0.35 waves .. 1 tight ringlets.
+    float hairCurl = -1.f;
 };
 
 /// @brief Coupled anthropometric proportions (meters) derived from the traits.
@@ -88,6 +93,8 @@ struct HumanBlueprint {
     float kyphosis = 0.f;         ///< 0 .. 1 forward stoop
     HairStyle hair = HairStyle::Short;
     float hairVolume = 1.f;       ///< hair thickness (0.3 baby fuzz .. 1)
+    float hairLength = -1.f;      ///< strand length [m], < 0 automatic (see HumanTraits::hairLength)
+    float hairCurl = -1.f;        ///< < 0 automatic (see HumanTraits::hairCurl)
     float facialHair = 0.f;       ///< 0 clean-shaven, ~0.4 stubble, 1 full beard (adult males, seeded)
     /// @brief true: the hair volume comes from strand geometry (`generateHair`), the
     /// skeleton only keeps a thin scalp layer instead of the sculpted hair cap / long-hair blobs
