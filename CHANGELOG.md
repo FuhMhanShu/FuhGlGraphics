@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (houses in editor and MCP worlds had no roofs)
+
+- `procedural_worldgen` with `attach` only placed the wall mesh of each house, so roofs, windows, doors, details and the interior were missing (houses looked like white boxes). Every house is now one node (`house_N`, `cityhouse_N`) with the children `walls`, `roof`, `details`, `glass`, `interior`, `doors`. Civic landmarks (`landmark_N`) and city walls are attached as well. The editor has no texture sets, so the mean facade / roof colour (`facadeAverageColor`, `roofAverageColor` in `building_materials.hpp`) is baked into the vertex colours.
+
 ### Changed (era ground colours)
 
 - `GeneratedWorld::era` echoes `WorldGenParams::era`; `terrainAlbedoAt` tints the grass by it: medieval worlds get warm farmland green, antique worlds a dry Mediterranean ochre/olive. Colour only, the world hash and `kWorldVersion` are unchanged.
