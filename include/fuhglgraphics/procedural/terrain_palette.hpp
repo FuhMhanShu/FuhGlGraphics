@@ -4,7 +4,7 @@
 /// @brief Natural ground colour of a generated world: the splatmap weights (R grass, G rock, B sand,
 /// A snow) turned into an albedo. Grass is coloured by a soft Whittaker blend over the climate maps
 /// (desert, grassland, forest, jungle, taiga, tundra), rock gets sediment strata by height, ponds
-/// are dark wet mud. Pure CPU and deterministic; a vertex-colour terrain (MCP `procedural_worldgen`,
+/// are dark wet mud; the world era (Medieval: warm farmland, Antique: dry Mediterranean) tints the grass. Pure CPU and deterministic; a vertex-colour terrain (MCP `procedural_worldgen`,
 /// the editor) uses it so the ground looks like ground and not like raw splat weights.
 
 #include <fuhgl/math.hpp>

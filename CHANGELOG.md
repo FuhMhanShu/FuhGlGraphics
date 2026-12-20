@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (era ground colours)
+
+- `GeneratedWorld::era` echoes `WorldGenParams::era`; `terrainAlbedoAt` tints the grass by it: medieval worlds get warm farmland green, antique worlds a dry Mediterranean ochre/olive. Colour only, the world hash and `kWorldVersion` are unchanged.
+
 ### Changed (natural ground in the editor and MCP worlds)
 
 - Worlds attached through `procedural_worldgen` (editor, MCP) were coloured with the raw splatmap weights (pink, green and blue ground) and had flat up-pointing normals. The terrain mesh now gets per-vertex normals from the height gradient and a natural ground colour from the new `procedural/terrain_palette.hpp` (`terrainAlbedoAt`: Whittaker-blended grass colour, rock strata, sand, snow, dark mud ponds). Slopes are lit as slopes, mountains get snow caps.

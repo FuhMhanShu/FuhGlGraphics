@@ -62,6 +62,10 @@ Vec3 terrainAlbedoAt(const GeneratedWorld& w, int i, int j) {
         }
         if (wsum > 1e-5f) veg = acc * (1.f / wsum);
     }
+    // era look of the living ground: medieval = worked farmland (warmer, yellower green), antique =
+    // Mediterranean (dry ochre grass, olive green); Modern is untouched
+    if (w.era == Era::Medieval) veg = veg * Vec3{1.12f, 1.0f, 0.78f};
+    else if (w.era == Era::Antique) veg = veg * 0.55f + Vec3{0.62f, 0.55f, 0.30f} * 0.45f;
     Vec3 rockC = rock;
     if (g > 0.01f) { // sediment strata: bands warped by noise, keyed on the world height
         const float worldY = w.heightmap[cell] * w.heightScale;
