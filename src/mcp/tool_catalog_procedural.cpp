@@ -2,6 +2,7 @@
 
 #include "fuhglgraphics/world/simulation.hpp"
 #include "fuhglgraphics/math/deterministic.hpp"
+#include "fuhglgraphics/procedural/building_materials.hpp"
 #include "fuhglgraphics/procedural/creature.hpp"
 #include "fuhglgraphics/procedural/creature_rig.hpp"
 #include "fuhglgraphics/procedural/creaturegen.hpp"
@@ -425,10 +426,50 @@ scene::Node* attachGeneratedWorld(ToolHost& host, scene::Node* parent, const std
             }
         }
     };
+    // A house is several parts (walls, roof, glass, details, interior, door leaves) that the app gives
+    // their own material. The editor has no texture sets, so the facade / roof mean colour is baked
+    // into the vertex colours; every part becomes a child of one house node, which carries the
+    // placement. (Before this only the walls were attached: no roofs, no windows, no interior.)
+    auto placeHouses = [&](const std::vector<procedural::PlacedMesh>& v, const char* prefix, scene::Node* into,
+                           bool civic) {
+        int cap = 256;
+        for (const procedural::PlacedMesh& pm : v) {
+            if (cap-- <= 0) break;
+            const procedural::PlacedMesh& src = civic ? pm : w.houseOf(pm);
+            const Vec3 wallTint = civic ? Vec3{1.f, 1.f, 1.f}
+                                        : procedural::facadeAverageColor(static_cast<procedural::FacadeMaterial>(src.facade));
+            const Vec3 roofTint = civic ? Vec3{1.f, 1.f, 1.f}
+                                        : procedural::roofAverageColor(static_cast<procedural::RoofMaterial>(src.roofMaterial));
+            scene::Node* hn = &(into ? into : wnode)->createChild(std::string(prefix) + "_" + std::to_string(attached));
+            hn->translation = pm.position;
+            hn->rotation = fuhgl::math::fromEuler(pm.rotY, 0.f, 0.f);
+            hn->scale = Vec3{pm.scale, pm.scale, pm.scale};
+            struct Part { const char* name; const MeshData* md; Vec3 tint; };
+            const Part parts[] = {{"walls", &src.mesh, wallTint},
+                                  {"roof", &src.roofMesh, roofTint},
+                                  {"details", &src.detailMesh, Vec3{1.f, 1.f, 1.f}},
+                                  {"glass", &src.glassMesh, Vec3{1.f, 1.f, 1.f}},
+                                  {"interior", &src.interiorMesh, Vec3{1.f, 1.f, 1.f}},
+                                  {"doors", &src.doorMesh, Vec3{1.f, 1.f, 1.f}}};
+            int made = 0;
+            for (const Part& part : parts) {
+                if (part.md->vertexCount() == 0) continue;
+                MeshData md = *part.md;
+                for (std::size_t i = 0; i < md.vertexCount(); ++i) {
+                    float* c = &md.vertices[i * MeshData::kFloatsPerVertex + 6];
+                    c[0] *= part.tint.x * pm.tint.x; c[1] *= part.tint.y * pm.tint.y; c[2] *= part.tint.z * pm.tint.z;
+                }
+                if (attachMeshData(host, part.name, md, hn, Vec3{0.f, 0.f, 0.f})) ++made;
+            }
+            if (made) ++attached;
+        }
+    };
     placeAll(w.trees, "tree");
     placeAll(w.bushes, "bush");
     placeAll(w.rocks, "rock");
-    placeAll(w.buildings, "house");
+    placeHouses(w.buildings, "house", nullptr, false);
+    placeHouses(w.landmarks, "landmark", nullptr, true);
+    if (w.cityWalls.vertexCount() && attachMeshData(host, base + "_citywall", w.cityWalls, wnode, Vec3{0.f, 0.f, 0.f})) ++attached;
     // world mode: every city under its own node at the city origin (city-local meshes)
     for (std::size_t ci = 0; ci < w.cities.size(); ++ci) {
         const procedural::PlacedCity& c = w.cities[ci];
@@ -438,7 +479,9 @@ scene::Node* attachGeneratedWorld(ToolHost& host, scene::Node* parent, const std
         if (c.ground.vertexCount() && attachMeshData(host, cn + "_ground", c.ground, cnode, Vec3{0.f, 0.f, 0.f})) ++attached;
         if (c.roads.vertexCount() && attachMeshData(host, cn + "_roads", c.roads, cnode, Vec3{0.f, 0.02f, 0.f})) ++attached;
         if (c.pavements.vertexCount() && attachMeshData(host, cn + "_pavements", c.pavements, cnode, Vec3{0.f, 0.01f, 0.f})) ++attached;
-        placeAll(c.buildings, "cityhouse", cnode);
+        placeHouses(c.buildings, "cityhouse", cnode, false);
+        placeHouses(c.landmarks, "citylandmark", cnode, true);
+        if (c.walls.vertexCount() && attachMeshData(host, cn + "_wall", c.walls, cnode, Vec3{0.f, 0.f, 0.f})) ++attached;
         placeAll(c.bushes, "citybush", cnode);
     }
     if (w.mode == procedural::WorldGenParams::Mode::City) {

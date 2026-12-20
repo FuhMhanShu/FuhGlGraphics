@@ -300,4 +300,39 @@ MaterialTextureSet makeRoofTextures(RoofMaterial m, int size) {
     return bake(size, tile, 0.01f, 0.8f, 2.f, membrane);
 }
 
+namespace {
+
+fuhgl::math::Vec3 meanAlbedo(const MaterialTextureSet& t) {
+    double r = 0, g = 0, b = 0;
+    const std::size_t n = t.albedo.size() / 4;
+    for (std::size_t i = 0; i < n; ++i) {
+        r += t.albedo[i * 4];
+        g += t.albedo[i * 4 + 1];
+        b += t.albedo[i * 4 + 2];
+    }
+    if (n == 0) return {0.7f, 0.7f, 0.7f};
+    const double k = 1.0 / (255.0 * static_cast<double>(n));
+    return {static_cast<float>(r * k), static_cast<float>(g * k), static_cast<float>(b * k)};
+}
+
+} // namespace
+
+fuhgl::math::Vec3 facadeAverageColor(FacadeMaterial m) {
+    static const fuhgl::math::Vec3 cache[6] = {
+        meanAlbedo(makeFacadeTextures(FacadeMaterial::Brick, 32)),    meanAlbedo(makeFacadeTextures(FacadeMaterial::Plaster, 32)),
+        meanAlbedo(makeFacadeTextures(FacadeMaterial::Stone, 32)),    meanAlbedo(makeFacadeTextures(FacadeMaterial::Wood, 32)),
+        meanAlbedo(makeFacadeTextures(FacadeMaterial::Adobe, 32)),    meanAlbedo(makeFacadeTextures(FacadeMaterial::Concrete, 32))};
+    const int i = static_cast<int>(m);
+    return cache[i >= 0 && i < 6 ? i : 1];
+}
+
+fuhgl::math::Vec3 roofAverageColor(RoofMaterial m) {
+    static const fuhgl::math::Vec3 cache[6] = {
+        meanAlbedo(makeRoofTextures(RoofMaterial::ClayTiles, 32)),    meanAlbedo(makeRoofTextures(RoofMaterial::Slate, 32)),
+        meanAlbedo(makeRoofTextures(RoofMaterial::WoodShingles, 32)), meanAlbedo(makeRoofTextures(RoofMaterial::Thatch, 32)),
+        meanAlbedo(makeRoofTextures(RoofMaterial::Metal, 32)),        meanAlbedo(makeRoofTextures(RoofMaterial::Membrane, 32))};
+    const int i = static_cast<int>(m);
+    return cache[i >= 0 && i < 6 ? i : 0];
+}
+
 } // namespace fuhglgraphics::procedural
