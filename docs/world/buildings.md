@@ -89,10 +89,20 @@ house_fit {"house":"hh","part":"furniture","index":0,"kind":"sofa"}
 The part becomes a child node of the house (`door_N`, `window_N`, `furniture_N_kind`). The plan and slots are
 the same whatever the switches are, so a bare house and a full house of the same seed match.
 
+## Walkable landmarks
+
+Every civic landmark (`makeCivicBuilding`, `LandmarkMesh`) has a hollow ground-floor room with an open
+doorway (no door leaf): the church has nave, choir and a tower hall, the temple its cella (the colonnade
+has a wide middle bay), the manor, school, basilica, shopping hall and palace a ground-floor hall, the
+castle a hall in the palas and in the keep (courtyard and gate are open). Floors are in
+`LandmarkMesh::interior`, which the world generator passes on as `PlacedMesh::interiorMesh`. The medieval
+market hall is an open arcade and walkable as it is. `tests/test_procedural_landmarks.cpp` checks with a
+0.5 m wide person on a 0.25 m grid that every room can be reached from outside.
+
 ## Limitations
 
 Footprints are rectangular (L-shapes come only from the annex feature); no curved or irregular
-buildings. Civic landmarks (church, temple, market hall, manor) are solid masses, not yet walkable. The generator produces meshes and a spec — textures and materials are chosen by the
+buildings. Civic landmarks are walkable on the ground floor only (see below); their upper storeys stay solid and have no stairs. The generator produces meshes and a spec — textures and materials are chosen by the
 application (the library only tells which set fits).
 
 ## Related systems

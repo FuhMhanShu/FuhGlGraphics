@@ -127,7 +127,7 @@ void testGoldenWorldHash() {
     // garage); they were unchanged since version 1 before that (version 2 only changed bridge decks, this world
     // has none). Re-pinning them means the world of existing params changed: bump kWorldVersion (worldgen.hpp)
     // in the same change and update this line.
-    CHECK(kWorldVersion == 3);
+    CHECK(kWorldVersion == 4);
 }
 
 // PI-5: progress callback (monotonic, ends at 1) and cooperative cancel between stages. Neither may

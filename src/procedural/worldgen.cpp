@@ -1641,6 +1641,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 pm.mesh = lm.walls;
                 pm.roofMesh = lm.roof;
                 pm.detailMesh = lm.details;
+                pm.interiorMesh = lm.interior;
                 pm.facade = static_cast<int>(FacadeMaterial::Stone);
                 pm.roofType = static_cast<int>(CivicKind::Castle);
                 pm.position = {best.x, 0.f, best.y};
@@ -2430,6 +2431,7 @@ void buildCityMeshes(const WorldGenParams& p, GeneratedWorld& w, const CityClima
                 pm.mesh = lm.walls;
                 pm.roofMesh = lm.roof;
                 pm.detailMesh = lm.details;
+                pm.interiorMesh = lm.interior;
                 pm.facade = static_cast<int>(FacadeMaterial::Stone);
                 pm.roofMaterial = static_cast<int>(p.era == Era::Antique ? RoofMaterial::ClayTiles : RoofMaterial::Slate);
                 pm.roofType = static_cast<int>(cv->second); // CivicKind (introspection)
