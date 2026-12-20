@@ -9,6 +9,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ### Changed (walkable houses, furniture slots, world version 3)
 
+- Referenzbilder `g31_house_facade`, `g31_house_timber`, `g31_houses`, `g31_worldgen_village` an die neuen Häuser (Innenräume, Walmdach-/Mansarddach-Varianten, offene Anbauten) angepasst.
 - Every house is walkable down to a 1.9 m cabin (was 2.6 m); houses with two or more bedrooms get a bathroom (before, baths and storage rooms practically never appeared).
 - Furniture is built from crisp boxes instead of low-resolution CSG (tables, tubs and shelves came out empty, wardrobes sank into the floor) and is only placed where it fits its room without overlaps. New pieces: sofa, bedside table, toilet; the tub lies along the wall.
 - Slots for fitting out later: `Floorplan::furniture` (`FurnitureSlot`), `Params::fitDoors` / `fitWindows` / `furnish`, `HouseGenerator::buildDoor` / `buildWindow` / `buildFurniture` / `furnitureHalfExtents`. Defaults reproduce the previous houses apart from the furniture changes above.
