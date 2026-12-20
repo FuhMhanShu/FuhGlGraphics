@@ -5,7 +5,7 @@ list the tools, change render settings, generate a world.
 
 ## What you need to know
 
-The engine exposes **56 tools** over MCP (JSON-RPC 2.0, one message per line on stdio). A tool call becomes
+The engine exposes **57 tools** over MCP (JSON-RPC 2.0, one message per line on stdio). A tool call becomes
 a `command::Command` where the host has a command stack, so edits are undoable and logged:
 `AI → MCP → Command → Engine`. What a tool can reach depends on what the host binds
 ([Automation](../editor/automation.md) has the table):
@@ -56,7 +56,7 @@ server.stdin.close()
 Output of one real run:
 
 ```
-56 tools, e.g. ['scene_list_nodes', 'scene_find', 'scene_select', 'scene_inspect']
+57 tools, e.g. ['scene_list_nodes', 'scene_find', 'scene_select', 'scene_inspect']
 {'effect': 'bloom', 'enabled': True, 'supported': True}
 worldgen: landscape 65 x 65 seed 7
 simulation not started: call sim_init fi

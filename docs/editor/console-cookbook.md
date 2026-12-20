@@ -45,6 +45,7 @@ scene_set_trs {"name":"box","translation":[1.5,0.6,0],"rotation":[0,0.3826834,0,
 scene_set_material {"name":"box","albedo":[0.9,0.15,0.1],"metallic":0.9,"roughness":0.25}
   -> {"mesh":0,"node":"box","undoable":true}
 scene_set_material {"name":"crate","emissive":[0.2,0.0,0.0]}
+scene_set_texture {"name":"crate","path":"textures/wood.png"}
 ```
 
 The rotation above is 45 degrees about Y. `scene_set_material` takes any subset of `albedo`, `metallic`,

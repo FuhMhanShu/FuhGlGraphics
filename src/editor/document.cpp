@@ -5,6 +5,7 @@
 #include <fuhglgraphics/command/command.hpp>
 #include <fuhglgraphics/command/scene_commands.hpp>
 
+#include <fuhglgraphics/io/image.hpp>
 #include <fuhglgraphics/io/json.hpp>
 #include <fuhglgraphics/scene/component.hpp>
 #include <fuhglgraphics/scene/node.hpp>
@@ -14,6 +15,7 @@
 #include <fuhgl/gl/info.hpp>
 #include <fuhgl/gl/loader.hpp>
 #include <fuhgl/render/mesh.hpp>
+#include <fuhgl/render/procedural.hpp>
 #include <fuhgl/render/solid.hpp>
 
 #include <algorithm>
@@ -99,6 +101,7 @@ void EditorDocument::resetContent() {
     scene_.root().clearChildren();
     scene_.root().effects = scene::Effects{}; // a new / opened document must not inherit the old effect stack
     meshArena_.clear();
+    textures_.clear(); // the scene is empty and the command stack is cleared below: nothing points at them
     pickData_.clear();
     meshSpecs_.clear();
     animRest_.clear();
@@ -115,6 +118,31 @@ void EditorDocument::resetContent() {
     cmdAtReset_ = cmdRevision();
     external_ = 0;
     base_ = r + 1;
+}
+
+const fuhgl::Texture* EditorDocument::resolveTexture(const std::string& path, std::string* err) {
+    const auto hit = textures_.find(path);
+    if (hit != textures_.end()) return hit->second.get();
+    std::ifstream f(path, std::ios::binary);
+    if (!f) {
+        if (err) *err = "cannot open image: " + path;
+        return nullptr;
+    }
+    const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    io::ImageData img;
+    std::string derr;
+    if (!io::decodeImage(bytes, img, &derr) || !img.valid()) {
+        if (err) *err = "cannot decode image " + path + (derr.empty() ? "" : " (" + derr + ")") + " — PNG or JPEG expected";
+        return nullptr;
+    }
+    fuhgl::render::procedural::Image pimg;
+    pimg.width = img.width;
+    pimg.height = img.height;
+    pimg.rgba = std::move(img.rgba);
+    auto tex = std::make_unique<fuhgl::Texture>(fuhgl::render::procedural::makeTexture(pimg, true)); // needs a GL context
+    const fuhgl::Texture* raw = tex.get();
+    textures_[path] = std::move(tex);
+    return raw;
 }
 
 bool EditorDocument::newDocument(bool demo) {
@@ -268,7 +296,8 @@ bool EditorDocument::open(const std::string& path, std::string* err) {
     }
     resetContent();
     std::string serr;
-    if (!scene::sceneFromJson(scene_, *sceneJson, [this](const io::Json& spec) { return resolveShape(spec); }, meshArena_, &serr)) {
+    if (!scene::sceneFromJson(scene_, *sceneJson, [this](const io::Json& spec) { return resolveShape(spec); }, meshArena_, &serr,
+                              [this](const std::string& p) { return resolveTexture(p, nullptr); })) {
         if (err) *err = "scene load failed: " + serr;
         return false;
     }
@@ -477,6 +506,7 @@ mcp::ToolHost EditorDocument::makeToolHost() {
     host.meshArena = &meshArena_;
     host.meshDataArena = &meshDataArena_;
     host.meshResolver = [this](const io::Json& spec) { return resolveShape(spec); };
+    host.textureResolver = [this](const std::string& path, std::string* e) { return resolveTexture(path, e); };
     host.meshDataResolver = [](const fuhgl::render::MeshData& md) {
         auto m = std::make_unique<fuhgl::render::Mesh>();
         m->setMeshData(md); // needs a current GL context

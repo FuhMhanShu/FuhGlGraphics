@@ -216,6 +216,38 @@ private:
     bool applied_ = false;
 };
 
+/// @brief Which texture of a mesh entry a SetTextureCommand changes.
+enum class TextureSlot { Albedo, NormalMap };
+
+/// @brief Sets (or clears, with an empty path) the albedo texture or the normal map of one MeshEntry as ONE undoable
+/// step. The command stores the file reference (`albedoTexturePath` / `normalMapPath`, saved with the scene) and the
+/// GL texture the caller resolved from it (nullptr = data only: the path is kept, nothing is drawn). Entries that use
+/// an explicit preset material (imported glTF) are refused: their textures belong to that material.
+/// Replay record: `{"cmd":"setTexture","path":...,"mesh":0,"slot":"albedo|normal","texture":"file.png"}`; a replay has
+/// no GL context and restores the reference only.
+class SetTextureCommand : public Command {
+public:
+    SetTextureCommand(const scene::Scene& scene, scene::Node* node, std::size_t meshIndex, TextureSlot slot,
+                      std::string texturePath, const fuhgl::Texture* texture);
+
+    std::string name() const override { return "setTexture"; }
+    bool execute(std::string* err = nullptr) override;
+    void undo() override;
+    bool validate(std::string* err = nullptr) const override;
+    bool toJson(io::Json& out) const override;
+
+private:
+    const scene::Scene* scene_;
+    scene::Node* node_;
+    std::size_t meshIndex_;
+    TextureSlot slot_;
+    std::string nodePath_;
+    std::string path_, oldPath_;
+    const fuhgl::Texture* texture_;
+    const fuhgl::Texture* oldTexture_ = nullptr;
+    bool applied_ = false;
+};
+
 /// @brief Applies an effect look (`scene::looks()`) to a node's effect stack as ONE undoable step: the look set is
 /// reset and the look's switches and parameters are set (see scene/looks.hpp). Undo restores the whole effect
 /// stack of the node. Replay record: `{"cmd":"applyLook","path":...,"look":"comic"}`.

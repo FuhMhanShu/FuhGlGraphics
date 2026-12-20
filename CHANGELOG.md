@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (textures in the editor)
+
+- Inspector **Material**: rows **Texture file** and **Normal map file**; Assets tab buttons **As texture**, **As normal map**, **No texture**; dropping a `.png` / `.jpg` textures the selected mesh. Each is one undo step.
+- New command `SetTextureCommand` (replay record `setTexture`, data-only without GL) and MCP tool **`scene_set_texture`** (`slot` albedo|normal, `path` or `none`); the catalog has 57 tools. `scene_inspect` lists the texture paths.
+- Texture file paths are now saved in the scene (`albedoTexture`, `normalMap`) and loaded again on *Open* (`sceneFromJson` takes an optional `TextureResolver`). Imported glTF materials keep their own textures and refuse the tool.
+
 ### Added (simulation and weather in the shipped MCP hosts)
 
 - `fuhglgraphics_mcp_server` binds a weather system and a world simulation (as plain data); the editor document binds its own simulation (reset by *New* / *Open*). The grid starts empty: new tool **`sim_init`** builds it on a published world (`world`) or on a freshly generated one (`seed`, `mode` landscape|world, `worldSize`). The other `sim_*` tools answer `simulation not started: call sim_init first` until then; `sim_load` works on an empty simulation.

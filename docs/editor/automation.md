@@ -10,7 +10,7 @@ behind UI, console and MCP, an AI edit is undoable, logged and identical in effe
 
 ## How it works
 
-- **Catalog**: 56 tools (`mcp/tool_catalog.cpp`), JSON-RPC 2.0 line-delimited on stdio
+- **Catalog**: 57 tools (`mcp/tool_catalog.cpp`), JSON-RPC 2.0 line-delimited on stdio
   (`initialize`, `tools/list`, `tools/call`, `ping`).
 - **Hosts**: a `ToolHost` binds what a tool may touch. A tool whose target is not bound reports an error
   (for example `no simulation in host`).
@@ -38,7 +38,7 @@ says so. `asset_*` still needs an application that binds `ToolHost::assets`. `co
 
 | Group | Tools |
 | --- | --- |
-| scene | `scene_list_nodes`, `scene_find`, `scene_select`, `scene_inspect`, `scene_query`, `scene_add_node`, `scene_remove_node`, `scene_set_trs`, `scene_add_shape`, `scene_add_light`, `scene_set_material`, `scene_set_effect`, `scene_set_effect_param`, `scene_apply_look` |
+| scene | `scene_list_nodes`, `scene_find`, `scene_select`, `scene_inspect`, `scene_query`, `scene_add_node`, `scene_remove_node`, `scene_set_trs`, `scene_add_shape`, `scene_add_light`, `scene_set_material`, `scene_set_texture`, `scene_set_effect`, `scene_set_effect_param`, `scene_apply_look` |
 | command | `command_undo`, `command_redo`, `command_log` |
 | render | `render_list_effects`, `render_list_looks`, `render_set_effect`, `render_get_settings`, `render_graph_info`, `render_set_param`, `render_set_params` |
 | water | `water_get_params`, `water_set_params`, `water_set_sea_state`, `water_add_to_scene` |
