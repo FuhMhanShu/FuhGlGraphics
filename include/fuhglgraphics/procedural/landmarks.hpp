@@ -17,11 +17,15 @@
 
 namespace fuhglgraphics::procedural {
 
-/// @brief A landmark split into material parts (like HouseMesh): masonry, roof, details.
+/// @brief A landmark split into material parts (like HouseMesh): masonry, roof, details, interior.
+/// Every landmark has at least one hollow, walkable ground-floor room with an open doorway (church: nave,
+/// choir and tower hall; temple: cella; manor, school, palace, basilica, shopping hall, castle palas and
+/// keep: the ground storey). Upper storeys of those buildings stay solid.
 struct LandmarkMesh {
     fuhgl::render::MeshData walls;   ///< masonry / marble body (stone)
     fuhgl::render::MeshData roof;    ///< roof covering (slate / clay tiles)
     fuhgl::render::MeshData details; ///< columns, doors, windows, crosses, trim
+    fuhgl::render::MeshData interior;///< floor slabs of the walkable rooms (the rooms' wall faces are in `walls`)
     float height = 0.f;              ///< highest point above the base (spire tip / pediment ridge)
 };
 

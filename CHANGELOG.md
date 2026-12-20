@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (walkable landmarks, world version 4)
+
+- Church, temple, manor, school, market hall, basilica, shopping hall, palace and castle are hollow on the ground floor with an
+  open doorway (`LandmarkMesh::interior`, `PlacedMesh::interiorMesh`); upper storeys stay solid. `kWorldVersion = 4`
+  (medieval / antique worlds changed; the modern golden hashes did not). Test: `testLandmarksWalkable`.
+
 ### Changed (skeleton and body build across ages)
 
 - Pelvis is one closed bone ring: sacrum wedge, iliac crest from the posterior spine to the ASIS, ilium wing fan down to the hip socket, pubis meeting at the symphysis, ischium with sitting-bone tuberosity (before: a loose iliac disc and two floating bars).

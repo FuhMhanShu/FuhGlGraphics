@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 #include <fuhglgraphics/math/deterministic.hpp>
 
@@ -225,6 +226,59 @@ void windowRow(MeshData& md, float x0, float x1, float z, float y, float ww, flo
     }
 }
 
+
+/// A doorway in one wall of a hollow room. side: 0 = +z, 1 = -z, 2 = +x, 3 = -x; `center` is the
+/// world coordinate along the wall (x for sides 0/1, z for 2/3), `height` is measured from the floor.
+struct Doorway { int side; float center, width, height; };
+
+/// Hollow, walkable room: four walls of thickness `t` from floor `y0` to `y1` (with the doorways cut
+/// through, lintels above them), a floor slab in `lm.interior` and an optional ceiling (`ceilY` > 0,
+/// a slab just below that height). The wall faces inside are the box faces, so no extra inner mesh.
+void hollowRoom(LandmarkMesh& lm, float x0, float x1, float z0, float z1, float y0, float y1, float t,
+                const Vec3& wallCol, const Vec3& floorCol, float ceilY, const std::vector<Doorway>& doors) {
+    auto run = [&](int side, float a0, float a1, float fixed, bool alongX) {
+        // collect the doorways of this side, sorted, then fill the gaps and the lintels
+        std::vector<Doorway> ds;
+        for (const Doorway& d : doors) if (d.side == side) ds.push_back(d);
+        std::sort(ds.begin(), ds.end(), [](const Doorway& a, const Doorway& b) { return a.center < b.center; });
+        auto put = [&](float u0, float u1, float v0, float v1) {
+            if (u1 - u0 < 0.01f || v1 - v0 < 0.01f) return;
+            const Vec3 half = alongX ? Vec3{(u1 - u0) * 0.5f, (v1 - v0) * 0.5f, t * 0.5f}
+                                     : Vec3{t * 0.5f, (v1 - v0) * 0.5f, (u1 - u0) * 0.5f};
+            const Vec3 c = alongX ? Vec3{(u0 + u1) * 0.5f, (v0 + v1) * 0.5f, fixed} : Vec3{fixed, (v0 + v1) * 0.5f, (u0 + u1) * 0.5f};
+            box(lm.walls, half, c, wallCol);
+        };
+        float cur = a0;
+        for (const Doorway& d : ds) {
+            const float d0 = std::max(a0, d.center - d.width * 0.5f), d1 = std::min(a1, d.center + d.width * 0.5f);
+            put(cur, d0, y0, y1);
+            put(d0, d1, y0 + d.height, y1); // lintel
+            cur = d1;
+        }
+        put(cur, a1, y0, y1);
+    };
+    run(0, x0, x1, z1 - t * 0.5f, true);
+    run(1, x0, x1, z0 + t * 0.5f, true);
+    run(2, z0 + t, z1 - t, x1 - t * 0.5f, false);
+    run(3, z0 + t, z1 - t, x0 + t * 0.5f, false);
+    box(lm.interior, {(x1 - x0) * 0.5f - t, 0.04f, (z1 - z0) * 0.5f - t}, {(x0 + x1) * 0.5f, y0 + 0.04f, (z0 + z1) * 0.5f}, floorCol);
+    if (ceilY > 0.f)
+        box(lm.walls, {(x1 - x0) * 0.5f, 0.1f, (z1 - z0) * 0.5f}, {(x0 + x1) * 0.5f, ceilY - 0.1f, (z0 + z1) * 0.5f}, wallCol * 0.95f);
+}
+
+/// Door frame (two jambs + a lintel board) around a doorway, `depth` thick, on the wall face at z / x.
+void doorFrame(LandmarkMesh& lm, bool alongX, float fixed, float center, float width, float y0, float height,
+               float depth, const Vec3& col) {
+    const float j = 0.12f;
+    for (int sgn = -1; sgn <= 1; sgn += 2) {
+        const float u = center + sgn * (width * 0.5f + j * 0.5f);
+        const Vec3 half = alongX ? Vec3{j * 0.5f, height * 0.5f, depth} : Vec3{depth, height * 0.5f, j * 0.5f};
+        box(lm.details, half, alongX ? Vec3{u, y0 + height * 0.5f, fixed} : Vec3{fixed, y0 + height * 0.5f, u}, col);
+    }
+    const Vec3 half = alongX ? Vec3{width * 0.5f + j, 0.1f, depth} : Vec3{depth, 0.1f, width * 0.5f + j};
+    box(lm.details, half, alongX ? Vec3{center, y0 + height + 0.1f, fixed} : Vec3{fixed, y0 + height + 0.1f, center}, col);
+}
+
 } // namespace
 
 LandmarkMesh makeChurch(float lotSize, unsigned seed) {
@@ -232,12 +286,17 @@ LandmarkMesh makeChurch(float lotSize, unsigned seed) {
     const float s = std::max(6.f, lotSize);
     const Vec3 stone = Vec3{0.62f, 0.58f, 0.52f} * (0.94f + 0.1f * hash01(seed, 1));
     const Vec3 trim = stone * 1.12f, dark{0.05f, 0.05f, 0.06f};
-    const Vec3 slate{0.24f, 0.25f, 0.29f}, wood{0.30f, 0.20f, 0.12f}, glass{0.18f, 0.24f, 0.46f}, gold{0.80f, 0.64f, 0.24f};
+    const Vec3 slate{0.24f, 0.25f, 0.29f}, glass{0.18f, 0.24f, 0.46f}, gold{0.80f, 0.64f, 0.24f};
     // nave along z (portal at +z), choir apse behind (-z), bell tower in front of the portal
     const float nw = s * 0.36f, nl = s * 0.62f, nh = s * 0.38f;
     const float nz = -s * 0.06f;
-    box(lm.walls, {nw * 0.5f, nh * 0.5f, nl * 0.5f}, {0.f, nh * 0.5f, nz}, stone);
-    box(lm.walls, {nw * 0.5f + 0.12f, 0.25f, nl * 0.5f + 0.12f}, {0.f, 0.25f, nz}, stone * 0.85f); // plinth
+    const float wt = 0.5f; // wall thickness of the hollow rooms
+    const Vec3 flagstone = stone * 0.7f;
+    // nave: hollow, doorways to the tower hall (front) and the choir (back)
+    hollowRoom(lm, -nw * 0.5f, nw * 0.5f, nz - nl * 0.5f, nz + nl * 0.5f, 0.f, nh, wt, stone, flagstone, nh,
+               {{0, 0.f, 2.4f, 3.6f}, {1, 0.f, 3.0f, 3.6f}});
+    for (int side = -1; side <= 1; side += 2) // plinth along the long sides
+        box(lm.walls, {0.07f, 0.25f, nl * 0.5f + 0.12f}, {side * (nw * 0.5f + 0.05f), 0.25f, nz}, stone * 0.85f);
     box(lm.details, {nw * 0.5f + 0.1f, 0.08f, nl * 0.5f + 0.1f}, {0.f, nh - 0.08f, nz}, trim);        // eaves cornice
     gable(lm.roof, -nw * 0.5f - 0.3f, nw * 0.5f + 0.3f, nz - nl * 0.5f - 0.2f, nz + nl * 0.5f + 0.2f, nh, nw * 0.62f, true,
           slate);
@@ -249,7 +308,8 @@ LandmarkMesh makeChurch(float lotSize, unsigned seed) {
     // choir (narrower, lower) at the back with a three-sided apse
     const float cw = nw * 0.7f, cl = s * 0.16f, ch = nh * 0.85f;
     const float cz = nz - nl * 0.5f - cl * 0.5f;
-    box(lm.walls, {cw * 0.5f, ch * 0.5f, cl * 0.5f}, {0.f, ch * 0.5f, cz}, stone);
+    hollowRoom(lm, -cw * 0.5f, cw * 0.5f, cz - cl * 0.5f, cz + cl * 0.5f, 0.f, ch, wt, stone, flagstone, ch,
+               {{0, 0.f, 3.0f, 3.6f}});
     gable(lm.roof, -cw * 0.5f - 0.2f, cw * 0.5f + 0.2f, cz - cl * 0.5f - 0.2f, cz + cl * 0.5f, ch, cw * 0.62f, true, slate);
     // buttresses with pinnacles (Fialen) + tall lancet windows with tracery frames along the nave
     const int bays = 4;
@@ -273,7 +333,10 @@ LandmarkMesh makeChurch(float lotSize, unsigned seed) {
     // bell tower: square shaft with string courses, belfry openings, clock, spire + corner pinnacles
     const float tw = nw * 0.62f, th = s * 0.9f;
     const float tz = nz + nl * 0.5f + tw * 0.5f - 0.2f;
-    box(lm.walls, {tw * 0.5f, th * 0.5f, tw * 0.5f}, {0.f, th * 0.5f, tz}, stone * 1.03f);
+    const float hallH = 5.f; // tower hall (vestibule) below the solid shaft
+    hollowRoom(lm, -tw * 0.5f, tw * 0.5f, tz - tw * 0.5f, tz + tw * 0.5f, 0.f, hallH, wt, stone * 1.03f, flagstone, hallH,
+               {{0, 0.f, 2.2f, 3.0f}, {1, 0.f, 2.4f, 3.6f}});
+    box(lm.walls, {tw * 0.5f, (th - hallH) * 0.5f, tw * 0.5f}, {0.f, hallH + (th - hallH) * 0.5f, tz}, stone * 1.03f);
     for (int k = 1; k <= 3; ++k)
         box(lm.details, {tw * 0.5f + 0.08f, 0.07f, tw * 0.5f + 0.08f}, {0.f, th * k / 4.f, tz}, trim); // string courses
     for (int side = 0; side < 4; ++side) {
@@ -301,14 +364,10 @@ LandmarkMesh makeChurch(float lotSize, unsigned seed) {
     box(lm.details, {0.4f, 0.05f, 0.05f}, {0.f, th + spireH + 0.8f, tz}, gold);
     // west portal: stepped archivolts (Gewände) around the door + rose window above
     const float pz = tz + tw * 0.5f;
-    for (int k = 0; k < 3; ++k) {
-        const float g = 0.18f * k;
-        box(lm.details, {tw * 0.24f + g, 1.6f + g * 0.6f, 0.04f + 0.04f * k}, {0.f, 1.6f + g * 0.6f, pz - 0.02f + 0.02f * k},
-            trim * (1.f - 0.05f * k));
-    }
-    box(lm.details, {tw * 0.18f, 1.4f, 0.16f}, {0.f, 1.4f, pz + 0.04f}, wood);
+    for (int k = 0; k < 3; ++k) // stepped frames around the open portal
+        doorFrame(lm, true, pz + 0.02f * k, 0.f, 2.2f + 0.3f * k, 0.f, 3.0f + 0.1f * k, 0.05f + 0.03f * k, trim * (1.f - 0.05f * k));
     // rose window: ring of glass petals in a stone ring on the tower front
-    const float ry = th * 0.45f, rr = tw * 0.3f;
+    const float rr = tw * 0.3f, ry = std::max(th * 0.45f, 3.9f + rr + 0.3f);
     for (int i = 0; i < 12; ++i) {
         const float a = 6.2831853f * static_cast<float>(i) / 12.f;
         box(lm.details, {0.1f, 0.1f, 0.03f}, {dmath::cos(a) * rr, ry + dmath::sin(a) * rr, pz + 0.04f}, trim);
@@ -324,7 +383,7 @@ LandmarkMesh makeTemple(float lotSize, unsigned seed) {
     LandmarkMesh lm;
     const float s = std::max(6.f, lotSize);
     const Vec3 marble = Vec3{0.90f, 0.88f, 0.83f} * (0.96f + 0.06f * hash01(seed, 2));
-    const Vec3 shade = marble * 0.82f, tiles{0.62f, 0.33f, 0.22f}, door{0.36f, 0.24f, 0.14f};
+    const Vec3 shade = marble * 0.82f, tiles{0.62f, 0.33f, 0.22f};
     const Vec3 paint{0.20f, 0.30f, 0.55f}, red{0.55f, 0.16f, 0.12f}, bronze{0.55f, 0.42f, 0.22f};
     // stepped podium (crepidoma): 3 steps + a front stair
     const float pw = s * 0.62f, pl = s * 0.86f;
@@ -351,7 +410,7 @@ LandmarkMesh makeTemple(float lotSize, unsigned seed) {
     };
     for (int i = 0; i < nFront; ++i) {
         const float x = -topW * 0.5f + inset + (topW - 2.f * inset) * static_cast<float>(i) / (nFront - 1);
-        colAt(x, topL * 0.5f - inset);
+        if (i != nFront / 2 - 1 && i != nFront / 2) colAt(x, topL * 0.5f - inset); // wide middle bay in front of the door
         colAt(x, -topL * 0.5f + inset);
     }
     for (int i = 1; i + 1 < nSide; ++i) {
@@ -361,14 +420,12 @@ LandmarkMesh makeTemple(float lotSize, unsigned seed) {
     }
     // cella with antae pilasters and a bronze-studded door
     const float cw = topW - inset * 5.f, cl = topL - inset * 6.f, chh = colH * 0.92f;
-    box(lm.walls, {cw * 0.5f, chh * 0.5f, cl * 0.5f}, {0.f, y + chh * 0.5f, -inset * 0.5f}, marble * 0.96f);
+    const float doorW = std::min(2.2f, cw * 0.34f), doorH = std::min(chh * 0.7f, 3.4f);
+    hollowRoom(lm, -cw * 0.5f, cw * 0.5f, -inset * 0.5f - cl * 0.5f, -inset * 0.5f + cl * 0.5f, y, y + chh, 0.4f,
+               marble * 0.96f, marble * 0.8f, y + chh, {{0, 0.f, doorW, doorH}});
     for (int a = -1; a <= 1; a += 2)
         box(lm.details, {0.18f, chh * 0.5f, 0.18f}, {a * (cw * 0.5f), y + chh * 0.5f, cl * 0.5f - inset * 0.5f}, marble);
-    box(lm.details, {cw * 0.16f, chh * 0.32f, 0.05f}, {0.f, y + chh * 0.32f, cl * 0.5f - inset * 0.5f + 0.03f}, door);
-    for (int i = 0; i < 9; ++i)
-        box(lm.details, {0.04f, 0.04f, 0.03f},
-            {(static_cast<float>(i % 3) - 1.f) * cw * 0.08f, y + chh * (0.15f + 0.15f * static_cast<float>(i / 3)),
-             cl * 0.5f - inset * 0.5f + 0.08f}, bronze);
+    doorFrame(lm, true, cl * 0.5f - inset * 0.5f + 0.03f, 0.f, doorW, y, doorH, 0.06f, bronze); // open doorway
     // entablature: architrave, frieze with triglyphs + painted metopes, cornice with dentils
     const float ey = y + colH;
     box(lm.walls, {topW * 0.5f, 0.3f, topL * 0.5f}, {0.f, ey + 0.3f, 0.f}, marble);          // architrave
@@ -421,16 +478,26 @@ LandmarkMesh makeManor(Era era, float lotSize, unsigned seed) {
     const bool antique = era == Era::Antique;
     const Vec3 wall = antique ? Vec3{0.88f, 0.82f, 0.70f} : Vec3{0.86f, 0.80f, 0.66f} * (0.95f + 0.08f * hash01(seed, 3));
     const Vec3 trim{0.93f, 0.92f, 0.88f}, roof = antique ? Vec3{0.60f, 0.32f, 0.21f} : Vec3{0.26f, 0.27f, 0.31f};
-    const Vec3 glass{0.22f, 0.28f, 0.40f}, door{0.30f, 0.18f, 0.10f};
+    const Vec3 glass{0.22f, 0.28f, 0.40f};
     const int floors = era == Era::Medieval ? 2 : 3;
     const float fh = 3.1f, w = s * 0.84f, d = s * 0.5f, h = floors * fh;
-    box(lm.walls, {w * 0.5f, h * 0.5f, d * 0.5f}, {0.f, h * 0.5f, 0.f}, wall);
-    box(lm.walls, {w * 0.5f + 0.1f, 0.35f, d * 0.5f + 0.1f}, {0.f, 0.35f, 0.f}, wall * 0.8f); // rusticated base
+    // ground storey: a hollow hall (the doorway sits behind the central projection), storeys above stay solid
+    const float baseH = 0.7f;
+    box(lm.walls, {w * 0.5f + 0.1f, baseH * 0.5f, d * 0.5f + 0.1f}, {0.f, baseH * 0.5f, 0.f}, wall * 0.8f); // rusticated base = floor
+    hollowRoom(lm, -w * 0.5f, w * 0.5f, -d * 0.5f, d * 0.5f, baseH, fh, 0.5f, wall, Vec3{0.45f, 0.36f, 0.28f}, fh,
+               {{0, 0.f, 1.6f, 2.1f}});
+    box(lm.walls, {w * 0.5f, (h - fh) * 0.5f, d * 0.5f}, {0.f, fh + (h - fh) * 0.5f, 0.f}, wall);
     for (int f = 1; f <= floors; ++f)
         box(lm.details, {w * 0.5f + 0.06f, 0.07f, d * 0.5f + 0.06f}, {0.f, f * fh - 0.05f, 0.f}, trim); // cornices
     // central projection with pediment
     const float rw = w * 0.3f;
-    box(lm.walls, {rw * 0.5f, h * 0.5f, 0.35f}, {0.f, h * 0.5f, d * 0.5f + 0.3f}, wall * 1.03f);
+    // projection: two jambs beside the doorway on the ground storey, solid above
+    for (int a = -1; a <= 1; a += 2)
+        box(lm.walls, {(rw * 0.5f - 0.8f) * 0.5f, fh * 0.5f, 0.35f}, {a * (0.8f + (rw * 0.5f - 0.8f) * 0.5f), fh * 0.5f, d * 0.5f + 0.3f},
+            wall * 1.03f);
+    box(lm.walls, {rw * 0.5f, (h - fh) * 0.5f, 0.35f}, {0.f, fh + (h - fh) * 0.5f, d * 0.5f + 0.3f}, wall * 1.03f);
+    box(lm.walls, {0.8f, (fh - baseH - 2.1f) * 0.5f, 0.35f}, {0.f, baseH + 2.1f + (fh - baseH - 2.1f) * 0.5f, d * 0.5f + 0.3f}, wall * 1.03f); // lintel
+    box(lm.walls, {0.8f, baseH * 0.5f, 0.3f}, {0.f, baseH * 0.5f, d * 0.5f + 0.4f}, wall * 0.8f); // threshold between base and stair
     gable(lm.walls, -rw * 0.5f - 0.1f, rw * 0.5f + 0.1f, d * 0.5f - 0.05f, d * 0.5f + 0.7f, h, rw * 0.22f, false, trim);
     for (int a = -1; a <= 1; a += 2)
         box(lm.details, {0.16f, h * 0.5f, 0.06f}, {a * rw * 0.42f, h * 0.5f, d * 0.5f + 0.66f}, trim); // pilasters
@@ -455,7 +522,7 @@ LandmarkMesh makeManor(Era era, float lotSize, unsigned seed) {
                 box(lm.details, {0.48f, 0.06f, 0.06f}, {x, f * fh + 2.45f, zf}, trim); // window pediment
             }
         }
-    box(lm.details, {0.6f, 1.3f, 0.08f}, {0.f, 1.3f, d * 0.5f + 0.68f}, door);
+    doorFrame(lm, true, d * 0.5f + 0.66f, 0.f, 1.6f, baseH, 2.1f, 0.05f, trim);
     for (int st = 0; st < 3; ++st)
         box(lm.walls, {rw * 0.4f - 0.2f * st, 0.12f, 0.5f - 0.15f * st}, {0.f, 0.12f + 0.24f * st, d * 0.5f + 1.1f - 0.15f * st},
             trim * 0.95f);
@@ -504,12 +571,15 @@ LandmarkMesh makeMarketHall(Era era, float lotSize, unsigned seed) {
         const Vec3 marble{0.88f, 0.85f, 0.78f}, tiles{0.62f, 0.33f, 0.22f}, dark{0.08f, 0.07f, 0.06f};
         const float w = s * 0.86f, d = s * 0.5f, h = 4.2f, ch = 3.f;
         box(lm.walls, {w * 0.5f, 0.3f, d * 0.5f + 0.6f}, {0.f, 0.3f, 0.f}, marble * 0.95f);
-        box(lm.walls, {w * 0.5f - 0.2f, h * 0.5f, d * 0.5f - 0.6f}, {0.f, 0.6f + h * 0.5f, 0.f}, marble);
+        hollowRoom(lm, -w * 0.5f + 0.2f, w * 0.5f - 0.2f, -d * 0.5f + 0.6f, d * 0.5f - 0.6f, 0.6f, 0.6f + h, 0.5f, marble,
+                   marble * 0.8f, 0.6f + h, {{0, 0.f, 3.2f, 3.4f}});
         box(lm.walls, {w * 0.5f - 0.2f, ch * 0.5f, d * 0.22f}, {0.f, 0.6f + h + ch * 0.5f, 0.f}, marble * 0.97f);
         for (int i = 0; i < 10; ++i) {
             const float x = -w * 0.5f + 0.4f + (w - 0.8f) * static_cast<float>(i) / 9.f;
-            flutedShaft(lm.details, x, d * 0.5f - 0.1f, 0.6f, 0.6f + h, 0.22f, 8, marble);
-            box(lm.details, {0.28f, 0.08f, 0.28f}, {x, 0.6f + h + 0.08f, d * 0.5f - 0.1f}, marble);
+            if (i != 4 && i != 5) { // the two middle columns are left out: a wide bay in front of the door
+                flutedShaft(lm.details, x, d * 0.5f - 0.1f, 0.6f, 0.6f + h, 0.22f, 8, marble);
+                box(lm.details, {0.28f, 0.08f, 0.28f}, {x, 0.6f + h + 0.08f, d * 0.5f - 0.1f}, marble);
+            }
             if (i < 9) box(lm.details, {0.25f, 0.45f, 0.03f}, {x + (w - 0.8f) / 18.f, 0.6f + h + ch * 0.5f, d * 0.22f + 0.02f}, dark);
         }
         box(lm.walls, {w * 0.5f, 0.15f, d * 0.5f}, {0.f, 0.6f + h + 0.2f, 0.f}, marble);
@@ -523,13 +593,19 @@ LandmarkMesh makeMarketHall(Era era, float lotSize, unsigned seed) {
     // modern shopping hall: glass curtain wall on a steel frame, flat roof, signage band, canopy
     const Vec3 steel{0.55f, 0.57f, 0.60f}, glass{0.30f, 0.42f, 0.52f}, sign{0.85f, 0.25f, 0.15f}, roof{0.30f, 0.30f, 0.32f};
     const float w = s * 0.9f, d = s * 0.7f, h = 7.f;
-    box(lm.walls, {w * 0.5f, h * 0.5f, d * 0.5f}, {0.f, h * 0.5f, 0.f}, glass);
+    hollowRoom(lm, -w * 0.5f, w * 0.5f, -d * 0.5f, d * 0.5f, 0.f, h, 0.3f, glass, steel * 0.7f, h, {{0, 0.f, 5.f, 3.2f}});
     for (int i = 0; i <= 12; ++i) {
         const float x = -w * 0.5f + w * static_cast<float>(i) / 12.f;
-        for (int face = -1; face <= 1; face += 2) box(lm.details, {0.06f, h * 0.5f, 0.06f}, {x, h * 0.5f, face * (d * 0.5f + 0.03f)}, steel);
+        for (int face = -1; face <= 1; face += 2) {
+            if (face > 0 && std::fabs(x) < 2.7f) continue; // keep the doorway free
+            box(lm.details, {0.06f, h * 0.5f, 0.06f}, {x, h * 0.5f, face * (d * 0.5f + 0.03f)}, steel);
+        }
     }
     for (float yy : {h * 0.33f, h * 0.66f})
-        for (int face = -1; face <= 1; face += 2) box(lm.details, {w * 0.5f, 0.05f, 0.05f}, {0.f, yy, face * (d * 0.5f + 0.04f)}, steel);
+        for (int face = -1; face <= 1; face += 2) {
+            if (face > 0 && yy < 3.3f) continue; // keep the doorway free
+            box(lm.details, {w * 0.5f, 0.05f, 0.05f}, {0.f, yy, face * (d * 0.5f + 0.04f)}, steel);
+        }
     box(lm.roof, {w * 0.5f + 0.3f, 0.25f, d * 0.5f + 0.3f}, {0.f, h + 0.25f, 0.f}, roof);
     box(lm.details, {w * 0.3f, 0.55f, 0.08f}, {0.f, h - 0.9f, d * 0.5f + 0.1f}, sign);
     box(lm.roof, {w * 0.25f, 0.08f, 1.4f}, {0.f, 3.2f, d * 0.5f + 1.4f}, steel); // entrance canopy
@@ -547,9 +623,13 @@ LandmarkMesh makeSchool(float lotSize, unsigned seed) {
     const Vec3 glass{0.30f, 0.40f, 0.52f}, roof{0.36f, 0.36f, 0.38f}, white{0.92f, 0.92f, 0.90f};
     const float w = s * 0.9f, d = s * 0.38f, fh = 3.3f;
     const int floors = 3;
-    box(lm.walls, {w * 0.5f, floors * fh * 0.5f, d * 0.5f}, {0.f, floors * fh * 0.5f, 0.f}, wall);
+    // ground floor: hollow, entrance in the middle of the front (under the canopy); upper floors solid
+    hollowRoom(lm, -w * 0.5f, w * 0.5f, -d * 0.5f, d * 0.5f, 0.f, fh, 0.4f, wall, band * 0.8f, fh, {{0, -w * 0.15f, 2.4f, 2.5f}});
+    box(lm.walls, {w * 0.5f, (floors - 1) * fh * 0.5f, d * 0.5f}, {0.f, fh + (floors - 1) * fh * 0.5f, 0.f}, wall);
+    doorFrame(lm, true, d * 0.5f + 0.03f, -w * 0.15f, 2.4f, 0.f, 2.5f, 0.05f, white);
     for (int f = 0; f < floors; ++f)
         for (int face = -1; face <= 1; face += 2) {
+            if (f == 0 && face > 0) continue; // the entrance floor has a plain front with the doorway
             box(lm.details, {w * 0.5f - 0.4f, 0.55f, 0.03f}, {0.f, f * fh + 1.6f, face * (d * 0.5f + 0.02f)}, band);
             box(lm.details, {w * 0.5f - 0.5f, 0.45f, 0.05f}, {0.f, f * fh + 1.6f, face * (d * 0.5f + 0.03f)}, glass);
             for (int i = 0; i <= 10; ++i)
@@ -576,15 +656,23 @@ LandmarkMesh makeCastle(Era era, float size, unsigned seed) {
     if (era == Era::Modern) {
         const Vec3 wall{0.90f, 0.86f, 0.74f}, trim{0.95f, 0.94f, 0.90f}, roof{0.24f, 0.36f, 0.32f}, glass{0.22f, 0.28f, 0.40f};
         const float h = 9.5f, d = 6.f;
-        auto wing = [&](float x0, float x1, float z0, float z1) {
-            box(lm.walls, {0.5f * (x1 - x0), h * 0.5f, 0.5f * (z1 - z0)}, {0.5f * (x0 + x1), h * 0.5f, 0.5f * (z0 + z1)}, wall);
+        auto wing = [&](float x0, float x1, float z0, float z1, bool hall = false) {
+            if (hall) { // the main wing has a hollow ground storey with the entrance in the middle of the courtyard side
+                const float gh = 4.5f;
+                hollowRoom(lm, x0, x1, z0, z1, 0.f, gh, 0.6f, wall, wall * 0.6f, gh, {{0, 0.f, 2.6f, 3.4f}});
+                box(lm.walls, {0.5f * (x1 - x0), (h - gh) * 0.5f, 0.5f * (z1 - z0)}, {0.5f * (x0 + x1), gh + (h - gh) * 0.5f, 0.5f * (z0 + z1)}, wall);
+            } else {
+                box(lm.walls, {0.5f * (x1 - x0), h * 0.5f, 0.5f * (z1 - z0)}, {0.5f * (x0 + x1), h * 0.5f, 0.5f * (z0 + z1)}, wall);
+            }
             hipRoof(lm.roof, x0 - 0.3f, x1 + 0.3f, z0 - 0.3f, z1 + 0.3f, h, 3.2f, roof);
             box(lm.details, {0.5f * (x1 - x0) + 0.08f, 0.1f, 0.5f * (z1 - z0) + 0.08f}, {0.5f * (x0 + x1), h - 0.1f, 0.5f * (z0 + z1)}, trim);
         };
-        wing(-s * 0.5f, s * 0.5f, -d * 0.5f, d * 0.5f);
+        wing(-s * 0.5f, s * 0.5f, -d * 0.5f, d * 0.5f, true);
         wing(-s * 0.5f, -s * 0.5f + d, d * 0.5f, s * 0.45f);
         wing(s * 0.5f - d, s * 0.5f, d * 0.5f, s * 0.45f);
-        windowRow(lm.details, -s * 0.5f, s * 0.5f, d * 0.5f + 0.03f, 2.2f, 0.7f, 1.6f, 14, glass, trim, false);
+        windowRow(lm.details, -s * 0.5f, -2.2f, d * 0.5f + 0.03f, 2.2f, 0.7f, 1.6f, 6, glass, trim, false);
+        windowRow(lm.details, 2.2f, s * 0.5f, d * 0.5f + 0.03f, 2.2f, 0.7f, 1.6f, 6, glass, trim, false);
+        doorFrame(lm, true, d * 0.5f + 0.03f, 0.f, 2.6f, 0.f, 3.4f, 0.06f, trim);
         windowRow(lm.details, -s * 0.5f, s * 0.5f, d * 0.5f + 0.03f, 6.5f, 0.7f, 1.6f, 14, glass, trim, false);
         disc(lm.roof, 0.f, 0.f, h + 2.f, h + 4.5f, 2.2f, roof); // central dome drum
         cone(lm.roof, 0.f, 0.f, h + 4.5f, 2.5f, 2.3f, roof);
@@ -594,7 +682,7 @@ LandmarkMesh makeCastle(Era era, float size, unsigned seed) {
     }
     const bool medieval = era == Era::Medieval;
     const Vec3 stone = medieval ? Vec3{0.50f, 0.48f, 0.44f} : Vec3{0.72f, 0.66f, 0.56f};
-    const Vec3 roof{0.22f, 0.23f, 0.27f}, wood{0.30f, 0.20f, 0.12f};
+    const Vec3 roof{0.22f, 0.23f, 0.27f};
     const float half = s * 0.5f, wallH = 6.f;
     // curtain wall with masonry skins (reuses the city-wall builder on a small square, one gate +z)
     const int grid = 3;
@@ -615,7 +703,10 @@ LandmarkMesh makeCastle(Era era, float size, unsigned seed) {
         }
     // keep (Bergfried) + palas
     const float kh = medieval ? 22.f : 12.f, kw = 3.6f;
-    box(lm.walls, {kw, kh * 0.5f, kw}, {-half * 0.35f, kh * 0.5f, -half * 0.3f}, stone);
+    const float keepRoomH = 6.f; // ground hall of the keep, solid above
+    hollowRoom(lm, -half * 0.35f - kw, -half * 0.35f + kw, -half * 0.3f - kw, -half * 0.3f + kw, 0.f, keepRoomH, 1.0f, stone,
+               stone * 0.6f, keepRoomH, {{0, -half * 0.35f, 2.0f, 3.0f}});
+    box(lm.walls, {kw, (kh - keepRoomH) * 0.5f, kw}, {-half * 0.35f, keepRoomH + (kh - keepRoomH) * 0.5f, -half * 0.3f}, stone);
     for (int a = -1; a <= 1; a += 2)
         for (int b = -1; b <= 1; b += 2)
             for (int k = -1; k <= 1; ++k)
@@ -624,7 +715,8 @@ LandmarkMesh makeCastle(Era era, float size, unsigned seed) {
     for (int f = 1; f <= 4; ++f)
         box(lm.details, {0.06f, 0.5f, 0.25f}, {-half * 0.35f + kw + 0.02f, kh * f / 5.f, -half * 0.3f}, Vec3{0.05f, 0.05f, 0.06f});
     const float ph = 8.f;
-    box(lm.walls, {half * 0.4f, ph * 0.5f, 3.f}, {half * 0.3f, ph * 0.5f, -half * 0.45f}, stone * 1.04f);
+    hollowRoom(lm, half * 0.3f - half * 0.4f, half * 0.3f + half * 0.4f, -half * 0.45f - 3.f, -half * 0.45f + 3.f, 0.f, ph, 0.6f,
+               stone * 1.04f, stone * 0.6f, ph, {{0, half * 0.3f, 2.4f, 3.4f}});
     gable(lm.roof, half * 0.3f - half * 0.4f - 0.3f, half * 0.3f + half * 0.4f + 0.3f, -half * 0.45f - 3.3f, -half * 0.45f + 3.3f, ph,
           3.5f, false, roof);
     windowRow(lm.details, half * 0.3f - half * 0.4f, half * 0.3f + half * 0.4f, -half * 0.45f + 3.03f, 5.f, 0.5f, 1.2f, 5,
@@ -633,7 +725,6 @@ LandmarkMesh makeCastle(Era era, float size, unsigned seed) {
     box(lm.walls, {2.6f, (wallH + 3.f) * 0.5f, 2.f}, {-3.2f, (wallH + 3.f) * 0.5f, half}, stone);
     box(lm.walls, {2.6f, (wallH + 3.f) * 0.5f, 2.f}, {3.2f, (wallH + 3.f) * 0.5f, half}, stone);
     box(lm.walls, {5.8f, 1.2f, 2.f}, {0.f, wallH + 1.8f, half}, stone);
-    box(lm.details, {1.6f, 1.9f, 0.12f}, {0.f, 1.9f, half + 0.6f}, wood);
     lm.height = kh + 1.f;
     return lm;
 }
