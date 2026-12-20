@@ -617,6 +617,19 @@ void testProceduralTools() {
     CHECK(r1.at("settlements").asNumber() >= 2);
     CHECK(r1.at("attachedNodes").asNumber() >= 10); // terrain + city parts + houses + trees
     CHECK(scene.root().childCount() == nodesBefore2 + 2);
+    {   // a placed house is a node with its parts as children (roof, glass, ...), not just the walls
+        std::function<int(const scene::Node&, const std::string&)> countNamed = [&](const scene::Node& n, const std::string& nm) {
+            int c = n.name() == nm ? 1 : 0;
+            for (const auto& ch : n.children()) c += countNamed(*ch, nm);
+            return c;
+        };
+        const scene::Node& worldRoot = *scene.root().children().back();
+        const int walls = countNamed(worldRoot, "walls"), roofs = countNamed(worldRoot, "roof");
+        CHECK(walls > 0);
+        CHECK(roofs == walls);                       // every house has its roof
+        CHECK(countNamed(worldRoot, "glass") > 0);   // and windows
+        CHECK(countNamed(worldRoot, "interior") > 0);
+    }
     r1 = mcp::callTool("procedural_worldgen", obj({{"mode", jsonString("galaxy")}}), host, &err);
     CHECK(r1.isNull());
     // phase 11: pipeline preview + stage report + world hash
