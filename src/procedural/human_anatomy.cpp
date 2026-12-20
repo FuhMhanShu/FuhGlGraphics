@@ -186,6 +186,9 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
                (cerv ? 0.0045f : 0.006f) * H, {0.5f, 0.8f, 1.6f}, BodyPart::Torso,
                cerv ? Sk : Dp, j); // nape: subcutaneous; trunk: in the erector groove
     }
+    // sacrum: a wedge between the iliac wings (broad at the lumbar end, tapering to the coccyx)
+    T.seg("sacrum", pelvis, sacrum + Vec3{0.f, 0.035f * H, 0.004f * H}, pelvis, sacrum - Vec3{0.f, 0.045f * H, -0.012f * H},
+          0.016f * H, 1.f, BodyPart::Torso, Dp, pelvis, 1.f, 0.007f * H);
     const float zCore = C.z + 0.44f * chD * 0.95f; // front of the chest core
     const Vec3 sternTop{0.f, yS - 0.022f * H, zCore - 0.02f * H}; // the cage slopes back toward the neck
     const Vec3 sternLow{0.f, C.y - 0.09f * H, zCore - 0.002f * H};
@@ -218,17 +221,43 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
         T.chain("clavicle" + S + "_", torso, {Vec3{sx * 0.02f * H, yS - 0.016f * H, zF - 0.035f * H},
                                                Vec3{sx * 0.6f * std::fabs(acrom.x), yS - 0.004f * H, zF - 0.045f * H}, acrom},
                 0.0048f * H, BodyPart::Torso, Sk, torso);
-        T.blob("scapula" + S, torso, Vec3{sx * 0.072f * H, yS - 0.085f * H, zB + 0.012f * H}, 0.05f * H, {0.75f, 1.2f, 0.12f},
-               BodyPart::Torso, Dp, torso);
-        T.seg("scapSpine" + S, torso, Vec3{sx * 0.045f * H, yS - 0.05f * H, zB + 0.012f * H}, torso, acrom - Vec3{0.f, 0.f, 0.01f * H},
-              0.0055f * H, 1.f, BodyPart::Torso, Dp, torso);
-        // pelvis: iliac wing (crest subcutaneous), pubis, ischium
-        T.blob("ilium" + S, pelvis, Vec3{sx * 0.38f * hiW, Pv.y + (0.002f - (male ? 0.f : 0.015f * P)) * H, Pv.z - 0.008f * H}, 0.054f * H, {0.4f, 0.82f, 1.1f},
-               BodyPart::Torso, Dp, pelvis); // wing under the gluteus medius: only the crest shows
-        T.seg("pubis" + S, pelvis, Vec3{sx * 0.07f * H, Pv.y - 0.055f * H, Pv.z + 0.25f * hiD}, pelvis,
-              Vec3{sx * 0.008f * H, Pv.y - 0.07f * H, Pv.z + 0.36f * hiD}, 0.0095f * H, 1.f, BodyPart::Torso, Dp, pelvis);
-        T.blob("ischium" + S, pelvis, Vec3{sx * 0.05f * H, Pv.y - 0.085f * H, Pv.z - 0.05f * H}, 0.016f * H, {1.f, 1.3f, 1.f},
-               BodyPart::Torso, Dp, pelvis);
+        // scapula: a small triangular plate lying on the back ribs (medial border, inferior angle)
+        // instead of a big disc beside the cage
+        {
+            const float scX = sx * 0.5f * chW * 0.6f;
+            T.blob("scapula" + S, torso, Vec3{scX, yS - 0.08f * H, zB + 0.016f * H}, 0.034f * H, {0.65f, 1.25f, 0.12f},
+                   BodyPart::Torso, Dp, torso);
+            T.seg("scapMedial" + S, torso, Vec3{sx * 0.5f * chW * 0.5f, yS - 0.03f * H, zB + 0.02f * H}, torso,
+                  Vec3{sx * 0.5f * chW * 0.62f, yS - 0.115f * H, zB + 0.02f * H}, 0.0035f * H, 1.f, BodyPart::Torso, Dp, torso);
+        }
+        T.seg("scapSpine" + S, torso, Vec3{sx * 0.5f * chW * 0.5f, yS - 0.05f * H, zB + 0.02f * H}, torso,
+              acrom - Vec3{0.f, 0.f, 0.01f * H}, 0.0055f * H, 1.f, BodyPart::Torso, Dp, torso);
+        // pelvis as one closed ring: sacrum between the iliac wings (posterior spine -> crest ->
+        // ASIS), the ilium body running down to the hip socket, pubis to the symphysis in front,
+        // ischium to the sitting bone behind
+        {
+            const Vec3 asisB = HP + Vec3{sx * 0.022f * H, 0.075f * H, 0.035f * H};
+            const float crestY = Pv.y + (0.012f - (male ? 0.f : 0.012f * P)) * H;
+            const Vec3 psis{sx * 0.03f * H, Pv.y + 0.012f * H, Pv.z - 0.4f * hiD};
+            const Vec3 crest{sx * 0.4f * hiW, crestY + 0.012f * H, Pv.z - 0.1f * hiD};
+            T.chain("iliacCrest" + S + "_", pelvis, {psis, crest, asisB}, 0.0085f * H, BodyPart::Torso, Dp, pelvis);
+            T.blob("ilium" + S, pelvis, Vec3{sx * 0.34f * hiW, crestY - 0.012f * H, Pv.z - 0.1f * hiD}, 0.04f * H,
+                   {0.4f, 0.8f, 1.1f}, BodyPart::Torso, Dp, pelvis); // thin wing between crest and socket
+            T.seg("iliumBody" + S, pelvis, asisB - Vec3{0.f, 0.012f * H, 0.f}, hp, HP + Vec3{0.f, 0.004f * H, 0.f}, 0.012f * H, 1.f,
+                  BodyPart::Torso, Dp, pelvis);
+            T.seg("iliumMid" + S, pelvis, crest - Vec3{0.f, 0.006f * H, 0.f}, hp, HP + Vec3{sx * 0.004f * H, 0.01f * H, 0.f}, 0.009f * H,
+                  1.f, BodyPart::Torso, Dp, pelvis);
+            T.seg("sacroiliac" + S, pelvis, sacrum + Vec3{0.f, 0.035f * H, 0.004f * H}, pelvis, psis, 0.008f * H, 1.f,
+                  BodyPart::Torso, Dp, pelvis);
+            T.seg("iliumBack" + S, pelvis, psis, hp, HP + Vec3{0.f, 0.004f * H, -0.006f * H}, 0.009f * H, 1.f, BodyPart::Torso, Dp,
+                  pelvis);
+            T.seg("pubis" + S, pelvis, HP + Vec3{-sx * 0.004f * H, -0.006f * H, 0.012f * H}, pelvis,
+                  Vec3{sx * 0.008f * H, Pv.y - 0.07f * H, Pv.z + 0.36f * hiD}, 0.0095f * H, 1.f, BodyPart::Torso, Dp, pelvis);
+            T.seg("ischium" + S, pelvis, HP + Vec3{-sx * 0.004f * H, -0.008f * H, -0.012f * H}, pelvis,
+                  Vec3{sx * 0.05f * H, Pv.y - 0.09f * H, Pv.z - 0.05f * H}, 0.011f * H, 1.f, BodyPart::Torso, Dp, pelvis);
+            T.blob("ischialTuber" + S, pelvis, Vec3{sx * 0.05f * H, Pv.y - 0.09f * H, Pv.z - 0.05f * H}, 0.014f * H, {1.f, 1.2f, 1.f},
+                   BodyPart::Torso, Dp, pelvis);
+        }
         // femur
         const Frame th(HP, KN, sx);
         const Vec3 troch = HP + th.l * (0.045f * H) - Vec3{0.f, 0.015f * H, 0.f};

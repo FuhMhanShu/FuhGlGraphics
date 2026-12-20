@@ -745,6 +745,24 @@ void testHumans() {
             CHECK(pear.thighR > apple.thighR);
             CHECK(mid.waistWidth > bpT(sx, none).waistWidth * 1.2f); // body fat itself still shows
         }
+        // children store fat evenly: with the same body fat the thighs gain at least as much as
+        // the waist (no adult belt), while in adults the waist gains more than the thighs
+        for (Sex sx : {Sex::Female, Sex::Male}) {
+            const auto ratio = [&](float age, float fatv, auto get) {
+                HumanTraits t;
+                t.sex = sx;
+                t.ageYears = age;
+                t.bodyFat = fatv;
+                return get(deriveHumanBlueprint(t, 5u));
+            };
+            const auto waist = [](const HumanBlueprint& b) { return b.waistWidth / b.stature; };
+            const auto thigh = [](const HumanBlueprint& b) { return b.thighR / b.stature; };
+            const float kw = ratio(6.f, 0.8f, waist) / ratio(6.f, 0.12f, waist), kt = ratio(6.f, 0.8f, thigh) / ratio(6.f, 0.12f, thigh);
+            const float aw = ratio(30.f, 0.8f, waist) / ratio(30.f, 0.12f, waist), at = ratio(30.f, 0.8f, thigh) / ratio(30.f, 0.12f, thigh);
+            CHECK(kt >= 0.97f * kw);
+            CHECK(aw > at);
+            CHECK(kw < aw); // the child's waist grows less than the adult's
+        }
         // breast size override for any sex, scaled by puberty
         CHECK_NEAR(bpT(Sex::Male, [](HumanTraits& t) { t.breastSize = 0.6f; }).breast, 0.6f, 1e-4f);
         CHECK(bpT(Sex::Female, [](HumanTraits& t) { t.breastSize = 0.f; }).breast == 0.f);

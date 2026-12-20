@@ -785,6 +785,39 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    if (argc > 2 && std::string(argv[2]) == "agebuilds") { // ages x sexes for one build (FUHGL_BUILD = 0 slim, 1 average, 2 stocky)
+        const char* bv = std::getenv("FUHGL_BUILD");
+        const int build = bv ? std::atoi(bv) : 1;
+        const float fat[3] = {0.12f, 0.35f, 0.8f}, mus[3] = {0.3f, 0.5f, 0.6f}, frm[3] = {0.2f, 0.5f, 0.8f};
+        const float ages[5] = {2.f, 8.f, 15.f, 30.f, 70.f};
+        std::vector<ch::CharacterAsset> assets;
+        for (int sx = 0; sx < 2; ++sx)
+            for (float age : ages) {
+                pg::HumanTraits t = sx == 0 ? man : woman;
+                t.ageYears = age;
+                t.bodyFat = fat[build];
+                t.muscle = mus[build];
+                t.frame = frm[build];
+                ch::CharacterBakeOptions o;
+                o.lodResolutions = {150};
+                o.lodDistances = {1e9f};
+                o.headResolutions = {200};
+                o.hairStrands = {2500};
+                o.bodyTargets = false;
+                o.faceTargets = false;
+                o.expressions = false;
+                o.correctives = false;
+                assets.push_back(ch::bakeHumanCharacter(t, 5u + static_cast<unsigned>(sx) * 6u, o));
+            }
+        std::vector<AssetGpu> g;
+        for (const ch::CharacterAsset& a : assets) g.push_back(uploadAsset(a));
+        std::vector<Instance> insts;
+        for (std::size_t i = 0; i < assets.size(); ++i)
+            insts.push_back({&assets[i], "idle", 0.f, {}, placeAt((static_cast<float>(i) - 4.5f) * 0.58f, 0.f, 0.f)});
+        const m::Vec3 tgt{0.f, 0.9f, 0.f};
+        const std::string fn = prefix + "_agebuilds" + std::to_string(build) + ".png";
+        return render(fn.c_str(), 2400, 800, insts, g, tgt + m::Vec3{0.f, 0.f, 7.2f}, tgt, 15.f, true) ? 0 : 1;
+    }
     if (argc > 2 && std::string(argv[2]) == "faceset") { // several faces side by side (bald, one LOD): front + side
         // FUHGL_FACES_SET = 1: six seeds with the default variation (FUHGL_FACE_SEX m|f, default f)
         //                 = 2: face sliders at -1 / +1 around the neutral face (FUHGL_FACES_SLIDER = index 0..15)
