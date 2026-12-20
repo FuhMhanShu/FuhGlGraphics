@@ -697,6 +697,82 @@ void testHumans() {
     CHECK(woman.breast > 0.2f && man.breast == 0.f && girl.breast == 0.f);
     CHECK(man.browRidge > 0.5f && woman.browRidge == 0.f);
     CHECK(girl.puberty < 0.01f && man.puberty > 0.99f);
+    // build traits: dimorphism, frame, fat distribution, breast size (defaults keep the old look)
+    {
+        const auto bpT = [](Sex sx, auto&& edit) {
+            HumanTraits t;
+            t.sex = sx;
+            t.ageYears = 30.f;
+            edit(t);
+            return deriveHumanBlueprint(t, 7u);
+        };
+        const auto none = [](HumanTraits&) {};
+        const auto hipsOverShoulders = [](const HumanBlueprint& b) { return b.hipWidth / b.shoulderWidth; };
+        // dimorphism: 0 = the two sexes meet, higher = further apart; the sex order never flips
+        for (float d : {0.f, 0.75f, 1.f, 1.5f}) {
+            const float f = hipsOverShoulders(bpT(Sex::Female, [d](HumanTraits& t) { t.dimorphism = d; }));
+            const float m = hipsOverShoulders(bpT(Sex::Male, [d](HumanTraits& t) { t.dimorphism = d; }));
+            CHECK(f >= m - 1e-4f);
+        }
+        const auto gap = [&](float d) {
+            const auto e = [d](HumanTraits& t) { t.dimorphism = d; };
+            return hipsOverShoulders(bpT(Sex::Female, e)) - hipsOverShoulders(bpT(Sex::Male, e));
+        };
+        CHECK(gap(0.f) < 0.02f);
+        CHECK(gap(1.5f) > gap(1.f) + 0.03f);
+        CHECK(gap(1.f) > gap(0.5f) + 0.03f);
+        CHECK(bpT(Sex::Male, [](HumanTraits& t) { t.dimorphism = 0.f; }).browRidge < 0.5f * man.browRidge);
+        CHECK(bpT(Sex::Female, [](HumanTraits& t) { t.dimorphism = 0.f; }).breast == 0.f);
+        CHECK(bpT(Sex::Female, [](HumanTraits& t) { t.dimorphism = 1.5f; }).breast >
+              bpT(Sex::Female, none).breast - 1e-4f);
+        // frame: broader shoulders, hips, wrists; the stature does not change
+        const HumanBlueprint slight = bpT(Sex::Male, [](HumanTraits& t) { t.frame = 0.f; });
+        const HumanBlueprint broad = bpT(Sex::Male, [](HumanTraits& t) { t.frame = 1.f; });
+        CHECK(broad.shoulderWidth > slight.shoulderWidth * 1.12f);
+        CHECK(broad.hipWidth > slight.hipWidth * 1.1f);
+        CHECK(broad.wristR > slight.wristR * 1.15f);
+        CHECK_NEAR(broad.stature, slight.stature, 1e-6f);
+        // fat distribution: central fat widens the waist, peripheral fat the hips and thighs
+        const auto fatty = [&](Sex sx, float fd) {
+            return bpT(sx, [fd](HumanTraits& t) { t.bodyFat = 0.85f; t.fatDistribution = fd; });
+        };
+        for (Sex sx : {Sex::Female, Sex::Male}) {
+            const HumanBlueprint apple = fatty(sx, -1.f), mid = fatty(sx, 0.f), pear = fatty(sx, 1.f);
+            CHECK(apple.waistWidth > mid.waistWidth && mid.waistWidth > pear.waistWidth);
+            CHECK(apple.bellyFat > pear.bellyFat);
+            CHECK(pear.hipWidth > mid.hipWidth && mid.hipWidth > apple.hipWidth);
+            CHECK(pear.thighR > apple.thighR);
+            CHECK(mid.waistWidth > bpT(sx, none).waistWidth * 1.2f); // body fat itself still shows
+        }
+        // breast size override for any sex, scaled by puberty
+        CHECK_NEAR(bpT(Sex::Male, [](HumanTraits& t) { t.breastSize = 0.6f; }).breast, 0.6f, 1e-4f);
+        CHECK(bpT(Sex::Female, [](HumanTraits& t) { t.breastSize = 0.f; }).breast == 0.f);
+        CHECK(bpT(Sex::Female, [](HumanTraits& t) { t.breastSize = 1.f; }).breast >
+              bpT(Sex::Female, [](HumanTraits& t) { t.breastSize = 0.3f; }).breast);
+        // muscle shows in the silhouette
+        CHECK(bpT(Sex::Male, [](HumanTraits& t) { t.muscle = 1.f; }).upperArmR >
+              1.2f * bpT(Sex::Male, [](HumanTraits& t) { t.muscle = 0.f; }).upperArmR);
+        // every combination builds a valid, finalized skeleton with mirrored limbs
+        for (Sex sx : {Sex::Female, Sex::Male})
+            for (float d : {0.f, 1.5f})
+                for (float fr : {0.f, 1.f}) {
+                    HumanTraits t;
+                    t.sex = sx;
+                    t.dimorphism = d;
+                    t.frame = fr;
+                    t.bodyFat = 0.9f;
+                    t.fatDistribution = -1.f;
+                    const Skeleton sk = buildHumanSkeleton(deriveHumanBlueprint(t, 3u));
+                    CHECK(sk.finalized());
+                    int l = -1, r = -1;
+                    for (int i = 0; i < static_cast<int>(sk.nodes.size()); ++i) {
+                        if (sk.nodes[static_cast<std::size_t>(i)].name == "hipL") l = i;
+                        if (sk.nodes[static_cast<std::size_t>(i)].name == "hipR") r = i;
+                    }
+                    CHECK(l >= 0 && r >= 0);
+                    CHECK_NEAR(sk.worldPos(l).x, -sk.worldPos(r).x, 1e-4f);
+                }
+    }
     // ageing
     CHECK(oldMan.kyphosis > 0.3f && man.kyphosis == 0.f);
     CHECK(oldMan.elderly > 0.9f);

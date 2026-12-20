@@ -327,6 +327,12 @@ io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err
         t.skinTone = clampFloat(static_cast<float>(argNum(a, "skinTone", 0.35)), 0.f, 1.f);
         t.hairTone = clampFloat(static_cast<float>(argNum(a, "hairTone", 0.5)), 0.f, 1.f);
         t.bodyFat = clampFloat(static_cast<float>(argNum(a, "bodyFat", 0.35)), 0.f, 1.f);
+        t.muscle = clampFloat(static_cast<float>(argNum(a, "muscle", 0.5)), 0.f, 1.f);
+        t.heightScale = clampFloat(static_cast<float>(argNum(a, "heightScale", 1.0)), 0.8f, 1.25f);
+        t.dimorphism = clampFloat(static_cast<float>(argNum(a, "dimorphism", 1.25)), 0.f, 1.5f);
+        t.frame = clampFloat(static_cast<float>(argNum(a, "frame", 0.5)), 0.f, 1.f);
+        t.fatDistribution = clampFloat(static_cast<float>(argNum(a, "fatDistribution", 0.0)), -1.f, 1.f);
+        t.breastSize = clampFloat(static_cast<float>(argNum(a, "breastSize", -1.0)), -1.f, 1.f);
         procedural::HumanBlueprint hb = procedural::deriveHumanBlueprint(t, seed);
         hb.strandHair = argBool(a, "hair", true);
         procedural::Skeleton skel = procedural::buildHumanSkeleton(hb);

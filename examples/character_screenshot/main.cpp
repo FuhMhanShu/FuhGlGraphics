@@ -682,6 +682,51 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    if (argc > 2 && std::string(argv[2]) == "builds") { // body build variants side by side (front, A-pose, nude)
+        // FUHGL_BUILDS_SET = 1 (sex difference + fat distribution, default) | 2 (frame, muscle, breasts)
+        const char* se = std::getenv("FUHGL_BUILDS_SET");
+        const int set = se ? std::atoi(se) : 1;
+        gOrthoHalfH = 1.f;
+        for (const bool male : {true, false}) {
+            std::vector<pg::HumanTraits> v(5, male ? man : woman);
+            for (pg::HumanTraits& t : v) {
+                t.hair = pg::HairStyle::Bald;
+                t.ageYears = male ? 30.f : 28.f;
+            }
+            if (set == 1) {
+                v[0].dimorphism = 0.f;
+                v[2].dimorphism = 1.5f;
+                v[3].bodyFat = 0.85f; v[3].fatDistribution = -1.f;
+                v[4].bodyFat = 0.85f; v[4].fatDistribution = 1.f;
+            } else {
+                v[0].frame = 0.f;
+                v[2].frame = 1.f;
+                v[3].muscle = 1.f;
+                v[4].breastSize = male ? 0.8f : 0.f;
+            }
+            ch::CharacterBakeOptions o;
+            o.nude = true;
+            o.lodResolutions = {200};
+            o.lodDistances = {1e9f};
+            o.headResolutions = {0};
+            o.hairStrands = {};
+            o.bodyTargets = false;
+            o.faceTargets = false;
+            o.expressions = false;
+            o.correctives = false;
+            std::vector<ch::CharacterAsset> assets;
+            for (const pg::HumanTraits& t : v) assets.push_back(ch::bakeHumanCharacter(t, male ? 5u : 11u, o));
+            std::vector<AssetGpu> g;
+            std::vector<Instance> insts;
+            for (std::size_t i = 0; i < assets.size(); ++i) g.push_back(uploadAsset(assets[i]));
+            for (std::size_t i = 0; i < assets.size(); ++i)
+                insts.push_back({&assets[i], "bind", 0.f, {}, placeAt((static_cast<float>(i) - 2.f) * 1.05f, 0.f, 0.f), 40.f});
+            const m::Vec3 tgt{0.f, 0.9f, 0.f};
+            const std::string fn = prefix + "_builds" + std::to_string(set) + (male ? "_m.png" : "_f.png");
+            if (!render(fn.c_str(), 2400, 900, insts, g, tgt + m::Vec3{0.f, 0.f, 2.5f}, tgt, 15.f, false)) return 1;
+        }
+        return 0;
+    }
     if (argc > 2 && std::string(argv[2]) == "facefast") { // quick design loop: one LOD, no morph targets, no hair
         // FUHGL_FACE_SEX = m / f (default: both), FUHGL_FACE_AGE overrides the age
         const char* sx = std::getenv("FUHGL_FACE_SEX");

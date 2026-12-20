@@ -37,6 +37,21 @@ struct HumanTraits {
     float heightScale = 1.f;   ///< individual stature multiplier (1 = population median)
     float bodyFat = 0.35f;     ///< 0 lean .. 1 obese
     float muscle = 0.5f;       ///< 0 .. 1
+    /// @brief Strength of the sex-specific features (shoulder/hip/waist widths, limb and neck
+    /// thickness, hands and feet, jaw, brow ridge, nose, breasts, fat pads). 0 = androgynous,
+    /// 1 = the measurement sheets, up to 1.5 = pronounced (default 1.25: women and men are
+    /// told apart at a glance, also at game distance). Fades in with puberty.
+    float dimorphism = 1.25f;
+    /// @brief Skeletal frame size: 0 slight (narrow shoulders, hips, wrists, ankles) .. 0.5
+    /// average .. 1 broad. Independent of stature, fat and muscle.
+    float frame = 0.5f;
+    /// @brief Where body fat sits (it grows with `bodyFat`): -1 central / "apple" (belly,
+    /// chest, waist, neck), 0 typical for the sex, 1 peripheral / "pear" (hips, buttocks,
+    /// thighs, arms).
+    float fatDistribution = 0.f;
+    /// @brief Breast volume: < 0 automatic (sex, puberty, body fat), 0 .. 1 override for any
+    /// sex (scaled by puberty).
+    float breastSize = -1.f;
     float skinTone = 0.35f;    ///< 0 very light .. 1 very dark
     float hairTone = 0.5f;     ///< 0 blond .. 0.5 brown .. 1 black (grey added with age)
     float eyeTone = 0.6f;      ///< 0 blue .. 0.5 green/hazel .. 1 dark brown
@@ -61,6 +76,9 @@ struct HumanBlueprint {
     float upperArmR = 0.045f, forearmR = 0.035f, wristR = 0.025f;
     float thighR = 0.08f, kneeR = 0.05f, ankleR = 0.035f, neckR = 0.05f;
     float puberty = 1.f;          ///< 0 child .. 1 adult (dimorphism weight)
+    float dimorphism = 1.25f;     ///< `HumanTraits::dimorphism` (0 .. 1.5): scales the sex-specific features
+    float frame = 0.5f;           ///< `HumanTraits::frame`
+    float fatDistribution = 0.f;  ///< `HumanTraits::fatDistribution`
     float elderly = 0.f;          ///< 0 .. 1 ageing weight (stoop, wrinkles, grey)
     float babyFat = 0.f;          ///< 0 .. 1 infant roundness
     float breast = 0.f;           ///< 0 .. 1 breast volume (adult females)

@@ -103,7 +103,7 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
     const float H = bp.stature;
     const float hh = bp.headHeight;
     const bool male = bp.sex == Sex::Male;
-    const float P = bp.puberty;
+    const float P = bp.puberty * bp.dimorphism; // only sex-specific terms use P here
     const float mus = (0.86f + 0.28f * bp.muscle) * (1.f + (male ? 0.06f : -0.14f) * P);
     const float fat = bp.fat;
     const int torso = T.find("torso"), waist = T.find("waist"), pelvis = T.find("pelvis"), neck = T.find("neck");

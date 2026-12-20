@@ -7,6 +7,17 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (human body traits)
+
+- `HumanTraits` / `HumanBlueprint`: `dimorphism` (0 androgynous .. 1 measurement sheets .. 1.5 pronounced), `frame` (0 slight .. 1 broad skeleton), `fatDistribution` (-1 central "apple" .. 1 peripheral "pear"), `breastSize` (< 0 automatic, 0..1 override for any sex). They act on joints, bones, muscles and skin in that order (shoulder/hip/waist widths, limb and neck thickness, hands, feet, jaw, brow ridge, nose, breasts, fat pads).
+- MCP tool `procedural_creature` (human): new args `muscle`, `heightScale`, `dimorphism`, `frame`, `fatDistribution`, `breastSize`.
+- `character_screenshot <prefix> builds`: body build variants side by side (`FUHGL_BUILDS_SET=1`: dimorphism, apple/pear; `=2`: frame, muscle, breast size).
+
+### Changed (sex differences, muscle)
+
+- Default `dimorphism` is 1.25: women and men are told apart more clearly (hips/shoulders, jaw, brow ridge, limbs). Crowd and spawned humans look slightly different because of it; `dimorphism = 1` gives the old measurement-sheet figure.
+- `muscle` now shows in the silhouette (limb, chest, neck and shoulder thickness).
+
 ### Changed (human faces and individual proportions)
 
 - Chin: the pogonion now sits in the plane of the lower lip (it was ~0.075 head heights behind it: a receding, beak-like profile). The projection is seeded (+-0.03 head heights), women slightly less pronounced; the mandible line follows. Lips stand 0.012 head heights further out of the face and are 15 % fuller (they sank into it).
