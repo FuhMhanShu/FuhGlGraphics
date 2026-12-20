@@ -131,13 +131,16 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
     const float baby = 1.f + 0.35f * bp.babyFat;
     const float f0 = fat - 0.35f;
     const float spread = 0.08f * bp.elderly; // middle-age spread
+    // children store fat evenly (round trunk AND plump limbs), not as an adult belly/hip belt:
+    // central weights shrink and limb weights grow with kidK (1 = toddler, 0 = teen)
+    const float kidK = 1.f - fuhgl::math::smoothstep(3.f, 14.f, age);
     bp.shoulderWidth = lerpF(kid.sh, ad.sh, P) * H * (1.f + 0.10f * (mus - 0.5f) * sexv(1.f, 0.5f) * P) * (1.f + 0.10f * fs) * var(3u, 0.03f);
     bp.chestWidth = lerpF(kid.chW, ad.chW, P) * H * baby * (1.f + 0.15f * f0 * cen) * (1.f + 0.08f * fs) *
                     (1.f + 0.12f * (mus - 0.5f) * sexv(1.f, 0.5f) * P);
     bp.chestDepth = lerpF(kid.chD, ad.chD, P) * H * baby * (1.f + 0.20f * f0 * cen) * (1.f + 0.04f * fs);
-    bp.waistWidth = lerpF(kid.waW, ad.waW, P) * H * baby * (1.f + 0.7f * f0 * cen + spread) * (1.f + 0.05f * fs) * var(4u, 0.03f);
-    bp.waistDepth = lerpF(kid.waD, ad.waD, P) * H * baby * (1.f + 0.8f * f0 * cen + spread);
-    bp.hipWidth = lerpF(kid.hiW, ad.hiW, P) * H * baby * (1.f + 0.3f * f0 * per) * (1.f + 0.09f * fs) * var(5u, 0.03f);
+    bp.waistWidth = lerpF(kid.waW, ad.waW, P) * H * baby * (1.f + 0.7f * (1.f - 0.5f * kidK) * f0 * cen + spread) * (1.f + 0.05f * fs) * var(4u, 0.03f);
+    bp.waistDepth = lerpF(kid.waD, ad.waD, P) * H * baby * (1.f + 0.8f * (1.f - 0.5f * kidK) * f0 * cen + spread);
+    bp.hipWidth = lerpF(kid.hiW, ad.hiW, P) * H * baby * (1.f + 0.3f * (1.f - 0.3f * kidK) * f0 * per) * (1.f + 0.09f * fs) * var(5u, 0.03f);
     bp.hipDepth = lerpF(kid.hiD, ad.hiD, P) * H * baby * (1.f + 0.3f * f0 * per);
 
     // limbs (babies have relatively short arms; feet relatively long)
@@ -152,11 +155,11 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
     bp.footLength = lerpF(0.165f, 0.152f, grown) * H * (1.f + sexv(0.035f, -0.05f) * P) * (1.f + 0.03f * fs); // larger male feet
     // limb radii: muscle, puberty (male arms/neck), infant chubbiness, ageing muscle loss
     const float limb = (0.85f + 0.3f * mus) * (1.f + 0.4f * bp.babyFat) * (1.f - 0.10f * bp.elderly);
-    bp.upperArmR = lerpF(0.027f, sexv(0.031f, 0.027f), P) * H * limb * (1.f + 0.3f * f0 * (0.5f + 0.5f * per)) * (1.f + 0.05f * fs);
-    bp.forearmR = 0.020f * H * limb * (1.f + sexv(0.06f, 0.f) * P) * (1.f + 0.04f * fs);
+    bp.upperArmR = lerpF(0.027f, sexv(0.031f, 0.027f), P) * H * limb * (1.f + 0.3f * (1.f + 0.8f * kidK) * f0 * (0.5f + 0.5f * per)) * (1.f + 0.05f * fs);
+    bp.forearmR = 0.020f * H * limb * (1.f + sexv(0.06f, 0.f) * P) * (1.f + 0.04f * fs) * (1.f + 0.15f * f0 * (1.f + kidK));
     bp.wristR = 0.015f * H * limb * (1.f + 0.12f * fs);
-    bp.thighR = lerpF(0.050f, sexv(0.050f, 0.053f), P) * H * limb * (1.f + 0.4f * f0 * per) * (1.f + 0.05f * fs);
-    bp.kneeR = 0.030f * H * limb * (1.f + 0.06f * fs);
+    bp.thighR = lerpF(0.050f, sexv(0.050f, 0.053f), P) * H * limb * (1.f + 0.4f * (1.f + 0.8f * kidK) * f0 * per) * (1.f + 0.05f * fs);
+    bp.kneeR = 0.030f * H * limb * (1.f + 0.06f * fs) * (1.f + 0.12f * f0 * (1.f + kidK));
     bp.ankleR = 0.019f * H * (1.f + 0.3f * bp.babyFat) * (1.f + 0.10f * fs);
     bp.neckR = lerpF(0.031f, sexv(0.035f, 0.031f), P) * H * (1.f + 0.3f * bp.babyFat) * (1.f + 0.2f * f0 * cen) * (1.f + 0.06f * fs) * (1.f + 0.2f * (mus - 0.5f));
 
@@ -164,8 +167,8 @@ HumanBlueprint deriveHumanBlueprint(const HumanTraits& t, unsigned seed) {
     // breasts: automatic (adult females, grows with body fat and the dimorphism trait) or the
     // breastSize override for any sex
     bp.breast = t.breastSize >= 0.f ? P * clamp01(t.breastSize)
-                                    : (male ? 0.f : P * clamp01((0.45f + 0.35f * hash01(seed, 6u) + 0.4f * f0) * D));
-    bp.bellyFat = clamp01(1.6f * (fat - 0.4f) * cen + (male ? 0.35f : 0.2f) * bp.elderly);
+                                    : (male ? 0.f : P * clamp01((0.4f + 0.35f * hash01(seed, 6u) + 0.9f * f0) * D));
+    bp.bellyFat = clamp01(1.6f * (1.f - 0.5f * kidK) * (fat - 0.4f) * cen + (male ? 0.35f : 0.2f) * bp.elderly);
     bp.browRidge = clamp01(sexv(0.85f, 0.f) * P);
     // Individual jaw shape is independent of stature and stable across age morphs.
     bp.jaw = clamp01(0.3f + sexv(0.5f, 0.15f) * P +
