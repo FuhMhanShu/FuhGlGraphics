@@ -12,6 +12,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - A bridge deck is no longer flat at the higher shore: it rises linearly from anchor A to anchor B, so it meets the road at both heads. A very uneven pair of shores is capped at the new `BridgeParams::maxDeckGrade` (0.12, in the world JSON); the lower end is lifted and the hillside is filled up to its own deck end (`blendShoreTerrain`). `BridgeSpan` gained `deckA`, `deckB`, `sloped`; `deckY` stays the higher end.
 - `kWorldVersion` is now **2**: worlds with bridges differ from version 1 (the golden hash world has none and is unchanged).
 - Editor screenshot flags `--focus bridge|road` (aim at the first bridge / road of the world named `world`) and `--orbit dist,yawDeg,pitchDeg`.
+- The pinned bench hash in `ci.yml` and `raspberry-pi-5.yml` is now `31aacffd3632ca8c` (the seed-42 world has bridges, whose decks changed on purpose).
 
 ### Added (live simulation in the editor)
 
