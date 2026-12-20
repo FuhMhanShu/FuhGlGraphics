@@ -483,16 +483,18 @@ void addHumanAnatomy(Skeleton& skel, const HumanBlueprint& bp) {
     // skull: cranium, face skeleton, mandible (part Head: inside the sculpted head)
     T.blob("cranium", head, hc + Vec3{0.f, 0.08f, -0.03f} * hh, 0.4f * hh, {0.72f, 0.84f, 0.98f}, BodyPart::Head, Sk, head);
     T.blob("maxillaBone", head, hc + Vec3{0.f, -0.17f, 0.26f} * hh, 0.12f * hh, {0.95f, 0.9f, 0.75f}, BodyPart::Head, Sk, head);
+    const float fw = 1.f + 0.12f * bp.face.width + 0.05f * bp.face.cheekbones;   // bones follow the face shape
+    const float fj = 1.f + 0.12f * bp.face.width + 0.08f * bp.face.jaw;
     for (int sd = 0; sd < 2; ++sd) {
         const float sx = sd == 0 ? -1.f : 1.f;
         const std::string S = sd == 0 ? "L" : "R";
-        T.seg("zygomatic" + S, head, hc + Vec3{sx * 0.2f, -0.03f, 0.22f} * hh, head, hc + Vec3{sx * 0.28f, -0.03f, -0.02f} * hh,
+        T.seg("zygomatic" + S, head, hc + Vec3{sx * 0.2f * fw, -0.03f, 0.22f} * hh, head, hc + Vec3{sx * 0.28f * fw, -0.03f, -0.02f} * hh,
               0.026f * hh, 1.f, BodyPart::Head, Sk, head);
         T.chain("mandible" + S + "_", jaw,
                 // gonion: ~90 deg jaw angle (male), more obtuse, higher angle (female)
-                {hc + Vec3{sx * 0.25f, -0.08f, -0.04f} * hh,
-                 hc + Vec3{sx * (male ? 0.225f : 0.205f), male ? -0.31f : -0.28f, male ? -0.03f : 0.f} * hh,
-                 hc + Vec3{sx * 0.13f, -0.43f, 0.2f} * hh, hc + Vec3{0.f, -0.45f, 0.3f} * hh},
+                {hc + Vec3{sx * 0.25f * fw, -0.08f, -0.04f} * hh,
+                 hc + Vec3{sx * (male ? 0.225f : 0.205f) * fj, (male ? -0.31f : -0.28f) - 0.025f * bp.face.length, male ? -0.03f : 0.f} * hh,
+                 hc + Vec3{sx * 0.13f * fj, -0.43f - 0.035f * bp.face.length, 0.2f} * hh, hc + Vec3{0.f, -0.45f - 0.035f * bp.face.length, 0.3f} * hh},
                 0.034f * hh, BodyPart::Head, Sk, jaw);
     }
     for (int sd = 0; sd < 2; ++sd) {

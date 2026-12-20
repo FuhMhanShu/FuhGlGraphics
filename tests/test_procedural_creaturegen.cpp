@@ -1633,6 +1633,63 @@ void testHairAndBigWounds() {
     for (unsigned int i : m.indices) idxOk = idxOk && i < m.vertexCount();
     CHECK(idxOk && m.vertexCount() == hairM.vertexCount() + hairB.vertexCount());
 
+    // face shape sliders: exact with faceVariation 0, seeded individuals otherwise, geometry follows
+    {
+        const auto traitsOf = [](auto&& edit) {
+            HumanTraits t;
+            t.sex = Sex::Female;
+            t.ageYears = 30.f;
+            t.faceVariation = 0.f;
+            edit(t);
+            return t;
+        };
+        const auto none = [](HumanTraits&) {};
+        const HumanBlueprint flat = deriveHumanBlueprint(traitsOf(none), 3u);
+        CHECK(flat.face.width == 0.f && flat.face.noseLength == 0.f && flat.face.eyeSpacing == 0.f);
+        const HumanBlueprint wide = deriveHumanBlueprint(traitsOf([](HumanTraits& t) { t.face.width = 1.f; }), 3u);
+        CHECK_NEAR(wide.face.width, 1.f, 1e-5f);
+        CHECK(deriveHumanBlueprint(traitsOf([](HumanTraits& t) { t.face.width = 5.f; }), 3u).face.width == 1.f); // clamped
+        // seeded variation: different seeds differ, faceVariation 0 makes them equal
+        HumanTraits tv;
+        tv.ageYears = 30.f;
+        const HumanBlueprint v1 = deriveHumanBlueprint(tv, 1u), v2 = deriveHumanBlueprint(tv, 2u);
+        CHECK(v1.face.width != v2.face.width || v1.face.noseLength != v2.face.noseLength);
+        CHECK(std::fabs(v1.face.chin) <= 1.5f && std::fabs(v2.face.eyeSize) <= 1.5f);
+        CHECK(deriveHumanBlueprint(traitsOf(none), 1u).face.chin == deriveHumanBlueprint(traitsOf(none), 2u).face.chin);
+        CHECK(std::fabs(deriveHumanBlueprint(tv, 1u).face.width) < 1.5f);
+        // children: the variation is weaker
+        HumanTraits kid = tv;
+        kid.ageYears = 2.f;
+        float spreadKid = 0.f, spreadAdult = 0.f;
+        for (unsigned sd = 1; sd <= 12; ++sd) {
+            spreadKid += std::fabs(deriveHumanBlueprint(kid, sd).face.noseLength);
+            spreadAdult += std::fabs(deriveHumanBlueprint(tv, sd).face.noseLength);
+        }
+        CHECK(spreadKid < spreadAdult);
+        // geometry: every slider moves its feature in the right direction
+        const auto posOf = [](const Skeleton& sk, const char* nm) {
+            for (int i = 0; i < static_cast<int>(sk.nodes.size()); ++i)
+                if (sk.nodes[static_cast<std::size_t>(i)].name == nm) return sk.worldPos(i);
+            return Vec3{};
+        };
+        const auto skOf = [&](auto&& edit) {
+            return buildHumanSkeleton(deriveHumanBlueprint(traitsOf(edit), 3u));
+        };
+        const Skeleton lo = skOf([](HumanTraits& t) { t.face.eyeSpacing = -1.f; t.face.length = -1.f; t.face.noseLength = -1.f;
+                                                       t.face.earSize = -1.f; t.face.cheekbones = -1.f; t.face.chin = -1.f; });
+        const Skeleton hi = skOf([](HumanTraits& t) { t.face.eyeSpacing = 1.f; t.face.length = 1.f; t.face.noseLength = 1.f;
+                                                       t.face.earSize = 1.f; t.face.cheekbones = 1.f; t.face.chin = 1.f; });
+        CHECK(std::fabs(posOf(hi, "eyeR").x - posOf(hi, "eyeL").x) > std::fabs(posOf(lo, "eyeR").x - posOf(lo, "eyeL").x) + 0.003f);
+        CHECK(posOf(hi, "chin").y < posOf(lo, "chin").y - 0.005f);                 // longer face: chin lower
+        const Skeleton chinLo = skOf([](HumanTraits& t) { t.face.chin = -1.f; });
+        const Skeleton chinHi = skOf([](HumanTraits& t) { t.face.chin = 1.f; });
+        CHECK(posOf(chinHi, "chin").z > posOf(chinLo, "chin").z + 0.01f);          // more prominent chin
+        CHECK(posOf(hi, "nose").z > posOf(lo, "nose").z + 0.002f);                 // projecting nose
+        CHECK(std::fabs(posOf(hi, "zygoR").x - posOf(hi, "zygoL").x) > std::fabs(posOf(lo, "zygoR").x - posOf(lo, "zygoL").x));
+        // all extremes still build a valid skeleton
+        CHECK(hi.finalized() && lo.finalized());
+    }
+
     // hair length / curl traits: clamped per style, longer hair hangs lower, curl changes the
     // strands, the back closes over the nape (no gap between the two halves), deterministic
     {

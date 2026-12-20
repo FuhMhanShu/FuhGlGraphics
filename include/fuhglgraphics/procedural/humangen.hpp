@@ -30,6 +30,28 @@ enum class Sex { Female, Male };
 /// @brief Hair style; Auto picks one from sex, age and seed.
 enum class HairStyle { Auto, Bald, Short, Long };
 
+/// @brief Face shape sliders, each -1 .. +1 (0 = no change; +-1 is a clearly visible extreme,
+/// about +-15-25 %). They are added to the seeded individual variation (`HumanTraits::faceVariation`),
+/// so set `faceVariation = 0` for the exact shape of the sliders.
+struct HumanFace {
+    float width = 0.f;       ///< narrow .. wide face (cheek to cheek)
+    float length = 0.f;      ///< short .. long lower face (chin and mouth lower)
+    float jaw = 0.f;         ///< soft, narrow jaw .. strong, wide jaw (angle width)
+    float chin = 0.f;        ///< receding .. prominent chin
+    float chinWidth = 0.f;   ///< pointed .. square chin
+    float cheekbones = 0.f;  ///< flat .. high, wide cheekbones
+    float eyeSize = 0.f;     ///< small .. large eyes
+    float eyeSpacing = 0.f;  ///< close-set .. wide-set eyes
+    float eyeOpening = 0.f;  ///< narrow slits .. wide open
+    float browHeight = 0.f;  ///< low .. high brows
+    float noseLength = 0.f;  ///< small .. large, projecting nose
+    float noseWidth = 0.f;   ///< narrow .. wide nostril wings
+    float noseBridge = 0.f;  ///< flat/concave .. high, prominent bridge
+    float lipFullness = 0.f; ///< thin .. full lips
+    float mouthWidth = 0.f;  ///< small .. wide mouth
+    float earSize = 0.f;     ///< small .. large ears
+};
+
 /// @brief Free inputs of the human generator.
 struct HumanTraits {
     Sex sex = Sex::Female;
@@ -61,6 +83,11 @@ struct HumanTraits {
     float hairLength = -1.f;
     /// @brief Hair curl: < 0 automatic (seeded), 0 straight .. 0.35 waves .. 1 tight ringlets.
     float hairCurl = -1.f;
+    /// @brief Face shape sliders (see `HumanFace`), added to the seeded variation.
+    HumanFace face;
+    /// @brief Strength of the seeded individual face variation: 0 = every seed gets the same
+    /// average face (plus the sliders), 1.5 (default) = clearly different individuals, up to 3.
+    float faceVariation = 1.5f;
 };
 
 /// @brief Coupled anthropometric proportions (meters) derived from the traits.
@@ -90,6 +117,7 @@ struct HumanBlueprint {
     float bellyFat = 0.f;         ///< 0 .. 1 abdominal fat
     float browRidge = 0.f;        ///< 0 .. 1
     float jaw = 0.5f;             ///< 0 .. 1 jaw/chin prominence
+    HumanFace face;               ///< effective face shape: sliders + seeded variation (clamped to +-1.5, weaker in children)
     float kyphosis = 0.f;         ///< 0 .. 1 forward stoop
     HairStyle hair = HairStyle::Short;
     float hairVolume = 1.f;       ///< hair thickness (0.3 baby fuzz .. 1)

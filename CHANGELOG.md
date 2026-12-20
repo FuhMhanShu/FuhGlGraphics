@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (face shape)
+
+- `HumanTraits::face` (`HumanFace`): 16 sliders from -1 to +1 (0 = unchanged): `width`, `length`, `jaw`, `chin`, `chinWidth`, `cheekbones`, `eyeSize`, `eyeSpacing`, `eyeOpening`, `browHeight`, `noseLength`, `noseWidth`, `noseBridge`, `lipFullness`, `mouthWidth`, `earSize`. `HumanTraits::faceVariation` (default 1.5, 0 .. 3) scales the seeded individual variation that is added to the sliders (0 = every seed gets the same average face plus the sliders). Children get a weaker spread. The skull bones (cheek arch, mandible) follow width, length and jaw.
+- MCP tool `procedural_creature` (human): args `faceWidth`, `faceLength`, `faceJaw`, `faceChin`, `faceChinWidth`, `faceCheekbones`, `eyeSize`, `eyeSpacing`, `eyeOpening`, `browHeight`, `noseLength`, `noseWidth`, `noseBridge`, `lipFullness`, `mouthWidth`, `earSize`, `faceVariation`.
+- `character_screenshot <prefix> faceset`: six faces side by side (`FUHGL_FACES_SET=1` six seeds, `=2` one slider from -1 to +1 via `FUHGL_FACES_SLIDER=0..15`).
+- Note: the seeded face variation is wider now, so generated people look more different from each other than before.
+
 ### Added (hair traits)
 
 - `HumanTraits` / `HumanBlueprint`: `hairLength` (metres, < 0 automatic; short 0.01 .. 0.14, long 0.08 .. 0.7: long style at ~0.12 is a bob) and `hairCurl` (< 0 seeded, 0 straight .. 0.35 waves .. 1 tight ringlets). MCP tool `procedural_creature` (human): new args `hairStyle` (auto|bald|short|long), `hairLength`, `hairCurl`.

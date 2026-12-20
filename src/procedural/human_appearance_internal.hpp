@@ -17,9 +17,9 @@ inline MouthProfile mouthProfile(const HumanBlueprint& bp) {
     const bool male = bp.sex == Sex::Male;
     return {
         lerpF(0.09f, 0.112f, growth) * (male ? 1.f : 0.97f) *
-            lerpF(0.86f, 1.14f, hash01(bp.seed, 105u)),
+            lerpF(0.86f, 1.14f, hash01(bp.seed, 105u)) * (1.f + 0.18f * bp.face.mouthWidth),
         lerpF(0.8f, 1.f, growth) * (male ? 1.f - 0.08f * bp.puberty : 1.12f + 0.08f * bp.puberty) *
-            lerpF(0.82f, 1.12f, hash01(bp.seed, 106u)) * (1.f - 0.15f * bp.elderly)
+            lerpF(0.82f, 1.12f, hash01(bp.seed, 106u)) * (1.f - 0.15f * bp.elderly) * (1.f + 0.35f * bp.face.lipFullness)
     };
 }
 
