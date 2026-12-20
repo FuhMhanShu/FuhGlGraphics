@@ -13,6 +13,41 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   and `house_fit` (puts one door, window or piece of furniture into a slot of an attached house, `kind` swaps the
   furniture piece). Test in `tests/test_mcp.cpp`, section in `docs/world/buildings.md`.
 
+### Added (face shape)
+
+- `HumanTraits::face` (`HumanFace`): 16 sliders from -1 to +1 (0 = unchanged): `width`, `length`, `jaw`, `chin`, `chinWidth`, `cheekbones`, `eyeSize`, `eyeSpacing`, `eyeOpening`, `browHeight`, `noseLength`, `noseWidth`, `noseBridge`, `lipFullness`, `mouthWidth`, `earSize`. `HumanTraits::faceVariation` (default 1.5, 0 .. 3) scales the seeded individual variation that is added to the sliders (0 = every seed gets the same average face plus the sliders). Children get a weaker spread. The skull bones (cheek arch, mandible) follow width, length and jaw.
+- MCP tool `procedural_creature` (human): args `faceWidth`, `faceLength`, `faceJaw`, `faceChin`, `faceChinWidth`, `faceCheekbones`, `eyeSize`, `eyeSpacing`, `eyeOpening`, `browHeight`, `noseLength`, `noseWidth`, `noseBridge`, `lipFullness`, `mouthWidth`, `earSize`, `faceVariation`.
+- `character_screenshot <prefix> faceset`: six faces side by side (`FUHGL_FACES_SET=1` six seeds, `=2` one slider from -1 to +1 via `FUHGL_FACES_SLIDER=0..15`).
+- Note: the seeded face variation is wider now, so generated people look more different from each other than before.
+
+### Added (hair traits)
+
+- `HumanTraits` / `HumanBlueprint`: `hairLength` (metres, < 0 automatic; short 0.01 .. 0.14, long 0.08 .. 0.7: long style at ~0.12 is a bob) and `hairCurl` (< 0 seeded, 0 straight .. 0.35 waves .. 1 tight ringlets). MCP tool `procedural_creature` (human): new args `hairStyle` (auto|bald|short|long), `hairLength`, `hairCurl`.
+- `character_screenshot <prefix> hairfast`: hair design loop (front, side, back; `FUHGL_HAIR_SET=1` automatic cuts, `=2` length/curl overrides; `FUHGL_HAIR_CUTS`, `FUHGL_HAIR_VIEWS` masks).
+
+### Changed (hair)
+
+- Long hair closes over the nape (the two halves used to part into a gap at the back), has layers (shorter around the face, longer at the centre back), root lift for volume, and lock-wide waves instead of per-strand frizz.
+- Short hair: three seeded cuts (swept back, side part with a fringe that hugs the forehead, textured top); a dense short undercoat on the whole scalp so the dark scalp layer no longer shows through as dots; ringlets (curl > 0.35) are coherent per lock; wider ribbons in the baked LODs.
+
+### Added (human body traits)
+
+- `HumanTraits` / `HumanBlueprint`: `dimorphism` (0 androgynous .. 1 measurement sheets .. 1.5 pronounced), `frame` (0 slight .. 1 broad skeleton), `fatDistribution` (-1 central "apple" .. 1 peripheral "pear"), `breastSize` (< 0 automatic, 0..1 override for any sex). They act on joints, bones, muscles and skin in that order (shoulder/hip/waist widths, limb and neck thickness, hands, feet, jaw, brow ridge, nose, breasts, fat pads).
+- MCP tool `procedural_creature` (human): new args `muscle`, `heightScale`, `dimorphism`, `frame`, `fatDistribution`, `breastSize`.
+- `character_screenshot <prefix> builds`: body build variants side by side (`FUHGL_BUILDS_SET=1`: dimorphism, apple/pear; `=2`: frame, muscle, breast size).
+
+### Changed (sex differences, muscle)
+
+- Default `dimorphism` is 1.25: women and men are told apart more clearly (hips/shoulders, jaw, brow ridge, limbs). Crowd and spawned humans look slightly different because of it; `dimorphism = 1` gives the old measurement-sheet figure.
+- `muscle` now shows in the silhouette (limb, chest, neck and shoulder thickness).
+
+### Changed (human faces and individual proportions)
+
+- Chin: the pogonion now sits in the plane of the lower lip (it was ~0.075 head heights behind it: a receding, beak-like profile). The projection is seeded (+-0.03 head heights), women slightly less pronounced; the mandible line follows. Lips stand 0.012 head heights further out of the face and are 15 % fuller (they sank into it).
+- Brows and brow ridge are narrower (a flat shelf ran across both eyes).
+- Individual spread of the proportions around the sheet averages, seeded: head size +-3.5 %, leg length +-3 % (was 1.5 %), neck length +-15 %, arm length +-3 %, hand size +-4 %. The sheet figure stays the mean, so one seed's body still follows the measurement sheet.
+- `character_screenshot <prefix> facefast`: quick face design loop (one LOD, no morph targets, no hair, about 40 s per sex; `FUHGL_FACE_SEX=m|f`, `FUHGL_FACE_AGE`, `FUHGL_FACE_DIST`).
+
 ### Changed (walkable houses, furniture slots, world version 3)
 
 - Reference images `g31_house_facade`, `g31_house_timber`, `g31_houses` and `g31_worldgen_village` re-rendered for the new houses (interiors, gambrel roofs, open annexes).

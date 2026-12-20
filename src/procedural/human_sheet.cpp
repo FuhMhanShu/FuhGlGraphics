@@ -67,7 +67,8 @@ sheet::Figure mixFigure(float w) {
 void addHumanSheetSkin(Skeleton& skel, const HumanBlueprint& bp) {
     const bool male = bp.sex == Sex::Male;
     const float P = bp.puberty;
-    const float w = 0.5f + (male ? 0.5f : -0.5f) * P;
+    // woman <-> man blend of the sheet figures; the dimorphism trait pushes it past the sheets
+    const float w = fuhgl::math::clamp(0.5f + (male ? 0.5f : -0.5f) * P * bp.dimorphism, -0.4f, 1.4f);
     const sheet::Figure F = mixFigure(w);
     const int pelvis = nodeIndex(skel, "pelvis"), waist = nodeIndex(skel, "waist"), torso = nodeIndex(skel, "torso"),
               neck = nodeIndex(skel, "neck"), hipL = nodeIndex(skel, "hipL");
@@ -78,6 +79,7 @@ void addHumanSheetSkin(Skeleton& skel, const HumanBlueprint& bp) {
     HumanTraits rt;
     rt.sex = bp.sex;
     rt.ageYears = male ? 30.f : 28.f;
+    rt.dimorphism = bp.dimorphism; // its effect is in the sheet blend `w`, not in the ratios below
     const HumanBlueprint ref = deriveHumanBlueprint(rt, bp.seed);
     const float H = bp.stature, s = H / F.stature;
     const auto rel = [&](float ours, float refv) { return (ours / H) / std::fmax(1e-6f, refv / ref.stature); };

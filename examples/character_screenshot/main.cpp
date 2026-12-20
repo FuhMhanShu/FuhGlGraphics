@@ -18,6 +18,7 @@
 
 #include "../screenshot/png_writer.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -678,6 +679,199 @@ int main(int argc, char** argv) {
             for (int v = 0; v < 4; ++v) {
                 const std::string fn = prefix + "_" + mo.name + "_" + names[v] + ".png";
                 if (!render(fn.c_str(), 900, 1200, {i}, g, tgt + dirs[v] * 2.5f, tgt, 15.f, false)) return 1;
+            }
+        }
+        return 0;
+    }
+    if (argc > 2 && std::string(argv[2]) == "builds") { // body build variants side by side (front, A-pose, nude)
+        // FUHGL_BUILDS_SET = 1 (sex difference + fat distribution, default) | 2 (frame, muscle, breasts)
+        const char* se = std::getenv("FUHGL_BUILDS_SET");
+        const int set = se ? std::atoi(se) : 1;
+        gOrthoHalfH = 1.f;
+        for (const bool male : {true, false}) {
+            std::vector<pg::HumanTraits> v(5, male ? man : woman);
+            for (pg::HumanTraits& t : v) {
+                t.hair = pg::HairStyle::Bald;
+                t.ageYears = male ? 30.f : 28.f;
+            }
+            if (set == 1) {
+                v[0].dimorphism = 0.f;
+                v[2].dimorphism = 1.5f;
+                v[3].bodyFat = 0.85f; v[3].fatDistribution = -1.f;
+                v[4].bodyFat = 0.85f; v[4].fatDistribution = 1.f;
+            } else {
+                v[0].frame = 0.f;
+                v[2].frame = 1.f;
+                v[3].muscle = 1.f;
+                v[4].breastSize = male ? 0.8f : 0.f;
+            }
+            ch::CharacterBakeOptions o;
+            o.nude = true;
+            o.lodResolutions = {200};
+            o.lodDistances = {1e9f};
+            o.headResolutions = {0};
+            o.hairStrands = {};
+            o.bodyTargets = false;
+            o.faceTargets = false;
+            o.expressions = false;
+            o.correctives = false;
+            std::vector<ch::CharacterAsset> assets;
+            for (const pg::HumanTraits& t : v) assets.push_back(ch::bakeHumanCharacter(t, male ? 5u : 11u, o));
+            std::vector<AssetGpu> g;
+            std::vector<Instance> insts;
+            for (std::size_t i = 0; i < assets.size(); ++i) g.push_back(uploadAsset(assets[i]));
+            for (std::size_t i = 0; i < assets.size(); ++i)
+                insts.push_back({&assets[i], "bind", 0.f, {}, placeAt((static_cast<float>(i) - 2.f) * 1.05f, 0.f, 0.f), 40.f});
+            const m::Vec3 tgt{0.f, 0.9f, 0.f};
+            const std::string fn = prefix + "_builds" + std::to_string(set) + (male ? "_m.png" : "_f.png");
+            if (!render(fn.c_str(), 2400, 900, insts, g, tgt + m::Vec3{0.f, 0.f, 2.5f}, tgt, 15.f, false)) return 1;
+        }
+        return 0;
+    }
+    if (argc > 2 && std::string(argv[2]) == "hairfast") { // hairstyles side by side: front, side, back (one LOD, with hair)
+        // FUHGL_HAIR_SEED_SHIFT = n shifts the seeds (other individuals); FUHGL_HAIR_AGE overrides the age
+        const char* sh = std::getenv("FUHGL_HAIR_SEED_SHIFT");
+        const char* ag = std::getenv("FUHGL_HAIR_AGE");
+        const unsigned shift = sh ? static_cast<unsigned>(std::atoi(sh)) : 0u;
+        struct Cut { bool male; pg::HairStyle style; unsigned seed; float len; float curl; };
+        // FUHGL_HAIR_SET = 1 (automatic cuts, default) | 2 (hairLength / hairCurl overrides)
+        const char* hset = std::getenv("FUHGL_HAIR_SET");
+        const Cut cuts1[5] = {{true, pg::HairStyle::Short, 5u, -1.f, -1.f},  {false, pg::HairStyle::Short, 11u, -1.f, -1.f},
+                              {true, pg::HairStyle::Long, 5u, -1.f, -1.f},   {false, pg::HairStyle::Long, 11u, -1.f, -1.f},
+                              {false, pg::HairStyle::Long, 12u, -1.f, -1.f}};
+        const Cut cuts2[5] = {{true, pg::HairStyle::Short, 5u, 0.02f, 0.f},   {false, pg::HairStyle::Short, 11u, 0.10f, 0.7f},
+                              {false, pg::HairStyle::Long, 11u, 0.12f, 0.f},  {false, pg::HairStyle::Long, 12u, 0.30f, 0.85f},
+                              {false, pg::HairStyle::Long, 11u, 0.55f, 0.3f}};
+        const Cut* cuts = hset && std::atoi(hset) == 2 ? cuts2 : cuts1;
+        // FUHGL_HAIR_CUTS = bit mask of the five cuts (default 31), FUHGL_HAIR_VIEWS = bit mask front/side/back (default 7)
+        const char* cm = std::getenv("FUHGL_HAIR_CUTS");
+        const char* vm = std::getenv("FUHGL_HAIR_VIEWS");
+        const int cutMask = cm ? std::atoi(cm) : 31, viewMask = vm ? std::atoi(vm) : 7;
+        std::vector<ch::CharacterAsset> assets;
+        const auto tBake = std::chrono::steady_clock::now();
+        for (int ci = 0; ci < 5; ++ci) {
+            if (!(cutMask & (1 << ci))) continue;
+            const Cut& c = cuts[ci];
+            pg::HumanTraits t = c.male ? man : woman;
+            if (ag) t.ageYears = static_cast<float>(std::atof(ag));
+            t.hair = c.style;
+            t.hairLength = c.len;
+            t.hairCurl = c.curl;
+            ch::CharacterBakeOptions o;
+            o.lodResolutions = {200};
+            o.lodDistances = {1e9f};
+            o.headResolutions = {260};
+            o.hairStrands = {4200};
+            o.bodyTargets = false;
+            o.faceTargets = false;
+            o.expressions = false;
+            o.correctives = false;
+            assets.push_back(ch::bakeHumanCharacter(t, c.seed + shift, o));
+        }
+        std::printf("[hairfast] bake %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - tBake).count());
+        std::vector<AssetGpu> g;
+        for (const ch::CharacterAsset& a : assets) g.push_back(uploadAsset(a));
+        const m::Vec3 head = assets[0].skeleton.bindPos[static_cast<std::size_t>(assets[0].skeleton.find("head"))];
+        const char* names[3] = {"front", "side", "back"};
+        const float yaws[3] = {0.f, -1.5708f, 3.14159f};
+        for (int v = 0; v < 3; ++v) {
+            if (!(viewMask & (1 << v))) continue;
+            std::vector<Instance> insts;
+            for (std::size_t i = 0; i < assets.size(); ++i)
+                insts.push_back({&assets[i], "idle", 0.f, {}, placeAt((static_cast<float>(i) - 0.5f * static_cast<float>(assets.size() - 1)) * 0.62f, 0.f, yaws[v])});
+            const m::Vec3 tgt = head + m::Vec3{0.f, -0.06f, 0.f};
+            const std::string fn = prefix + "_hair_" + names[v] + ".png";
+            if (!render(fn.c_str(), 2400, 700, insts, g, tgt + m::Vec3{0.f, 0.f, 3.2f}, tgt, 15.f, true)) return 1;
+        }
+        return 0;
+    }
+    if (argc > 2 && std::string(argv[2]) == "faceset") { // several faces side by side (bald, one LOD): front + side
+        // FUHGL_FACES_SET = 1: six seeds with the default variation (FUHGL_FACE_SEX m|f, default f)
+        //                 = 2: face sliders at -1 / +1 around the neutral face (FUHGL_FACES_SLIDER = index 0..15)
+        const char* sxv = std::getenv("FUHGL_FACE_SEX");
+        const char* stv = std::getenv("FUHGL_FACES_SET");
+        const char* slv = std::getenv("FUHGL_FACES_SLIDER");
+        const bool male = sxv && sxv[0] == 'm';
+        const int set = stv ? std::atoi(stv) : 1;
+        static constexpr float pg::HumanFace::* kFields[16] = {
+            &pg::HumanFace::width,      &pg::HumanFace::length,     &pg::HumanFace::jaw,        &pg::HumanFace::chin,
+            &pg::HumanFace::chinWidth,  &pg::HumanFace::cheekbones, &pg::HumanFace::eyeSize,    &pg::HumanFace::eyeSpacing,
+            &pg::HumanFace::eyeOpening, &pg::HumanFace::browHeight, &pg::HumanFace::noseLength, &pg::HumanFace::noseWidth,
+            &pg::HumanFace::noseBridge, &pg::HumanFace::lipFullness, &pg::HumanFace::mouthWidth, &pg::HumanFace::earSize};
+        struct One { pg::HumanTraits t; unsigned seed; };
+        std::vector<One> ones;
+        for (int i = 0; i < 6; ++i) {
+            pg::HumanTraits t = male ? man : woman;
+            t.hair = pg::HairStyle::Bald;
+            unsigned seed = male ? 5u : 11u;
+            if (set == 1) seed += static_cast<unsigned>(i) * 7u;
+            else {
+                // neutral at index 2; sliders: -1, -0.5, 0, +0.5, +1 and a second row member for variety
+                t.faceVariation = 0.f;
+                const float vals[6] = {-1.f, -0.5f, 0.f, 0.5f, 1.f, 0.f};
+                const int sl = slv ? std::atoi(slv) % 16 : 0;
+                t.face.*(kFields[sl]) = vals[i];
+            }
+            ones.push_back({t, seed});
+        }
+        std::vector<ch::CharacterAsset> assets;
+        for (const One& o1 : ones) {
+            ch::CharacterBakeOptions o;
+            o.lodResolutions = {120}; // the body is not looked at here
+            o.lodDistances = {1e9f};
+            o.headResolutions = {260};
+            o.hairStrands = {};
+            o.bodyTargets = false;
+            o.faceTargets = false;
+            o.expressions = false;
+            o.correctives = false;
+            assets.push_back(ch::bakeHumanCharacter(o1.t, o1.seed, o));
+        }
+        std::vector<AssetGpu> g;
+        for (const ch::CharacterAsset& a : assets) g.push_back(uploadAsset(a));
+        const m::Vec3 head = assets[0].skeleton.bindPos[static_cast<std::size_t>(assets[0].skeleton.find("head"))];
+        const char* names[2] = {"front", "side"};
+        const float yaws[2] = {0.f, -1.5708f};
+        for (int v = 0; v < 2; ++v) {
+            std::vector<Instance> insts;
+            for (std::size_t i = 0; i < assets.size(); ++i)
+                insts.push_back({&assets[i], "idle", 0.f, {}, placeAt((static_cast<float>(i) - 2.5f) * 0.42f, 0.f, yaws[v])});
+            const m::Vec3 tgt = head + m::Vec3{0.f, -0.04f, 0.f};
+            const std::string fn = prefix + "_faceset_" + names[v] + ".png";
+            if (!render(fn.c_str(), 2400, 640, insts, g, tgt + m::Vec3{0.f, 0.f, 2.6f}, tgt, 15.f, true)) return 1;
+        }
+        return 0;
+    }
+    if (argc > 2 && std::string(argv[2]) == "facefast") { // quick design loop: one LOD, no morph targets, no hair
+        // FUHGL_FACE_SEX = m / f (default: both), FUHGL_FACE_AGE overrides the age
+        const char* sx = std::getenv("FUHGL_FACE_SEX");
+        const char* ag = std::getenv("FUHGL_FACE_AGE");
+        const char* fd = std::getenv("FUHGL_FACE_DIST");
+        const float dist = fd ? static_cast<float>(std::atof(fd)) : 1.0f;
+        for (const bool male : {true, false}) {
+            if (sx && (sx[0] == 'm') != male) continue;
+            pg::HumanTraits t = male ? man : woman;
+            if (ag) t.ageYears = static_cast<float>(std::atof(ag));
+            t.hair = pg::HairStyle::Bald;
+            ch::CharacterBakeOptions o;
+            o.lodResolutions = {260};
+            o.lodDistances = {1e9f};
+            o.headResolutions = {260};
+            o.hairStrands = {};
+            o.bodyTargets = false;
+            o.faceTargets = false;
+            o.expressions = false;
+            o.correctives = false;
+            const ch::CharacterAsset a = ch::bakeHumanCharacter(t, male ? 5u : 11u, o);
+            const m::Vec3 head = a.skeleton.bindPos[static_cast<std::size_t>(a.skeleton.find("head"))];
+            const std::vector<AssetGpu> g = {uploadAsset(a)};
+            const Instance i{&a, "idle", 0.f, {}, m::Mat4{}};
+            const char* names[3] = {"front", "side", "q"};
+            const float yaws[3] = {0.f, 1.5708f, 0.6f};
+            for (int v = 0; v < 3; ++v) {
+                const m::Vec3 eye = head + m::Vec3{-std::sin(yaws[v]) * dist, 0.0f, std::cos(yaws[v]) * dist};
+                const std::string fn = prefix + "_face_" + (male ? "m_" : "f_") + names[v] + ".png";
+                if (!render(fn.c_str(), 700, 700, {i}, g, eye, head + m::Vec3{0.f, -0.04f, 0.f}, 15.f, true)) return 1;
             }
         }
         return 0;

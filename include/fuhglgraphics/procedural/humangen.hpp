@@ -30,6 +30,28 @@ enum class Sex { Female, Male };
 /// @brief Hair style; Auto picks one from sex, age and seed.
 enum class HairStyle { Auto, Bald, Short, Long };
 
+/// @brief Face shape sliders, each -1 .. +1 (0 = no change; +-1 is a clearly visible extreme,
+/// about +-15-25 %). They are added to the seeded individual variation (`HumanTraits::faceVariation`),
+/// so set `faceVariation = 0` for the exact shape of the sliders.
+struct HumanFace {
+    float width = 0.f;       ///< narrow .. wide face (cheek to cheek)
+    float length = 0.f;      ///< short .. long lower face (chin and mouth lower)
+    float jaw = 0.f;         ///< soft, narrow jaw .. strong, wide jaw (angle width)
+    float chin = 0.f;        ///< receding .. prominent chin
+    float chinWidth = 0.f;   ///< pointed .. square chin
+    float cheekbones = 0.f;  ///< flat .. high, wide cheekbones
+    float eyeSize = 0.f;     ///< small .. large eyes
+    float eyeSpacing = 0.f;  ///< close-set .. wide-set eyes
+    float eyeOpening = 0.f;  ///< narrow slits .. wide open
+    float browHeight = 0.f;  ///< low .. high brows
+    float noseLength = 0.f;  ///< small .. large, projecting nose
+    float noseWidth = 0.f;   ///< narrow .. wide nostril wings
+    float noseBridge = 0.f;  ///< flat/concave .. high, prominent bridge
+    float lipFullness = 0.f; ///< thin .. full lips
+    float mouthWidth = 0.f;  ///< small .. wide mouth
+    float earSize = 0.f;     ///< small .. large ears
+};
+
 /// @brief Free inputs of the human generator.
 struct HumanTraits {
     Sex sex = Sex::Female;
@@ -37,10 +59,35 @@ struct HumanTraits {
     float heightScale = 1.f;   ///< individual stature multiplier (1 = population median)
     float bodyFat = 0.35f;     ///< 0 lean .. 1 obese
     float muscle = 0.5f;       ///< 0 .. 1
+    /// @brief Strength of the sex-specific features (shoulder/hip/waist widths, limb and neck
+    /// thickness, hands and feet, jaw, brow ridge, nose, breasts, fat pads). 0 = androgynous,
+    /// 1 = the measurement sheets, up to 1.5 = pronounced (default 1.25: women and men are
+    /// told apart at a glance, also at game distance). Fades in with puberty.
+    float dimorphism = 1.25f;
+    /// @brief Skeletal frame size: 0 slight (narrow shoulders, hips, wrists, ankles) .. 0.5
+    /// average .. 1 broad. Independent of stature, fat and muscle.
+    float frame = 0.5f;
+    /// @brief Where body fat sits (it grows with `bodyFat`): -1 central / "apple" (belly,
+    /// chest, waist, neck), 0 typical for the sex, 1 peripheral / "pear" (hips, buttocks,
+    /// thighs, arms).
+    float fatDistribution = 0.f;
+    /// @brief Breast volume: < 0 automatic (sex, puberty, body fat), 0 .. 1 override for any
+    /// sex (scaled by puberty).
+    float breastSize = -1.f;
     float skinTone = 0.35f;    ///< 0 very light .. 1 very dark
     float hairTone = 0.5f;     ///< 0 blond .. 0.5 brown .. 1 black (grey added with age)
     float eyeTone = 0.6f;      ///< 0 blue .. 0.5 green/hazel .. 1 dark brown
     HairStyle hair = HairStyle::Auto;
+    /// @brief Hair length [m]; < 0 automatic (style, sex, age). Short: 0.01 .. 0.14, Long: 0.08 .. 0.7
+    /// (long style with ~0.12 m is a bob).
+    float hairLength = -1.f;
+    /// @brief Hair curl: < 0 automatic (seeded), 0 straight .. 0.35 waves .. 1 tight ringlets.
+    float hairCurl = -1.f;
+    /// @brief Face shape sliders (see `HumanFace`), added to the seeded variation.
+    HumanFace face;
+    /// @brief Strength of the seeded individual face variation: 0 = every seed gets the same
+    /// average face (plus the sliders), 1.5 (default) = clearly different individuals, up to 3.
+    float faceVariation = 1.5f;
 };
 
 /// @brief Coupled anthropometric proportions (meters) derived from the traits.
@@ -61,15 +108,21 @@ struct HumanBlueprint {
     float upperArmR = 0.045f, forearmR = 0.035f, wristR = 0.025f;
     float thighR = 0.08f, kneeR = 0.05f, ankleR = 0.035f, neckR = 0.05f;
     float puberty = 1.f;          ///< 0 child .. 1 adult (dimorphism weight)
+    float dimorphism = 1.25f;     ///< `HumanTraits::dimorphism` (0 .. 1.5): scales the sex-specific features
+    float frame = 0.5f;           ///< `HumanTraits::frame`
+    float fatDistribution = 0.f;  ///< `HumanTraits::fatDistribution`
     float elderly = 0.f;          ///< 0 .. 1 ageing weight (stoop, wrinkles, grey)
     float babyFat = 0.f;          ///< 0 .. 1 infant roundness
     float breast = 0.f;           ///< 0 .. 1 breast volume (adult females)
     float bellyFat = 0.f;         ///< 0 .. 1 abdominal fat
     float browRidge = 0.f;        ///< 0 .. 1
     float jaw = 0.5f;             ///< 0 .. 1 jaw/chin prominence
+    HumanFace face;               ///< effective face shape: sliders + seeded variation (clamped to +-1.5, weaker in children)
     float kyphosis = 0.f;         ///< 0 .. 1 forward stoop
     HairStyle hair = HairStyle::Short;
     float hairVolume = 1.f;       ///< hair thickness (0.3 baby fuzz .. 1)
+    float hairLength = -1.f;      ///< strand length [m], < 0 automatic (see HumanTraits::hairLength)
+    float hairCurl = -1.f;        ///< < 0 automatic (see HumanTraits::hairCurl)
     float facialHair = 0.f;       ///< 0 clean-shaven, ~0.4 stubble, 1 full beard (adult males, seeded)
     /// @brief true: the hair volume comes from strand geometry (`generateHair`), the
     /// skeleton only keeps a thin scalp layer instead of the sculpted hair cap / long-hair blobs
