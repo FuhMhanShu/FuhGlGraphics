@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (single houses: procedural_house + house_fit)
+
+- MCP / console tools `procedural_house` (one walkable house, slot list, switches `fitDoors` / `fitWindows` / `furnish`)
+  and `house_fit` (puts one door, window or piece of furniture into a slot of an attached house, `kind` swaps the
+  furniture piece). Test in `tests/test_mcp.cpp`, section in `docs/world/buildings.md`.
+
 ### Changed (walkable houses, furniture slots, world version 3)
 
 - Reference images `g31_house_facade`, `g31_house_timber`, `g31_houses` and `g31_worldgen_village` re-rendered for the new houses (interiors, gambrel roofs, open annexes).

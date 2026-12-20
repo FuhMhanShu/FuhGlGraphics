@@ -630,6 +630,46 @@ void testProceduralTools() {
         CHECK(countNamed(worldRoot, "glass") > 0);   // and windows
         CHECK(countNamed(worldRoot, "interior") > 0);
     }
+    {   // single house with empty openings / rooms; parts go in later through house_fit
+        std::function<int(const scene::Node&, const std::string&)> countPrefix = [&](const scene::Node& n, const std::string& pre) {
+            int c = n.name().rfind(pre, 0) == 0 ? 1 : 0;
+            for (const auto& ch : n.children()) c += countPrefix(*ch, pre);
+            return c;
+        };
+        err.clear();
+        const io::Json bare = mcp::callTool("procedural_house",
+            obj({{"seed", jsonNumber(4)}, {"width", jsonNumber(8)}, {"depth", jsonNumber(7)}, {"name", jsonString("hh")},
+                 {"fitDoors", jsonBool(false)}, {"fitWindows", jsonBool(false)}, {"furnish", jsonBool(false)},
+                 {"attach", jsonBool(true)}}), host, &err);
+        CHECK(err.empty() && bare.at("walkable").asBool());
+        const io::Json& sl = bare.at("slots");
+        CHECK(sl.at("doors").size() >= 1 && sl.at("windows").size() >= 1 && sl.at("furniture").size() >= 1);
+        const scene::Node* hh = nullptr;
+        for (const auto& c : scene.root().children()) if (c->name() == "hh") hh = c.get();
+        CHECK(hh != nullptr && countPrefix(*hh, "door_") == 0 && countPrefix(*hh, "furniture_") == 0);
+        CHECK(!mcp::callTool("house_fit", obj({{"house", jsonString("hh")}, {"part", jsonString("door")}, {"index", jsonNumber(0)}}),
+                             host, &err).isNull());
+        CHECK(!mcp::callTool("house_fit", obj({{"house", jsonString("hh")}, {"part", jsonString("window")}, {"index", jsonNumber(0)}}),
+                             host, &err).isNull());
+        const io::Json fr = mcp::callTool("house_fit", obj({{"house", jsonString("hh")}, {"part", jsonString("furniture")},
+                                                            {"index", jsonNumber(0)}, {"kind", jsonString("sofa")}}), host, &err);
+        CHECK(!fr.isNull() && fr.at("node").asString().find("sofa") != std::string::npos);
+        CHECK(countPrefix(*hh, "door_") == 1 && countPrefix(*hh, "window_") == 1 && countPrefix(*hh, "furniture_") == 1);
+        // errors: unknown house, slot out of range, unknown part / kind
+        CHECK(mcp::callTool("house_fit", obj({{"house", jsonString("nope")}, {"part", jsonString("door")}, {"index", jsonNumber(0)}}),
+                            host, &err).isNull());
+        CHECK(mcp::callTool("house_fit", obj({{"house", jsonString("hh")}, {"part", jsonString("door")}, {"index", jsonNumber(999)}}),
+                            host, &err).isNull());
+        CHECK(mcp::callTool("house_fit", obj({{"house", jsonString("hh")}, {"part", jsonString("roof")}, {"index", jsonNumber(0)}}),
+                            host, &err).isNull());
+        CHECK(mcp::callTool("procedural_house", obj({{"style", jsonString("castle")}}), host, &err).isNull());
+        // the plan does not depend on the switches: a full house has the same slots
+        const io::Json full = mcp::callTool("procedural_house", obj({{"seed", jsonNumber(4)}, {"width", jsonNumber(8)}, {"depth", jsonNumber(7)}}),
+                                            host, &err);
+        CHECK(full.at("slots").at("doors").size() == sl.at("doors").size());
+        CHECK(full.at("slots").at("windows").size() == sl.at("windows").size());
+        CHECK(full.at("slots").at("furniture").size() == sl.at("furniture").size());
+    }
     r1 = mcp::callTool("procedural_worldgen", obj({{"mode", jsonString("galaxy")}}), host, &err);
     CHECK(r1.isNull());
     // phase 11: pipeline preview + stage report + world hash
