@@ -6,7 +6,7 @@
 ///
 /// File layout:
 /// @code
-/// { "format": "fuhglgraphics.worldgen", "worldVersion": 2, "params": { "mode": "world", "seed": 7, ... } }
+/// { "format": "fuhglgraphics.worldgen", "worldVersion": 3, "params": { "mode": "world", "seed": 7, ... } }
 /// @endcode
 /// Every value member of WorldGenParams (incl. the nested roads / bridges / clutterParams / wind)
 /// is written, so a file is complete and does not depend on later changes of the defaults.

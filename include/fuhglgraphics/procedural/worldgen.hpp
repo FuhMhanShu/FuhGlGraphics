@@ -45,7 +45,7 @@ namespace fuhglgraphics::procedural {
 /// (any generator change that alters the world of existing params). Saved params
 /// (worldgen_json.hpp) record the version they were written with, so a loader can tell that a
 /// stored seed no longer reproduces the world it was made for.
-inline constexpr int kWorldVersion = 2; // 2: bridge decks follow both shores (2026-12-20)
+inline constexpr int kWorldVersion = 3; // 2: bridge decks follow both shores, 3: box furniture + bedside table/sofa/toilet, cabins down to 1.9 m walkable (2026-12-20)
 
 /// @brief Street surface material — selects slab color + uv scale in the generator; the app
 /// attaches the matching texture set (asphalt / cobblestone with POM parallax / paving stones /
@@ -306,7 +306,7 @@ struct PlacedMesh {
     fuhgl::render::MeshData glassMesh;     ///< optional window glass (city houses) — own MeshEntry with a reflective material
     fuhgl::render::MeshData interiorMesh;  ///< optional interior of houses with a real floorplan (inner walls, slabs, stairs, furniture) — own MeshEntry
     fuhgl::render::MeshData doorMesh;      ///< optional hinged door leaves (houses with a real floorplan) — own MeshEntry so the app can animate them
-    int roofType = 0;                      ///< city houses: cast of procedural::RoofType (0 gable, 1 lean-to, 2 hipped, 3 flat)
+    int roofType = 0;                      ///< city houses: cast of procedural::RoofType (0 gable, 1 lean-to, 2 hipped, 3 flat, 4 gambrel)
     int facade = 0;                        ///< houses: cast of procedural::FacadeMaterial (0 brick, 1 plaster, 2 stone, 3 wood, 4 adobe, 5 concrete) — texture choice app-side
     int roofMaterial = 0;                  ///< houses: cast of procedural::RoofMaterial (0 clay tiles, 1 slate, 2 wood shingles, 3 thatch, 4 metal, 5 membrane)
     fuhgl::math::Vec3 position{0.f, 0.f, 0.f}; ///< world position

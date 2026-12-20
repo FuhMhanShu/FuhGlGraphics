@@ -121,12 +121,13 @@ void testGoldenWorldHash() {
         std::printf(" %s=%016llx", worldStageName(s), static_cast<unsigned long long>(hs.exact));
     }
     std::printf("\n");
-    CHECK(h.hex() == "ba2a615f535c61b2"); // quantized: robust against last-bit jitter
-    CHECK(h.exact == 0xea7adcb6dbcc6967ull); // bit-identical world (dmath + no contraction)
-    // The two hashes above are unchanged since world version 1 (this world has no bridge, and version 2 only
-    // changed the bridge decks). Re-pinning them means the world of existing params changed: bump kWorldVersion
-    // (worldgen.hpp) in the same change and update this line.
-    CHECK(kWorldVersion == 2);
+    CHECK(h.hex() == "67c2df33e1228ea7"); // quantized: robust against last-bit jitter
+    CHECK(h.exact == 0xeb14d8665723207dull); // bit-identical world (dmath + no contraction)
+    // The two hashes above were re-pinned for world version 3 (house furniture, bathrooms, hollow annex and
+    // garage); they were unchanged since version 1 before that (version 2 only changed bridge decks, this world
+    // has none). Re-pinning them means the world of existing params changed: bump kWorldVersion (worldgen.hpp)
+    // in the same change and update this line.
+    CHECK(kWorldVersion == 3);
 }
 
 // PI-5: progress callback (monotonic, ends at 1) and cooperative cancel between stages. Neither may
