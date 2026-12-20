@@ -695,6 +695,15 @@ PlanBuild buildPlan(float w, float d, float t, float floorH, int floors, bool sh
             else if (ext > 1e-3f) rooms[i].type = RoomType::Bedroom;
             else rooms[i].type = roomArea(rooms[i]) < 6.5f ? RoomType::Bath : RoomType::Storage;
         }
+        // every house with at least two bedrooms gets a bathroom: houses are mostly one room deep, so no room is
+        // an "inner" one and the rule above never fires; the smallest bedroom becomes the bath
+        int beds = 0, baths = 0, smallest = -1;
+        for (const int i : rest) {
+            beds += rooms[i].type == RoomType::Bedroom;
+            baths += rooms[i].type == RoomType::Bath;
+            if (rooms[i].type == RoomType::Bedroom && (smallest < 0 || roomArea(rooms[i]) < roomArea(rooms[smallest]))) smallest = i;
+        }
+        if (baths == 0 && beds >= 2 && smallest >= 0 && roomArea(rooms[smallest]) >= 3.2f) rooms[smallest].type = RoomType::Bath;
     }
 
     // --- walls: 4 exterior outline walls + one interior wall per shared edge ---
@@ -997,7 +1006,7 @@ void emitStairs(fuhgl::render::MeshData& in, const PlanRoom& sr, float yBase, fl
 /// (ajar) + handle into `doors` (separate mesh so the app can animate the leaf at the hinge).
 void emitDoorProps(fuhgl::render::MeshData& details, fuhgl::render::MeshData& doors,
                    const PlanDoor& d, float t, float floorH, const fuhgl::math::Vec3& frameCol,
-                   const fuhgl::math::Vec3& leafCol, Rng& rng) {
+                   const fuhgl::math::Vec3& leafCol, Rng& rng, const float* fixedAngle = nullptr) {
     for (int f = d.floor0; f <= d.floor1; ++f) {
         const float y0 = f * floorH;
         const float cy = y0 + (d.height + 0.06f) * 0.5f;
@@ -1016,7 +1025,7 @@ void emitDoorProps(fuhgl::render::MeshData& details, fuhgl::render::MeshData& do
                     d.axis == 0 ? fm : fm * fuhgl::math::rotateY(fuhgl::math::kPi * 0.5f));
         // leaf: hung at one jamb (hinge), slightly ajar
         const float lw = d.width - 0.08f, lh = d.height - 0.05f;
-        const float ang = (rng.nextf() < 0.5f ? -1.f : 1.f) * rng.range(0.06f, 0.55f);
+        const float ang = fixedAngle ? *fixedAngle : (rng.nextf() < 0.5f ? -1.f : 1.f) * rng.range(0.06f, 0.55f);
         const float hx = d.axis == 0 ? d.center - d.width * 0.5f + 0.04f : d.fixed;
         const float hz = d.axis == 0 ? d.fixed : d.center - d.width * 0.5f + 0.04f;
         const fuhgl::math::Mat4 hinge =
@@ -1093,45 +1102,99 @@ void emitWindowProps(fuhgl::render::MeshData& details, fuhgl::render::MeshData& 
     }
 }
 
-/// @brief Furniture prop set (step 5): each piece is a FuhGLCore CSG solid built once in local
-/// space, then placed per room by instancing (appendTransformed) at wall anchors.
+/// @brief Furniture prop set: every piece is a handful of flat-coloured boxes in local space (origin on the
+/// floor, centred on its footprint, +z = front), instanced per room by appendTransformed. (Boxes, not
+/// low-resolution CSG: a 5 cm tabletop or a bathtub wall vanishes in a marching-tetrahedra grid.)
 struct FurnSet {
-    fuhgl::render::SolidPtr table, chair, bed, wardrobe, tub, basin, shelf;
+    fuhgl::render::MeshData table, chair, bed, wardrobe, tub, basin, shelf, sofa, nightstand, toilet;
     fuhgl::math::Vec3 wood{0.45f, 0.33f, 0.22f};
     fuhgl::math::Vec3 white{0.85f, 0.86f, 0.88f};
 };
 
 FurnSet makeFurniture() {
-    using fuhgl::render::makeCube;
-    using fuhgl::render::makeCylinder;
-    using fuhgl::render::translated;
+    using V = fuhgl::math::Vec3;
     FurnSet fs;
-    fs.table = translated(makeCylinder(0.55f, 0.05f), {0.f, 0.72f, 0.f});
+    const V wood = fs.wood, dark = wood * 0.7f, white = fs.white;
+    const V cloth{0.42f, 0.30f, 0.30f}, linen{0.88f, 0.86f, 0.80f};
+    auto box = [](fuhgl::render::MeshData& m, V half, V pos, V col) { appendBox(m, half, pos, col); };
+    // table 1.1 x 1.1 m, top 5 cm, four legs
+    box(fs.table, {0.55f, 0.025f, 0.55f}, {0.f, 0.72f, 0.f}, wood);
     for (int sx = -1; sx <= 1; sx += 2)
-        for (int sz = -1; sz <= 1; sz += 2)
-            fs.table = fs.table | translated(makeCylinder(0.03f, 0.72f),
-                                             {sx * 0.38f, 0.36f, sz * 0.38f});
-    fs.chair = translated(makeCube({0.2f, 0.03f, 0.2f}), {0.f, 0.45f, 0.f}) |
-               translated(makeCube({0.2f, 0.28f, 0.03f}), {0.f, 0.6f, -0.185f});
+        for (int sz = -1; sz <= 1; sz += 2) box(fs.table, {0.03f, 0.35f, 0.03f}, {sx * 0.5f, 0.35f, sz * 0.5f}, dark);
+    // chair: seat, back (towards -z), four legs
+    box(fs.chair, {0.2f, 0.02f, 0.2f}, {0.f, 0.45f, 0.f}, wood);
+    box(fs.chair, {0.2f, 0.15f, 0.015f}, {0.f, 0.62f, -0.185f}, wood);
     for (int sx = -1; sx <= 1; sx += 2)
-        for (int sz = -1; sz <= 1; sz += 2)
-            fs.chair = fs.chair | translated(makeCylinder(0.022f, 0.45f), {sx * 0.17f, 0.225f, sz * 0.17f});
-    fs.bed = translated(makeCube({0.45f, 0.15f, 1.0f}), {0.f, 0.15f, 0.f}) |       // frame
-             translated(makeCube({0.44f, 0.1f, 0.95f}), {0.f, 0.35f, 0.f}) |       // mattress
-             translated(makeCube({0.46f, 0.42f, 0.05f}), {0.f, 0.42f, -1.0f}) |    // headboard
-             translated(makeCube({0.3f, 0.06f, 0.18f}), {0.f, 0.44f, 0.75f});       // pillow
-    fs.wardrobe = makeCube({0.5f, 0.9f, 0.3f}) -
-                  translated(makeCube({0.44f, 0.8f, 0.02f}), {0.f, 0.f, 0.29f});     // door groove
-    fs.tub = translated(makeCube({0.75f, 0.3f, 0.4f}), {0.f, 0.3f, 0.f}) -
-             translated(makeCube({0.67f, 0.34f, 0.32f}), {0.f, 0.36f, 0.f});         // hollow tub
-    fs.basin = translated(makeCylinder(0.17f, 0.09f), {0.f, 0.86f, 0.f}) |
-               translated(makeCube({0.22f, 0.4f, 0.22f}), {0.f, 0.42f, 0.f});
-    fs.shelf = translated(makeCube({0.45f, 0.03f, 0.16f}), {0.f, 0.2f, 0.f}) |
-               translated(makeCube({0.45f, 0.03f, 0.16f}), {0.f, 0.55f, 0.f}) |
-               translated(makeCube({0.45f, 0.03f, 0.16f}), {0.f, 0.9f, 0.f}) |
-               translated(makeCube({0.02f, 0.75f, 0.16f}), {-0.44f, 0.55f, 0.f}) |
-               translated(makeCube({0.02f, 0.75f, 0.16f}), {0.44f, 0.55f, 0.f});
+        for (int sz = -1; sz <= 1; sz += 2) box(fs.chair, {0.02f, 0.22f, 0.02f}, {sx * 0.17f, 0.22f, sz * 0.17f}, dark);
+    // bed 0.92 x 2.1 m: frame, mattress, headboard (-z), pillow, blanket
+    box(fs.bed, {0.46f, 0.1f, 1.02f}, {0.f, 0.2f, 0.f}, wood);
+    box(fs.bed, {0.43f, 0.09f, 0.97f}, {0.f, 0.39f, 0.f}, linen);
+    box(fs.bed, {0.43f, 0.025f, 0.55f}, {0.f, 0.485f, 0.38f}, cloth);
+    box(fs.bed, {0.46f, 0.32f, 0.03f}, {0.f, 0.52f, -1.02f}, dark);
+    box(fs.bed, {0.3f, 0.05f, 0.14f}, {0.f, 0.51f, -0.72f}, white);
+    // wardrobe 1.0 x 0.6 x 1.8 m: carcass, two door panels with handles
+    box(fs.wardrobe, {0.5f, 0.9f, 0.3f}, {0.f, 0.9f, 0.f}, wood);
+    for (int sx = -1; sx <= 1; sx += 2) {
+        box(fs.wardrobe, {0.235f, 0.84f, 0.012f}, {sx * 0.245f, 0.9f, 0.306f}, wood * 1.12f);
+        box(fs.wardrobe, {0.012f, 0.1f, 0.02f}, {sx * 0.04f, 0.9f, 0.33f}, dark);
+    }
+    // bathtub 1.3 x 0.7 m with a real hollow (four walls + bottom)
+    box(fs.tub, {0.65f, 0.28f, 0.06f}, {0.f, 0.28f, -0.29f}, white);
+    box(fs.tub, {0.65f, 0.28f, 0.06f}, {0.f, 0.28f, 0.29f}, white);
+    box(fs.tub, {0.06f, 0.28f, 0.23f}, {-0.59f, 0.28f, 0.f}, white);
+    box(fs.tub, {0.06f, 0.28f, 0.23f}, {0.59f, 0.28f, 0.f}, white);
+    box(fs.tub, {0.59f, 0.06f, 0.23f}, {0.f, 0.1f, 0.f}, white * 0.92f);
+    // wash basin on a pedestal with a tap
+    box(fs.basin, {0.07f, 0.38f, 0.07f}, {0.f, 0.38f, 0.f}, white);
+    box(fs.basin, {0.22f, 0.05f, 0.17f}, {0.f, 0.83f, 0.f}, white);
+    box(fs.basin, {0.02f, 0.06f, 0.02f}, {0.f, 0.94f, -0.12f}, dark * 1.4f);
+    // shelf 0.9 x 0.32 x 1.1 m: three boards + two sides
+    for (float y : {0.2f, 0.55f, 0.9f}) box(fs.shelf, {0.45f, 0.015f, 0.16f}, {0.f, y, 0.f}, wood);
+    for (int sx = -1; sx <= 1; sx += 2) box(fs.shelf, {0.015f, 0.55f, 0.16f}, {sx * 0.435f, 0.55f, 0.f}, wood);
+    // sofa 1.9 x 0.85 m: seat, back (towards -z), two arms
+    box(fs.sofa, {0.95f, 0.2f, 0.42f}, {0.f, 0.2f, 0.f}, cloth);
+    box(fs.sofa, {0.95f, 0.22f, 0.09f}, {0.f, 0.55f, -0.33f}, cloth * 0.9f);
+    for (int sx = -1; sx <= 1; sx += 2) box(fs.sofa, {0.1f, 0.15f, 0.42f}, {sx * 0.85f, 0.5f, 0.f}, cloth * 0.85f);
+    // bedside table 0.4 x 0.4 m
+    box(fs.nightstand, {0.2f, 0.25f, 0.2f}, {0.f, 0.25f, 0.f}, wood);
+    box(fs.nightstand, {0.17f, 0.04f, 0.012f}, {0.f, 0.36f, 0.205f}, dark);
+    // toilet 0.4 x 0.7 m: bowl, seat, cistern (towards -z)
+    box(fs.toilet, {0.18f, 0.2f, 0.28f}, {0.f, 0.2f, 0.05f}, white);
+    box(fs.toilet, {0.17f, 0.02f, 0.25f}, {0.f, 0.42f, 0.06f}, white * 0.95f);
+    box(fs.toilet, {0.18f, 0.2f, 0.09f}, {0.f, 0.6f, -0.25f}, white);
     return fs;
+}
+
+fuhgl::math::Vec2 furnHalf(FurnitureKind k) {
+    switch (k) {
+        case FurnitureKind::Table: return {0.55f, 0.55f};
+        case FurnitureKind::Chair: return {0.2f, 0.2f};
+        case FurnitureKind::Bed: return {0.46f, 1.05f};
+        case FurnitureKind::Wardrobe: return {0.5f, 0.35f};
+        case FurnitureKind::Tub: return {0.65f, 0.35f};
+        case FurnitureKind::Basin: return {0.22f, 0.22f};
+        case FurnitureKind::Shelf: return {0.45f, 0.16f};
+        case FurnitureKind::Sofa: return {0.95f, 0.42f};
+        case FurnitureKind::Nightstand: return {0.2f, 0.22f};
+        case FurnitureKind::Toilet: return {0.18f, 0.34f};
+    }
+    return {0.3f, 0.3f};
+}
+
+const fuhgl::render::MeshData& furnMesh(const FurnSet& fs, FurnitureKind k) {
+    switch (k) {
+        case FurnitureKind::Table: return fs.table;
+        case FurnitureKind::Chair: return fs.chair;
+        case FurnitureKind::Bed: return fs.bed;
+        case FurnitureKind::Wardrobe: return fs.wardrobe;
+        case FurnitureKind::Tub: return fs.tub;
+        case FurnitureKind::Basin: return fs.basin;
+        case FurnitureKind::Shelf: return fs.shelf;
+        case FurnitureKind::Sofa: return fs.sofa;
+        case FurnitureKind::Nightstand: return fs.nightstand;
+        case FurnitureKind::Toilet: return fs.toilet;
+    }
+    return fs.table;
 }
 
 /// @brief True if the room has a window on side `side` (0 = +z front, 1 = -z back, 2 = +x, 3 = -x).
@@ -1146,29 +1209,70 @@ bool roomSideHasWindow(const Floorplan& plan, int room, int side) {
 
 /// @brief Step 5: furnishes one room on floor base `y` — furniture stands at wall anchors
 /// (bed headboard / wardrobe / shelves on a wall without a window), living room gets a table.
-void furnishRoom(fuhgl::render::MeshData& interior, const Floorplan& plan, int ri, float y,
-                 const FurnSet& fs, Rng& rng, int& count) {
+void furnishRoom(fuhgl::render::MeshData& interior, Floorplan& plan, int ri, int floorIdx, float y,
+                 const FurnSet& fs, Rng& rng, int& count, bool emit) {
     const PlanRoom& r = plan.rooms[ri];
     const float cx = (r.x0 + r.x1) * 0.5f, cz = (r.z0 + r.z1) * 0.5f;
     const float span[4] = {r.x1 - r.x0, r.x1 - r.x0, r.z1 - r.z0, r.z1 - r.z0};
-    auto freeSide = [&](float need) {
+    auto freeSide = [&](float need, int not1 = -1, int not2 = -1) {
         for (int s = 0; s < 4; ++s)
-            if (!roomSideHasWindow(plan, ri, s) && span[s] >= need) return s;
+            if (s != not1 && s != not2 && !roomSideHasWindow(plan, ri, s) && span[s] >= need) return s;
         return -1;
     };
-    auto place = [&](const fuhgl::render::SolidPtr& s, int res, const fuhgl::math::Vec3& col,
-                     float px, float pz, float rotY) {
-        appendSolid(interior, s, res, col, fuhgl::math::translate({px, y, pz}) * fuhgl::math::rotateY(rotY));
+    // every piece is recorded as a slot; it only goes into the mesh when `emit` (empty rooms otherwise)
+    // A piece is only placed when its (rotated) footprint lies inside the room and clears the pieces already
+    // there, so nothing pokes through a wall or sits inside another piece.
+    auto place = [&](FurnitureKind kind, float px, float pz, float rotY) -> bool {
+        const fuhgl::math::Vec2 he = furnHalf(kind);
+        const float cr = std::fabs(dmath::cos(rotY)), sr = std::fabs(dmath::sin(rotY));
+        const float ex = he.x * cr + he.y * sr, ez = he.x * sr + he.y * cr;
+        if (px - ex < r.x0 - 0.03f || px + ex > r.x1 + 0.03f || pz - ez < r.z0 - 0.03f || pz + ez > r.z1 + 0.03f)
+            return false;
+        for (const FurnitureSlot& o : plan.furniture) {
+            if (o.room != ri || o.floor != floorIdx) continue;
+            const float oc = std::fabs(dmath::cos(o.rotY)), os = std::fabs(dmath::sin(o.rotY));
+            const float ox = o.halfX * oc + o.halfZ * os, oz = o.halfX * os + o.halfZ * oc;
+            if (std::fabs(px - o.x) < ex + ox - 0.03f && std::fabs(pz - o.z) < ez + oz - 0.03f) return false;
+        }
+        plan.furniture.push_back({kind, ri, floorIdx, px, y, pz, rotY, he.x, he.y, emit});
+        if (emit)
+            appendTransformed(interior, furnMesh(fs, kind),
+                              fuhgl::math::translate({px, y, pz}) * fuhgl::math::rotateY(rotY));
+        return true;
+    };
+    // a spot against wall `side` (0 = +z, 1 = -z, 2 = +x, 3 = -x), `back` = distance of the piece centre
+    // from the wall, `along` = offset along the wall from the room centre; the piece faces into the room
+    struct Spot { float x, z, rot; };
+    auto wallSpot = [&](int side, float back, float along) {
+        const float kPi = fuhgl::math::kPi;
+        const float lim = std::max(0.f, span[side] * 0.5f - 0.1f);
+        along = std::min(std::max(along, -lim), lim);
+        switch (side) {
+            case 0: return Spot{cx + along, r.z1 - back, 0.f};
+            case 1: return Spot{cx + along, r.z0 + back, kPi};
+            case 2: return Spot{r.x1 - back, cz + along, kPi * 0.5f};
+            default: return Spot{r.x0 + back, cz + along, -kPi * 0.5f};
+        }
     };
     switch (r.type) {
         case RoomType::Living: {
-            appendSolid(interior, fs.table, 8, fs.wood, fuhgl::math::translate({cx, y, cz}));
-            for (int k = 0; k < 4; ++k) {
-                const float a = (k + 0.5f) * fuhgl::math::kPi * 0.5f;
-                place(fs.chair, 6, fs.wood, cx + dmath::cos(a) * 1.0f, cz + dmath::sin(a) * 1.0f,
-                      -a + fuhgl::math::kPi);
+            place(FurnitureKind::Table, cx, cz, 0.f);
+            // four chairs at the table sides, facing it
+            const float d = 0.82f, kPi = fuhgl::math::kPi;
+            place(FurnitureKind::Chair, cx + d, cz, -kPi * 0.5f);
+            place(FurnitureKind::Chair, cx - d, cz, kPi * 0.5f);
+            place(FurnitureKind::Chair, cx, cz + d, kPi);
+            place(FurnitureKind::Chair, cx, cz - d, 0.f);
+            // sofa against a free wall when the room is deep enough to keep the table set clear of it
+            for (int s = 0; s < 4; ++s) {
+                const float depthAcross = s < 2 ? r.z1 - r.z0 : r.x1 - r.x0;
+                if (!roomSideHasWindow(plan, ri, s) && span[s] >= 2.6f && depthAcross >= 3.8f) {
+                    const Spot sp = wallSpot(s, 0.5f, (rng.nextf() - 0.5f) * (span[s] - 2.4f));
+                    place(FurnitureKind::Sofa, sp.x, sp.z, sp.rot);
+                    break;
+                }
             }
-            ++count;
+            if (emit) ++count;
             break;
         }
         case RoomType::Bedroom: {
@@ -1181,52 +1285,44 @@ void furnishRoom(fuhgl::render::MeshData& interior, const Floorplan& plan, int r
                 else { rot = fuhgl::math::kPi * 0.5f; px = r.x0 + 1.05f; }
                 if (bs < 2) px = std::min(std::max(px, r.x0 + 0.6f), r.x1 - 0.6f);
                 else pz = std::min(std::max(pz, r.z0 + 0.6f), r.z1 - 0.6f);
-                place(fs.bed, 8, fs.wood, px, pz, rot);
-                ++count;
+                const bool bedPlaced = place(FurnitureKind::Bed, px, pz, rot);
+                // bedside table at the head end, beside the bed (kept inside the room)
+                const fuhgl::math::Vec4 o = fuhgl::math::rotateY(rot) * fuhgl::math::Vec4{0.72f, 0.f, -0.78f, 1.f};
+                const float nx = px + o.x, nz = pz + o.z;
+                if (bedPlaced) place(FurnitureKind::Nightstand, nx, nz, rot);
+                if (emit) ++count;
             }
-            const int ws2 = freeSide(1.1f);
-            if (ws2 >= 0 && ws2 != bs) {
-                float rot = 0.f, px = cx, pz = cz;
-                if (ws2 == 0) { rot = 0.f; pz = r.z1 - 0.35f; }
-                else if (ws2 == 1) { rot = fuhgl::math::kPi; pz = r.z0 + 0.35f; }
-                else if (ws2 == 2) { rot = fuhgl::math::kPi * 0.5f; px = r.x1 - 0.35f; }
-                else { rot = -fuhgl::math::kPi * 0.5f; px = r.x0 + 0.35f; }
-                if (ws2 < 2) px += (rng.nextf() - 0.5f) * std::max(0.f, r.x1 - r.x0 - 1.4f);
-                else pz += (rng.nextf() - 0.5f) * std::max(0.f, r.z1 - r.z0 - 1.4f);
-                place(fs.wardrobe, 8, fs.wood, px, pz, rot);
-                ++count;
+            const int ws2 = freeSide(1.1f, bs);
+            if (ws2 >= 0) {
+                const Spot sp = wallSpot(ws2, 0.35f, (rng.nextf() - 0.5f) * std::max(0.f, span[ws2] - 1.4f));
+                place(FurnitureKind::Wardrobe, sp.x, sp.z, sp.rot);
+                if (emit) ++count;
             }
             break;
         }
         case RoomType::Bath: {
-            const int ts = freeSide(1.7f);
+            const int ts = freeSide(1.5f); // the tub lies along a free wall, the basin beside it
             if (ts >= 0) {
-                float rot = 0.f, px = cx, pz = cz;
-                if (ts == 0) { rot = fuhgl::math::kPi * 0.5f; pz = r.z1 - 0.45f; }
-                else if (ts == 1) { rot = -fuhgl::math::kPi * 0.5f; pz = r.z0 + 0.45f; }
-                else if (ts == 2) { rot = fuhgl::math::kPi; px = r.x1 - 0.45f; }
-                else { rot = 0.f; px = r.x0 + 0.45f; }
-                if (ts < 2) px = std::min(std::max(px, r.x0 + 0.85f), r.x1 - 0.85f);
-                else pz = std::min(std::max(pz, r.z0 + 0.85f), r.z1 - 0.85f);
-                place(fs.tub, 8, fs.white, px, pz, rot);
-                place(fs.basin, 6, fs.white, ts < 2 ? px + (ts == 0 || ts == 1 ? 0.9f : 0.f) : px,
-                      ts < 2 ? pz : pz + 0.9f, 0.f);
-                ++count;
+                const Spot tub = wallSpot(ts, 0.4f, 0.f);
+                if (place(FurnitureKind::Tub, tub.x, tub.z, tub.rot)) {
+                    const Spot ba = wallSpot(ts, 0.3f, 0.9f);
+                    place(FurnitureKind::Basin, ba.x, ba.z, ba.rot);
+                    if (emit) ++count;
+                }
+            }
+            const int cs = freeSide(0.9f, ts);
+            if (cs >= 0) { // toilet on another free wall
+                const Spot sp = wallSpot(cs, 0.36f, (rng.nextf() - 0.5f) * std::max(0.f, span[cs] - 1.0f));
+                place(FurnitureKind::Toilet, sp.x, sp.z, sp.rot);
             }
             break;
         }
         case RoomType::Storage: {
             const int ss = freeSide(1.0f);
             if (ss >= 0) {
-                float rot = 0.f, px = cx, pz = cz;
-                if (ss == 0) { rot = 0.f; pz = r.z1 - 0.2f; }
-                else if (ss == 1) { rot = fuhgl::math::kPi; pz = r.z0 + 0.2f; }
-                else if (ss == 2) { rot = fuhgl::math::kPi * 0.5f; px = r.x1 - 0.2f; }
-                else { rot = -fuhgl::math::kPi * 0.5f; px = r.x0 + 0.2f; }
-                if (ss < 2) px += (rng.nextf() - 0.5f) * std::max(0.f, r.x1 - r.x0 - 1.2f);
-                else pz += (rng.nextf() - 0.5f) * std::max(0.f, r.z1 - r.z0 - 1.2f);
-                place(fs.shelf, 8, fs.wood, px, pz, rot);
-                ++count;
+                const Spot sp = wallSpot(ss, 0.2f, (rng.nextf() - 0.5f) * std::max(0.f, span[ss] - 1.2f));
+                place(FurnitureKind::Shelf, sp.x, sp.z, sp.rot);
+                if (emit) ++count;
             }
             break;
         }
@@ -1236,6 +1332,26 @@ void furnishRoom(fuhgl::render::MeshData& interior, const Floorplan& plan, int r
 }
 
 } // namespace
+
+void HouseGenerator::buildDoor(const PlanDoor& d, float wallThickness, float floorHeight,
+                               fuhgl::render::MeshData& details, fuhgl::render::MeshData& doors,
+                               float openAngle) {
+    Rng rng(1u);
+    emitDoorProps(details, doors, d, wallThickness, floorHeight, {0.88f, 0.87f, 0.84f}, {0.45f, 0.30f, 0.18f}, rng,
+                  &openAngle);
+}
+
+void HouseGenerator::buildWindow(const PlanWindow& w, float wallThickness, float floorHeight,
+                                 fuhgl::render::MeshData& details, fuhgl::render::MeshData& glass, bool shutters) {
+    emitWindowProps(details, glass, w, wallThickness, floorHeight, shutters, 1.f, {0.88f, 0.87f, 0.84f},
+                    {0.75f, 0.74f, 0.72f}, {0.35f, 0.42f, 0.33f}, {0.45f, 0.62f, 0.75f});
+}
+
+fuhgl::render::MeshData HouseGenerator::buildFurniture(FurnitureKind kind) {
+    return furnMesh(makeFurniture(), kind);
+}
+
+fuhgl::math::Vec2 HouseGenerator::furnitureHalfExtents(FurnitureKind kind) { return furnHalf(kind); }
 
 FacadeMaterial HouseGenerator::resolveFacadeMaterial(const BuildingContext& ctx, unsigned seed) {
     // "build with what is around" + "fit the place": the climate of the site matters as much as
@@ -1561,10 +1677,10 @@ HouseMesh HouseGenerator::generate(const Params& pIn) const {
     Palette pal = pal0;
     applyMaterialPalette(pal, facade, p.context);
     const float irr = p.wallIrregularity * der.irregularMul;
-    // real rooms for every style (Village, Town, Highrise): 2D floorplan -> wall shell with true
-    // openings + interior mesh; only footprints too small for a room (< 2.6 m) fall back to a
+    // real rooms for every style (Village, Town, Highrise), down to a single 1.9 m room: 2D floorplan -> wall shell with true
+    // openings + interior mesh; only footprints below 1.9 m (no walkable room) fall back to a
     // closed box with facade windows
-    const bool interior = p.interior && p.width >= 2.6f && p.depth >= 2.6f;
+    const bool interior = p.interior && p.width >= 1.9f && p.depth >= 1.9f;
     hm.spec.hasInterior = interior;
     hm.spec.wallThickness = p.wallThickness;
     const float t = p.wallThickness;
@@ -1630,7 +1746,6 @@ HouseMesh HouseGenerator::generate(const Params& pIn) const {
             // --- interior pipeline (steps 1-5): 2D floorplan -> shell with real openings -> props ---
             PlanBuild pb =
                 buildPlan(w, d, t, p.floorHeight, p.floors, der.shopFront && modern, balconyArg, bxArg, wsArg, rng);
-            hm.floorplan = pb.plan;
             hm.spec.roomCount = static_cast<int>(pb.plan.rooms.size());
             hm.spec.doorCount = static_cast<int>(pb.plan.doors.size());
             hm.spec.windowCount = static_cast<int>(pb.plan.windows.size());
@@ -1660,9 +1775,15 @@ HouseMesh HouseGenerator::generate(const Params& pIn) const {
             const fuhgl::math::Vec3 frameCol =
                 facade == FacadeMaterial::Wood ? pal.beam : fuhgl::math::Vec3{0.88f, 0.87f, 0.84f};
             const fuhgl::math::Vec3 shutterCol = pal.beam * 1.15f + fuhgl::math::Vec3{0.1f, 0.12f, 0.1f};
-            for (const PlanDoor& dr : pb.plan.doors)
-                emitDoorProps(hm.details, hm.doors, dr, t, p.floorHeight, frameCol, pal.door, rng);
-            for (const PlanWindow& win : pb.plan.windows)
+            if (p.fitDoors) {
+                for (const PlanDoor& dr : pb.plan.doors)
+                    emitDoorProps(hm.details, hm.doors, dr, t, p.floorHeight, frameCol, pal.door, rng);
+            } else { // bare openings: burn the leaf-angle draws so furniture and the rest stay identical
+                for (const PlanDoor& dr : pb.plan.doors)
+                    for (int f = dr.floor0; f <= dr.floor1; ++f) { (void)rng.nextf(); (void)rng.range(0.06f, 0.55f); }
+            }
+            if (p.fitWindows)
+              for (const PlanWindow& win : pb.plan.windows)
                 emitWindowProps(hm.details, hm.glass, win, t, p.floorHeight, shuttersArg, wsArg, frameCol,
                                 pal.wall * 0.9f, shutterCol, pal.window);
             hm.spec.hasLintels = true; // the wall lintel segments above every opening
@@ -1674,7 +1795,8 @@ HouseMesh HouseGenerator::generate(const Params& pIn) const {
             for (int f = 0; f < furnFloors; ++f)
                 for (int ri = 0; ri < static_cast<int>(pb.plan.rooms.size()); ++ri)
                     if (pb.plan.rooms[ri].type != RoomType::Stairwell)
-                        furnishRoom(hm.interior, pb.plan, ri, f * p.floorHeight, fs, rng, hm.spec.furniture);
+                        furnishRoom(hm.interior, pb.plan, ri, f, f * p.floorHeight, fs, rng, hm.spec.furniture, p.furnish);
+            hm.floorplan = pb.plan; // after furnishing: the plan carries the furniture slots
     };
 
     if (p.style == HouseStyle::Highrise) {

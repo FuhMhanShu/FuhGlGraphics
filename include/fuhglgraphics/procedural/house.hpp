@@ -94,12 +94,30 @@ struct PlanWindow {
     int floor0 = 0, floor1 = 0;
 };
 
+/// @brief Kind of a furniture piece (HouseGenerator::buildFurniture builds it in local space).
+enum class FurnitureKind { Table = 0, Chair, Bed, Wardrobe, Tub, Basin, Shelf, Sofa, Nightstand, Toilet };
+
+/// @brief A spot in a room where a piece of furniture stands (or can be put later). The generator
+/// records one slot for every piece it places, also when `Params::furnish` is false (empty rooms):
+/// an app / editor then puts `buildFurniture(kind)` at `x, y, z` rotated by `rotY` (local house
+/// coordinates, +y up, y = floor level of that storey).
+struct FurnitureSlot {
+    FurnitureKind kind = FurnitureKind::Table;
+    int room = -1;                ///< index into Floorplan::rooms
+    int floor = 0;                ///< 0-based storey
+    float x = 0.f, y = 0.f, z = 0.f;
+    float rotY = 0.f;             ///< rotation around +y (radians)
+    float halfX = 0.f, halfZ = 0.f; ///< footprint half extents before rotation (for overlap tests)
+    bool placed = true;           ///< true = already in HouseMesh::interior, false = empty slot
+};
+
 /// @brief The 2D floorplan (BSP rooms + adjacency-derived doors + rule-based windows).
 /// Introspection for tests/apps; the 3D shell in HouseMesh is built from exactly this plan.
 struct Floorplan {
     std::vector<PlanRoom> rooms;
     std::vector<PlanDoor> doors;
     std::vector<PlanWindow> windows;
+    std::vector<FurnitureSlot> furniture; ///< where furniture stands / can stand (see FurnitureSlot)
     int hallRoom = -1;            ///< entrance/hall room (front-door side)
     int stairRoom = -1;           ///< stairwell room (upper-floor slabs keep this opening)
     float width = 0.f, depth = 0.f, wallThickness = 0.24f;
@@ -207,7 +225,27 @@ public:
                                   ///< rule-based windows, wall shell with true openings, CSG slabs/frames/furniture.
                                   ///< Highrise keeps the window-grid facade (interior ignored).
         float wallThickness = 0.24f; ///< shell + partition wall thickness (20-30 cm, interior mode)
+        // --- fit-out switches (interior mode): leave the openings / rooms empty and put the parts in later ---
+        bool fitDoors = true;     ///< door frames + leaves in the openings (false: bare openings, see Floorplan::doors)
+        bool fitWindows = true;   ///< window frames, sills, glass, shutters (false: bare openings, see Floorplan::windows)
+        bool furnish = true;      ///< furniture in the rooms (false: empty rooms, slots stay in Floorplan::furniture)
     };
+
+    /// @brief Door frame (into `details`) and hinged leaf (into `doors`) for one opening of a floorplan,
+    /// exactly as the generator builds it. Local house coordinates. `openAngle` (radians) = how far
+    /// the leaf is swung open. Use it to fit a door later (Params::fitDoors = false) or to replace one.
+    static void buildDoor(const PlanDoor& d, float wallThickness, float floorHeight,
+                          fuhgl::render::MeshData& details, fuhgl::render::MeshData& doors,
+                          float openAngle = 0.3f);
+    /// @brief Window frame + sill + mullions (into `details`) and glass pane (into `glass`) for one
+    /// opening, optionally with shutters. Use it to fit a window later (Params::fitWindows = false).
+    static void buildWindow(const PlanWindow& w, float wallThickness, float floorHeight,
+                            fuhgl::render::MeshData& details, fuhgl::render::MeshData& glass,
+                            bool shutters = false);
+    /// @brief One piece of furniture in local space (origin on the floor, centred), coloured.
+    static fuhgl::render::MeshData buildFurniture(FurnitureKind kind);
+    /// @brief Footprint half extents (x, z) of a furniture piece, before rotation.
+    static fuhgl::math::Vec2 furnitureHalfExtents(FurnitureKind kind);
 
     /// @brief Generates one house. Local space, base at y = 0 (stilt houses: base at the
     /// stilt top), front door faces +z. Climate/material/wealth/density rules from

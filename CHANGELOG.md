@@ -7,6 +7,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (walkable houses, furniture slots, world version 3)
+
+- Every house is walkable down to a 1.9 m cabin (was 2.6 m); houses with two or more bedrooms get a bathroom (before, baths and storage rooms practically never appeared).
+- Furniture is built from crisp boxes instead of low-resolution CSG (tables, tubs and shelves came out empty, wardrobes sank into the floor) and is only placed where it fits its room without overlaps. New pieces: sofa, bedside table, toilet; the tub lies along the wall.
+- Slots for fitting out later: `Floorplan::furniture` (`FurnitureSlot`), `Params::fitDoors` / `fitWindows` / `furnish`, `HouseGenerator::buildDoor` / `buildWindow` / `buildFurniture` / `furnitureHalfExtents`. Defaults reproduce the previous houses apart from the furniture changes above.
+- `kWorldVersion` is now **3** (house interiors of existing worlds differ). The golden and bench hashes are unchanged.
+
 ### Fixed (houses in editor and MCP worlds had no roofs)
 
 - `procedural_worldgen` with `attach` only placed the wall mesh of each house, so roofs, windows, doors, details and the interior were missing (houses looked like white boxes). Every house is now one node (`house_N`, `cityhouse_N`) with the children `walls`, `roof`, `details`, `glass`, `interior`, `doors`. Civic landmarks (`landmark_N`) and city walls are attached as well. The editor has no texture sets, so the mean facade / roof colour (`facadeAverageColor`, `roofAverageColor` in `building_materials.hpp`) is baked into the vertex colours.
