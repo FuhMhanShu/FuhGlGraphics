@@ -1,6 +1,6 @@
 # World generation, CSG, weather and life in the editor
 
-The **World** tab (right panel) has five inner tabs: **CSG**, **Generate**, **Weather**, **Life** and **Simulation**.
+The **World** tab (right panel) has six inner tabs: **CSG**, **Generate**, **Weather**, **Life**, **Simulation** and **House**.
 Everything goes through the MCP tools and the command stack, so every step is undoable and the same
 thing can be done from the console (`tools` lists the schemas).
 
@@ -100,3 +100,15 @@ simulation state is not saved in the project (use `sim_save` in the console for 
 ## Source / Implementation
 
 `tools/editor/world_panels.cpp` (panels), `src/scene/solid_shapes.cpp` (CSG specs), `src/procedural/spawn.cpp` (placement and bodies), `src/mcp/tool_catalog_procedural.cpp` (`tProceduralWorldgen`, `tWorldSpawnLife`), `EditorDocument::replaceShape`.
+
+## House
+
+The *House* tab builds one single walkable house and lets you put doors, windows and furniture in later
+(the same as the MCP tools `procedural_house` and `house_fit`).
+
+- **Build house** attaches the house as node `house`, `house_2`, ... (seed, size, storeys, style, facade, wealth).
+  The three switches *Doors / Windows / Furniture* decide what is put in right away; leave them off for a bare house.
+- **Fit slot** puts one part (door, window or furniture) into the chosen slot as a child node
+  (`door_N`, `window_N`, `furniture_N_kind`). For furniture you can swap the piece.
+- **Fit all of part** fills every slot of the chosen part, **Fit everything** fills all slots.
+- The info line shows how many slots the house has and how many are already filled.

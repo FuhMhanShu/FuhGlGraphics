@@ -38,7 +38,7 @@ public:
     WorldPanels(const WorldPanels&) = delete;
     WorldPanels& operator=(const WorldPanels&) = delete;
 
-    /// @brief Adds the "World" page (inner tabs CSG | Generate | Weather | Life | Simulation) to `outer`.
+    /// @brief Adds the "World" page (inner tabs CSG | Generate | Weather | Life | Simulation | House) to `outer`.
     /// @return the page index in `outer`
     int build(ui::TabView& outer);
     /// @brief Releases the GL meshes of the ambient-life layer (GL context must be current).
@@ -49,7 +49,7 @@ public:
     /// @brief Adds the ambient-life geometry to the frame (no-op while it is off / empty).
     void appendToFrame(scene::FrameData& frame, const fuhgl::Camera& cam, int w, int h);
 
-    /// @brief Shows an inner tab (0 CSG, 1 Generate, 2 Weather, 3 Life, 4 Simulation) and the World page.
+    /// @brief Shows an inner tab (0 CSG, 1 Generate, 2 Weather, 3 Life, 4 Simulation, 5 House) and the World page.
     void showTab(int inner);
 
     // --- CSG ---------------------------------------------------------------------------------
@@ -111,6 +111,19 @@ public:
     float simSpeed() const { return simSpeed_; }
     void setSimSpeed(float s);
 
+    // --- single house (procedural_house / house_fit) ------------------------------------------------
+    /// @brief Builds one house with the current House settings (`procedural_house`, attach:true). With the
+    /// fit switches off the openings and rooms stay empty; the slots are counted for `houseFit`.
+    bool houseBuild();
+    /// @brief Puts the part with the given kind (0 door, 1 window, 2 furniture) into slot `index` of the
+    /// last built house (`house_fit`). `kind` swaps the furniture piece (-1 = the slot's own kind).
+    bool houseFit(int part, int index, int kind = -1);
+    /// @brief Fits every slot of one part kind (0 door, 1 window, 2 furniture); -1 = all three.
+    /// @return how many parts were put in
+    int houseFitAll(int part = -1);
+    int houseSlots(int part) const { return part >= 0 && part < 3 ? houseSlotCount_[part] : 0; }
+    const std::string& houseNode() const { return houseNode_; }
+
     struct Settings;
     Settings& settings() { return *s_; }
 
@@ -120,6 +133,8 @@ private:
     void buildWeatherPage(ui::Container& page);
     void buildLifePage(ui::Container& page);
     void buildSimPage(ui::Container& page);
+    void buildHousePage(ui::Container& page);
+    void refreshHouseInfo();
     void tickSimulation(float dt);
     void refreshSimInfo();
     void tintTerrain(bool on);
@@ -159,6 +174,14 @@ private:
     fuhgl::render::Mesh body_, glow_;
     fuhgl::render::MeshData bodyData_, glowData_;
     bool lifeMeshes_ = false;
+
+    // single house
+    ui::Label* houseInfo_ = nullptr;
+    ui::PropertyGrid* houseGrid_ = nullptr;
+    std::string houseNode_;
+    int houseSlotCount_[3] = {0, 0, 0};
+    int houseFitted_[3] = {0, 0, 0};
+    int houseFitIndex_ = 0, houseFitPart_ = 0, houseFitKind_ = 0;
 
     // live simulation (data lives in the document; this owns the runtime and the GL atlas)
     world::SimulationRuntime simRt_;

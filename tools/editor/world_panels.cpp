@@ -105,6 +105,10 @@ struct WorldPanels::Settings {
     float csgColor[4] = {0.78f, 0.80f, 0.86f, 1.f};
     int csgResolution = 48, csgUv = 0;
     std::string csgName = "csg";
+    // house
+    int houseSeed = 4, houseFloors = 2, houseStyle = 1, houseFacade = 0;
+    float houseWidth = 8.f, houseDepth = 7.f, houseWealth = 0.5f;
+    bool fitDoors = true, fitWindows = true, furnish = true;
     // weather
     bool clockRuns = false, autoAdvance = false;
     // ambient life
@@ -192,6 +196,7 @@ int WorldPanels::build(ui::TabView& outer) {
     buildWeatherPage(makePage(*inner_, "Weather"));
     buildLifePage(makePage(*inner_, "Life"));
     buildSimPage(makePage(*inner_, "Simulation"));
+    buildHousePage(makePage(*inner_, "House"));
     return outerIndex_;
 }
 
@@ -997,6 +1002,127 @@ void WorldPanels::buildSimPage(ui::Container& page) {
     auto& bar2 = makeBar(page);
     addButton(bar2, "Lightning", [this] { simIgnite(); });
     addButton(bar2, "Stop", [this] { simStop(); });
+}
+
+
+// --- House page: one house built with switches, parts fitted into its slots afterwards ---
+
+namespace {
+const std::vector<std::string> kHouseStyles = {"village", "town", "highrise"};
+const std::vector<std::string> kHouseFacades = {"brick", "plaster", "stone", "wood", "adobe", "concrete"};
+const std::vector<std::string> kHouseParts = {"door", "window", "furniture"};
+const std::vector<std::string> kFurnKinds = {"slot's own piece", "table", "chair", "bed", "wardrobe", "tub",
+                                              "basin", "shelf", "sofa", "nightstand", "toilet"};
+} // namespace
+
+void WorldPanels::buildHousePage(ui::Container& page) {
+    houseGrid_ = &page.add<ui::PropertyGrid>();
+    houseGrid_->labelWidth = 178.f;
+    houseGrid_->sizeHint.stretch = 1.f;
+    houseGrid_->beginCategory("House");
+    houseGrid_->addInt("h.seed", "Seed", s_->houseSeed, [this](int v) { s_->houseSeed = v; }, 0, 100000);
+    houseGrid_->addFloat("h.w", "Width (m)", s_->houseWidth, [this](float v) { s_->houseWidth = v; }, 2.f, 40.f);
+    houseGrid_->addFloat("h.d", "Depth (m)", s_->houseDepth, [this](float v) { s_->houseDepth = v; }, 2.f, 40.f);
+    houseGrid_->addInt("h.floors", "Storeys", s_->houseFloors, [this](int v) { s_->houseFloors = std::clamp(v, 1, 8); }, 1, 8);
+    houseGrid_->addEnum("h.style", "Style", kHouseStyles, s_->houseStyle, [this](int v) { s_->houseStyle = v; });
+    houseGrid_->addEnum("h.facade", "Facade", kHouseFacades, s_->houseFacade, [this](int v) { s_->houseFacade = v; });
+    houseGrid_->addFloat("h.wealth", "Wealth", s_->houseWealth, [this](float v) { s_->houseWealth = v; }, 0.f, 1.f);
+    houseGrid_->beginCategory("Put in while building");
+    houseGrid_->addBool("h.doors", "Doors", s_->fitDoors, [this](bool v) { s_->fitDoors = v; });
+    houseGrid_->addBool("h.windows", "Windows", s_->fitWindows, [this](bool v) { s_->fitWindows = v; });
+    houseGrid_->addBool("h.furn", "Furniture", s_->furnish, [this](bool v) { s_->furnish = v; });
+    houseGrid_->beginCategory("Fit later");
+    houseGrid_->addEnum("h.part", "Part", kHouseParts, houseFitPart_, [this](int v) { houseFitPart_ = v; });
+    houseGrid_->addInt("h.index", "Slot", houseFitIndex_, [this](int v) { houseFitIndex_ = std::max(0, v); }, 0, 999);
+    houseGrid_->addEnum("h.kind", "Furniture piece", kFurnKinds, houseFitKind_, [this](int v) { houseFitKind_ = v; });
+    houseInfo_ = &page.add<ui::Label>();
+    houseInfo_->sizeHint.prefH = 36.f;
+    houseInfo_->text.set("Build a house (with the switches off for an empty shell), then fit parts into its slots");
+    auto& bar1 = makeBar(page);
+    addButton(bar1, "Build house", [this] { houseBuild(); });
+    addButton(bar1, "Fit slot", [this] { houseFit(houseFitPart_, houseFitIndex_, houseFitKind_ - 1); });
+    auto& bar2 = makeBar(page);
+    addButton(bar2, "Fit all of part", [this] { houseFitAll(houseFitPart_); });
+    addButton(bar2, "Fit everything", [this] { houseFitAll(-1); });
+}
+
+void WorldPanels::refreshHouseInfo() {
+    if (!houseInfo_) return;
+    if (houseNode_.empty()) return;
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "%s: doors %d/%d, windows %d/%d, furniture %d/%d fitted later", houseNode_.c_str(),
+                  houseFitted_[0], houseSlotCount_[0], houseFitted_[1], houseSlotCount_[1], houseFitted_[2], houseSlotCount_[2]);
+    houseInfo_->text.set(buf);
+}
+
+bool WorldPanels::houseBuild() {
+    io::Json args = jObj();
+    args.obj["seed"] = jNum(s_->houseSeed);
+    args.obj["width"] = jNum(s_->houseWidth);
+    args.obj["depth"] = jNum(s_->houseDepth);
+    args.obj["floors"] = jNum(s_->houseFloors);
+    args.obj["style"] = jStr(kHouseStyles[static_cast<std::size_t>(s_->houseStyle)]);
+    args.obj["facade"] = jStr(kHouseFacades[static_cast<std::size_t>(s_->houseFacade)]);
+    args.obj["wealth"] = jNum(s_->houseWealth);
+    args.obj["fitDoors"] = jBool(s_->fitDoors);
+    args.obj["fitWindows"] = jBool(s_->fitWindows);
+    args.obj["furnish"] = jBool(s_->furnish);
+    args.obj["attach"] = jBool(true);
+    const std::string name = uniqueNodeName("house");
+    args.obj["name"] = jStr(name);
+    mcp::ToolHost host = app_.document().makeToolHost();
+    std::string err;
+    const io::Json r = mcp::callTool("procedural_house", args, host, &err);
+    if (!err.empty() || r.isNull()) {
+        say("house: " + (err.empty() ? std::string("build failed") : err));
+        if (houseInfo_) houseInfo_->text.set(err.empty() ? std::string("build failed") : err);
+        return false;
+    }
+    houseNode_ = name;
+    houseSlotCount_[0] = static_cast<int>(r.at("slots").at("doors").size());
+    houseSlotCount_[1] = static_cast<int>(r.at("slots").at("windows").size());
+    houseSlotCount_[2] = static_cast<int>(r.at("slots").at("furniture").size());
+    houseFitted_[0] = houseFitted_[1] = houseFitted_[2] = 0;
+    refreshHouseInfo();
+    say("house: " + name + " built");
+    app_.selectNode(name);
+    app_.viewport().frame({0.f, 3.f, 0.f}, std::max(10.f, std::max(s_->houseWidth, s_->houseDepth) * 2.f));
+    return true;
+}
+
+bool WorldPanels::houseFit(int part, int index, int kind) {
+    if (houseNode_.empty()) {
+        say("house: build a house first");
+        if (houseInfo_) houseInfo_->text.set("build a house first");
+        return false;
+    }
+    if (part < 0 || part > 2) return false;
+    io::Json args = jObj();
+    args.obj["house"] = jStr(houseNode_);
+    args.obj["part"] = jStr(kHouseParts[static_cast<std::size_t>(part)]);
+    args.obj["index"] = jNum(index);
+    if (part == 2 && kind >= 0 && kind < 10) args.obj["kind"] = jStr(kFurnKinds[static_cast<std::size_t>(kind) + 1]);
+    mcp::ToolHost host = app_.document().makeToolHost();
+    std::string err;
+    const io::Json r = mcp::callTool("house_fit", args, host, &err);
+    if (!err.empty() || r.isNull()) {
+        say("house: " + (err.empty() ? std::string("fit failed") : err));
+        if (houseInfo_) houseInfo_->text.set(err.empty() ? std::string("fit failed") : err);
+        return false;
+    }
+    ++houseFitted_[part];
+    refreshHouseInfo();
+    return true;
+}
+
+int WorldPanels::houseFitAll(int part) {
+    int done = 0;
+    for (int p = 0; p < 3; ++p) {
+        if (part >= 0 && p != part) continue;
+        for (int i = 0; i < houseSlotCount_[p]; ++i)
+            if (houseFit(p, i, -1)) ++done;
+    }
+    return done;
 }
 
 void WorldPanels::setSimSpeed(float s) {

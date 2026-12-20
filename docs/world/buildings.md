@@ -113,3 +113,5 @@ application (the library only tells which set fits).
 
 `include/fuhglgraphics/procedural/house.hpp` (includes `BuildingContext`, `Floorplan`), `era.hpp`,
 `building_materials.hpp`, `src/procedural/house.cpp`; test `test_procedural_house`.
+
+In the editor the same functions are available in *World > House* (see `docs/editor/world-generation.md`).

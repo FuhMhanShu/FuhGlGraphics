@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (editor: House tab)
+
+- World tab > **House**: build a single walkable house and put doors, windows and furniture into its slots one by one
+  or all at once (`WorldPanels::houseBuild/houseFit/houseFitAll`). Covered by `editor_smoke`, described in
+  `docs/editor/world-generation.md`.
+
 ### Added (single houses: procedural_house + house_fit)
 
 - MCP / console tools `procedural_house` (one walkable house, slot list, switches `fitDoors` / `fitWindows` / `furnish`)
