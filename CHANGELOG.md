@@ -42,6 +42,52 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - Individual spread of the proportions around the sheet averages, seeded: head size +-3.5 %, leg length +-3 % (was 1.5 %), neck length +-15 %, arm length +-3 %, hand size +-4 %. The sheet figure stays the mean, so one seed's body still follows the measurement sheet.
 - `character_screenshot <prefix> facefast`: quick face design loop (one LOD, no morph targets, no hair, about 40 s per sex; `FUHGL_FACE_SEX=m|f`, `FUHGL_FACE_AGE`, `FUHGL_FACE_DIST`).
 
+### Changed (walkable houses, furniture slots, world version 3)
+
+- Reference images `g31_house_facade`, `g31_house_timber`, `g31_houses` and `g31_worldgen_village` re-rendered for the new houses (interiors, gambrel roofs, open annexes).
+- Every house is walkable down to a 1.9 m cabin (was 2.6 m); houses with two or more bedrooms get a bathroom (before, baths and storage rooms practically never appeared).
+- Furniture is built from crisp boxes instead of low-resolution CSG (tables, tubs and shelves came out empty, wardrobes sank into the floor) and is only placed where it fits its room without overlaps. New pieces: sofa, bedside table, toilet; the tub lies along the wall.
+- Slots for fitting out later: `Floorplan::furniture` (`FurnitureSlot`), `Params::fitDoors` / `fitWindows` / `furnish`, `HouseGenerator::buildDoor` / `buildWindow` / `buildFurniture` / `furnitureHalfExtents`. Defaults reproduce the previous houses apart from the furniture changes above.
+- New roof shape `RoofType::Gambrel` (barn-style double-pitch roof) for town houses of normal climate and some wealth.
+- The side annex and the garage are hollow and open at the front (a walkable shed / garage with a lintel and a rolled-up roller door) instead of solid blocks.
+- `kWorldVersion` is now **3** (houses of existing worlds differ). The golden hash is re-pinned (quantized `67c2df33e1228ea7`, exact `eb14d8665723207d`) and the bench hash in `ci.yml` / `raspberry-pi-5.yml` is now `f3a92e86cd592e02`.
+
+### Fixed (houses in editor and MCP worlds had no roofs)
+
+- `procedural_worldgen` with `attach` only placed the wall mesh of each house, so roofs, windows, doors, details and the interior were missing (houses looked like white boxes). Every house is now one node (`house_N`, `cityhouse_N`) with the children `walls`, `roof`, `details`, `glass`, `interior`, `doors`. Civic landmarks (`landmark_N`) and city walls are attached as well. The editor has no texture sets, so the mean facade / roof colour (`facadeAverageColor`, `roofAverageColor` in `building_materials.hpp`) is baked into the vertex colours.
+
+### Changed (era ground colours)
+
+- `GeneratedWorld::era` echoes `WorldGenParams::era`; `terrainAlbedoAt` tints the grass by it: medieval worlds get warm farmland green, antique worlds a dry Mediterranean ochre/olive. Colour only, the world hash and `kWorldVersion` are unchanged.
+
+### Changed (natural ground in the editor and MCP worlds)
+
+- Worlds attached through `procedural_worldgen` (editor, MCP) were coloured with the raw splatmap weights (pink, green and blue ground) and had flat up-pointing normals. The terrain mesh now gets per-vertex normals from the height gradient and a natural ground colour from the new `procedural/terrain_palette.hpp` (`terrainAlbedoAt`: Whittaker-blended grass colour, rock strata, sand, snow, dark mud ponds). Slopes are lit as slopes, mountains get snow caps.
+
+### Changed (bridge decks follow both shores, world version 2)
+
+- A bridge deck is no longer flat at the higher shore: it rises linearly from anchor A to anchor B, so it meets the road at both heads. A very uneven pair of shores is capped at the new `BridgeParams::maxDeckGrade` (0.12, in the world JSON); the lower end is lifted and the hillside is filled up to its own deck end (`blendShoreTerrain`). `BridgeSpan` gained `deckA`, `deckB`, `sloped`; `deckY` stays the higher end.
+- `kWorldVersion` is now **2**: worlds with bridges differ from version 1 (the golden hash world has none and is unchanged).
+- Editor screenshot flags `--focus bridge|road` (aim at the first bridge / road of the world named `world`) and `--orbit dist,yawDeg,pitchDeg`.
+- The pinned bench hash in `ci.yml` and `raspberry-pi-5.yml` is now `31aacffd3632ca8c` (the seed-42 world has bridges, whose decks changed on purpose).
+
+### Added (live simulation in the editor)
+
+- **World > Simulation** tab: **Start** (on the newest generated world), **Play** / **Pause**, **Step**, **Lightning**, **Stop**, a **Speed** (0.1 to 200 x real time) and a switch for letting the weather drive rain, wind and sun. The ground of generated worlds shows drought and burn scars live (field atlas + `MeshEntry::simTint`); the numbers update in the panel. *New scene* / *Open* end the live view by themselves.
+- The editor now hands `FrameData::simTint` to the renderer (it was dropped before, so the ground never sampled the atlas).
+- Screenshot flags `--world-tab N` and `--sim-seconds S`.
+
+### Added (textures in the editor)
+
+- Inspector **Material**: rows **Texture file** and **Normal map file**; Assets tab buttons **As texture**, **As normal map**, **No texture**; dropping a `.png` / `.jpg` textures the selected mesh. Each is one undo step.
+- New command `SetTextureCommand` (replay record `setTexture`, data-only without GL) and MCP tool **`scene_set_texture`** (`slot` albedo|normal, `path` or `none`); the catalog has 57 tools. `scene_inspect` lists the texture paths.
+- Texture file paths are now saved in the scene (`albedoTexture`, `normalMap`) and loaded again on *Open* (`sceneFromJson` takes an optional `TextureResolver`). Imported glTF materials keep their own textures and refuse the tool.
+
+### Added (simulation and weather in the shipped MCP hosts)
+
+- `fuhglgraphics_mcp_server` binds a weather system and a world simulation (as plain data); the editor document binds its own simulation (reset by *New* / *Open*). The grid starts empty: new tool **`sim_init`** builds it on a published world (`world`) or on a freshly generated one (`seed`, `mode` landscape|world, `worldSize`). The other `sim_*` tools answer `simulation not started: call sim_init first` until then; `sim_load` works on an empty simulation.
+- New tool **`weather_advance`** (run the weather for 0..86400 s) and `sim_step` option `advanceWeather` (the weather runs alongside), because a host without a renderer has nobody who ticks the weather. `weather_*` without a Weather node in the editor now says how to get one. The catalog has 56 tools.
+
 ### Added (effect looks / presets)
 
 - `scene/looks.hpp`: nine named looks (Clean, Cinematic, Comic, Dreamy, Rainy day, Foggy morning, Golden hour, Horror night, Retro) as a table of effect switches and parameter values. `applyLook` first resets everything any look can touch, then sets the look's values, so looks never pile up; other effects stay untouched.

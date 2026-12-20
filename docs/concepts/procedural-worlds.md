@@ -87,7 +87,7 @@ What it does **not** cover:
   not yet on `dmath`).
 - Anything the GPU renders — images can differ between drivers; only the CPU data is fingerprinted.
 - A world is reproducible for the same parameters **and the same world version**
-  (`procedural::kWorldVersion`, currently 1). A change to a generator changes the hash (that is what
+  (`procedural::kWorldVersion`, currently 3). A change to a generator changes the hash (that is what
   the golden hash is for); in the same change the version is bumped and the golden hash re-pinned
   deliberately. The version only says *that* the world of old params changed, not how: there is no
   migration of old seeds to the new generator.
@@ -120,7 +120,7 @@ nested `roads` / `bridges`, `clutterParams` and `wind` — together with `kWorld
 ```cpp
 #include <fuhglgraphics/procedural/worldgen_json.hpp>
 
-std::string text = worldGenParamsToString(p);          // {"format": "fuhglgraphics.worldgen", "worldVersion": 1, "params": {...}}
+std::string text = worldGenParamsToString(p);          // {"format": "fuhglgraphics.worldgen", "worldVersion": 3, "params": {...}}
 
 WorldGenParams q = worldPresetParams(1);                // a partial file overrides this preset
 int version = 0;

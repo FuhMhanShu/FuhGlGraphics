@@ -1,6 +1,8 @@
 #include "tool_catalog_internal.hpp"
 
+#include "fuhglgraphics/world/simulation.hpp"
 #include "fuhglgraphics/math/deterministic.hpp"
+#include "fuhglgraphics/procedural/building_materials.hpp"
 #include "fuhglgraphics/procedural/creature.hpp"
 #include "fuhglgraphics/procedural/creature_rig.hpp"
 #include "fuhglgraphics/procedural/creaturegen.hpp"
@@ -11,18 +13,22 @@
 #include "fuhglgraphics/procedural/noise.hpp"
 #include "fuhglgraphics/procedural/sdf.hpp"
 #include "fuhglgraphics/procedural/spawn.hpp"
+#include "fuhglgraphics/procedural/terrain_palette.hpp"
 #include "fuhglgraphics/procedural/voronoi.hpp"
 #include "fuhglgraphics/procedural/wfc.hpp"
 #include "fuhglgraphics/procedural/worldgen.hpp"
 #include "fuhglgraphics/procedural/worldgen_json.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <functional>
 
 namespace fuhglgraphics::mcp {
 namespace tc {
 
-/// @brief Terrain grid MeshData from a GeneratedWorld heightmap (world-centered, y up,
-/// per-vertex color from the RGBA splatmap when present).
+/// @brief Terrain grid MeshData from a GeneratedWorld heightmap (world-centered, y up, per-vertex normals
+/// from the height gradient, per-vertex natural ground colour from the splatmap + climate, see
+/// procedural/terrain_palette.hpp).
 MeshData terrainMeshData(const procedural::GeneratedWorld& w) {
     MeshData md;
     const int gw = w.gridW, gh = w.gridH;
@@ -33,12 +39,17 @@ MeshData terrainMeshData(const procedural::GeneratedWorld& w) {
             const float wx = -w.sizeX * 0.5f + w.sizeX * x / (gw - 1);
             const float wz = -w.sizeZ * 0.5f + w.sizeZ * z / (gh - 1);
             const float h = w.heightmap[static_cast<std::size_t>(x) + gw * z] * w.heightScale;
-            Vec3 c{0.45f, 0.5f, 0.35f};
-            if (!w.splatmap.empty()) {
-                const unsigned char* s = &w.splatmap[(static_cast<std::size_t>(x) + gw * z) * 4];
-                c = {s[0] / 255.f * 0.3f + 0.25f, s[1] / 255.f * 0.3f + 0.3f, s[2] / 255.f * 0.25f + 0.3f};
-            }
-            const float v[11] = {wx, h, wz, 0.f, 1.f, 0.f, c.x, c.y, c.z,
+            const Vec3 c = procedural::terrainAlbedoAt(w, x, z);
+            // normal from central differences of the height field (world units), so slopes are lit as slopes
+            const auto hAt = [&](int xx, int zz) {
+                xx = std::clamp(xx, 0, gw - 1);
+                zz = std::clamp(zz, 0, gh - 1);
+                return w.heightmap[static_cast<std::size_t>(xx) + static_cast<std::size_t>(gw) * zz] * w.heightScale;
+            };
+            const float dx = w.sizeX / (gw - 1), dz = w.sizeZ / (gh - 1);
+            const float gx = (hAt(x + 1, z) - hAt(x - 1, z)) / (2.f * dx), gz = (hAt(x, z + 1) - hAt(x, z - 1)) / (2.f * dz);
+            const float il = 1.f / std::sqrt(gx * gx + 1.f + gz * gz);
+            const float v[11] = {wx, h, wz, -gx * il, il, -gz * il, c.x, c.y, c.z,
                                  x / static_cast<float>(gw - 1), z / static_cast<float>(gh - 1)};
             for (float f : v) md.vertices.push_back(f);
         }
@@ -443,10 +454,50 @@ scene::Node* attachGeneratedWorld(ToolHost& host, scene::Node* parent, const std
             }
         }
     };
+    // A house is several parts (walls, roof, glass, details, interior, door leaves) that the app gives
+    // their own material. The editor has no texture sets, so the facade / roof mean colour is baked
+    // into the vertex colours; every part becomes a child of one house node, which carries the
+    // placement. (Before this only the walls were attached: no roofs, no windows, no interior.)
+    auto placeHouses = [&](const std::vector<procedural::PlacedMesh>& v, const char* prefix, scene::Node* into,
+                           bool civic) {
+        int cap = 256;
+        for (const procedural::PlacedMesh& pm : v) {
+            if (cap-- <= 0) break;
+            const procedural::PlacedMesh& src = civic ? pm : w.houseOf(pm);
+            const Vec3 wallTint = civic ? Vec3{1.f, 1.f, 1.f}
+                                        : procedural::facadeAverageColor(static_cast<procedural::FacadeMaterial>(src.facade));
+            const Vec3 roofTint = civic ? Vec3{1.f, 1.f, 1.f}
+                                        : procedural::roofAverageColor(static_cast<procedural::RoofMaterial>(src.roofMaterial));
+            scene::Node* hn = &(into ? into : wnode)->createChild(std::string(prefix) + "_" + std::to_string(attached));
+            hn->translation = pm.position;
+            hn->rotation = fuhgl::math::fromEuler(pm.rotY, 0.f, 0.f);
+            hn->scale = Vec3{pm.scale, pm.scale, pm.scale};
+            struct Part { const char* name; const MeshData* md; Vec3 tint; };
+            const Part parts[] = {{"walls", &src.mesh, wallTint},
+                                  {"roof", &src.roofMesh, roofTint},
+                                  {"details", &src.detailMesh, Vec3{1.f, 1.f, 1.f}},
+                                  {"glass", &src.glassMesh, Vec3{1.f, 1.f, 1.f}},
+                                  {"interior", &src.interiorMesh, Vec3{1.f, 1.f, 1.f}},
+                                  {"doors", &src.doorMesh, Vec3{1.f, 1.f, 1.f}}};
+            int made = 0;
+            for (const Part& part : parts) {
+                if (part.md->vertexCount() == 0) continue;
+                MeshData md = *part.md;
+                for (std::size_t i = 0; i < md.vertexCount(); ++i) {
+                    float* c = &md.vertices[i * MeshData::kFloatsPerVertex + 6];
+                    c[0] *= part.tint.x * pm.tint.x; c[1] *= part.tint.y * pm.tint.y; c[2] *= part.tint.z * pm.tint.z;
+                }
+                if (attachMeshData(host, part.name, md, hn, Vec3{0.f, 0.f, 0.f})) ++made;
+            }
+            if (made) ++attached;
+        }
+    };
     placeAll(w.trees, "tree");
     placeAll(w.bushes, "bush");
     placeAll(w.rocks, "rock");
-    placeAll(w.buildings, "house");
+    placeHouses(w.buildings, "house", nullptr, false);
+    placeHouses(w.landmarks, "landmark", nullptr, true);
+    if (w.cityWalls.vertexCount() && attachMeshData(host, base + "_citywall", w.cityWalls, wnode, Vec3{0.f, 0.f, 0.f})) ++attached;
     // world mode: every city under its own node at the city origin (city-local meshes)
     for (std::size_t ci = 0; ci < w.cities.size(); ++ci) {
         const procedural::PlacedCity& c = w.cities[ci];
@@ -456,7 +507,9 @@ scene::Node* attachGeneratedWorld(ToolHost& host, scene::Node* parent, const std
         if (c.ground.vertexCount() && attachMeshData(host, cn + "_ground", c.ground, cnode, Vec3{0.f, 0.f, 0.f})) ++attached;
         if (c.roads.vertexCount() && attachMeshData(host, cn + "_roads", c.roads, cnode, Vec3{0.f, 0.02f, 0.f})) ++attached;
         if (c.pavements.vertexCount() && attachMeshData(host, cn + "_pavements", c.pavements, cnode, Vec3{0.f, 0.01f, 0.f})) ++attached;
-        placeAll(c.buildings, "cityhouse", cnode);
+        placeHouses(c.buildings, "cityhouse", cnode, false);
+        placeHouses(c.landmarks, "citylandmark", cnode, true);
+        if (c.walls.vertexCount() && attachMeshData(host, cn + "_wall", c.walls, cnode, Vec3{0.f, 0.f, 0.f})) ++attached;
         placeAll(c.bushes, "citybush", cnode);
     }
     if (w.mode == procedural::WorldGenParams::Mode::City) {
@@ -764,6 +817,42 @@ bool isNonWorldArg(const std::string& k) {
     for (const char* n : kNon)
         if (k == n) return true;
     return false;
+}
+
+io::Json tSimInit(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.simulation) {
+        if (err) *err = "no simulation in host (this host does not offer one)";
+        return jsonNull();
+    }
+    std::shared_ptr<const procedural::GeneratedWorld> world;
+    std::string source;
+    if (a.contains("world")) {
+        source = argStr(a, "world");
+        world = host.worldLookup ? host.worldLookup(source) : nullptr;
+        if (!world) {
+            if (err) *err = "no published world named '" + source + "' (make one with procedural_worldgen attach:true, or leave out `world` to generate here)";
+            return jsonNull();
+        }
+    } else {
+        const std::string mode = argStr(a, "mode", "landscape");
+        if (mode != "landscape" && mode != "world") {
+            if (err) *err = "unknown mode: " + mode + " (landscape|world: the simulation needs landscape maps)";
+            return jsonNull();
+        }
+        procedural::WorldGenParams p;
+        if (!worldParamsFromArgs(a, mode, p, err)) return jsonNull();
+        world = std::make_shared<procedural::GeneratedWorld>(procedural::generateWorld(p, nullptr));
+        source = "generated (" + mode + ", seed " + std::to_string(p.seed) + ")";
+    }
+    if (!host.simulation->init(*world)) {
+        if (err) *err = "this world has no landscape maps to simulate";
+        return jsonNull();
+    }
+    const world::SimStats s = host.simulation->stats();
+    return payload({{"started", jsonBool(true)}, {"source", jsonString(source)},
+                    {"gridW", jsonNumber(host.simulation->width())}, {"gridH", jsonNumber(host.simulation->height())},
+                    {"cells", jsonNumber(s.cells)}, {"waterCells", jsonNumber(s.waterCells)},
+                    {"hash", jsonNumber(static_cast<double>(host.simulation->hash()))}});
 }
 
 io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err) {

@@ -171,6 +171,7 @@ add_library(fuhglgraphics STATIC
     src/procedural/modern_props.cpp
     src/procedural/asset_catalog.cpp
     src/procedural/roadgen.cpp
+    src/procedural/terrain_palette.cpp
     src/procedural/bridgegen.cpp
     src/procedural/clutter.cpp
     src/procedural/lifegen.cpp

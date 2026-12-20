@@ -210,6 +210,18 @@ void EditorApp::buildUi() {
         assets_->selected.onChanged().connect([this] { previewAsset(assets_->selected.get()); });
         preview_ = &page.add<ui::Image>();
         preview_->sizeHint.prefH = static_cast<float>(AssetThumbnailer::kSize);
+        auto& texBar = page.add<ui::Container>(); // selected image -> texture of the selected mesh
+        texBar.sizeHint.prefH = 22.f;
+        texBar.setLayout(std::make_unique<ui::HBoxLayout>());
+        auto& useTex = texBar.add<ui::Button>();
+        useTex.text.set("As texture");
+        useTex.clicked.connect([this] { actionUseSelectedImage(false); });
+        auto& useNormal = texBar.add<ui::Button>();
+        useNormal.text.set("As normal map");
+        useNormal.clicked.connect([this] { actionUseSelectedImage(true); });
+        auto& noTex = texBar.add<ui::Button>();
+        noTex.text.set("No texture");
+        noTex.clicked.connect([this] { actionSetTexture(doc_.editor().selectedPath(), materialEntry_, false, ""); });
     }
     {
         auto& page = rightTabs_->addPage<ui::Container>("Animation");
@@ -541,6 +553,7 @@ int EditorApp::dropFiles(const std::vector<std::string>& paths) {
     };
     int handled = 0;
     bool opened = false;
+    bool imageDropped = false;
     for (const std::string& p : paths) {
         if (endsWith(p, ".fasset")) {
             if (opened) continue; // one scene per drop
@@ -550,6 +563,11 @@ int EditorApp::dropFiles(const std::vector<std::string>& paths) {
             if (actionImportGltf(p)) ++handled;
         } else if (endsWith(p, ".fgasset")) {
             if (actionAddGenerated(p)) ++handled;
+        } else if (endsWith(p, ".png") || endsWith(p, ".jpg") || endsWith(p, ".jpeg")) {
+            if (!imageDropped) { // the first image becomes the texture of the selected mesh
+                imageDropped = true;
+                if (actionSetTexture(doc_.editor().selectedPath(), materialEntry_, false, p)) ++handled;
+            }
         } else {
             logMessage("drop: unsupported file " + p);
         }
@@ -922,6 +940,12 @@ void EditorApp::rebuildInspector(scene::Node* n, const std::string& path) {
             g.addVec3("m.emis", "Emissive (glow)", em, [this, path](const float* v) {
                 actionSetMaterial(path, materialEntry_, nullptr, nullptr, nullptr, nullptr, v);
             });
+            if (me.material == nullptr) { // imported glTF materials keep their own textures
+                g.addString("m.tex", "Texture file", me.albedoTexturePath,
+                            [this, path](const std::string& v) { actionSetTexture(path, materialEntry_, false, v); });
+                g.addString("m.ntex", "Normal map file", me.normalMapPath,
+                            [this, path](const std::string& v) { actionSetTexture(path, materialEntry_, true, v); });
+            }
         }
     }
 }
@@ -954,6 +978,52 @@ bool EditorApp::actionSetMaterial(const std::string& path, int entry, const floa
         &err);
     if (!ok) logMessage("material edit failed: " + err);
     return ok;
+}
+
+bool EditorApp::actionSetTexture(const std::string& path, int entry, bool normalMap, const std::string& file) {
+    scene::Node* n = command::findNodeByPath(doc_.scene(), path);
+    scene::MeshComponent* mc = n ? n->find<scene::MeshComponent>() : nullptr;
+    if (!mc || entry < 0 || static_cast<std::size_t>(entry) >= mc->meshes.size()) {
+        logMessage("texture: select a node with a mesh first");
+        return false;
+    }
+    std::string f = file;
+    while (!f.empty() && f.back() == ' ') f.pop_back();
+    while (!f.empty() && f.front() == ' ') f.erase(f.begin());
+    if (f == "none") f.clear();
+    std::string err;
+    const fuhgl::Texture* tex = nullptr;
+    if (!f.empty()) {
+        tex = doc_.resolveTexture(f, &err);
+        if (!tex) {
+            logMessage("texture failed: " + err);
+            if (inspector_ && inspector_->has(normalMap ? "m.ntex" : "m.tex")) { // show the value that is really set
+                const scene::MeshEntry& me = mc->meshes[static_cast<std::size_t>(entry)];
+                inspector_->setString(normalMap ? "m.ntex" : "m.tex", normalMap ? me.normalMapPath : me.albedoTexturePath);
+            }
+            return false;
+        }
+    }
+    const bool ok = doc_.editor().executeCommand(
+        std::make_unique<command::SetTextureCommand>(doc_.scene(), n, static_cast<std::size_t>(entry),
+                                                     normalMap ? command::TextureSlot::NormalMap : command::TextureSlot::Albedo, f, tex),
+        &err);
+    if (!ok) logMessage("texture failed: " + err);
+    return ok;
+}
+
+bool EditorApp::actionUseSelectedImage(bool normalMap) {
+    const int i = assets_ ? assets_->selected.get() : -1;
+    const std::string p = assetPath(i);
+    std::string lower = p;
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const bool isImage = lower.size() > 4 && (lower.rfind(".png") == lower.size() - 4 || lower.rfind(".jpg") == lower.size() - 4 ||
+                                              lower.rfind(".jpeg") == lower.size() - 5);
+    if (!isImage) {
+        logMessage("texture: select a PNG or JPG file in the list first");
+        return false;
+    }
+    return actionSetTexture(doc_.editor().selectedPath(), materialEntry_, normalMap, p);
 }
 
 bool EditorApp::actionMaterialPreset(const std::string& path, int entry, int preset) {
@@ -994,6 +1064,10 @@ void EditorApp::refreshInspectorValues(scene::Node* n) {
             g.setFloat("m.rough", me.roughness);
             g.setFloat("m.ao", me.ao);
             g.setVec3("m.emis", em);
+            if (g.has("m.tex")) {
+                g.setString("m.tex", me.albedoTexturePath);
+                g.setString("m.ntex", me.normalMapPath);
+            }
         }
     }
     if (auto* lc = n->find<scene::LightComponent>()) {
@@ -1090,7 +1164,7 @@ void EditorApp::frame(float dt) {
     frame.effects.applyTo(*renderer_);
     if (frame.weather) renderer_->skyTime += dt; // clouds drift while the scene has a weather node
     renderer_->render(frame.view, &frame.materialIds, &frame.castShadow, nullptr, nullptr, &frame.decals, frame.water,
-                      &frame.skins, &frame.subsurface, frame.weather);
+                      &frame.skins, &frame.subsurface, frame.weather, &frame.simTint); // items added after the scene fill have no tint entry
 }
 
 void EditorApp::present() {

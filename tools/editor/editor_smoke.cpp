@@ -323,6 +323,81 @@ int main() {
             if (app.assetList().items[i] == "smoke.fasset") found = static_cast<int>(i);
         EXPECT(found >= 0);
     }
+    // --- textures: Inspector rows, Assets buttons, image drop; one undo step each; saved with the scene ---
+    {
+        app.actionOpen(file);
+        frames(app);
+        const std::string png = (dir / "sub" / "tex.png").string();
+        app.selectNode("box");
+        frames(app);
+        scene::Node* boxNode = command::findNodeByPath(doc.scene(), "box");
+        scene::MeshComponent* boxMc = boxNode ? boxNode->find<scene::MeshComponent>() : nullptr;
+        EXPECT(boxMc && !boxMc->meshes.empty() && boxMc->meshes[0].material == nullptr);
+        if (boxMc && !boxMc->meshes.empty()) {
+            scene::MeshEntry& me = boxMc->meshes[0];
+            const std::size_t d0 = doc.editor().commands().depth();
+            EXPECT(app.actionSetTexture("box", 0, false, png));
+            EXPECT(me.albedoTexture != nullptr && me.albedoTexturePath == png);
+            EXPECT(doc.editor().commands().depth() == d0 + 1);
+            EXPECT(app.actionSetTexture("box", 0, true, png));
+            EXPECT(me.normalMap != nullptr && me.normalMapPath == png);
+            frames(app);
+            // a bad file is refused: nothing changes, no undo step
+            const std::size_t d1 = doc.editor().commands().depth();
+            EXPECT(!app.actionSetTexture("box", 0, false, (dir / "no_such.png").string()));
+            EXPECT(me.albedoTexturePath == png && doc.editor().commands().depth() == d1);
+            // undo / redo
+            app.actionUndo();
+            EXPECT(me.normalMap == nullptr && me.normalMapPath.empty() && me.albedoTexture != nullptr);
+            app.actionRedo();
+            EXPECT(me.normalMap != nullptr);
+            // saved with the scene and loaded again with the textures
+            const std::string texFile = (dir / "tex_scene.fasset").string();
+            EXPECT(app.actionSaveAs(texFile));
+            app.actionNew();
+            frames(app);
+            EXPECT(app.actionOpen(texFile));
+            frames(app);
+            scene::Node* b2 = command::findNodeByPath(doc.scene(), "box");
+            scene::MeshComponent* m2 = b2 ? b2->find<scene::MeshComponent>() : nullptr;
+            EXPECT(m2 && !m2->meshes.empty() && m2->meshes[0].albedoTexture != nullptr && m2->meshes[0].albedoTexturePath == png &&
+                   m2->meshes[0].normalMap != nullptr);
+            // "none" removes it again
+            EXPECT(app.actionSetTexture("box", 0, false, "none"));
+            EXPECT(m2->meshes[0].albedoTexture == nullptr && m2->meshes[0].albedoTexturePath.empty());
+            EXPECT(app.actionSetTexture("box", 0, true, ""));
+            EXPECT(m2->meshes[0].normalMap == nullptr);
+            // Assets tab: "As texture" uses the image selected in the list
+            app.browseTo((dir / "sub").string());
+            app.refreshAssets();
+            int iImg = -1;
+            for (std::size_t i = 0; i < app.assetList().items.size(); ++i)
+                if (app.assetList().items[i] == "tex.png") iImg = static_cast<int>(i);
+            EXPECT(iImg >= 0);
+            app.selectNode("box");
+            app.assetList().selected.set(iImg);
+            app.previewAsset(iImg);
+            EXPECT(app.actionUseSelectedImage(false));
+            EXPECT(m2->meshes[0].albedoTexture != nullptr);
+            EXPECT(app.actionUseSelectedImage(true));
+            EXPECT(m2->meshes[0].normalMap != nullptr);
+            app.actionUndo();
+            app.actionUndo();
+            EXPECT(m2->meshes[0].albedoTexture == nullptr && m2->meshes[0].normalMap == nullptr);
+            // dropping an image on the window textures the selected mesh
+            EXPECT(app.dropFiles({png}) == 1);
+            EXPECT(m2->meshes[0].albedoTexture != nullptr);
+            app.actionUndo();
+            EXPECT(m2->meshes[0].albedoTexture == nullptr);
+            // imported material: refused (its textures come from the source asset)
+            static const fuhgl::render::Material kMat;
+            m2->meshes[0].material = &kMat;
+            EXPECT(!app.actionSetTexture("box", 0, false, png));
+            m2->meshes[0].material = nullptr;
+        }
+        app.browseTo(dir.string());
+        app.refreshAssets();
+    }
     // --- .fgasset files: listed, thumbnail, double click / drop adds one undoable group node ---
     {
         app.actionNew();
@@ -461,6 +536,29 @@ int main() {
         app.setLanguage(ui::Language::English);
         EXPECT(wp.weatherRemove() && doc.weatherSystem() == nullptr);
         frames(app, 3);
+        // live simulation: refuses before Start, starts paused on the generated world, steps and runs
+        EXPECT(!wp.simPlay(true) && !wp.simStep(1) && !wp.simIgnite());
+        EXPECT(wp.simStart() && wp.simReady() && !wp.simPlaying());
+        EXPECT(doc.simulation().width() > 0 && doc.simulation().stepCount() == 0);
+        frames(app, 3);
+        EXPECT(doc.simulation().stepCount() == 0); // paused: frames do not advance it
+        EXPECT(wp.simStep(4) && doc.simulation().stepCount() == 4);
+        EXPECT(wp.simPlay(true) && wp.simPlaying());
+        wp.setSimSpeed(50.f);
+        frames(app, 5);
+        const std::uint64_t ran = doc.simulation().stepCount();
+        EXPECT(ran > 4);
+        EXPECT(wp.simPlay(false));
+        frames(app, 3);
+        EXPECT(doc.simulation().stepCount() == ran);
+        wp.simIgnite(); // may find nothing on a wet world; must not crash either way
+        wp.setSimSpeed(1000.f);
+        EXPECT(wp.simSpeed() <= 200.f);
+        // New resets the document: the live view notices the empty grid and lets go
+        app.actionNew();
+        frames(app, 3);
+        EXPECT(!wp.simReady() && doc.simulation().width() == 0);
+        EXPECT(!wp.simStart()); // no generated world any more
         app.actionNew();
         frames(app, 2);
         EXPECT(!wp.lifeActive()); // the world is gone, so is its life
@@ -608,6 +706,29 @@ int main() {
         frames(app);
         app.actionNew();
         frames(app, 2);
+    }
+    // --- simulation in the editor host: starts empty, sim_init builds it, a new document resets it ----------
+    {
+        app.actionNew();
+        frames(app);
+        auto call = [&](const char* tool, const char* args, std::string* err) {
+            fuhglgraphics::io::Json a;
+            fuhglgraphics::io::parseJson(args, a);
+            fuhglgraphics::mcp::ToolHost host = doc.makeToolHost();
+            return fuhglgraphics::mcp::callTool(tool, a, host, err);
+        };
+        std::string err;
+        EXPECT(call("sim_stats", "{}", &err).isNull() && err.find("sim_init") != std::string::npos);
+        EXPECT(call("sim_init", "{\"seed\":3,\"worldSize\":60}", &err).isObject());
+        EXPECT(doc.simulation().width() > 0);
+        fuhglgraphics::io::Json st = call("sim_stats", "{}", &err);
+        EXPECT(st.isObject() && st.at("cells").asNumber() > 0);
+        EXPECT(call("sim_step", "{\"steps\":3}", &err).isObject());
+        EXPECT(call("weather_get", "{}", &err).isNull()); // no Weather node in a new scene: says how to get one
+        EXPECT(err.find("Weather node") != std::string::npos);
+        app.actionNew();
+        frames(app);
+        EXPECT(doc.simulation().width() == 0); // the new document starts without a simulation grid
     }
     // --- animation tab: import the fixture glb (clip "spin" rotates node "quad"), play, pause, stop ---
     {

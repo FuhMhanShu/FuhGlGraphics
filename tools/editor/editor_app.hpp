@@ -86,7 +86,8 @@ public:
     /// Entry `index`: folder -> enter it, .fasset -> open, glTF -> import, image -> no-op (false).
     bool openAsset(int index);
     /// @brief Files dropped onto the window (Window::setDropCallback): the first .fasset is opened,
-    /// every .glb/.gltf is imported under the selection, other types are ignored (logged).
+    /// every .glb/.gltf is imported under the selection, the first .png/.jpg becomes the albedo texture of the selected
+    /// mesh, other types are ignored (logged).
     /// @return the number of files that were opened or imported
     int dropFiles(const std::vector<std::string>& paths);
     /// Shows the thumbnail of entry `index` in the preview (nullptr texture for folders/unsupported).
@@ -126,6 +127,12 @@ public:
     /// Applies a material preset (index into `materialPresetNames()`, 0 = "Preset..." does nothing).
     bool actionMaterialPreset(const std::string& path, int entry, int preset);
     static const std::vector<std::string>& materialPresetNames();
+    /// Sets the albedo texture (`normalMap == false`) or normal map of mesh entry `entry` of the node at `path` from an
+    /// image file (PNG/JPEG) as ONE undoable command (the same `SetTextureCommand` as the MCP `scene_set_texture`).
+    /// An empty file name or "none" removes the texture. False + log line when the file cannot be loaded.
+    bool actionSetTexture(const std::string& path, int entry, bool normalMap, const std::string& file);
+    /// Assets tab buttons: applies the selected image of the asset list to the selected node's current mesh entry.
+    bool actionUseSelectedImage(bool normalMap);
     int materialEntry() const { return materialEntry_; }
     void setMaterialEntry(int entry);
     bool actionExportGlb(const std::string& path);

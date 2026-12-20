@@ -309,6 +309,7 @@ io::Json tProceduralSdf(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tProceduralCreature(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tProceduralWorldgen(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tWorldSpawnLife(const io::Json& a, ToolHost& host, std::string* err);
+io::Json tSimInit(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tAssetCatalog(const io::Json& a, ToolHost& host, std::string* err);
 io::Json tAssetGenerate(const io::Json& a, ToolHost& host, std::string* err);
 

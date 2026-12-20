@@ -504,12 +504,16 @@ void testInteriorModes() {
             topY = std::max(topY, hm.interior.vertices[i * 11 + 1]);
         CHECK(topY > 5.f * p.floorHeight);
     }
-    // tiny footprints fall back to the hollow shell (no room fits)
+    // footprints without a walkable room (< 1.9 m) fall back to the hollow shell ...
     p.style = HouseStyle::Village;
     p.floors = 1;
-    p.width = 2.4f; p.depth = 2.4f;
+    p.width = 1.6f; p.depth = 1.6f;
     hm = gen.generate(p);
     CHECK(!hm.spec.hasInterior);
+    // ... but a small cabin is already a walkable single room with a front door
+    p.width = 2.0f; p.depth = 2.0f;
+    hm = gen.generate(p);
+    CHECK(hm.spec.hasInterior && hm.spec.roomCount == 1 && hm.spec.doorCount >= 1);
     // stairwell: upper-floor slab keeps the opening -> the interior mesh has geometry above
     // floor 0 in the stair room; just check the interior mesh spans multiple floors
     p.width = 7.f; p.depth = 5.5f; p.floors = 3;
@@ -519,6 +523,125 @@ void testInteriorModes() {
     for (std::size_t i = 0; i < hm.interior.vertexCount(); ++i)
         maxY = std::max(maxY, hm.interior.vertices[i * 11 + 1]);
     CHECK(maxY > 2.f * p.floorHeight); // slabs/stairs reach the upper floors
+}
+
+// Every house is walkable: an exterior door, and every room reachable from the hall through the doors
+// (over all styles and sizes down to a small cabin).
+void testWalkable() {
+    HouseGenerator gen;
+    int houses = 0;
+    for (int st = 0; st < 3; ++st)
+        for (float size : {2.0f, 2.6f, 3.5f, 5.f, 7.5f})
+            for (unsigned seed = 1; seed <= 4; ++seed) {
+                HouseGenerator::Params p;
+                p.style = static_cast<HouseStyle>(st);
+                p.width = size;
+                p.depth = size * 0.85f + 0.2f;
+                p.floors = st == 2 ? 4 : 1 + static_cast<int>(seed % 2);
+                p.seed = seed;
+                const HouseMesh hm = gen.generate(p);
+                ++houses;
+                CHECK(hm.spec.hasInterior);
+                const Floorplan& fp = hm.floorplan;
+                bool ext = false;
+                for (const PlanDoor& d : fp.doors) ext = ext || d.exterior;
+                CHECK(ext);
+                CHECK(fp.hallRoom >= 0);
+                std::vector<char> seen(fp.rooms.size(), 0);
+                std::vector<int> todo{fp.hallRoom};
+                if (fp.hallRoom >= 0) seen[static_cast<std::size_t>(fp.hallRoom)] = 1;
+                while (!todo.empty()) {
+                    const int r = todo.back();
+                    todo.pop_back();
+                    for (const PlanDoor& d : fp.doors) {
+                        if (d.exterior) continue;
+                        const int o = d.roomA == r ? d.roomB : d.roomB == r ? d.roomA : -1;
+                        if (o >= 0 && !seen[static_cast<std::size_t>(o)]) { seen[static_cast<std::size_t>(o)] = 1; todo.push_back(o); }
+                    }
+                }
+                for (char c : seen) CHECK(c);
+            }
+    CHECK(houses == 60);
+}
+
+// Roof variety: town houses of a normal climate also get the barn-style gambrel roof; its mesh rises to the
+// stated height and its gable ends are closed (the roof, walls and trim stay finite and non-empty).
+void testGambrelRoof() {
+    HouseGenerator gen;
+    int counts[5] = {0, 0, 0, 0, 0};
+    for (unsigned seed = 1; seed <= 120; ++seed) {
+        HouseGenerator::Params p = HouseGenerator::randomParams(HouseStyle::Town, 12.f, seed);
+        p.floors = 2;
+        const HouseMesh hm = gen.generate(p);
+        ++counts[static_cast<int>(hm.spec.roofType)];
+        if (hm.spec.roofType != RoofType::Gambrel) continue;
+        CHECK(hm.roof.vertexCount() > 0 && hm.roof.indices.size() % 3 == 0);
+        float top = 0.f;
+        for (std::size_t i = 0; i < hm.roof.vertexCount(); ++i) {
+            for (int c = 0; c < 11; ++c) CHECK(std::isfinite(hm.roof.vertices[i * 11 + c]));
+            top = std::max(top, hm.roof.vertices[i * 11 + 1]);
+        }
+        CHECK(top > hm.spec.wallHeight + 0.8f * hm.spec.roofHeight);
+        CHECK(top < hm.spec.wallHeight + hm.spec.roofHeight + 0.5f);
+    }
+    CHECK(counts[static_cast<int>(RoofType::Gambrel)] > 0);
+    CHECK(counts[static_cast<int>(RoofType::Gable)] > 0 && counts[static_cast<int>(RoofType::Hipped)] > 0);
+}
+
+// Slots + fit-out switches: furniture slots are recorded whether or not the pieces are placed, doors and
+// windows can be left as bare openings, and the builders produce the parts for a later fit.
+void testSlotsAndFitOut() {
+    HouseGenerator gen;
+    HouseGenerator::Params p;
+    p.style = HouseStyle::Town;
+    p.width = 8.f; p.depth = 6.5f; p.floors = 2; p.seed = 12u;
+    const HouseMesh full = gen.generate(p);
+    CHECK(!full.floorplan.furniture.empty());
+    for (const FurnitureSlot& s : full.floorplan.furniture) {
+        CHECK(s.placed);
+        const PlanRoom& r = full.floorplan.rooms[static_cast<std::size_t>(s.room)];
+        CHECK(s.x > r.x0 - 0.01f && s.x < r.x1 + 0.01f && s.z > r.z0 - 0.01f && s.z < r.z1 + 0.01f);
+        CHECK(s.floor >= 0 && s.floor < p.floors && std::fabs(s.y - s.floor * p.floorHeight) < 1e-4f);
+        CHECK(s.halfX > 0.f && s.halfZ > 0.f);
+    }
+    // empty house: same openings and slots, no furniture / frames / leaves / glass in the meshes
+    HouseGenerator::Params q = p;
+    q.furnish = false; q.fitDoors = false; q.fitWindows = false;
+    const HouseMesh bare = gen.generate(q);
+    CHECK(bare.spec.doorCount == full.spec.doorCount && bare.spec.windowCount == full.spec.windowCount);
+    CHECK(bare.spec.furniture == 0 && full.spec.furniture > 0);
+    CHECK(bare.floorplan.furniture.size() == full.floorplan.furniture.size());
+    for (std::size_t i = 0; i < bare.floorplan.furniture.size(); ++i) {
+        const FurnitureSlot& a = bare.floorplan.furniture[i];
+        const FurnitureSlot& b = full.floorplan.furniture[i];
+        CHECK(!a.placed && a.kind == b.kind && a.room == b.room && a.x == b.x && a.z == b.z && a.rotY == b.rotY);
+    }
+    CHECK(bare.doors.vertexCount() == 0 && bare.glass.vertexCount() < full.glass.vertexCount());
+    CHECK(full.doors.vertexCount() > 0 && full.glass.vertexCount() > 0);
+    CHECK(bare.interior.vertexCount() < full.interior.vertexCount());
+    CHECK(bare.details.vertexCount() < full.details.vertexCount());
+    // the parts for a later fit-out: every opening, every slot
+    fuhgl::render::MeshData det, doorLeaves, glass;
+    for (const PlanDoor& d : bare.floorplan.doors)
+        HouseGenerator::buildDoor(d, bare.spec.wallThickness, p.floorHeight, det, doorLeaves);
+    for (const PlanWindow& w : bare.floorplan.windows)
+        HouseGenerator::buildWindow(w, bare.spec.wallThickness, p.floorHeight, det, glass, true);
+    CHECK(det.vertexCount() > 0 && doorLeaves.vertexCount() > 0 && glass.vertexCount() > 0);
+    // all pieces are inside their stated footprint
+    for (int k = 0; k <= static_cast<int>(FurnitureKind::Toilet); ++k) {
+        const FurnitureKind kind = static_cast<FurnitureKind>(k);
+        const fuhgl::render::MeshData m = HouseGenerator::buildFurniture(kind);
+        const fuhgl::math::Vec2 he = HouseGenerator::furnitureHalfExtents(kind);
+        CHECK(m.vertexCount() > 0);
+        for (std::size_t i = 0; i < m.vertexCount(); ++i) {
+            CHECK(std::fabs(m.vertices[i * 11]) <= he.x + 0.02f);
+            CHECK(std::fabs(m.vertices[i * 11 + 2]) <= he.y + 0.02f);
+            CHECK(m.vertices[i * 11 + 1] >= -0.01f);
+        }
+    }
+    // determinism of the default path: the switches default to the old behaviour
+    const HouseMesh again = gen.generate(p);
+    CHECK(again.walls.vertices == full.walls.vertices && again.interior.vertices == full.interior.vertices);
 }
 
 } // namespace
@@ -703,4 +826,7 @@ void runProceduralHouseTests() {
     testEnvironmentMaterials();
     testMaterialTextureSets();
     testEraRules();
+    testWalkable();
+    testSlotsAndFitOut();
+    testGambrelRoof();
 }

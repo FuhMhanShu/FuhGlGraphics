@@ -27,6 +27,10 @@ namespace fuhglgraphics::scene {
 /// (entry is kept, mesh-less) when the spec is unknown — no GL context needed then.
 using MeshResolver = std::function<std::unique_ptr<fuhgl::render::Mesh>(const io::Json& meshSpec)>;
 
+/// @brief Turns a texture file reference (`MeshEntry::albedoTexturePath` / `normalMapPath`) into a GL texture owned
+/// by the caller (nullptr = not loadable; the path stays in the entry either way).
+using TextureResolver = std::function<const fuhgl::Texture*(const std::string& path)>;
+
 /// @brief Resolver for the built-in procedural shapes: {"shape":"box","halfExtents":[x,y,z],
 /// "color":[r,g,b]} and {"shape":"quad","halfSize":s,"color":[r,g,b]}. Creates a GL mesh —
 /// needs a current GL context. Unknown specs -> nullptr.
@@ -67,12 +71,12 @@ io::Json sceneToJson(const Scene& scene, const MeshSpecFn& specOf = {});
 /// Returns false + err on malformed input (bool + log convention).
 bool sceneFromJson(Scene& scene, const io::Json& j, const MeshResolver& resolveMesh,
                    std::vector<std::unique_ptr<fuhgl::render::Mesh>>& meshArena,
-                   std::string* err = nullptr);
+                   std::string* err = nullptr, const TextureResolver& resolveTexture = {});
 
 /// @brief saveScene/loadScene: file-level conveniences around sceneToJson/sceneFromJson.
 bool saveScene(const Scene& scene, const std::string& path, std::string* err = nullptr);
 bool loadScene(Scene& scene, const std::string& path, const MeshResolver& resolveMesh,
                std::vector<std::unique_ptr<fuhgl::render::Mesh>>& meshArena,
-               std::string* err = nullptr);
+               std::string* err = nullptr, const TextureResolver& resolveTexture = {});
 
 } // namespace fuhglgraphics::scene

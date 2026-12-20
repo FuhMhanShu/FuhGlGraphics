@@ -617,6 +617,19 @@ void testProceduralTools() {
     CHECK(r1.at("settlements").asNumber() >= 2);
     CHECK(r1.at("attachedNodes").asNumber() >= 10); // terrain + city parts + houses + trees
     CHECK(scene.root().childCount() == nodesBefore2 + 2);
+    {   // a placed house is a node with its parts as children (roof, glass, ...), not just the walls
+        std::function<int(const scene::Node&, const std::string&)> countNamed = [&](const scene::Node& n, const std::string& nm) {
+            int c = n.name() == nm ? 1 : 0;
+            for (const auto& ch : n.children()) c += countNamed(*ch, nm);
+            return c;
+        };
+        const scene::Node& worldRoot = *scene.root().children().back();
+        const int walls = countNamed(worldRoot, "walls"), roofs = countNamed(worldRoot, "roof");
+        CHECK(walls > 0);
+        CHECK(roofs == walls);                       // every house has its roof
+        CHECK(countNamed(worldRoot, "glass") > 0);   // and windows
+        CHECK(countNamed(worldRoot, "interior") > 0);
+    }
     r1 = mcp::callTool("procedural_worldgen", obj({{"mode", jsonString("galaxy")}}), host, &err);
     CHECK(r1.isNull());
     // phase 11: pipeline preview + stage report + world hash
@@ -759,6 +772,108 @@ void testWorldCommandTools() {
 
 // --- terrain tools (13f: query + undoable brush) ---------------------------------------------
 
+// sim_init + weather_advance: the hosts that offer a simulation object (stdio server, editor document) start
+// without a grid; the tools say so, sim_init builds it, the weather can be run without a renderer.
+void testSimInitAndWeatherAdvance() {
+    using fuhglgraphics::weather::WeatherSystem;
+    using fuhglgraphics::world::WorldSimulation;
+    scene::Scene scene;
+    std::string err;
+
+    mcp::ToolHost bare = makeHost(scene); // no simulation, no weather
+    CHECK(mcp::callTool("sim_init", obj({{"seed", jsonNumber(1)}}), bare, &err).isNull());
+    CHECK(err.find("no simulation in host") != std::string::npos);
+    CHECK(mcp::callTool("weather_advance", obj({{"seconds", jsonNumber(1)}}), bare, &err).isNull());
+    CHECK(err.find("no weather system") != std::string::npos);
+
+    WorldSimulation sim;
+    WeatherSystem weather(5u);
+    mcp::ToolHost host = makeHost(scene);
+    host.simulation = &sim;
+    host.weather = &weather;
+    CHECK(mcp::callTool("sim_stats", obj({}), host, &err).isNull()); // object bound, grid not started
+    CHECK(err.find("sim_init") != std::string::npos);
+    CHECK(mcp::callTool("sim_step", obj({{"steps", jsonNumber(1)}}), host, &err).isNull());
+    CHECK(mcp::callTool("sim_ignite", obj({{"x", jsonNumber(0)}, {"z", jsonNumber(0)}}), host, &err).isNull());
+
+    // unknown published world / bad mode are refused and start nothing
+    CHECK(mcp::callTool("sim_init", obj({{"world", jsonString("nowhere")}}), host, &err).isNull());
+    CHECK(err.find("nowhere") != std::string::npos);
+    CHECK(mcp::callTool("sim_init", obj({{"mode", jsonString("city")}}), host, &err).isNull());
+    CHECK(sim.width() == 0);
+
+    // generate here and start
+    io::Json r = mcp::callTool("sim_init", obj({{"seed", jsonNumber(3)}, {"worldSize", jsonNumber(60)}}), host, &err);
+    CHECK(r.isObject() && r.at("started").asBool());
+    CHECK(sim.width() > 0 && r.at("cells").asNumber() > 0);
+    const std::uint64_t h0 = sim.hash();
+    r = mcp::callTool("sim_stats", obj({}), host, &err);
+    CHECK(r.isObject() && r.at("steps").asNumber() == 0);
+    // same seed -> same grid (deterministic)
+    WorldSimulation sim2;
+    mcp::ToolHost host2 = makeHost(scene);
+    host2.simulation = &sim2;
+    CHECK(mcp::callTool("sim_init", obj({{"seed", jsonNumber(3)}, {"worldSize", jsonNumber(60)}}), host2, &err).isObject());
+    CHECK(sim2.hash() == h0);
+
+    // a published world can be used by name
+    auto pub = std::make_shared<fuhglgraphics::procedural::GeneratedWorld>(
+        fuhglgraphics::procedural::generateWorld([] {
+            fuhglgraphics::procedural::WorldGenParams p;
+            p.seed = 3;
+            p.worldSize = 60.f;
+            return p;
+        }(), nullptr));
+    host2.worldLookup = [pub](const std::string& n) -> std::shared_ptr<const fuhglgraphics::procedural::GeneratedWorld> {
+        return n == "world" ? pub : nullptr;
+    };
+    CHECK(mcp::callTool("sim_init", obj({{"world", jsonString("world")}}), host2, &err).isObject());
+    CHECK(sim2.width() > 0);
+
+    // weather without a renderer: set -> nothing arrives until time passes
+    CHECK(mcp::callTool("weather_set", obj({{"type", jsonString("rain")}}), host, &err).isObject());
+    r = mcp::callTool("weather_get", obj({}), host, &err);
+    CHECK(r.at("rainIntensity").asNumber() < 0.01);
+    CHECK(mcp::callTool("weather_advance", obj({{"seconds", jsonNumber(0)}}), host, &err).isNull());
+    CHECK(mcp::callTool("weather_advance", obj({{"seconds", jsonNumber(100000)}}), host, &err).isNull());
+    r = mcp::callTool("weather_advance", obj({{"seconds", jsonNumber(60)}}), host, &err);
+    CHECK(r.isObject() && r.at("rainIntensity").asNumber() > 0.3);
+    CHECK(r.at("targetType").asString() == "rain");
+
+    // sim_step advanceWeather: moisture rises under rain; without it the weather stays where it is
+    WeatherSystem still(5u);
+    WorldSimulation simStill;
+    mcp::ToolHost host3 = makeHost(scene);
+    host3.simulation = &simStill;
+    host3.weather = &still;
+    CHECK(mcp::callTool("sim_init", obj({{"seed", jsonNumber(3)}, {"worldSize", jsonNumber(60)}}), host3, &err).isObject());
+    CHECK(mcp::callTool("weather_set", obj({{"type", jsonString("rain")}}), host3, &err).isObject());
+    CHECK(mcp::callTool("sim_step", obj({{"steps", jsonNumber(40)}}), host3, &err).isObject());
+    CHECK(still.params().rainIntensity < 0.01f); // nobody ticked the weather
+    WeatherSystem live(5u);
+    WorldSimulation simLive;
+    mcp::ToolHost host4 = makeHost(scene);
+    host4.simulation = &simLive;
+    host4.weather = &live;
+    CHECK(mcp::callTool("sim_init", obj({{"seed", jsonNumber(3)}, {"worldSize", jsonNumber(60)}}), host4, &err).isObject());
+    CHECK(mcp::callTool("weather_set", obj({{"type", jsonString("rain")}}), host4, &err).isObject());
+    CHECK(mcp::callTool("sim_step", obj({{"steps", jsonNumber(200)}, {"advanceWeather", jsonBool(true)}}), host4, &err).isObject());
+    CHECK(live.params().rainIntensity > 0.3f);
+    CHECK(simLive.stats().meanSurfaceWet > simStill.stats().meanSurfaceWet);
+
+    // sim_load works on a host whose simulation has no grid yet
+    const std::string path = (std::filesystem::temp_directory_path() / "fuhgl_mcp_siminit.fgws").string();
+    CHECK(mcp::callTool("sim_save", obj({{"path", jsonString(path)}}), host4, &err).isObject());
+    WorldSimulation fresh;
+    WeatherSystem freshWeather(5u);
+    mcp::ToolHost host5 = makeHost(scene);
+    host5.simulation = &fresh;
+    host5.weather = &freshWeather;
+    CHECK(mcp::callTool("sim_load", obj({{"path", jsonString(path)}}), host5, &err).isObject());
+    CHECK(fresh.width() == simLive.width() && fresh.hash() == simLive.hash());
+    std::filesystem::remove(path);
+}
+
 void testTerrainTools() {
     scene::Scene scene;
     mcp::ToolHost host = makeHost(scene);
@@ -800,6 +915,98 @@ void testTerrainTools() {
                                                {"mode", jsonString("carve")}}), host, &err).isNull());
     CHECK(mcp::callTool("terrain_brush", obj({{"name", jsonString("ground")}, {"x", jsonNumber(100)},
                                                {"z", jsonNumber(100)}}), host, &err).isNull());
+}
+
+// --- textures: scene_set_texture (one undo step), file references saved with the scene ---------
+
+void testSceneTextureTool() {
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    fuhglgraphics::command::CommandStack stack;
+    host.commands = &stack;
+    std::string err;
+    scene::Node& box = scene.root().createChild("box");
+    box.attach<scene::MeshComponent>().addMesh(nullptr);
+    scene::Node& glb = scene.root().createChild("imported");
+    static const fuhgl::render::Material kImported;
+    glb.attach<scene::MeshComponent>().addMesh(nullptr).material = &kImported;
+
+    // a host without a texture resolver (no GL): the reference is stored, nothing is attached
+    io::Json r = mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"path", jsonString("brick.png")}}), host, &err);
+    CHECK(r.isObject() && r.at("path").asString() == "brick.png" && !r.at("attached").asBool());
+    scene::MeshEntry& e = box.find<scene::MeshComponent>()->meshes[0];
+    CHECK(e.albedoTexturePath == "brick.png" && e.albedoTexture == nullptr);
+    CHECK(stack.depth() == 1 && stack.log().back().command == "setTexture");
+
+    // with a resolver: the GL texture lands in the entry, the normal map is a second slot
+    static fuhgl::Texture texA, texN; // addresses only; never bound in this test
+    int loads = 0;
+    host.textureResolver = [&](const std::string& p, std::string* e2) -> const fuhgl::Texture* {
+        ++loads;
+        if (p.find("missing") != std::string::npos) { if (e2) *e2 = "cannot open image: " + p; return nullptr; }
+        return p.find("normal") != std::string::npos ? &texN : &texA;
+    };
+    r = mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"path", jsonString("wall.png")}}), host, &err);
+    CHECK(r.isObject() && r.at("attached").asBool());
+    CHECK(e.albedoTexture == &texA && e.albedoTexturePath == "wall.png");
+    r = mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"slot", jsonString("normal")}, {"path", jsonString("wall_normal.png")}}), host, &err);
+    CHECK(r.isObject() && e.normalMap == &texN && e.normalMapPath == "wall_normal.png");
+    CHECK(stack.depth() == 3);
+
+    // undo / redo restore both the reference and the pointer
+    CHECK(stack.undo());
+    CHECK(e.normalMap == nullptr && e.normalMapPath.empty() && e.albedoTexture == &texA);
+    CHECK(stack.undo());
+    CHECK(e.albedoTexturePath == "brick.png" && e.albedoTexture == nullptr);
+    CHECK(stack.redo() && e.albedoTexture == &texA);
+    CHECK(stack.redo() && e.normalMap == &texN && e.normalMapPath == "wall_normal.png");
+
+    // refused: unreadable file (nothing changes), bad slot, missing path, imported material, no mesh, bad index
+    const std::size_t d = stack.depth();
+    CHECK(mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"path", jsonString("missing.png")}}), host, &err).isNull());
+    CHECK(err.find("missing.png") != std::string::npos);
+    CHECK(mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"slot", jsonString("height")}, {"path", jsonString("a.png")}}), host, &err).isNull());
+    CHECK(mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}}), host, &err).isNull());
+    CHECK(mcp::callTool("scene_set_texture", obj({{"name", jsonString("imported")}, {"path", jsonString("a.png")}}), host, &err).isNull());
+    CHECK(err.find("imported material") != std::string::npos);
+    CHECK(mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"mesh", jsonNumber(3)}, {"path", jsonString("a.png")}}), host, &err).isNull());
+    CHECK(mcp::callTool("scene_set_texture", obj({{"name", jsonString("nope")}, {"path", jsonString("a.png")}}), host, &err).isNull());
+    CHECK(stack.depth() == d);
+
+    // scene_inspect shows the references
+    io::Json insp = mcp::callTool("scene_inspect", obj({{"name", jsonString("box")}}), host, &err);
+    CHECK(insp.isObject());
+    CHECK(io::writeJson(insp).find("wall.png") != std::string::npos);
+
+    // the references are part of the saved scene; loading resolves them again (a missing file keeps the path)
+    const io::Json saved = scene::sceneToJson(scene);
+    CHECK(io::writeJson(saved).find("albedoTexture") != std::string::npos);
+    scene::Scene back;
+    std::vector<std::unique_ptr<fuhgl::render::Mesh>> arena;
+    loads = 0;
+    CHECK(scene::sceneFromJson(back, saved, nullptr, arena, &err,
+                               [&](const std::string& p) -> const fuhgl::Texture* { ++loads; return p == "wall.png" ? &texA : nullptr; }));
+    CHECK(loads == 2); // wall.png and wall_normal.png
+    const scene::Node* nb = nullptr;
+    for (const auto& c : back.root().children())
+        if (c->name() == "box") nb = c.get();
+    const scene::MeshComponent* mb = nb ? nb->find<scene::MeshComponent>() : nullptr;
+    CHECK(mb && !mb->meshes.empty() && mb->meshes[0].albedoTexturePath == "wall.png" && mb->meshes[0].albedoTexture == &texA);
+    CHECK(mb && mb->meshes[0].normalMapPath == "wall_normal.png" && mb->meshes[0].normalMap == nullptr);
+
+    // "none" removes the texture; replay record round trip
+    r = mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"path", jsonString("none")}}), host, &err);
+    CHECK(r.isObject() && e.albedoTexturePath.empty() && e.albedoTexture == nullptr);
+    {
+        fuhglgraphics::command::SetTextureCommand c(scene, &box, 0, fuhglgraphics::command::TextureSlot::NormalMap, "x.png", &texN);
+        io::Json rec;
+        CHECK(c.toJson(rec) && rec.at("slot").asString() == "normal" && rec.at("texture").asString() == "x.png");
+        std::unique_ptr<fuhglgraphics::command::Command> again = fuhglgraphics::command::createSceneCommand(scene, rec, &err);
+        CHECK(again != nullptr && again->execute(&err));
+        CHECK(e.normalMapPath == "x.png" && e.normalMap == nullptr); // replay has no GL: reference only
+        again->undo();
+        CHECK(e.normalMapPath == "wall_normal.png" || e.normalMapPath.empty());
+    }
 }
 
 // --- material + per-node effect tools (13g: undoable over the command seam) -----------------
@@ -1303,6 +1510,8 @@ void runMcpTests() {
     testCommandBackedSceneTools();
     testSimWeatherTools();
     testWorldCommandTools();
+    testSimInitAndWeatherAdvance();
+    testSceneTextureTool();
     testTerrainTools();
     testMaterialEffectTools();
     testRenderTools();

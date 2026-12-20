@@ -14,6 +14,7 @@
 #include <fuhglgraphics/io/gltf.hpp>
 #include <fuhglgraphics/mcp/tool_catalog.hpp>
 #include <fuhglgraphics/scene/scene.hpp>
+#include <fuhglgraphics/world/simulation.hpp>
 
 #include <cstdint>
 #include <map>
@@ -94,6 +95,8 @@ public:
     const std::string& lastWorldNode() const { return lastWorld_; }
     /// @brief The first WeatherComponent's system in the scene (pre-order); nullptr when the scene has none.
     weather::WeatherSystem* weatherSystem();
+    /// @brief The document's world simulation (grid empty until `sim_init` or `sim_load` ran).
+    world::WorldSimulation& simulation() { return simulation_; }
 
     water::WaterSurface* activeWater() const { return activeWater_; }
     void setActiveWater(water::WaterSurface* w) { activeWater_ = w; }
@@ -120,6 +123,10 @@ public:
     void bindPickData();
 
     std::vector<std::unique_ptr<fuhgl::render::Mesh>>& meshArena() { return meshArena_; }
+    /// @brief Loads an image file (PNG/JPEG) as a GL texture, cached by path for the life of the document (undo/redo and
+    /// saved scenes keep pointing at it). nullptr + `err` when the file cannot be read or decoded.
+    /// Needs a current GL context.
+    const fuhgl::Texture* resolveTexture(const std::string& path, std::string* err = nullptr);
     std::vector<std::unique_ptr<fuhgl::render::MeshData>>& meshDataArena() { return meshDataArena_; }
     std::vector<std::unique_ptr<io::GltfGpuResources>>& gltfResources() { return gltfResources_; }
 
@@ -131,6 +138,7 @@ private:
     scene::Scene scene_;
     command::SceneEditor editor_; ///< bound to scene_ (declared after it)
     std::vector<std::unique_ptr<fuhgl::render::Mesh>> meshArena_;
+    std::map<std::string, std::unique_ptr<fuhgl::Texture>> textures_; ///< image files loaded by resolveTexture
     std::vector<std::unique_ptr<fuhgl::render::MeshData>> meshDataArena_;
     std::vector<std::unique_ptr<io::GltfGpuResources>> gltfResources_;
     struct RestTrs {
@@ -148,6 +156,7 @@ private:
     std::string lastShapeError_;
     std::map<std::string, std::shared_ptr<const procedural::GeneratedWorld>> worlds_;
     std::string lastWorld_;
+    world::WorldSimulation simulation_; ///< started by `sim_init`; reset with the document
     std::uint64_t external_ = 0;
     std::uint64_t savedRevision_ = 0;
     std::uint64_t base_ = 0;       ///< revision offset kept across newDocument()/open() (monotonic)

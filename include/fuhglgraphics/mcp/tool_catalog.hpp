@@ -66,6 +66,9 @@ struct ToolHost {
     std::vector<std::string> selection;
     /// @brief Shape-spec -> GL mesh (like scene::defaultShapeResolver); empty = data-only.
     scene::MeshResolver meshResolver;
+    /// @brief Image file -> GL texture owned by the host (`scene_set_texture`); returns nullptr + `err` when the file
+    /// cannot be read or decoded (PNG/JPEG). Empty = data-only: the tool stores the file reference only.
+    std::function<const fuhgl::Texture*(const std::string& path, std::string* err)> textureResolver;
     /// @brief MeshData -> GL mesh (procedural attach); empty = data-only.
     std::function<std::unique_ptr<fuhgl::render::Mesh>(const fuhgl::render::MeshData&)> meshDataResolver;
     /// @brief Creates the water grid mesh (needs a current GL context); empty = unsupported.

@@ -280,7 +280,7 @@ scene_add_light    {"type":"point","name":"lamp","translation":[-2,1.8,1],"color
 ```
 
 ```
-LLM / user ──► MCP client ──► fuhglgraphics_mcp_server   (JSON-RPC 2.0 over stdio, 54 tools)
+LLM / user ──► MCP client ──► fuhglgraphics_mcp_server   (JSON-RPC 2.0 over stdio, 57 tools)
                                     ↓
                               mcp::callTool
                                     ↓

@@ -8,6 +8,7 @@
 #include "test_framework.hpp"
 
 #include <fuhglgraphics/procedural/noise.hpp>
+#include <fuhglgraphics/procedural/terrain_palette.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
 
 #include <cmath>
@@ -1019,6 +1020,46 @@ void testWorldEras() {
     }
 }
 
+// terrainAlbedoAt: natural ground colour instead of raw splat weights: deterministic, inside 0..1,
+// clamped at the border, and a world without splatmap gets a height ramp (higher = paler).
+void testTerrainPalette() {
+    WorldGenParams p;
+    p.seed = 11;
+    const GeneratedWorld w = generateWorld(p);
+    CHECK(!w.splatmap.empty());
+    for (int j = 0; j < w.gridH; j += 3)
+        for (int i = 0; i < w.gridW; i += 3) {
+            const fuhgl::math::Vec3 c = terrainAlbedoAt(w, i, j);
+            CHECK(c.x >= 0.f && c.x <= 1.f && c.y >= 0.f && c.y <= 1.f && c.z >= 0.f && c.z <= 1.f);
+            const fuhgl::math::Vec3 again = terrainAlbedoAt(w, i, j);
+            CHECK(c.x == again.x && c.y == again.y && c.z == again.z);
+            const std::size_t cell = static_cast<std::size_t>(i) + static_cast<std::size_t>(w.gridW) * j;
+            const unsigned char* s = &w.splatmap[cell * 4];
+            if (s[3] > 240 && s[0] < 10) CHECK(c.x > 0.6f && c.z > 0.6f); // snow cell: bright
+        }
+    CHECK(terrainAlbedoAt(w, -5, -5).x == terrainAlbedoAt(w, 0, 0).x);
+    // the era tints the grass: same terrain, other colour (Modern unchanged), world echoes the era
+    {
+        WorldGenParams pa = p;
+        pa.era = Era::Antique;
+        GeneratedWorld wa = generateWorld(pa);
+        CHECK(wa.era == Era::Antique && w.era == Era::Modern);
+        wa.era = Era::Modern; // compare the same cells with and without the era tint
+        GeneratedWorld wt = wa;
+        wt.era = Era::Antique;
+        int differs = 0;
+        for (int i = 0; i < wa.gridW; i += 5) {
+            const auto a = terrainAlbedoAt(wa, i, 7), t = terrainAlbedoAt(wt, i, 7);
+            if (a.x != t.x || a.y != t.y || a.z != t.z) ++differs;
+        }
+        CHECK(differs > 0);
+    }
+    GeneratedWorld bare;
+    bare.gridW = bare.gridH = 2;
+    bare.heightmap = {0.f, 0.f, 1.f, 1.f};
+    CHECK(terrainAlbedoAt(bare, 0, 1).x > terrainAlbedoAt(bare, 0, 0).x + 0.2f);
+}
+
 void runProceduralWorldgenTests() {
     testVegetationPrototypes();
     testWorldHash();
@@ -1042,4 +1083,5 @@ void runProceduralWorldgenTests() {
     testHamletHousesFootprints();
     testWorldMode();
     testWorldEras();
+    testTerrainPalette();
 }

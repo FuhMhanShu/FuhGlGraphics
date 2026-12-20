@@ -38,4 +38,10 @@ MaterialTextureSet makeFacadeTextures(FacadeMaterial m, int size = 256);
 /// @brief Texture set of a roof covering.
 MaterialTextureSet makeRoofTextures(RoofMaterial m, int size = 256);
 
+/// @brief Mean albedo (linear 0..1) of a facade / roof texture set. A viewer without textures
+/// (editor, MCP) multiplies it into the mesh vertex colours, so brick looks red, slate grey and
+/// thatch yellow instead of every house being white. Computed once per material (cached).
+fuhgl::math::Vec3 facadeAverageColor(FacadeMaterial m);
+fuhgl::math::Vec3 roofAverageColor(RoofMaterial m);
+
 } // namespace fuhglgraphics::procedural

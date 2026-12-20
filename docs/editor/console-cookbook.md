@@ -45,6 +45,7 @@ scene_set_trs {"name":"box","translation":[1.5,0.6,0],"rotation":[0,0.3826834,0,
 scene_set_material {"name":"box","albedo":[0.9,0.15,0.1],"metallic":0.9,"roughness":0.25}
   -> {"mesh":0,"node":"box","undoable":true}
 scene_set_material {"name":"crate","emissive":[0.2,0.0,0.0]}
+scene_set_texture {"name":"crate","path":"textures/wood.png"}
 ```
 
 The rotation above is 45 degrees about Y. `scene_set_material` takes any subset of `albedo`, `metallic`,
@@ -188,8 +189,8 @@ Removing the node removes the surface. `water_add_to_scene` is **not undoable**.
 
 | Tool family | Console answer |
 |---|---|
-| `sim_*` | `error: no simulation in host` |
-| `weather_*` | `error: no weather system in host` |
+| `sim_*` before `sim_init` | `error: simulation not started: call sim_init first ...` |
+| `weather_*` without a Weather node | `error: no weather system in host (editor: add a Weather node in the World tab)` |
 | `asset_*` | `error: no open asset database in host` |
 
 These tools work in hosts that bind a simulation, weather system or asset database, for example your

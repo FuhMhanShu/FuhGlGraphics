@@ -415,8 +415,22 @@ io::Json tCommandLog(const io::Json& a, ToolHost& host, std::string* err) {
 
 // --- world simulation + weather tools (13d: MCP query/control on the command seam) ---------
 
+/// @brief True when the host has a simulation with a grid. A host offers the simulation object from the start, but the
+/// grid exists only after `sim_init` (or `sim_load`) — the tools say so instead of working on nothing.
+bool simReady(ToolHost& host, std::string* err) {
+    if (!host.simulation) {
+        if (err) *err = "no simulation in host (this host does not offer one)";
+        return false;
+    }
+    if (host.simulation->width() <= 0) {
+        if (err) *err = "simulation not started: call sim_init first (or generate a world and pass it as \"world\")";
+        return false;
+    }
+    return true;
+}
+
 io::Json tSimStats(const io::Json& /*a*/, ToolHost& host, std::string* err) {
-    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    if (!simReady(host, err)) return jsonNull();
     const world::SimStats s = host.simulation->stats();
     return payload({{"steps", jsonNumber(static_cast<double>(s.steps))},
                     {"cells", jsonNumber(s.cells)},
@@ -433,7 +447,7 @@ io::Json tSimStats(const io::Json& /*a*/, ToolHost& host, std::string* err) {
 }
 
 io::Json tSimGetCell(const io::Json& a, ToolHost& host, std::string* err) {
-    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    if (!simReady(host, err)) return jsonNull();
     const float x = static_cast<float>(argNum(a, "x", 0.0));
     const float z = static_cast<float>(argNum(a, "z", 0.0));
     return payload({{"x", jsonNumber(x)}, {"z", jsonNumber(z)},
@@ -464,7 +478,7 @@ bool applySimParams(const io::Json& a, world::SimParams& p) {
 }
 
 io::Json tSimSetParams(const io::Json& a, ToolHost& host, std::string* err) {
-    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    if (!simReady(host, err)) return jsonNull();
     world::WorldSimulation& sim = *host.simulation;
     const world::SimParams before = sim.params(); // captured BEFORE the live mutation
     world::SimParams p = before;
@@ -480,20 +494,31 @@ io::Json tSimSetParams(const io::Json& a, ToolHost& host, std::string* err) {
 }
 
 io::Json tSimStep(const io::Json& a, ToolHost& host, std::string* err) {
-    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    if (!simReady(host, err)) return jsonNull();
     world::WorldSimulation& sim = *host.simulation;
     const int steps = clampInt(argInt(a, "steps", 1), 1, 1000);
-    world::SimInputs in;
-    if (host.weather) {
-        in = world::SimInputs::fromWeather(*host.weather); // the natural drivers
-    }
-    if (a.contains("rain")) in.rain = static_cast<float>(argNum(a, "rain", in.rain));
-    if (a.contains("windSpeed")) in.windSpeed = static_cast<float>(argNum(a, "windSpeed", in.windSpeed));
-    if (a.contains("windDirection")) in.windDirection = static_cast<float>(argNum(a, "windDirection", in.windDirection));
-    if (a.contains("sun")) in.sun = static_cast<float>(argNum(a, "sun", in.sun));
-    if (a.contains("airTemperature")) in.airTemperature = static_cast<float>(argNum(a, "airTemperature", in.airTemperature));
     const float dt = static_cast<float>(argNum(a, "dt", sim.params().fixedDt));
-    for (int i = 0; i < steps; ++i) sim.step(in, dt);
+    // advanceWeather: let the bound weather system run alongside (hosts without a renderer have nobody who
+    // ticks it, so a `weather_set` transition would never arrive); the editor ticks it in real time itself.
+    const bool advance = argBool(a, "advanceWeather", false) && host.weather != nullptr;
+    auto inputs = [&]() {
+        world::SimInputs in;
+        if (host.weather) in = world::SimInputs::fromWeather(*host.weather); // the natural drivers
+        if (a.contains("rain")) in.rain = static_cast<float>(argNum(a, "rain", in.rain));
+        if (a.contains("windSpeed")) in.windSpeed = static_cast<float>(argNum(a, "windSpeed", in.windSpeed));
+        if (a.contains("windDirection")) in.windDirection = static_cast<float>(argNum(a, "windDirection", in.windDirection));
+        if (a.contains("sun")) in.sun = static_cast<float>(argNum(a, "sun", in.sun));
+        if (a.contains("airTemperature")) in.airTemperature = static_cast<float>(argNum(a, "airTemperature", in.airTemperature));
+        return in;
+    };
+    world::SimInputs in = inputs();
+    for (int i = 0; i < steps; ++i) {
+        if (advance) {
+            host.weather->update(dt);
+            in = inputs();
+        }
+        sim.step(in, dt);
+    }
     const world::SimStats s = sim.stats();
     return payload({{"stepped", jsonNumber(steps)}, {"dt", jsonNumber(dt)},
                     {"totalSteps", jsonNumber(static_cast<double>(s.steps))},
@@ -502,7 +527,7 @@ io::Json tSimStep(const io::Json& a, ToolHost& host, std::string* err) {
 }
 
 io::Json tSimIgnite(const io::Json& a, ToolHost& host, std::string* err) {
-    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    if (!simReady(host, err)) return jsonNull();
     const float x = static_cast<float>(argNum(a, "x", 0.0));
     const float z = static_cast<float>(argNum(a, "z", 0.0));
     const bool ignited = host.simulation->ignite(x, z);
@@ -513,13 +538,13 @@ io::Json tSimIgnite(const io::Json& a, ToolHost& host, std::string* err) {
 }
 
 io::Json tSimPause(const io::Json& a, ToolHost& host, std::string* err) {
-    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    if (!simReady(host, err)) return jsonNull();
     host.simulation->setPaused(argBool(a, "paused", true));
     return payload({{"paused", jsonBool(host.simulation->paused())}});
 }
 
 io::Json tSimSave(const io::Json& a, ToolHost& host, std::string* err) {
-    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    if (!simReady(host, err)) return jsonNull();
     if (!host.weather) { if (err) *err = "sim_save needs a weather system in host (FGWS stores both)"; return jsonNull(); }
     const std::string path = argStr(a, "path");
     if (path.empty()) { if (err) *err = "missing path"; return jsonNull(); }
@@ -531,7 +556,7 @@ io::Json tSimSave(const io::Json& a, ToolHost& host, std::string* err) {
 }
 
 io::Json tSimLoad(const io::Json& a, ToolHost& host, std::string* err) {
-    if (!host.simulation) { if (err) *err = "no simulation in host"; return jsonNull(); }
+    if (!host.simulation) { if (err) *err = "no simulation in host (this host does not offer one)"; return jsonNull(); }
     if (!host.weather) { if (err) *err = "sim_load needs a weather system in host (FGWS stores both)"; return jsonNull(); }
     const std::string path = argStr(a, "path");
     if (path.empty()) { if (err) *err = "missing path"; return jsonNull(); }
@@ -560,7 +585,7 @@ io::Json tSimLoad(const io::Json& a, ToolHost& host, std::string* err) {
 }
 
 io::Json tWeatherGet(const io::Json& /*a*/, ToolHost& host, std::string* err) {
-    if (!host.weather) { if (err) *err = "no weather system in host"; return jsonNull(); }
+    if (!host.weather) { if (err) *err = "no weather system in host (editor: add a Weather node in the World tab)"; return jsonNull(); }
     const weather::WeatherSystem& w = *host.weather;
     const weather::WeatherParams& p = w.params();
     return payload({{"targetType", jsonString(weather::weatherTypeName(w.targetType()))},
@@ -577,8 +602,28 @@ io::Json tWeatherGet(const io::Json& /*a*/, ToolHost& host, std::string* err) {
                     {"wetness", jsonNumber(p.wetness)}});
 }
 
+io::Json tWeatherAdvance(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.weather) { if (err) *err = "no weather system in host (editor: add a Weather node in the World tab)"; return jsonNull(); }
+    const double seconds = argNum(a, "seconds", 0.0);
+    if (!(seconds > 0.0) || seconds > 86400.0) {
+        if (err) *err = "seconds: expected 0 < seconds <= 86400";
+        return jsonNull();
+    }
+    double left = seconds;
+    while (left > 1e-6) { // small steps: transitions and the day cycle are smooth, not jumped over
+        const float dt = static_cast<float>(std::min(left, 0.5));
+        host.weather->update(dt);
+        left -= dt;
+    }
+    return payload({{"advanced", jsonNumber(seconds)}, {"timeOfDay", jsonNumber(host.weather->timeOfDay())},
+                    {"targetType", jsonString(weather::weatherTypeName(host.weather->targetType()))},
+                    {"transitioning", jsonBool(host.weather->isTransitioning())},
+                    {"rainIntensity", jsonNumber(host.weather->params().rainIntensity)},
+                    {"wetness", jsonNumber(host.weather->params().wetness)}});
+}
+
 io::Json tWeatherSet(const io::Json& a, ToolHost& host, std::string* err) {
-    if (!host.weather) { if (err) *err = "no weather system in host"; return jsonNull(); }
+    if (!host.weather) { if (err) *err = "no weather system in host (editor: add a Weather node in the World tab)"; return jsonNull(); }
     weather::WeatherSystem& w = *host.weather;
     const weather::WeatherParams before = w.params(); // captured BEFORE the live mutation
     weather::WeatherParams p = before;
@@ -664,6 +709,52 @@ io::Json tSceneSetMaterial(const io::Json& a, ToolHost& host, std::string* err) 
         return jsonNull();
     }
     return payload({{"node", jsonString(n->name())}, {"mesh", jsonNumber(meshIndex)},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
+io::Json tSceneSetTexture(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    scene::MeshComponent* mc = n->find<scene::MeshComponent>();
+    if (mc == nullptr || mc->meshes.empty()) {
+        if (err) *err = "node has no MeshComponent: " + argStr(a, "name");
+        return jsonNull();
+    }
+    const int meshIndex = argInt(a, "mesh", 0);
+    if (meshIndex < 0 || meshIndex >= static_cast<int>(mc->meshes.size())) {
+        if (err) *err = "scene_set_texture: mesh index out of range (0.." + std::to_string(mc->meshes.size() - 1) + ")";
+        return jsonNull();
+    }
+    const std::string slotName = argStr(a, "slot", "albedo");
+    if (slotName != "albedo" && slotName != "normal") {
+        if (err) *err = "scene_set_texture: slot must be albedo or normal";
+        return jsonNull();
+    }
+    if (!a.contains("path")) {
+        if (err) *err = "scene_set_texture: path is required (an image file, or \"none\" to remove the texture)";
+        return jsonNull();
+    }
+    std::string path = argStr(a, "path");
+    if (path == "none") path.clear();
+    const fuhgl::Texture* tex = nullptr;
+    if (!path.empty() && host.textureResolver) {
+        tex = host.textureResolver(path, err);
+        if (tex == nullptr) {
+            if (err && err->empty()) *err = "scene_set_texture: cannot load " + path;
+            return jsonNull();
+        }
+    }
+    auto cmd = std::make_unique<command::SetTextureCommand>(
+        *host.scene, n, static_cast<std::size_t>(meshIndex),
+        slotName == "normal" ? command::TextureSlot::NormalMap : command::TextureSlot::Albedo, path, tex);
+    if (!host.commands) {
+        if (!cmd->execute(err)) return jsonNull();
+    } else if (!host.commands->execute(std::move(cmd), err)) {
+        return jsonNull();
+    }
+    return payload({{"node", jsonString(n->name())}, {"mesh", jsonNumber(meshIndex)}, {"slot", jsonString(slotName)},
+                    {"path", jsonString(path)}, {"attached", jsonBool(path.empty() || tex != nullptr)},
                     {"undoable", jsonBool(host.commands != nullptr)}});
 }
 
@@ -975,13 +1066,20 @@ const std::vector<ToolDef>& catalog() {
                            {"rain", prop("number", "rain intensity 0..1")},
                            {"windSpeed", prop("number", "wind speed m/s")},
                            {"windDirection", prop("number", "wind direction radians (0 = +Z)")},
-                           {"sun", prop("number", "drying power 0..1")}})},
+                           {"sun", prop("number", "drying power 0..1")},
+                           {"airTemperature", prop("number", "air temperature (the sim's temperature scale)")},
+                           {"advanceWeather", prop("boolean", "also run the bound weather system by the same time (default false; needed in hosts without a renderer so that weather_set transitions arrive)")}})},
         {"sim_ignite", "Try to ignite a cell at a world position (refused when wet/water/no fuel).",
          tSimIgnite, schema({{"x", prop("number", "world x")}, {"z", prop("number", "world z")}}, {"x", "z"})},
         {"sim_pause", "Pause/resume the simulation (state is untouched; step() calls are ignored while paused).",
          tSimPause, schema({{"paused", prop("boolean", "true = pause (default), false = resume")}})},
         {"sim_save", "Save the simulation + weather state as one reproducible FGWS file (the world itself is regenerated from seed + params and hash-verified).",
          tSimSave, schema({{"path", prop("string", "file path for the .fgws world state")}}, {"path"})},
+        {"sim_init", "Start the coupled world simulation (moisture, vegetation, fire) on a generated world: either the world published by procedural_worldgen attach:true (`world`, default \"world\") or a new one made right here from the same generator arguments (seed, mode landscape|world, worldSize ...). Replaces the current simulation state; not undoable.",
+         tSimInit, schema({{"world", prop("string", "name of a world made by procedural_worldgen with attach:true; leave out to generate one from the arguments below")},
+                           {"mode", prop("string", "landscape (default) or world; used when `world` is left out", {"landscape", "world"})},
+                           {"seed", prop("integer", "world seed (default 1); used when `world` is left out")},
+                           {"worldSize", prop("number", "world size in metres (default 200); used when `world` is left out")}})},
         {"sim_load", "Restore a sim_save() FGWS file into the bound simulation + weather. Undoable when the host has a command stack (the pre-load state is kept as a blob).",
          tSimLoad, schema({{"path", prop("string", "file path of the .fgws world state")}}, {"path"})},
         {"terrain_query", "Terrain info of a node (grid, size, cell size) + optional height probe at node-local (x, z).",
@@ -996,6 +1094,11 @@ const std::vector<ToolDef>& catalog() {
                                     {"roughness", prop("number", "0..1")},
                                     {"ao", prop("number", "0..1")},
                                     {"emissive", arrProp("number", "[r,g,b]")}}, {"name"})},
+        {"scene_set_texture", "Set the albedo texture or normal map of one mesh entry from an image file (PNG/JPEG), or remove it with path \"none\". The file reference is saved with the scene. Undoable when the host has a command stack; hosts without GL only store the reference (attached:false). Entries with an imported (glTF) material are refused.",
+         tSceneSetTexture, schema({{"name", prop("string", "node name")},
+                                   {"mesh", prop("integer", "mesh entry index (default 0)")},
+                                   {"slot", prop("string", "albedo (default) or normal", {"albedo", "normal"})},
+                                   {"path", prop("string", "image file (PNG/JPEG) or \"none\"")}}, {"name", "path"})},
         {"scene_set_effect", "Enable/disable a render effect on a node's effect stack (default: root). Undoable when the host has a command stack.",
          tSceneSetEffect, schema({{"name", prop("string", "node name (default root)")},
                                   {"effect", prop("string", "effect name (see render_list_effects)")},
@@ -1030,6 +1133,8 @@ const std::vector<ToolDef>& catalog() {
                               {"windSpeed", prop("number", "m/s")},
                               {"windDirection", prop("number", "radians (0 = +Z)")},
                               {"sunVisibility", prop("number", "0..1")}})},
+        {"weather_advance", "Let the bound weather system run for N seconds (transitions arrive, the day cycle moves on). The editor ticks the weather in real time itself; use this in hosts without a renderer (the stdio MCP server) or to skip ahead. Not undoable (dynamic state).",
+         tWeatherAdvance, schema({{"seconds", prop("number", "seconds to advance (0..86400)")}}, {"seconds"})},
         {"render_list_effects", "List all deferred-renderer effects (render::Effect) with enabled/supported state.",
          tRenderListEffects, schema({})},
         {"render_set_effect", "Enable/disable one deferred-renderer effect by name (e.g. \"bloom\", \"water\", \"SSAO\").",

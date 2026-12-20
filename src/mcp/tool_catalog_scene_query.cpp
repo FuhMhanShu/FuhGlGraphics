@@ -116,6 +116,8 @@ io::Json componentJson(const scene::Component& c) {
                 em["indices"] = jsonNumber(static_cast<double>(e.mesh->indexCount()));
             }
             if (!e.assetRef.empty()) em["assetRef"] = jsonString(e.assetRef);
+            if (!e.albedoTexturePath.empty()) em["albedoTexture"] = jsonString(e.albedoTexturePath);
+            if (!e.normalMapPath.empty()) em["normalMap"] = jsonString(e.normalMapPath);
             es.push_back(payload(std::move(em)));
         }
         m["meshes"] = jsonArray(std::move(es));
