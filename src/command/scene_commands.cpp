@@ -374,6 +374,17 @@ std::unique_ptr<Command> createSceneCommand(scene::Scene& scene, const io::Json&
             return fail("setEffectParam: missing 'name'/'value'");
         return std::make_unique<SetEffectParamCommand>(scene, node, paramName, spec.at("value"));
     }
+    if (cmd == "setTexture") {
+        scene::Node* node = findNodeByPath(scene, path);
+        if (node == nullptr) return fail("setTexture: node path '" + path + "' not found");
+        const std::size_t meshIndex = static_cast<std::size_t>(
+            spec.find("mesh") ? static_cast<long long>(spec.at("mesh").asNumber(0)) : 0);
+        const std::string slot = spec.find("slot") ? spec.at("slot").asString() : "albedo";
+        if (slot != "albedo" && slot != "normal") return fail("setTexture: slot must be albedo|normal");
+        return std::make_unique<SetTextureCommand>(scene, node, meshIndex,
+                                                   slot == "normal" ? TextureSlot::NormalMap : TextureSlot::Albedo,
+                                                   spec.find("texture") ? spec.at("texture").asString() : "", nullptr);
+    }
     if (cmd == "applyLook") {
         scene::Node* node = findNodeByPath(scene, path);
         if (node == nullptr) return fail("applyLook: node path '" + path + "' not found");
@@ -548,6 +559,66 @@ bool SetEffectParamCommand::toJson(io::Json& out) const {
     out.obj["path"] = stringJson(nodePath_);
     out.obj["name"] = stringJson(paramName_);
     out.obj["value"] = value_;
+    return true;
+}
+
+// --- SetTextureCommand -----------------------------------------------------------------------
+
+SetTextureCommand::SetTextureCommand(const scene::Scene& scene, scene::Node* node, std::size_t meshIndex,
+                                     TextureSlot slot, std::string texturePath, const fuhgl::Texture* texture)
+    : scene_(&scene), node_(node), meshIndex_(meshIndex), slot_(slot), path_(std::move(texturePath)), texture_(texture) {
+    if (node == nullptr) return;
+    nodePath_ = nodePath(scene, node);
+    if (const scene::MeshComponent* mc = node->find<scene::MeshComponent>(); mc && meshIndex < mc->meshes.size()) {
+        const scene::MeshEntry& e = mc->meshes[meshIndex];
+        oldPath_ = slot == TextureSlot::Albedo ? e.albedoTexturePath : e.normalMapPath;
+        oldTexture_ = slot == TextureSlot::Albedo ? e.albedoTexture : e.normalMap;
+    }
+}
+
+bool SetTextureCommand::validate(std::string* err) const {
+    if (node_ == nullptr) {
+        if (err) *err = "setTexture: no node";
+        return false;
+    }
+    const scene::MeshComponent* mc = node_->find<scene::MeshComponent>();
+    if (mc == nullptr || meshIndex_ >= mc->meshes.size()) {
+        if (err) *err = "setTexture: node has no MeshComponent / mesh index out of range";
+        return false;
+    }
+    if (mc->meshes[meshIndex_].material != nullptr) {
+        if (err) *err = "setTexture: this mesh entry uses an imported material; its textures come from the source asset";
+        return false;
+    }
+    return true;
+}
+
+bool SetTextureCommand::execute(std::string* err) {
+    if (!validate(err)) return false;
+    scene::MeshEntry& e = node_->find<scene::MeshComponent>()->meshes[meshIndex_];
+    (slot_ == TextureSlot::Albedo ? e.albedoTexturePath : e.normalMapPath) = path_;
+    (slot_ == TextureSlot::Albedo ? e.albedoTexture : e.normalMap) = path_.empty() ? nullptr : texture_;
+    applied_ = true;
+    return true;
+}
+
+void SetTextureCommand::undo() {
+    if (!applied_) return;
+    scene::MeshEntry& e = node_->find<scene::MeshComponent>()->meshes[meshIndex_];
+    (slot_ == TextureSlot::Albedo ? e.albedoTexturePath : e.normalMapPath) = oldPath_;
+    (slot_ == TextureSlot::Albedo ? e.albedoTexture : e.normalMap) = oldTexture_;
+    applied_ = false;
+}
+
+bool SetTextureCommand::toJson(io::Json& out) const {
+    if (scene_ == nullptr || node_ == nullptr) return false;
+    out = io::Json{};
+    out.type = io::Json::Type::Object;
+    out.obj["cmd"] = stringJson(name());
+    out.obj["path"] = stringJson(nodePath_);
+    out.obj["mesh"] = numJson(static_cast<double>(meshIndex_));
+    out.obj["slot"] = stringJson(slot_ == TextureSlot::Albedo ? "albedo" : "normal");
+    out.obj["texture"] = stringJson(path_);
     return true;
 }
 

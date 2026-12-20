@@ -323,6 +323,81 @@ int main() {
             if (app.assetList().items[i] == "smoke.fasset") found = static_cast<int>(i);
         EXPECT(found >= 0);
     }
+    // --- textures: Inspector rows, Assets buttons, image drop; one undo step each; saved with the scene ---
+    {
+        app.actionOpen(file);
+        frames(app);
+        const std::string png = (dir / "sub" / "tex.png").string();
+        app.selectNode("box");
+        frames(app);
+        scene::Node* boxNode = command::findNodeByPath(doc.scene(), "box");
+        scene::MeshComponent* boxMc = boxNode ? boxNode->find<scene::MeshComponent>() : nullptr;
+        EXPECT(boxMc && !boxMc->meshes.empty() && boxMc->meshes[0].material == nullptr);
+        if (boxMc && !boxMc->meshes.empty()) {
+            scene::MeshEntry& me = boxMc->meshes[0];
+            const std::size_t d0 = doc.editor().commands().depth();
+            EXPECT(app.actionSetTexture("box", 0, false, png));
+            EXPECT(me.albedoTexture != nullptr && me.albedoTexturePath == png);
+            EXPECT(doc.editor().commands().depth() == d0 + 1);
+            EXPECT(app.actionSetTexture("box", 0, true, png));
+            EXPECT(me.normalMap != nullptr && me.normalMapPath == png);
+            frames(app);
+            // a bad file is refused: nothing changes, no undo step
+            const std::size_t d1 = doc.editor().commands().depth();
+            EXPECT(!app.actionSetTexture("box", 0, false, (dir / "no_such.png").string()));
+            EXPECT(me.albedoTexturePath == png && doc.editor().commands().depth() == d1);
+            // undo / redo
+            app.actionUndo();
+            EXPECT(me.normalMap == nullptr && me.normalMapPath.empty() && me.albedoTexture != nullptr);
+            app.actionRedo();
+            EXPECT(me.normalMap != nullptr);
+            // saved with the scene and loaded again with the textures
+            const std::string texFile = (dir / "tex_scene.fasset").string();
+            EXPECT(app.actionSaveAs(texFile));
+            app.actionNew();
+            frames(app);
+            EXPECT(app.actionOpen(texFile));
+            frames(app);
+            scene::Node* b2 = command::findNodeByPath(doc.scene(), "box");
+            scene::MeshComponent* m2 = b2 ? b2->find<scene::MeshComponent>() : nullptr;
+            EXPECT(m2 && !m2->meshes.empty() && m2->meshes[0].albedoTexture != nullptr && m2->meshes[0].albedoTexturePath == png &&
+                   m2->meshes[0].normalMap != nullptr);
+            // "none" removes it again
+            EXPECT(app.actionSetTexture("box", 0, false, "none"));
+            EXPECT(m2->meshes[0].albedoTexture == nullptr && m2->meshes[0].albedoTexturePath.empty());
+            EXPECT(app.actionSetTexture("box", 0, true, ""));
+            EXPECT(m2->meshes[0].normalMap == nullptr);
+            // Assets tab: "As texture" uses the image selected in the list
+            app.browseTo((dir / "sub").string());
+            app.refreshAssets();
+            int iImg = -1;
+            for (std::size_t i = 0; i < app.assetList().items.size(); ++i)
+                if (app.assetList().items[i] == "tex.png") iImg = static_cast<int>(i);
+            EXPECT(iImg >= 0);
+            app.selectNode("box");
+            app.assetList().selected.set(iImg);
+            app.previewAsset(iImg);
+            EXPECT(app.actionUseSelectedImage(false));
+            EXPECT(m2->meshes[0].albedoTexture != nullptr);
+            EXPECT(app.actionUseSelectedImage(true));
+            EXPECT(m2->meshes[0].normalMap != nullptr);
+            app.actionUndo();
+            app.actionUndo();
+            EXPECT(m2->meshes[0].albedoTexture == nullptr && m2->meshes[0].normalMap == nullptr);
+            // dropping an image on the window textures the selected mesh
+            EXPECT(app.dropFiles({png}) == 1);
+            EXPECT(m2->meshes[0].albedoTexture != nullptr);
+            app.actionUndo();
+            EXPECT(m2->meshes[0].albedoTexture == nullptr);
+            // imported material: refused (its textures come from the source asset)
+            static const fuhgl::render::Material kMat;
+            m2->meshes[0].material = &kMat;
+            EXPECT(!app.actionSetTexture("box", 0, false, png));
+            m2->meshes[0].material = nullptr;
+        }
+        app.browseTo(dir.string());
+        app.refreshAssets();
+    }
     // --- .fgasset files: listed, thumbnail, double click / drop adds one undoable group node ---
     {
         app.actionNew();

@@ -712,6 +712,52 @@ io::Json tSceneSetMaterial(const io::Json& a, ToolHost& host, std::string* err) 
                     {"undoable", jsonBool(host.commands != nullptr)}});
 }
 
+io::Json tSceneSetTexture(const io::Json& a, ToolHost& host, std::string* err) {
+    if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
+    scene::Node* n = findNode(*host.scene, argStr(a, "name"));
+    if (!n) { if (err) *err = "node not found: " + argStr(a, "name"); return jsonNull(); }
+    scene::MeshComponent* mc = n->find<scene::MeshComponent>();
+    if (mc == nullptr || mc->meshes.empty()) {
+        if (err) *err = "node has no MeshComponent: " + argStr(a, "name");
+        return jsonNull();
+    }
+    const int meshIndex = argInt(a, "mesh", 0);
+    if (meshIndex < 0 || meshIndex >= static_cast<int>(mc->meshes.size())) {
+        if (err) *err = "scene_set_texture: mesh index out of range (0.." + std::to_string(mc->meshes.size() - 1) + ")";
+        return jsonNull();
+    }
+    const std::string slotName = argStr(a, "slot", "albedo");
+    if (slotName != "albedo" && slotName != "normal") {
+        if (err) *err = "scene_set_texture: slot must be albedo or normal";
+        return jsonNull();
+    }
+    if (!a.contains("path")) {
+        if (err) *err = "scene_set_texture: path is required (an image file, or \"none\" to remove the texture)";
+        return jsonNull();
+    }
+    std::string path = argStr(a, "path");
+    if (path == "none") path.clear();
+    const fuhgl::Texture* tex = nullptr;
+    if (!path.empty() && host.textureResolver) {
+        tex = host.textureResolver(path, err);
+        if (tex == nullptr) {
+            if (err && err->empty()) *err = "scene_set_texture: cannot load " + path;
+            return jsonNull();
+        }
+    }
+    auto cmd = std::make_unique<command::SetTextureCommand>(
+        *host.scene, n, static_cast<std::size_t>(meshIndex),
+        slotName == "normal" ? command::TextureSlot::NormalMap : command::TextureSlot::Albedo, path, tex);
+    if (!host.commands) {
+        if (!cmd->execute(err)) return jsonNull();
+    } else if (!host.commands->execute(std::move(cmd), err)) {
+        return jsonNull();
+    }
+    return payload({{"node", jsonString(n->name())}, {"mesh", jsonNumber(meshIndex)}, {"slot", jsonString(slotName)},
+                    {"path", jsonString(path)}, {"attached", jsonBool(path.empty() || tex != nullptr)},
+                    {"undoable", jsonBool(host.commands != nullptr)}});
+}
+
 io::Json tSceneSetEffect(const io::Json& a, ToolHost& host, std::string* err) {
     if (!host.scene) { if (err) *err = "no scene in host"; return jsonNull(); }
     scene::Node* n = findNode(*host.scene, argStr(a, "name", "root"));
@@ -1048,6 +1094,11 @@ const std::vector<ToolDef>& catalog() {
                                     {"roughness", prop("number", "0..1")},
                                     {"ao", prop("number", "0..1")},
                                     {"emissive", arrProp("number", "[r,g,b]")}}, {"name"})},
+        {"scene_set_texture", "Set the albedo texture or normal map of one mesh entry from an image file (PNG/JPEG), or remove it with path \"none\". The file reference is saved with the scene. Undoable when the host has a command stack; hosts without GL only store the reference (attached:false). Entries with an imported (glTF) material are refused.",
+         tSceneSetTexture, schema({{"name", prop("string", "node name")},
+                                   {"mesh", prop("integer", "mesh entry index (default 0)")},
+                                   {"slot", prop("string", "albedo (default) or normal", {"albedo", "normal"})},
+                                   {"path", prop("string", "image file (PNG/JPEG) or \"none\"")}}, {"name", "path"})},
         {"scene_set_effect", "Enable/disable a render effect on a node's effect stack (default: root). Undoable when the host has a command stack.",
          tSceneSetEffect, schema({{"name", prop("string", "node name (default root)")},
                                   {"effect", prop("string", "effect name (see render_list_effects)")},

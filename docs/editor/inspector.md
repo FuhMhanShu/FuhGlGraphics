@@ -26,7 +26,7 @@ The same edit from the console: `scene_set_trs {"name":"Cube","translation":[0,1
 ## Limitations
 
 Effects are not edited in the inspector but in the **Effects** tab ([user guide](user-guide.md#effects-tab)); the
-console tools `scene_set_material`, `scene_set_effect` and `scene_set_effect_param` do the same ([Materials](materials.md)).
+console tools `scene_set_material`, `scene_set_texture`, `scene_set_effect` and `scene_set_effect_param` do the same ([Materials](materials.md)).
 
 ## Related systems
 

@@ -904,6 +904,98 @@ void testTerrainTools() {
                                                {"z", jsonNumber(100)}}), host, &err).isNull());
 }
 
+// --- textures: scene_set_texture (one undo step), file references saved with the scene ---------
+
+void testSceneTextureTool() {
+    scene::Scene scene;
+    mcp::ToolHost host = makeHost(scene);
+    fuhglgraphics::command::CommandStack stack;
+    host.commands = &stack;
+    std::string err;
+    scene::Node& box = scene.root().createChild("box");
+    box.attach<scene::MeshComponent>().addMesh(nullptr);
+    scene::Node& glb = scene.root().createChild("imported");
+    static const fuhgl::render::Material kImported;
+    glb.attach<scene::MeshComponent>().addMesh(nullptr).material = &kImported;
+
+    // a host without a texture resolver (no GL): the reference is stored, nothing is attached
+    io::Json r = mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"path", jsonString("brick.png")}}), host, &err);
+    CHECK(r.isObject() && r.at("path").asString() == "brick.png" && !r.at("attached").asBool());
+    scene::MeshEntry& e = box.find<scene::MeshComponent>()->meshes[0];
+    CHECK(e.albedoTexturePath == "brick.png" && e.albedoTexture == nullptr);
+    CHECK(stack.depth() == 1 && stack.log().back().command == "setTexture");
+
+    // with a resolver: the GL texture lands in the entry, the normal map is a second slot
+    static fuhgl::Texture texA, texN; // addresses only; never bound in this test
+    int loads = 0;
+    host.textureResolver = [&](const std::string& p, std::string* e2) -> const fuhgl::Texture* {
+        ++loads;
+        if (p.find("missing") != std::string::npos) { if (e2) *e2 = "cannot open image: " + p; return nullptr; }
+        return p.find("normal") != std::string::npos ? &texN : &texA;
+    };
+    r = mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"path", jsonString("wall.png")}}), host, &err);
+    CHECK(r.isObject() && r.at("attached").asBool());
+    CHECK(e.albedoTexture == &texA && e.albedoTexturePath == "wall.png");
+    r = mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"slot", jsonString("normal")}, {"path", jsonString("wall_normal.png")}}), host, &err);
+    CHECK(r.isObject() && e.normalMap == &texN && e.normalMapPath == "wall_normal.png");
+    CHECK(stack.depth() == 3);
+
+    // undo / redo restore both the reference and the pointer
+    CHECK(stack.undo());
+    CHECK(e.normalMap == nullptr && e.normalMapPath.empty() && e.albedoTexture == &texA);
+    CHECK(stack.undo());
+    CHECK(e.albedoTexturePath == "brick.png" && e.albedoTexture == nullptr);
+    CHECK(stack.redo() && e.albedoTexture == &texA);
+    CHECK(stack.redo() && e.normalMap == &texN && e.normalMapPath == "wall_normal.png");
+
+    // refused: unreadable file (nothing changes), bad slot, missing path, imported material, no mesh, bad index
+    const std::size_t d = stack.depth();
+    CHECK(mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"path", jsonString("missing.png")}}), host, &err).isNull());
+    CHECK(err.find("missing.png") != std::string::npos);
+    CHECK(mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"slot", jsonString("height")}, {"path", jsonString("a.png")}}), host, &err).isNull());
+    CHECK(mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}}), host, &err).isNull());
+    CHECK(mcp::callTool("scene_set_texture", obj({{"name", jsonString("imported")}, {"path", jsonString("a.png")}}), host, &err).isNull());
+    CHECK(err.find("imported material") != std::string::npos);
+    CHECK(mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"mesh", jsonNumber(3)}, {"path", jsonString("a.png")}}), host, &err).isNull());
+    CHECK(mcp::callTool("scene_set_texture", obj({{"name", jsonString("nope")}, {"path", jsonString("a.png")}}), host, &err).isNull());
+    CHECK(stack.depth() == d);
+
+    // scene_inspect shows the references
+    io::Json insp = mcp::callTool("scene_inspect", obj({{"name", jsonString("box")}}), host, &err);
+    CHECK(insp.isObject());
+    CHECK(io::writeJson(insp).find("wall.png") != std::string::npos);
+
+    // the references are part of the saved scene; loading resolves them again (a missing file keeps the path)
+    const io::Json saved = scene::sceneToJson(scene);
+    CHECK(io::writeJson(saved).find("albedoTexture") != std::string::npos);
+    scene::Scene back;
+    std::vector<std::unique_ptr<fuhgl::render::Mesh>> arena;
+    loads = 0;
+    CHECK(scene::sceneFromJson(back, saved, nullptr, arena, &err,
+                               [&](const std::string& p) -> const fuhgl::Texture* { ++loads; return p == "wall.png" ? &texA : nullptr; }));
+    CHECK(loads == 2); // wall.png and wall_normal.png
+    const scene::Node* nb = nullptr;
+    for (const auto& c : back.root().children())
+        if (c->name() == "box") nb = c.get();
+    const scene::MeshComponent* mb = nb ? nb->find<scene::MeshComponent>() : nullptr;
+    CHECK(mb && !mb->meshes.empty() && mb->meshes[0].albedoTexturePath == "wall.png" && mb->meshes[0].albedoTexture == &texA);
+    CHECK(mb && mb->meshes[0].normalMapPath == "wall_normal.png" && mb->meshes[0].normalMap == nullptr);
+
+    // "none" removes the texture; replay record round trip
+    r = mcp::callTool("scene_set_texture", obj({{"name", jsonString("box")}, {"path", jsonString("none")}}), host, &err);
+    CHECK(r.isObject() && e.albedoTexturePath.empty() && e.albedoTexture == nullptr);
+    {
+        fuhglgraphics::command::SetTextureCommand c(scene, &box, 0, fuhglgraphics::command::TextureSlot::NormalMap, "x.png", &texN);
+        io::Json rec;
+        CHECK(c.toJson(rec) && rec.at("slot").asString() == "normal" && rec.at("texture").asString() == "x.png");
+        std::unique_ptr<fuhglgraphics::command::Command> again = fuhglgraphics::command::createSceneCommand(scene, rec, &err);
+        CHECK(again != nullptr && again->execute(&err));
+        CHECK(e.normalMapPath == "x.png" && e.normalMap == nullptr); // replay has no GL: reference only
+        again->undo();
+        CHECK(e.normalMapPath == "wall_normal.png" || e.normalMapPath.empty());
+    }
+}
+
 // --- material + per-node effect tools (13g: undoable over the command seam) -----------------
 
 void testMaterialEffectTools() {
@@ -1406,6 +1498,7 @@ void runMcpTests() {
     testSimWeatherTools();
     testWorldCommandTools();
     testSimInitAndWeatherAdvance();
+    testSceneTextureTool();
     testTerrainTools();
     testMaterialEffectTools();
     testRenderTools();

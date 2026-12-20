@@ -369,6 +369,9 @@ io::Json nodeToJson(const Node& n, const MeshSpecFn& specOf) {
                 ej.obj["impostorDistance"] = numJson(e.impostorDistance);
                 ej.obj["parallaxScale"] = numJson(e.parallaxScale); // heightMap texture itself is not serializable (like albedoTexture)
                 ej.obj["parallaxLayers"] = numJson(e.parallaxLayers);
+                // texture file references (the GL textures are re-created on load by the TextureResolver)
+                if (!e.albedoTexturePath.empty()) ej.obj["albedoTexture"] = strJson(e.albedoTexturePath);
+                if (!e.normalMapPath.empty()) ej.obj["normalMap"] = strJson(e.normalMapPath);
                 entries.arr.push_back(ej);
             }
             m.obj["entries"] = entries;
@@ -434,7 +437,7 @@ io::Json nodeToJson(const Node& n, const MeshSpecFn& specOf) {
 
 bool nodeFromJson(Node& n, const io::Json& j, const MeshResolver& resolveMesh,
                   std::vector<std::unique_ptr<fuhgl::render::Mesh>>& arena, std::string* err,
-                  int depth) {
+                  int depth, const TextureResolver& resolveTexture) {
     if (depth > 64) {
         if (err) *err = "node hierarchy too deep";
         return false;
@@ -503,6 +506,12 @@ bool nodeFromJson(Node& n, const io::Json& j, const MeshResolver& resolveMesh,
                         e.impostorDistance = static_cast<float>(ej.at("impostorDistance").asNumber(e.impostorDistance));
                         e.parallaxScale = static_cast<float>(ej.at("parallaxScale").asNumber(e.parallaxScale));
                         e.parallaxLayers = ej.at("parallaxLayers").asInt(e.parallaxLayers);
+                        e.albedoTexturePath = ej.at("albedoTexture").asString("");
+                        e.normalMapPath = ej.at("normalMap").asString("");
+                        if (resolveTexture) { // a missing file leaves the pointer null; the path is kept
+                            if (!e.albedoTexturePath.empty()) e.albedoTexture = resolveTexture(e.albedoTexturePath);
+                            if (!e.normalMapPath.empty()) e.normalMap = resolveTexture(e.normalMapPath);
+                        }
                         mc.meshes.push_back(e);
                     }
                 }
@@ -592,7 +601,7 @@ bool nodeFromJson(Node& n, const io::Json& j, const MeshResolver& resolveMesh,
     if (children && children->type == io::Json::Type::Array) {
         for (const io::Json& chj : children->arr) {
             Node& child = n.createChild();
-            if (!nodeFromJson(child, chj, resolveMesh, arena, err, depth + 1)) return false;
+            if (!nodeFromJson(child, chj, resolveMesh, arena, err, depth + 1, resolveTexture)) return false;
         }
     }
     return true;
@@ -682,7 +691,7 @@ io::Json sceneToJson(const Scene& scene, const MeshSpecFn& specOf) {
 
 bool sceneFromJson(Scene& scene, const io::Json& j, const MeshResolver& resolveMesh,
                    std::vector<std::unique_ptr<fuhgl::render::Mesh>>& meshArena,
-                   std::string* err) {
+                   std::string* err, const TextureResolver& resolveTexture) {
     if (j.type != io::Json::Type::Object) {
         if (err) *err = "scene JSON must be an object";
         return false;
@@ -696,7 +705,7 @@ bool sceneFromJson(Scene& scene, const io::Json& j, const MeshResolver& resolveM
     Node& r = scene.root();
     r.clearChildren();
     while (r.components().size() > 0) r.detach(r.components().front().get());
-    return nodeFromJson(r, *root, resolveMesh, meshArena, err, 0);
+    return nodeFromJson(r, *root, resolveMesh, meshArena, err, 0, resolveTexture);
 }
 
 bool saveScene(const Scene& scene, const std::string& path, std::string* err) {
@@ -704,7 +713,8 @@ bool saveScene(const Scene& scene, const std::string& path, std::string* err) {
 }
 
 bool loadScene(Scene& scene, const std::string& path, const MeshResolver& resolveMesh,
-               std::vector<std::unique_ptr<fuhgl::render::Mesh>>& meshArena, std::string* err) {
+               std::vector<std::unique_ptr<fuhgl::render::Mesh>>& meshArena, std::string* err,
+               const TextureResolver& resolveTexture) {
     std::ifstream f(path, std::ios::binary);
     if (!f) {
         if (err) *err = "cannot open " + path;
@@ -714,7 +724,7 @@ bool loadScene(Scene& scene, const std::string& path, const MeshResolver& resolv
     ss << f.rdbuf();
     io::Json j;
     if (!io::parseJson(ss.str(), j, err)) return false;
-    return sceneFromJson(scene, j, resolveMesh, meshArena, err);
+    return sceneFromJson(scene, j, resolveMesh, meshArena, err, resolveTexture);
 }
 
 } // namespace fuhglgraphics::scene
