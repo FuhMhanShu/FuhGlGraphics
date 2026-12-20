@@ -1455,6 +1455,173 @@ void pricketStand(Builder& b) {
     b.socket("grip", {0, H * .6f, 0}, {0, 1, 0});
 }
 
+// ---------------------------------------------------------------- PA-2e: chapel, cell and kitchen props
+/// Stone altar block with a cloth front and runner; candles go on the "candle_*" sockets.
+void altar(Builder& b) {
+    const float W = b.v(1.6f, .12f), D = b.v(.7f, .1f), H = b.v(1.02f, .05f);
+    const float plinth = .12f, slab = .1f, y0 = plinth, y1 = H - slab, yc = (y0 + y1) * .5f;
+    b.box(M::Stone, {0, plinth * .5f, 0}, {W * .5f + .08f, plinth * .5f, D * .5f + .08f}, 1);
+    b.box(M::Stone, {0, yc, 0}, {W * .5f - .04f, (y1 - y0) * .5f, D * .5f - .04f}, 2);
+    b.box(M::Stone, {0, H - slab * .5f, 0}, {W * .5f + .04f, slab * .5f, D * .5f + .04f}, 3);
+    if (b.mid()) {
+        // Red antependium on the front and a runner over the top.
+        b.dye = {.52f, .08f, .1f};
+        const float zf = D * .5f - .04f + .007f;
+        b.box(M::Cloth, {0, (y0 + .05f + y1) * .5f, zf}, {W * .5f - .12f, (y1 - y0 - .05f) * .5f, .006f}, 4);
+        b.box(M::Cloth, {0, H + .004f, 0}, {W * .5f - .02f, .004f, D * .28f}, 5);
+        b.dye = {1, 1, 1};
+    }
+    if (b.fine()) {
+        // Blind panels in the block, a bronze hem and a small cross on the cloth.
+        b.dye = {.78f, .78f, .78f};
+        for (int k = -1; k <= 1; k += 2)
+            b.box(M::Stone, {k * W * .36f, yc, D * .5f - .04f + .002f}, {W * .09f, (y1 - y0) * .5f - .08f, .004f}, 6 + k);
+        b.dye = {1, 1, 1};
+        const float zf = D * .5f - .04f + .016f;
+        b.box(M::Bronze, {0, y0 + .06f, zf}, {W * .5f - .12f, .008f, .004f}, 8);
+        b.box(M::Bronze, {0, yc, zf}, {.012f, .13f, .004f}, 9);
+        b.box(M::Bronze, {0, yc + .05f, zf}, {.07f, .012f, .004f}, 10);
+    }
+    b.collider({0, H * .5f, 0}, {W * .5f + .08f, H * .5f, D * .5f + .08f});
+    b.socket("surface", {0, H + .008f, 0}, {0, 1, 0});
+    b.socket("candle_left", {-(W * .5f - .2f), H + .008f, 0}, {0, 1, 0});
+    b.socket("candle_right", {W * .5f - .2f, H + .008f, 0}, {0, 1, 0});
+}
+
+/// Free-standing iron bar partition with a gate frame, for prison cells (faces +Z).
+void cellGrille(Builder& b) {
+    const float W = b.v(2.2f, .1f), H = b.v(2.3f, .05f), post = .045f, r = .012f;
+    for (float s : {-1.f, 1.f}) b.box(M::Iron, {s * (W * .5f - post), H * .5f, 0}, {post, H * .5f, post}, 1);
+    b.box(M::Iron, {0, .03f, 0}, {W * .5f, .03f, .03f}, 2);
+    b.box(M::Iron, {0, H - .04f, 0}, {W * .5f, .04f, .03f}, 3);
+    const float span = W - 4.f * post;
+    const int n = std::max(3, static_cast<int>(span / (b.detail == 2 ? .22f : .11f)));
+    for (int i = 0; i <= n; ++i) {
+        const float x = -span * .5f + span * i / static_cast<float>(n);
+        b.cyl(M::Iron, {x, .06f, 0}, {x, H - .08f, 0}, r, r, b.rs(3), 10 + static_cast<unsigned>(i));
+    }
+    if (b.mid()) {
+        b.box(M::Iron, {0, H * .55f, 0}, {W * .5f - 2.f * post, .025f, .025f}, 4);
+        // Gate frame in the middle: two stiles, a top rail and a lock box.
+        const float gx = .46f, gy0 = .06f, gy1 = H * .86f;
+        for (float s : {-1.f, 1.f}) b.box(M::Iron, {s * gx, (gy0 + gy1) * .5f, .022f}, {.02f, (gy1 - gy0) * .5f, .014f}, 5);
+        b.box(M::Iron, {0, gy1, .022f}, {gx + .02f, .02f, .014f}, 6);
+        b.box(M::Iron, {gx - .09f, H * .45f, .05f}, {.05f, .07f, .02f}, 7);
+    }
+    if (b.fine()) {
+        // Rivets where the bars cross the middle rail, hinges on the gate.
+        for (int i = 0; i <= n; i += 2) {
+            const float x = -span * .5f + span * i / static_cast<float>(n);
+            b.stud(M::Iron, {x, H * .55f, .027f}, {0, 0, 1}, .011f, 20);
+        }
+        for (float y : {H * .25f, H * .7f}) b.box(M::Iron, {-.46f, y, .05f}, {.035f, .03f, .02f}, 8);
+    }
+    b.collider({0, H * .5f, 0}, {W * .5f, H * .5f, .05f});
+    b.socket("opening", {0, 1.f, 0}, {0, 0, 1});
+}
+
+/// Wall fireplace with a raised hearth, hood and a log fire (back to the wall, faces +Z).
+void hearth(Builder& b) {
+    const float W = b.v(2.1f, .1f), D = b.v(.75f, .08f), H = b.v(2.3f, .05f);
+    const float openW = W * .55f, openH = b.v(1.05f, .05f), jamb = (W - openW) * .5f, lintel = .25f, floorH = .22f;
+    const float yL = floorH + openH, yTop = yL + lintel;
+    b.box(M::Stone, {0, floorH * .5f, .05f}, {W * .5f + .1f, floorH * .5f, D * .5f + .1f}, 1);
+    for (float s : {-1.f, 1.f})
+        b.box(M::Stone, {s * (openW * .5f + jamb * .5f), (floorH + yTop) * .5f, 0}, {jamb * .5f, (yTop - floorH) * .5f, D * .5f}, 2);
+    b.box(M::Stone, {0, yL + lintel * .5f, 0}, {openW * .5f + .01f, lintel * .5f, D * .5f}, 3);
+    b.dye = {.45f, .43f, .42f};
+    b.box(M::Stone, {0, (floorH + yL) * .5f, -D * .5f + .06f}, {openW * .5f, openH * .5f, .06f}, 4);
+    b.dye = {1, 1, 1};
+    // Tapered hood: side profile (z, y) extruded across the width.
+    Frame side; side.x = {0, 0, 1}; side.y = {0, 1, 0}; side.z = {-1, 0, 0};
+    b.prism(M::Stone, side, {{-D * .5f, yTop}, {D * .5f, yTop}, {-D * .5f + .3f, H}, {-D * .5f, H}}, W * .5f * .92f, 5);
+    // Fire: charred logs, coals and flames.
+    if (b.mid()) {
+        b.dye = {.2f, .15f, .12f};
+        for (float z : {-.1f, .1f}) b.cyl(M::Wood, {-.28f, floorH + .06f, z}, {.28f, floorH + .06f, z}, .06f, .06f, b.rs(2), 6);
+        b.cyl(M::Wood, {-.26f, floorH + .17f, 0}, {.26f, floorH + .17f, 0}, .055f, .055f, b.rs(2), 7);
+        b.dye = {1, 1, 1};
+    }
+    if (b.fine()) {
+        for (int i = 0; i < 9; ++i) {
+            const float x = -.3f + .6f * b.hashUnit(300 + i, 1), z = -.2f + .4f * b.hashUnit(300 + i, 2);
+            b.dye = b.p.lit && b.hashUnit(300 + i, 3) < .5f ? Vec3{3.2f, 1.2f, .5f} : Vec3{.22f, .2f, .19f};
+            b.box(M::Stone, {x, floorH + .015f, z}, {.04f, .02f, .035f}, 300 + i);
+        }
+        b.dye = {1, 1, 1};
+        // Iron firedogs and a crane arm with a pot hook.
+        for (float z : {-.17f, .17f}) {
+            b.box(M::Iron, {-.34f, floorH + .09f, z}, {.012f, .09f, .012f}, 8);
+            b.box(M::Iron, {.34f, floorH + .09f, z}, {.012f, .09f, .012f}, 8);
+        }
+        const float cx = -(openW * .5f - .06f);
+        b.cyl(M::Iron, {cx, floorH, -D * .5f + .2f}, {cx, yL - .05f, -D * .5f + .2f}, .015f, .015f, b.rs(3), 9);
+        b.cyl(M::Iron, {cx, yL - .18f, -D * .5f + .2f}, {0, yL - .18f, -D * .5f + .2f}, .012f, .012f, b.rs(3), 10);
+        b.cyl(M::Iron, {0, yL - .18f, -D * .5f + .2f}, {0, yL - .5f, -D * .5f + .2f}, .006f, .006f, 5, 11);
+        // Mantle ledge above the lintel.
+        b.box(M::Stone, {0, yTop + .03f, D * .5f + .02f}, {W * .5f + .04f, .03f, .04f}, 12);
+    }
+    const int flames = b.fine() ? 3 : 1;
+    for (int i = 0; i < flames; ++i)
+        b.flame({(i - (flames - 1) * .5f) * .22f, floorH + (b.mid() ? .2f : .04f), 0}, .34f + .08f * b.p.variation * b.hashUnit(200 + i, 1));
+    b.light({0, floorH + .55f, .05f}, 2.2f, 8.f);
+    b.collider({0, H * .5f, .02f}, {W * .5f + .1f, H * .5f, D * .5f + .12f});
+    b.socket("fuel", {0, floorH + .1f, 0}, {0, 1, 0});
+    b.socket("light", {0, floorH + .55f, .05f}, {0, 1, 0});
+}
+
+/// Round chopping block (a log stump) with a cleaver stuck in the top.
+void choppingBlock(Builder& b) {
+    const float R = b.v(.26f, .1f), H = b.v(.62f, .08f);
+    Builder::LatheOpts o; o.capStart = o.capEnd = true;
+    if (b.fine()) o.wobble = .03f;
+    b.lathe(M::Wood, at({}), {{R * 1.06f, 0}, {R, H * .12f}, {R * .96f, H * .85f}, {R, H - .012f}, {R * .98f, H}},
+            b.rs() * (b.fine() ? 2 : 1), 1, o);
+    // Worn, lighter chopping face on top.
+    b.dye = {.78f, .64f, .5f};
+    b.cyl(M::Wood, {0, H - .002f, 0}, {0, H + .004f, 0}, R * .92f, R * .92f, b.rs(), 2);
+    b.dye = {1, 1, 1};
+    if (b.mid()) {
+        // Cleaver: wide blade, stuck in the face, wooden handle.
+        b.box(M::Iron, {R * .45f, H + .02f, 0}, {.09f, .055f, .004f}, 3);
+        b.cyl(M::Wood, {R * .45f + .1f, H + .045f, 0}, {R * .45f + .26f, H + .045f, 0}, .014f, .016f, b.rs(3), 4);
+    }
+    if (b.fine()) {
+        b.torus(M::Iron, at({0, H * .18f, 0}), R * 1.01f, .006f, b.rs() * 2, 4, 5);
+        b.torus(M::Wood, at({0, H + .004f, 0}), R * .45f, .003f, b.rs() * 2, 3, 6);
+        b.torus(M::Wood, at({0, H + .004f, 0}), R * .7f, .003f, b.rs() * 2, 3, 7);
+    }
+    b.cylindrical = true;
+    b.collider({0, H * .5f, 0}, {R, H * .5f, R});
+    b.socket("surface", {0, H + .004f, 0}, {0, 1, 0});
+}
+
+/// Wall shackles: backboard with two chains and wrist cuffs (back at z = 0, mount on the wall).
+void shackles(Builder& b) {
+    const float W = b.v(.95f, .1f), H = b.v(1.5f, .06f), t = .045f;
+    b.box(M::Wood, {0, H * .5f, t * .5f}, {W * .5f, H * .5f, t * .5f}, 1);
+    if (b.mid()) for (float y : {.22f, H - .22f}) b.box(M::Iron, {0, y, t + .005f}, {W * .5f + .01f, .028f, .005f}, 2);
+    const int links = b.fine() ? 7 : 5;
+    for (float s : {-1.f, 1.f}) {
+        const Vec3 top{s * W * .26f, H - .2f, t + .03f}, cuff{s * W * .34f, H - .86f, t + .07f};
+        if (b.mid()) b.torus(M::Iron, at(top), .028f, .008f, b.rs(), 4, 3);
+        if (b.fine()) {
+            for (int i = 0; i < links; ++i) {
+                const float f = (i + .5f) / links;
+                const Vec3 q = lerp(top, cuff, f) + Vec3{0, 0, .02f * dm::sin(kPi * f)};
+                b.torus(M::Iron, rotY(q, (i % 2) ? 0.f : kPi * .5f), .02f, .0045f, 8, 4, 4 + static_cast<unsigned>(i));
+            }
+        } else {
+            b.cyl(M::Iron, top, cuff, .007f, .007f, b.rs(3), 4);
+        }
+        // Open wrist cuff hanging at the chain end.
+        b.torus(M::Iron, at(cuff), .05f, .011f, b.rs(), b.mid() ? 5 : 4, 5);
+        if (b.mid()) b.box(M::Iron, cuff + Vec3{0, .052f, 0}, {.016f, .014f, .014f}, 6);
+    }
+    b.collider({0, H * .5f, t * .5f}, {W * .5f, H * .5f, t * .5f + .06f});
+    b.socket("wall", {0, H * .5f, 0}, {0, 0, 1});
+}
+
 void build(Builder& b, K kind) {
     switch (kind) {
     case K::TrestleTable: trestleTable(b); break;
@@ -1487,6 +1654,11 @@ void build(Builder& b, K kind) {
     case K::Scythe: scythe(b); break;
     case K::Cauldron: cauldron(b); break;
     case K::PricketStand: pricketStand(b); break;
+    case K::Altar: altar(b); break;
+    case K::CellGrille: cellGrille(b); break;
+    case K::Hearth: hearth(b); break;
+    case K::ChoppingBlock: choppingBlock(b); break;
+    case K::Shackles: shackles(b); break;
     }
 }
 
@@ -1509,6 +1681,9 @@ const KindInfo kKinds[kMedievalPropKindCount] = {
     {"lectern", MedievalPropFamily::Furniture}, {"grindstone", MedievalPropFamily::Tool},
     {"scythe", MedievalPropFamily::Tool}, {"cauldron", MedievalPropFamily::Container},
     {"pricket_stand", MedievalPropFamily::Lighting},
+    {"altar", MedievalPropFamily::Furniture}, {"cell_grille", MedievalPropFamily::Furniture},
+    {"hearth", MedievalPropFamily::Lighting}, {"chopping_block", MedievalPropFamily::Furniture},
+    {"shackles", MedievalPropFamily::Tool},
 };
 bool validKind(K kind) {
     const int i = static_cast<int>(kind);

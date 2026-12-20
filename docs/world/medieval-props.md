@@ -6,7 +6,7 @@ generator needs no GL context, terrain, world generator, scene graph, ECS,
 prefab or editor type. A consumer (e.g. a FuhGameEngine asset/generator
 catalog) uploads the meshes and attaches behavior itself.
 
-![All 30 kinds, one row per family](../images/pa2b_medieval_lineup.png)
+![The first 30 kinds, one row per family (the five PA-2e kinds are not in the image yet)](../images/pa2b_medieval_lineup.png)
 
 ## Usage
 
@@ -34,15 +34,20 @@ if (pg::generateMedievalProp(params, prop, &error)) {
 
 | Family | Kinds (stable keys) | Moving part |
 | --- | --- | --- |
-| Furniture | `trestle_table`, `bench`, `stool`, `chair`, `bed`, `shelf`, `lectern` | — |
+| Furniture | `trestle_table`, `bench`, `stool`, `chair`, `bed`, `shelf`, `lectern`, `altar`, `cell_grille`, `chopping_block` | — |
 | Door | `plank_door`, `arched_door`, `trapdoor`, `portcullis` | `leaf` / `lid` (hinge), `grille` (slide) |
-| Tool | `hammer`, `axe`, `pitchfork`, `shovel`, `anvil`, `grindstone`, `scythe` | — |
+| Tool | `hammer`, `axe`, `pitchfork`, `shovel`, `anvil`, `grindstone`, `scythe`, `shackles` | — |
 | Container | `barrel`, `chest`, `crate`, `bucket`, `sack`, `cauldron` | chest `lid` (hinge) |
-| Lighting | `candlestick`, `lantern`, `wall_torch`, `brazier`, `chandelier`, `pricket_stand` | — |
+| Lighting | `candlestick`, `lantern`, `wall_torch`, `brazier`, `chandelier`, `pricket_stand`, `hearth` | — |
 
 The asset ID is `medieval/<family>/<kind>`, e.g. `medieval/container/chest`.
 `MedievalPropKind` values are serializable; new kinds are only appended
-(PA-2d appended `lectern`, `grindstone`, `scythe`, `cauldron` and `pricket_stand`).
+(PA-2d appended `lectern`, `grindstone`, `scythe`, `cauldron` and `pricket_stand`; PA-2e appended
+`altar`, `cell_grille`, `hearth`, `chopping_block` and `shackles` for chapels, prisons and kitchens).
+The `altar` (stone block with cloth front; sockets `surface`, `candle_left`, `candle_right`), the `cell_grille`
+(free-standing iron bar partition with a gate frame, socket `opening`), the `hearth` (wall fireplace with a log fire,
+a lighting prop with a `light` socket; back at the wall) and the `chopping_block` (socket `surface`) stand on the floor
+and face +Z. The `shackles` are wall-mounted (wall plane z = 0, hang them about 0.45 m above the floor).
 Hand tools (and the scythe) lie on the ground along +X; the grindstone stands on its trestle. The wall torch is wall-mounted: the
 wall plane is z = 0. The chandelier hangs from its `hang` socket.
 

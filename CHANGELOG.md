@@ -7,6 +7,19 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (dungeon levels v2: chapels, prisons and kitchens)
+
+- `DungeonLevelParams::roomMix` (`chapel`, `prison`, `kitchen`, each 0..1) and `maxPerType` (1..16, default 2) turn a share of the
+  ordinary rooms into the new roles `DungeonRoomType::Chapel`, `Prison` and `Kitchen`. Chapels prefer large rooms, prisons deep dead
+  ends, kitchens rooms next to a hall. All zeros (the default) keep the earlier levels; `kDungeonLevelGeneratorVersion` is 2, so
+  the hashes change. The roles are also valid `roomTypes` overrides and catalog parameters (`mixChapel`, `mixPrison`,
+  `mixKitchen`, `maxPerType` in `level.dungeon`).
+- Furnishing: chapel (altar with candles, pews facing it, lectern, pricket stands), prison (cell block with bar panels and a
+  doorway, bunks, wall shackles, guard table; doors into prisons are always placed), kitchen (hearth with cauldron, work table,
+  chopping block, shelves, barrels). Antique and modern levels use the same layouts with their own props.
+- Medieval props: `altar`, `cell_grille`, `hearth` (lighting), `chopping_block` and `shackles` appended (`kMedievalPropKindCount`
+  is 35; existing kinds and the prop generator version are unchanged).
+
 ### Added (editor: House tab)
 
 - World tab > **House**: build a single walkable house and put doors, windows and furniture into its slots one by one

@@ -5,6 +5,8 @@
 //   --mode level   whole level, isometric (default)
 //   --mode room    one room up close (--room N, default: the largest hall)
 //   --era medieval|antique|modern, --seed N, --rooms N, --ceilings, --plain
+//   --chapels F, --prisons F, --kitchens F  share (0..1) of rooms with that role, --max-per-type N
+//   --role chapel|prison|kitchen|...        room mode: show the first room with that role
 #include <fuhglgraphics/procedural/dungeon_level.hpp>
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/render.hpp>
@@ -63,7 +65,7 @@ struct Scene {
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string mode = "level", output;
+    std::string mode = "level", output, role;
     pg::DungeonLevelParams params;
     int room = -1, width = 1600, height = 1000;
     for (int i = 1; i < argc; ++i) {
@@ -80,6 +82,11 @@ int main(int argc, char** argv) {
         else if (arg == "--seed") { if (!number(params.seed)) return 2; }
         else if (arg == "--rooms") { if (!number(params.roomCount)) return 2; }
         else if (arg == "--room") { if (!number(room)) return 2; }
+        else if (arg == "--chapels") { if (!number(params.roomMix.chapel)) return 2; }
+        else if (arg == "--prisons") { if (!number(params.roomMix.prison)) return 2; }
+        else if (arg == "--kitchens") { if (!number(params.roomMix.kitchen)) return 2; }
+        else if (arg == "--max-per-type") { if (!number(params.maxPerType)) return 2; }
+        else if (arg == "--role" && i + 1 < argc) role = argv[++i];
         else if (arg == "--ceilings") params.ceilings = true;
         else if (arg == "--plain") { params.ornate = false; }
         else if (arg == "--empty") { params.furnish = false; }
@@ -87,7 +94,8 @@ int main(int argc, char** argv) {
         else if (arg == "--height") { if (!number(height) || height < 64 || height > 4096) return 2; }
         else {
             std::fprintf(stderr, "Usage: dungeon_level_screenshot [--mode level|room] [--era medieval|antique|modern] [--seed N] "
-                                 "[--rooms N] [--room N] [--ceilings] [--plain] [--empty] [--width W] [--height H] [--out file.png]\n");
+                                 "[--rooms N] [--room N] [--chapels F] [--prisons F] [--kitchens F] [--max-per-type N] [--role NAME] "
+                                 "[--ceilings] [--plain] [--empty] [--width W] [--height H] [--out file.png]\n");
             return 2;
         }
     }
@@ -120,6 +128,9 @@ int main(int argc, char** argv) {
 
     // Room mode: pick the largest hall (or --room), fit its interior.
     if (mode == "room") {
+        if (room < 0 && !role.empty())
+            for (const auto& r : level.rooms)
+                if (role == pg::dungeonRoomTypeName(r.type)) { room = static_cast<int>(r.id); break; }
         if (room < 0) {
             int best = -1;
             for (const auto& r : level.rooms) {
