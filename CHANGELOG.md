@@ -13,6 +13,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - Scapulae are smaller plates close to the back ribs, with a medial border bar, instead of large discs beside the chest.
 - Children store fat evenly: waist and belly weights shrink while arm, thigh, knee and forearm fat weights grow with age 3 -> 14. Stocky toddlers and children no longer get an adult-style belt at the waist and hips on thin legs.
 - Automatic breast size depends more strongly on body fat (slim adult women get smaller breasts).
+- Docs references `g32_lineup_faces/humans/skinned/walk/wounds/zombies` re-rendered for the new body shapes.
 - `character_screenshot <prefix> agebuilds`: ages 2 / 8 / 15 / 30 / 70 for one build (`FUHGL_BUILD` = 0 slim, 1 average, 2 stocky), man and woman.
 
 ### Added (face shape)
