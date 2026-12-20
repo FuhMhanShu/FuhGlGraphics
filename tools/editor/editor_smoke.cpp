@@ -536,6 +536,29 @@ int main() {
         app.setLanguage(ui::Language::English);
         EXPECT(wp.weatherRemove() && doc.weatherSystem() == nullptr);
         frames(app, 3);
+        // live simulation: refuses before Start, starts paused on the generated world, steps and runs
+        EXPECT(!wp.simPlay(true) && !wp.simStep(1) && !wp.simIgnite());
+        EXPECT(wp.simStart() && wp.simReady() && !wp.simPlaying());
+        EXPECT(doc.simulation().width() > 0 && doc.simulation().stepCount() == 0);
+        frames(app, 3);
+        EXPECT(doc.simulation().stepCount() == 0); // paused: frames do not advance it
+        EXPECT(wp.simStep(4) && doc.simulation().stepCount() == 4);
+        EXPECT(wp.simPlay(true) && wp.simPlaying());
+        wp.setSimSpeed(50.f);
+        frames(app, 5);
+        const std::uint64_t ran = doc.simulation().stepCount();
+        EXPECT(ran > 4);
+        EXPECT(wp.simPlay(false));
+        frames(app, 3);
+        EXPECT(doc.simulation().stepCount() == ran);
+        wp.simIgnite(); // may find nothing on a wet world; must not crash either way
+        wp.setSimSpeed(1000.f);
+        EXPECT(wp.simSpeed() <= 200.f);
+        // New resets the document: the live view notices the empty grid and lets go
+        app.actionNew();
+        frames(app, 3);
+        EXPECT(!wp.simReady() && doc.simulation().width() == 0);
+        EXPECT(!wp.simStart()); // no generated world any more
         app.actionNew();
         frames(app, 2);
         EXPECT(!wp.lifeActive()); // the world is gone, so is its life

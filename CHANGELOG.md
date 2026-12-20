@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (live simulation in the editor)
+
+- **World > Simulation** tab: **Start** (on the newest generated world), **Play** / **Pause**, **Step**, **Lightning**, **Stop**, a **Speed** (0.1 to 200 x real time) and a switch for letting the weather drive rain, wind and sun. The ground of generated worlds shows drought and burn scars live (field atlas + `MeshEntry::simTint`); the numbers update in the panel. *New scene* / *Open* end the live view by themselves.
+- The editor now hands `FrameData::simTint` to the renderer (it was dropped before, so the ground never sampled the atlas).
+- Screenshot flags `--world-tab N` and `--sim-seconds S`.
+
 ### Added (textures in the editor)
 
 - Inspector **Material**: rows **Texture file** and **Normal map file**; Assets tab buttons **As texture**, **As normal map**, **No texture**; dropping a `.png` / `.jpg` textures the selected mesh. Each is one undo step.

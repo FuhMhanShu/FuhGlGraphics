@@ -9,7 +9,9 @@
 #include <fuhglgraphics/editor/document.hpp>
 #include <fuhglgraphics/io/json.hpp>
 #include <fuhglgraphics/procedural/ambient_life.hpp>
+#include <fuhglgraphics/gpu/sim_fields.hpp>
 #include <fuhglgraphics/scene/scene.hpp>
+#include <fuhglgraphics/world/sim_runtime.hpp>
 
 #include <fuhgl/cam/camera.hpp>
 #include <fuhgl/render/mesh.hpp>
@@ -36,7 +38,7 @@ public:
     WorldPanels(const WorldPanels&) = delete;
     WorldPanels& operator=(const WorldPanels&) = delete;
 
-    /// @brief Adds the "World" page (inner tabs CSG | Generate | Weather | Life) to `outer`.
+    /// @brief Adds the "World" page (inner tabs CSG | Generate | Weather | Life | Simulation) to `outer`.
     /// @return the page index in `outer`
     int build(ui::TabView& outer);
     /// @brief Releases the GL meshes of the ambient-life layer (GL context must be current).
@@ -47,7 +49,7 @@ public:
     /// @brief Adds the ambient-life geometry to the frame (no-op while it is off / empty).
     void appendToFrame(scene::FrameData& frame, const fuhgl::Camera& cam, int w, int h);
 
-    /// @brief Shows an inner tab (0 CSG, 1 Generate, 2 Weather, 3 Life) and the World page.
+    /// @brief Shows an inner tab (0 CSG, 1 Generate, 2 Weather, 3 Life, 4 Simulation) and the World page.
     void showTab(int inner);
 
     // --- CSG ---------------------------------------------------------------------------------
@@ -92,6 +94,23 @@ public:
     int lifeEntities() const { return life_ ? life_->entityCount() : 0; }
     void lifeRebuild();
 
+    // --- live simulation ---------------------------------------------------------------------------
+    /// @brief Starts the document's simulation on the newest generated world (`sim_init`), uploads the field atlas
+    /// and lets the terrain show drought and burn scars live. The simulation starts paused.
+    bool simStart();
+    /// @brief Runs / pauses the simulation in real time (times `simSpeed`). False before `simStart()`.
+    bool simPlay(bool play);
+    /// @brief `n` fixed steps right now (works while paused). False before `simStart()`.
+    bool simStep(int n = 1);
+    /// @brief Sets a fire on a random dry cell (a lightning strike). False when nothing could catch.
+    bool simIgnite();
+    /// @brief Stops the live view: releases the atlas and the terrain tint (the simulation data stays).
+    void simStop();
+    bool simReady() const { return simBound_; }
+    bool simPlaying() const { return simBound_ && simPlaying_; }
+    float simSpeed() const { return simSpeed_; }
+    void setSimSpeed(float s);
+
     struct Settings;
     Settings& settings() { return *s_; }
 
@@ -100,6 +119,10 @@ private:
     void buildWorldPage(ui::Container& page);
     void buildWeatherPage(ui::Container& page);
     void buildLifePage(ui::Container& page);
+    void buildSimPage(ui::Container& page);
+    void tickSimulation(float dt);
+    void refreshSimInfo();
+    void tintTerrain(bool on);
     void rebuildCsgGrid();
     void rebuildWorldGrid();
     void rebuildWeatherGrid();
@@ -136,6 +159,14 @@ private:
     fuhgl::render::Mesh body_, glow_;
     fuhgl::render::MeshData bodyData_, glowData_;
     bool lifeMeshes_ = false;
+
+    // live simulation (data lives in the document; this owns the runtime and the GL atlas)
+    world::SimulationRuntime simRt_;
+    std::unique_ptr<gpu::SimFieldTexture> simAtlas_;
+    ui::Label* simInfo_ = nullptr;
+    ui::PropertyGrid* simGrid_ = nullptr;
+    bool simBound_ = false, simPlaying_ = false, simUseWeather_ = true;
+    float simSpeed_ = 10.f, simInfoTimer_ = 1e9f, simTintTimer_ = 0.f;
 };
 
 } // namespace fuhglgraphics::editor
