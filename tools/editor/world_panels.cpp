@@ -191,6 +191,7 @@ int WorldPanels::build(ui::TabView& outer) {
     buildWorldPage(makePage(*inner_, "Generate"));
     buildWeatherPage(makePage(*inner_, "Weather"));
     buildLifePage(makePage(*inner_, "Life"));
+    buildSimPage(makePage(*inner_, "Simulation"));
     return outerIndex_;
 }
 
@@ -953,6 +954,7 @@ void WorldPanels::tick(float dt, const fuhgl::math::Vec3& viewer) {
         }
     }
     syncLife(dt, viewer);
+    tickSimulation(dt);
 }
 
 void WorldPanels::appendToFrame(scene::FrameData& frame, const fuhgl::Camera& cam, int w, int h) {
@@ -968,10 +970,196 @@ void WorldPanels::appendToFrame(scene::FrameData& frame, const fuhgl::Camera& ca
 }
 
 void WorldPanels::release() {
+    simStop();
     life_.reset();
     lifeWorld_.reset();
     lifeScene_.root().clearChildren();
     lifeMeshes_ = false;
+}
+
+// --- live simulation page ---
+
+void WorldPanels::buildSimPage(ui::Container& page) {
+    simGrid_ = &page.add<ui::PropertyGrid>();
+    simGrid_->labelWidth = 250.f;
+    simGrid_->sizeHint.prefH = 84.f;
+    simGrid_->beginCategory("Simulation");
+    simGrid_->addFloat("sim.speed", "Speed (x real time)", simSpeed_, [this](float v) { setSimSpeed(v); }, 0.1f, 200.f);
+    simGrid_->addBool("sim.weather", "Weather drives it", simUseWeather_, [this](bool v) { simUseWeather_ = v; });
+    simInfo_ = &page.add<ui::Label>();
+    simInfo_->sizeHint.prefH = 74.f;
+    simInfo_->text.set("generate a world (Generate tab), then press 'Start'");
+    auto& bar1 = makeBar(page);
+    addButton(bar1, "Start", [this] { simStart(); });
+    addButton(bar1, "Play", [this] { simPlay(true); });
+    addButton(bar1, "Pause", [this] { simPlay(false); });
+    addButton(bar1, "Step", [this] { simStep(1); });
+    auto& bar2 = makeBar(page);
+    addButton(bar2, "Lightning", [this] { simIgnite(); });
+    addButton(bar2, "Stop", [this] { simStop(); });
+}
+
+void WorldPanels::setSimSpeed(float s) {
+    simSpeed_ = std::clamp(s, 0.1f, 200.f);
+    if (simGrid_ && simGrid_->has("sim.speed")) simGrid_->setFloat("sim.speed", simSpeed_);
+}
+
+void WorldPanels::tintTerrain(bool on) {
+    // the terrain of every generated world samples the field atlas (per-item opt-in of the G-buffer pass)
+    std::vector<scene::Node*> stack{&app_.document().scene().root()};
+    while (!stack.empty()) {
+        scene::Node* n = stack.back();
+        stack.pop_back();
+        const std::string& nm = n->name();
+        if (nm.size() > 8 && nm.compare(nm.size() - 8, 8, "_terrain") == 0)
+            if (scene::MeshComponent* mc = n->find<scene::MeshComponent>())
+                for (scene::MeshEntry& e : mc->meshes) e.simTint = on;
+        for (const auto& c : n->children()) stack.push_back(c.get());
+    }
+}
+
+bool WorldPanels::simStart() {
+    EditorDocument& doc = app_.document();
+    const std::string world = doc.lastWorldNode();
+    if (world.empty() || !doc.world(world)) {
+        say("simulation: generate a world first (Generate tab, mode landscape or world)");
+        if (simInfo_) simInfo_->text.set("no generated world - use the Generate tab first");
+        return false;
+    }
+    simStop();
+    mcp::ToolHost host = doc.makeToolHost();
+    std::string err;
+    io::Json args;
+    args.type = io::Json::Type::Object;
+    args.obj["world"] = jStr(world);
+    const io::Json r = mcp::callTool("sim_init", args, host, &err);
+    if (!err.empty() || r.isNull()) {
+        say("simulation: " + (err.empty() ? std::string("start failed") : err));
+        if (simInfo_) simInfo_->text.set(err.empty() ? std::string("start failed") : err);
+        return false;
+    }
+    world::WorldSimulation& sim = doc.simulation();
+    sim.setPaused(true);
+    simAtlas_ = std::make_unique<gpu::SimFieldTexture>();
+    std::string aerr;
+    if (!simAtlas_->create(sim, &aerr)) { // no GL (headless tests): the numbers still run
+        simAtlas_.reset();
+        if (!aerr.empty()) say("simulation: no live ground view (" + aerr + ")");
+    } else {
+        app_.renderer().setSimFields(simAtlas_.get());
+    }
+    simRt_.bind(&sim, nullptr, doc.weatherSystem(), simAtlas_.get());
+    simBound_ = true;
+    simPlaying_ = false;
+    tintTerrain(true);
+    say("simulation: started on " + world + " (" + std::to_string(sim.width()) + " x " + std::to_string(sim.height()) +
+        " cells), paused - press Play");
+    simInfoTimer_ = 1e9f;
+    return true;
+}
+
+bool WorldPanels::simPlay(bool play) {
+    if (!simBound_) {
+        say("simulation: press Start first");
+        return false;
+    }
+    simPlaying_ = play;
+    app_.document().simulation().setPaused(!play);
+    simInfoTimer_ = 1e9f;
+    return true;
+}
+
+bool WorldPanels::simStep(int n) {
+    if (!simBound_ || n < 1) {
+        if (!simBound_) say("simulation: press Start first");
+        return false;
+    }
+    EditorDocument& doc = app_.document();
+    world::WorldSimulation& sim = doc.simulation();
+    world::SimInputs in;
+    if (simUseWeather_ && doc.weatherSystem()) in = world::SimInputs::fromWeather(*doc.weatherSystem());
+    const bool was = sim.paused();
+    sim.setPaused(false);
+    sim.step(in, sim.params().fixedDt * static_cast<float>(n));
+    sim.setPaused(was);
+    simRt_.update(0.f); // uploads the atlas
+    simInfoTimer_ = 1e9f;
+    return true;
+}
+
+bool WorldPanels::simIgnite() {
+    if (!simBound_) {
+        say("simulation: press Start first");
+        return false;
+    }
+    world::WorldSimulation& sim = app_.document().simulation();
+    std::mt19937 rng(static_cast<std::uint32_t>(sim.stepCount() * 2654435761u + 7u));
+    std::uniform_real_distribution<float> u(0.f, 1.f);
+    for (int i = 0; i < 400; ++i) {
+        const float x = sim.originX() + u(rng) * static_cast<float>(sim.width()) * sim.cellSize();
+        const float z = sim.originZ() + u(rng) * static_cast<float>(sim.height()) * sim.cellSize();
+        if (sim.ignite(x, z)) {
+            say("simulation: lightning set a fire");
+            simRt_.update(0.f);
+            simInfoTimer_ = 1e9f;
+            return true;
+        }
+    }
+    say("simulation: nothing dry enough to burn (wait for sun or run longer)");
+    return false;
+}
+
+void WorldPanels::simStop() {
+    if (simBound_) {
+        tintTerrain(false);
+        app_.renderer().setSimFields(nullptr);
+        simRt_.bind(nullptr);
+        app_.document().simulation().setPaused(false);
+    }
+    simAtlas_.reset();
+    simBound_ = false;
+    simPlaying_ = false;
+    if (simInfo_) simInfo_->text.set("stopped - press 'Start' to begin again");
+}
+
+void WorldPanels::refreshSimInfo() {
+    if (!simInfo_) return;
+    if (!simBound_) return;
+    const world::WorldSimulation& sim = app_.document().simulation();
+    const world::SimStats st = sim.stats();
+    char buf[320];
+    std::snprintf(buf, sizeof buf, "%s  t = %.0f s  (%llu steps)\nburning %d   burnt %d of %d cells\nlightning strikes %d\nvegetation %.2f   soil moisture %.2f",
+                  simPlaying_ ? "RUNNING" : "paused", static_cast<double>(st.steps) * static_cast<double>(sim.params().fixedDt),
+                  static_cast<unsigned long long>(st.steps), st.burningCells, st.burntCells, st.cells, st.strikes,
+                  static_cast<double>(st.meanVegetation), static_cast<double>(st.meanMoisture));
+    simInfo_->text.set(buf);
+}
+
+void WorldPanels::tickSimulation(float dt) {
+    if (!simBound_) return;
+    world::WorldSimulation& sim = app_.document().simulation();
+    if (sim.width() <= 0) { // New / Open reset the document: the grid is gone
+        simStop();
+        return;
+    }
+    world::SimRuntimeParams rp = simRt_.params();
+    const float scaled = dt * simSpeed_;
+    rp.maxFrameDt = std::max(0.25f, scaled);
+    rp.maxStepsPerUpdate = 64;
+    simRt_.setParams(rp);
+    if (!simUseWeather_) simRt_.setManualInputs(world::SimInputs{});
+    else simRt_.clearManualInputs();
+    simRt_.update(scaled);
+    simTintTimer_ += dt;
+    if (simTintTimer_ > 1.f) { // a world generated while the view is on gets the tint too
+        simTintTimer_ = 0.f;
+        tintTerrain(true);
+    }
+    simInfoTimer_ += dt;
+    if (simInfoTimer_ > 0.3f) {
+        simInfoTimer_ = 0.f;
+        refreshSimInfo();
+    }
 }
 
 } // namespace fuhglgraphics::editor

@@ -1164,7 +1164,7 @@ void EditorApp::frame(float dt) {
     frame.effects.applyTo(*renderer_);
     if (frame.weather) renderer_->skyTime += dt; // clouds drift while the scene has a weather node
     renderer_->render(frame.view, &frame.materialIds, &frame.castShadow, nullptr, nullptr, &frame.decals, frame.water,
-                      &frame.skins, &frame.subsurface, frame.weather);
+                      &frame.skins, &frame.subsurface, frame.weather, &frame.simTint); // items added after the scene fill have no tint entry
 }
 
 void EditorApp::present() {

@@ -8,6 +8,7 @@
 //        (the screenshot mode renders headless - surfaceless EGL - and exits 2 without a GL context)
 
 #include "editor_app.hpp"
+#include "world_panels.hpp"
 
 #include <fuhglgraphics/ui/i18n.hpp>
 #include <fuhglgraphics/ui/text_area.hpp>
@@ -16,6 +17,7 @@
 
 #include "../../examples/screenshot/png_writer.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -28,7 +30,8 @@ namespace {
 struct Args {
     std::string project, screenshot, select, lang;
     std::vector<std::string> console;
-    int tab = -1;
+    int tab = -1, worldTab = -1;
+    double simSeconds = -1.0; ///< start the live simulation, set three fires, run this many simulated seconds
     int width = 1600, height = 900, frames = 8;
 };
 
@@ -40,6 +43,8 @@ Args parseArgs(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--select") == 0 && i + 1 < argc) a.select = argv[++i];
         else if (std::strcmp(argv[i], "--console") == 0 && i + 1 < argc) a.console.push_back(argv[++i]);
         else if (std::strcmp(argv[i], "--tab") == 0 && i + 1 < argc) a.tab = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--world-tab") == 0 && i + 1 < argc) a.worldTab = std::atoi(argv[++i]);
+        else if (std::strcmp(argv[i], "--sim-seconds") == 0 && i + 1 < argc) a.simSeconds = std::atof(argv[++i]);
         else if (std::strcmp(argv[i], "--width") == 0 && i + 1 < argc) a.width = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--height") == 0 && i + 1 < argc) a.height = std::atoi(argv[++i]);
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) a.frames = std::atoi(argv[++i]);
@@ -94,7 +99,17 @@ int main(int argc, char** argv) {
         if (!args.select.empty()) app.selectNode(args.select);
         for (const std::string& line : args.console) app.runCommand(line);
         if (!args.console.empty()) std::printf("%s\n", app.consoleOutput().text.get().c_str());
+        if (args.simSeconds >= 0.0) {
+            editor::WorldPanels& wp = app.worldPanels();
+            if (wp.simStart()) {
+                for (int i = 0; i < 3; ++i) wp.simIgnite();
+                const float dtStep = app.document().simulation().params().fixedDt;
+                wp.simStep(std::max(1, static_cast<int>(args.simSeconds / dtStep)));
+                app.viewport().frame({0.f, 5.f, 0.f}, 70.f); // look at the world instead of the demo cube
+            }
+        }
         if (args.tab >= 0) app.showRightTab(args.tab);
+        if (args.worldTab >= 0) app.worldPanels().showTab(args.worldTab);
         for (int i = 0; i < args.frames; ++i) app.frame(1.f / 60.f);
         app.renderer().output().bind();
         std::vector<unsigned char> pixels(static_cast<std::size_t>(args.width) * static_cast<std::size_t>(args.height) * 4, 0);

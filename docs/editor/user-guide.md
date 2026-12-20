@@ -223,7 +223,7 @@ typing is discarded instead of being re-applied.
 
 ## World tab
 
-CSG recipes, world generator with humans and creatures, weather and ambient life: see
+CSG recipes, world generator with humans and creatures, weather, ambient life and the live simulation: see
 [World generation, CSG, weather and life](world-generation.md).
 
 ## Catalog tab
@@ -411,6 +411,10 @@ FUHGL_BACKEND=surfaceless ./build/tools/editor/fuhglgraphics_editor scene.fasset
 Renders N frames of the full editor UI (so the scene tree, inspector and gizmo are in the image),
 writes a PNG and exits. Without a GL context it exits with code 2. More frames let temporal effects
 (TAA, bloom history) settle; 30 is a good default.
+
+Extra flags for screenshots: `--world-tab N` shows an inner World tab (0 CSG, 1 Generate, 2 Weather, 3 Life,
+4 Simulation) and `--sim-seconds S` starts the simulation on the newest generated world, sets three fires and
+runs `S` simulated seconds before the picture is taken.
 
 ## Limitations and gotchas
 

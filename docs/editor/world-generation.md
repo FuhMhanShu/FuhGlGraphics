@@ -1,6 +1,6 @@
 # World generation, CSG, weather and life in the editor
 
-The **World** tab (right panel) has four inner tabs: **CSG**, **Generate**, **Weather** and **Life**.
+The **World** tab (right panel) has five inner tabs: **CSG**, **Generate**, **Weather**, **Life** and **Simulation**.
 Everything goes through the MCP tools and the command stack, so every step is undoable and the same
 thing can be done from the console (`tools` lists the schemas).
 
@@ -67,8 +67,27 @@ You can switch the groups on and off, scale their size and density, and make the
 camera. It needs life zones (*Generate > Vegetation > Life zones*, on by default) and disappears with
 the world (undo or *New scene*). It is a viewport effect and is not saved in the project.
 
+## Simulation
+
+*Simulation* lets the world live: rain wets and drains the soil, sun and wind dry it out, plants grow or wither,
+lightning starts fires that spread and leave burn scars. The ground of every generated world shows this live
+(dry grass turns straw-yellow, burnt areas turn black).
+
+1. Generate a world (*Generate* tab, mode *landscape* or *world*), then press **Start**. The simulation begins
+   paused (it is the document's `WorldSimulation`, the same one the `sim_*` console tools use).
+2. **Play** / **Pause** run it in real time times **Speed** (0.1 to 200). One simulation step is 0.5 s of
+   simulated time. **Step** takes one step even while paused.
+3. **Lightning** sets a fire on a random dry cell. It says so in the Log when nothing is dry enough.
+4. **Weather drives it** takes rain, wind, sun and lightning from the Weather node (add one in the *Weather*
+   tab); off, the sky is clear and dry.
+5. **Stop** lets go of the live ground view. *New scene* / *Open* clears the simulation and stops the view.
+
+The numbers (time, steps, burning and burnt cells, vegetation, soil moisture) update while you watch. The
+simulation state is not saved in the project (use `sim_save` in the console for that).
+
 ## Limits
 
+- The simulation shows no fire nodes or flames in the editor yet, only the ground tint and the numbers.
 - Generated world meshes and populations are not saved in `.fasset` (shapes made with CSG are); open
   projects cannot be re-populated.
 - Rain particles are not part of the weather tab; rain shows as wetness and sky.
