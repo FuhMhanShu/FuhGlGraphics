@@ -125,7 +125,7 @@ void testRoundTripKeepsTheWorldHash() {
     const WorldHash hb = worldHash(generateWorld(b));
     CHECK(ha.exact == hb.exact);
     CHECK(ha.quantized == hb.quantized);
-    CHECK(hb.hex() == "ba2a615f535c61b2"); // the golden hash of test_worldgen_determinism
+    CHECK(hb.hex() == "67c2df33e1228ea7"); // the golden hash of test_worldgen_determinism
 }
 
 void testPartialFileOverridesAPreset() {

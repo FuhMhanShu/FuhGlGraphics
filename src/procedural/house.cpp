@@ -2023,20 +2023,21 @@ HouseMesh HouseGenerator::generate(const Params& pIn) const {
     // --- Garage: side box with its own lean-to roof and a roller door ---
     if (p.style != HouseStyle::Highrise && rng.nextf() < 0.35f && modern) {
         hm.spec.hasGarage = true;
-        const float gw2 = std::min(3.4f, w * 0.6f), gd = d * 0.9f, gh = 2.5f;
+        // hollow and walkable: back wall, outer wall and a lintel over the open front (+z, the street side);
+        // the roller door is rolled up under the lintel
+        const float gw2 = std::min(3.4f, w * 0.6f), gd = d * 0.9f, gh = 2.5f, tw = 0.15f;
         const float gx = w * 0.5f + gw2 * 0.5f - 0.05f;
-        fuhgl::render::MeshData garage = fuhgl::render::shapes::boxData({gw2 * 0.5f, gh * 0.5f, gd * 0.5f}, pal.wall);
-        shiftY(garage, gh * 0.5f);
-        appendTransformed(hm.walls, garage, fuhgl::math::translate({gx, 0.f, 0.f}));
+        appendBox(hm.walls, {gw2 * 0.5f, gh * 0.5f, tw * 0.5f}, {gx, gh * 0.5f, -gd * 0.5f + tw * 0.5f}, pal.wall);
+        appendBox(hm.walls, {tw * 0.5f, gh * 0.5f, gd * 0.5f}, {gx + gw2 * 0.5f - tw * 0.5f, gh * 0.5f, 0.f}, pal.wall);
+        appendBox(hm.walls, {gw2 * 0.5f, (gh - 2.2f) * 0.5f, tw * 0.5f},
+                  {gx, 2.2f + (gh - 2.2f) * 0.5f, gd * 0.5f - tw * 0.5f}, pal.wall);
+        if (interior) appendBox(hm.interior, {gw2 * 0.5f - 0.05f, 0.02f, gd * 0.5f - 0.05f}, {gx, 0.02f, 0.f}, {0.55f, 0.55f, 0.56f});
+        appendBox(hm.details, {gw2 * 0.45f, 0.1f, 0.1f}, {gx, 2.08f, gd * 0.5f - tw - 0.06f}, pal.door); // rolled-up door
         fuhgl::render::MeshData gr = shedRoof(gw2, gd, 0.7f, pal.roof);
         shiftY(gr, gh);
         appendTransformed(hm.roof, gr, fuhgl::math::translate({gx, 0.f, 0.f}));
-        // roller door on the garage front (facing -x toward the street side is fine visually)
-        appendBox(hm.details, {0.03f, 1.05f, gw2 * 0.42f}, {gx - gw2 * 0.5f - 0.02f, 1.05f, 0.f},
-                  pal.door);
-        for (int l = 0; l < 5; ++l) // door slats
-            appendBox(hm.details, {0.045f, 0.05f, gw2 * 0.42f},
-                      {gx - gw2 * 0.5f - 0.035f, 0.35f + l * 0.4f, 0.f}, pal.beam);
+        for (int l = 0; l < 3; ++l) // door guide rails on the lintel face
+            appendBox(hm.details, {0.03f, 0.05f, 0.03f}, {gx - gw2 * 0.4f + l * gw2 * 0.4f, 2.25f, gd * 0.5f + 0.02f}, pal.beam);
     }
 
     // --- balcony with balcony door on an upper floor (front = +z) ---
@@ -2094,13 +2095,17 @@ HouseMesh HouseGenerator::generate(const Params& pIn) const {
     if (p.style != HouseStyle::Highrise && rng.nextf() < 0.35f) {
         // Anbau (side annex) with a lean-to roof
         hm.spec.hasAnnex = true;
-        const float aw = w * 0.45f, ad = d * 0.7f, ah = wallH * 0.65f;
-        fuhgl::render::MeshData annex = fuhgl::render::shapes::boxData({aw * 0.5f, ah * 0.5f, ad * 0.5f}, pal.wall);
-        shiftY(annex, ah * 0.5f);
-        appendTransformed(hm.walls, annex, fuhgl::math::translate({w * 0.5f + aw * 0.5f - 0.05f, 0.f, 0.f}));
+        // an open-fronted shed you can walk into: back wall, outer wall, lintel over the front opening (+z)
+        const float aw = w * 0.45f, ad = d * 0.7f, ah = std::max(2.4f, wallH * 0.65f), tw = 0.15f;
+        const float ax = w * 0.5f + aw * 0.5f - 0.05f;
+        appendBox(hm.walls, {aw * 0.5f, ah * 0.5f, tw * 0.5f}, {ax, ah * 0.5f, -ad * 0.5f + tw * 0.5f}, pal.wall);
+        appendBox(hm.walls, {tw * 0.5f, ah * 0.5f, ad * 0.5f}, {ax + aw * 0.5f - tw * 0.5f, ah * 0.5f, 0.f}, pal.wall);
+        appendBox(hm.walls, {aw * 0.5f, (ah - 2.0f) * 0.5f, tw * 0.5f},
+                  {ax, 2.0f + (ah - 2.0f) * 0.5f, ad * 0.5f - tw * 0.5f}, pal.wall);
+        if (interior) appendBox(hm.interior, {aw * 0.5f - 0.05f, 0.02f, ad * 0.5f - 0.05f}, {ax, 0.02f, 0.f}, {0.5f, 0.45f, 0.4f});
         fuhgl::render::MeshData ar = shedRoof(aw, ad, ah * 0.3f, pal.roof);
         shiftY(ar, ah);
-        appendTransformed(hm.roof, ar, fuhgl::math::translate({w * 0.5f + aw * 0.5f - 0.05f, 0.f, 0.f}));
+        appendTransformed(hm.roof, ar, fuhgl::math::translate({ax, 0.f, 0.f}));
     }
     if (rng.nextf() < 0.4f) {
         // Vordach: porch canopy over the door (front-door position from the plan when interior)
