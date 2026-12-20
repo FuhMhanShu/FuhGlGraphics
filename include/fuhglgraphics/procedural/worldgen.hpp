@@ -45,7 +45,7 @@ namespace fuhglgraphics::procedural {
 /// (any generator change that alters the world of existing params). Saved params
 /// (worldgen_json.hpp) record the version they were written with, so a loader can tell that a
 /// stored seed no longer reproduces the world it was made for.
-inline constexpr int kWorldVersion = 3; // 2: bridge decks follow both shores, 3: box furniture + bedside table/sofa/toilet, cabins down to 1.9 m walkable (2026-12-20)
+inline constexpr int kWorldVersion = 4; // 2: bridge decks follow both shores, 3: box furniture + bedside table/sofa/toilet, cabins down to 1.9 m walkable, 4: walkable landmarks (hollow rooms + doorways; medieval/antique worlds changed) (2026-12-20)
 
 /// @brief Street surface material — selects slab color + uv scale in the generator; the app
 /// attaches the matching texture set (asphalt / cobblestone with POM parallax / paving stones /

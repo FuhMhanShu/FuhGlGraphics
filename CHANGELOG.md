@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (walkable landmarks, world version 4)
+
+- Church, temple, manor, school, market hall, basilica, shopping hall, palace and castle are hollow on the ground floor with an
+  open doorway (`LandmarkMesh::interior`, `PlacedMesh::interiorMesh`); upper storeys stay solid. `kWorldVersion = 4`
+  (medieval / antique worlds changed; the modern golden hashes did not). Test: `testLandmarksWalkable`.
+
 ### Changed (walkable houses, furniture slots, world version 3)
 
 - Reference images `g31_house_facade`, `g31_house_timber`, `g31_houses` and `g31_worldgen_village` re-rendered for the new houses (interiors, gambrel roofs, open annexes).
