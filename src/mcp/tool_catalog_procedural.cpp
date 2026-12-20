@@ -12,18 +12,22 @@
 #include "fuhglgraphics/procedural/noise.hpp"
 #include "fuhglgraphics/procedural/sdf.hpp"
 #include "fuhglgraphics/procedural/spawn.hpp"
+#include "fuhglgraphics/procedural/terrain_palette.hpp"
 #include "fuhglgraphics/procedural/voronoi.hpp"
 #include "fuhglgraphics/procedural/wfc.hpp"
 #include "fuhglgraphics/procedural/worldgen.hpp"
 #include "fuhglgraphics/procedural/worldgen_json.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <functional>
 
 namespace fuhglgraphics::mcp {
 namespace tc {
 
-/// @brief Terrain grid MeshData from a GeneratedWorld heightmap (world-centered, y up,
-/// per-vertex color from the RGBA splatmap when present).
+/// @brief Terrain grid MeshData from a GeneratedWorld heightmap (world-centered, y up, per-vertex normals
+/// from the height gradient, per-vertex natural ground colour from the splatmap + climate, see
+/// procedural/terrain_palette.hpp).
 MeshData terrainMeshData(const procedural::GeneratedWorld& w) {
     MeshData md;
     const int gw = w.gridW, gh = w.gridH;
@@ -34,12 +38,17 @@ MeshData terrainMeshData(const procedural::GeneratedWorld& w) {
             const float wx = -w.sizeX * 0.5f + w.sizeX * x / (gw - 1);
             const float wz = -w.sizeZ * 0.5f + w.sizeZ * z / (gh - 1);
             const float h = w.heightmap[static_cast<std::size_t>(x) + gw * z] * w.heightScale;
-            Vec3 c{0.45f, 0.5f, 0.35f};
-            if (!w.splatmap.empty()) {
-                const unsigned char* s = &w.splatmap[(static_cast<std::size_t>(x) + gw * z) * 4];
-                c = {s[0] / 255.f * 0.3f + 0.25f, s[1] / 255.f * 0.3f + 0.3f, s[2] / 255.f * 0.25f + 0.3f};
-            }
-            const float v[11] = {wx, h, wz, 0.f, 1.f, 0.f, c.x, c.y, c.z,
+            const Vec3 c = procedural::terrainAlbedoAt(w, x, z);
+            // normal from central differences of the height field (world units), so slopes are lit as slopes
+            const auto hAt = [&](int xx, int zz) {
+                xx = std::clamp(xx, 0, gw - 1);
+                zz = std::clamp(zz, 0, gh - 1);
+                return w.heightmap[static_cast<std::size_t>(xx) + static_cast<std::size_t>(gw) * zz] * w.heightScale;
+            };
+            const float dx = w.sizeX / (gw - 1), dz = w.sizeZ / (gh - 1);
+            const float gx = (hAt(x + 1, z) - hAt(x - 1, z)) / (2.f * dx), gz = (hAt(x, z + 1) - hAt(x, z - 1)) / (2.f * dz);
+            const float il = 1.f / std::sqrt(gx * gx + 1.f + gz * gz);
+            const float v[11] = {wx, h, wz, -gx * il, il, -gz * il, c.x, c.y, c.z,
                                  x / static_cast<float>(gw - 1), z / static_cast<float>(gh - 1)};
             for (float f : v) md.vertices.push_back(f);
         }
