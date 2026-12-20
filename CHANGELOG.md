@@ -12,6 +12,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - Church, temple, manor, school, market hall, basilica, shopping hall, palace and castle are hollow on the ground floor with an
   open doorway (`LandmarkMesh::interior`, `PlacedMesh::interiorMesh`); upper storeys stay solid. `kWorldVersion = 4`
   (medieval / antique worlds changed; the modern golden hashes did not). Test: `testLandmarksWalkable`.
+
 ### Added (face shape)
 
 - `HumanTraits::face` (`HumanFace`): 16 sliders from -1 to +1 (0 = unchanged): `width`, `length`, `jaw`, `chin`, `chinWidth`, `cheekbones`, `eyeSize`, `eyeSpacing`, `eyeOpening`, `browHeight`, `noseLength`, `noseWidth`, `noseBridge`, `lipFullness`, `mouthWidth`, `earSize`. `HumanTraits::faceVariation` (default 1.5, 0 .. 3) scales the seeded individual variation that is added to the sliders (0 = every seed gets the same average face plus the sliders). Children get a weaker spread. The skull bones (cheek arch, mandible) follow width, length and jaw.
