@@ -105,7 +105,28 @@ jobs:
         run: ctest --test-dir build --output-on-failure -L unit
 
       - name: Headless GL smoke tests (label "gl_context")
-        run: FUHGL_BACKEND=surfaceless ctest --test-dir build --output-on-failure -L gl_context
+        run: |
+          mkdir -p "${GITHUB_WORKSPACE}/forward-particle-review"
+          FUHGL_FORWARD_PARTICLE_SCREENSHOT="${GITHUB_WORKSPACE}/forward-particle-review/forward_particles.png" \
+            FUHGL_BACKEND=surfaceless ctest --test-dir build --output-on-failure -L gl_context
+
+      - name: Forward particles on GL 3.3 CPU fallback
+        run: |
+          MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330 FUHGL_BACKEND=surfaceless \
+            ctest --test-dir build --output-on-failure -R "^fuhglgraphics_gl_smoke_forward_particles$"
+
+      - name: Forward particles on OpenGL ES
+        run: |
+          FUHGL_FORWARD_PARTICLE_GLES=1 FUHGL_BACKEND=surfaceless \
+            ctest --test-dir build --output-on-failure -R "^fuhglgraphics_gl_smoke_forward_particles$"
+
+      - name: Upload forward particle framebuffer screenshot
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: forward-particle-review
+          path: forward-particle-review/*.png
+          if-no-files-found: warn
 
       # PI-3: the same renderer programs with every 330 shader converted to GLSL 1.40 (GL 3.1 / Pi 4 path).
       # Needs FuhGLCore with gl::makeGlslVariant() (Shader::compile() performs the conversion).

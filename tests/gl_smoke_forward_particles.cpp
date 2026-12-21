@@ -1,0 +1,218 @@
+// Forward particles: real color/depth target, additive fire and alpha smoke,
+// occlusion by opaque geometry, no texture feedback and GL state restoration.
+#include <fuhglgraphics/particles/particle_system.hpp>
+#include <fuhgl/fuhgl.hpp>
+#include <fuhgl/gl/state.hpp>
+#include <fuhgl/render.hpp>
+#include "gl_smoke_support.hpp"
+#include "test_framework.hpp"
+#include "../examples/screenshot/png_writer.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <vector>
+
+namespace {
+constexpr int W = 480, H = 320;
+constexpr float aspect = float(W) / H;
+constexpr fuhgl::gl::GLenum depthWriteMask = 0x0B72;
+constexpr fuhgl::gl::GLenum depthCompareFunc = 0x0B74;
+
+fuhgl::gl::GLint integer(fuhgl::gl::GLenum property) {
+    fuhgl::gl::GLint value = 0;
+    fuhgl::gl::functions().glGetIntegerv(property, &value);
+    return value;
+}
+
+std::vector<unsigned char> readColor() {
+    std::vector<unsigned char> pixels(std::size_t(W) * H * 4);
+    fuhgl::gl::readPixels(0, 0, W, H, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, pixels.data());
+    return pixels;
+}
+
+std::size_t changedPixels(const std::vector<unsigned char>& before, const std::vector<unsigned char>& after) {
+    std::size_t changed = 0;
+    for (std::size_t i = 0; i < before.size(); i += 4)
+        if (before[i] != after[i] || before[i + 1] != after[i + 1] || before[i + 2] != after[i + 2])
+            ++changed;
+    return changed;
+}
+} // namespace
+
+int main() {
+    using namespace fuhgl;
+    using namespace fuhgl::gl;
+    using namespace fuhgl::math;
+    namespace particles = fuhglgraphics::particles;
+#ifndef _WIN32
+    if (!std::getenv("FUHGL_BACKEND")) setenv("FUHGL_BACKEND", "surfaceless", 0);
+#else
+    if (!std::getenv("FUHGL_BACKEND")) _putenv_s("FUHGL_BACKEND", "surfaceless");
+#endif
+    Window window;
+    WindowHints hints;
+#if defined(FUHGL_WINDOW_GLES_F56)
+    // Optional native ES regression run (the web runner supplies WebGL 2).
+    if (std::getenv("FUHGL_FORWARD_PARTICLE_GLES")) hints.api = GlApi::Gles;
+#endif
+    if (!window.create("gl_smoke_forward_particles", 64, 64, hints) || !fuhglgraphics::test::glAtLeast33()) return 77;
+
+    render::ForwardRenderer forward; // no owned target: exactly like the game player
+    if (!forward.create()) return 1;
+    forward.setClearColor({0.025f, 0.035f, 0.055f});
+    forward.setAmbient({0.3f, 0.3f, 0.33f});
+    forward.addLight(render::Light::point({-0.8f, 0.9f, 0.f}, {1.f, 0.35f, 0.08f}, 8.f, 5.f));
+
+    Texture color(Texture::Target::Tex2D), depth(Texture::Target::Tex2D);
+    Framebuffer target;
+    if (!color.create(Texture::Target::Tex2D) || !depth.create(Texture::Target::Tex2D) || !target.create()) return 1;
+    color.bind();
+    color.texStorage2D(1, GL_RGBA8, W, H);
+    depth.bind();
+    depth.texStorage2D(1, GL_DEPTH_COMPONENT24, W, H);
+    depth.setParameteri(GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    depth.setParameteri(GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    target.bind();
+    target.attachTexture2D(Framebuffer::Attachment::Color0, color);
+    target.attachTexture2D(Framebuffer::Attachment::Depth, depth);
+    if (!target.isComplete()) return 1;
+
+    FirstPersonCamera camera;
+    camera.position = {0.f, 2.3f, 6.f};
+    camera.fovY = radians(55.f);
+    const Vec3 direction = normalize(Vec3{0.f, 1.2f, 0.f} - camera.position);
+    camera.yaw = std::atan2(direction.x, -direction.z);
+    camera.pitch = std::asin(direction.y);
+
+    render::Mesh ground, base, wall;
+    render::shapes::quad(ground, 8.f, {0.24f, 0.25f, 0.29f});
+    render::shapes::box(base, {0.6f, 0.16f, 0.6f}, {0.29f, 0.18f, 0.1f});
+    render::shapes::box(wall, {20.f, 20.f, 0.15f}, {0.2f, 0.24f, 0.3f});
+    std::vector<render::DrawItem> opaque = {
+        {&ground, nullptr, rotateX(-kPi * 0.5f)}, {&base, nullptr, translate({-0.8f, 0.16f, 0.f})}
+    };
+
+    particles::EmitterConfig fire;
+    fire.position = {-0.8f, 0.4f, 0.f};
+    fire.speed = 1.4f;
+    fire.spread = 0.45f;
+    fire.rate = 105.f;
+    fire.lifetime = 1.2f;
+    fire.size = 0.18f;
+    fire.grow = 0.10f;
+    fire.alpha = 0.22f;
+    fire.color = {1.f, 0.4f, 0.1f};
+    fire.flame = true;
+
+    particles::EmitterConfig smoke = fire;
+    smoke.position = {1.0f, 0.4f, 0.f};
+    smoke.rate = 110.f;
+    smoke.color = {0.5f, 0.6f, 0.72f};
+    smoke.alpha = 0.19f;
+    smoke.size = 0.22f;
+    smoke.grow = 0.22f;
+    smoke.flame = false;
+    smoke.blend = particles::BlendMode::Alpha;
+    smoke.seed = 89;
+    particles::ParticleSystem fireSystem, smokeSystem, unready;
+    if (!fireSystem.create(2048, fire) || !smokeSystem.create(2048, smoke)) return 1;
+    for (int step = 0; step < 36; ++step) {
+        fireSystem.update(1.f / 30.f);
+        smokeSystem.update(1.f / 30.f);
+    }
+    CHECK(fireSystem.aliveCount() > 0 && smokeSystem.aliveCount() > 0);
+    CHECK(fireSystem.gpu() == version().atLeast(4, 3));
+    std::fprintf(stderr, "forward particles: gpu=%d, GL %d.%d\n",
+                 fireSystem.gpu() ? 1 : 0, version().major, version().minor);
+
+    auto drawOpaque = [&] {
+        // Only the forward particle program is deliberately tested with its
+        // attachment bound as a texture. The opaque pipeline has other active
+        // samplers: WebGL rejects feedback even for a sampler whose branch is
+        // not taken. Detach the texture-unit binding (not the FBO attachment)
+        // before drawing the opaque scene.
+        functions().glActiveTexture(GL_TEXTURE0);
+        Texture::unbind(Texture::Target::Tex2D);
+        target.bind();
+        depthMask(true);
+        disable(Cap::Blend);
+        blendEquation(BlendEquation::FuncAdd);
+        depthFunc(CompareFunc::Less);
+        forward.render(camera, opaque, W, H);
+        target.bind(); // explicit caller-owned draw/read framebuffer
+        viewport(0, 0, W, H);
+    };
+    drawOpaque();
+    const auto background = readColor();
+    CHECK(lastError() == Error::NoError);
+    auto readDepth = [] {
+        std::vector<float> values(std::size_t(W) * H);
+        readPixels(0, 0, W, H, GL_DEPTH_COMPONENT, GL_FLOAT, values.data());
+        return values;
+    };
+    // Depth readback is not part of the WebGL 2 API; occlusion is checked
+    // universally below, and desktop additionally compares the depth buffer.
+    std::vector<float> initialDepth;
+    if (!fuhglgraphics::test::isGles()) initialDepth = readDepth();
+
+    // Bind the depth attachment as a texture too. The forward shader must not
+    // have an active depth sampler, even on WebGL's stricter feedback checks.
+    depth.bind(GL_TEXTURE0);
+    disable(Cap::DepthTest);
+    enable(Cap::CullFace);
+    disable(Cap::Blend);
+    depthMask(true);
+    depthFunc(CompareFunc::Greater);
+    blendFuncSeparate(BlendFactor::DstAlpha, BlendFactor::Zero, BlendFactor::One, BlendFactor::Zero);
+    blendEquationSeparate(BlendEquation::FuncSubtract, BlendEquation::FuncReverseSubtract);
+    VertexArray callerVao;
+    if (!callerVao.create()) return 1;
+    callerVao.bind();
+    const auto savedProgram = integer(GL_CURRENT_PROGRAM);
+    const auto savedFramebuffer = integer(GL_DRAW_FRAMEBUFFER_BINDING);
+    CHECK(particles::drawForwardParticles(camera, aspect, {nullptr, &unready, &fireSystem}) == 1);
+    const auto flameFrame = readColor();
+    CHECK(changedPixels(background, flameFrame) > 100);
+    CHECK(!isEnabled(Cap::DepthTest) && !isEnabled(Cap::Blend) && isEnabled(Cap::CullFace));
+    CHECK(integer(depthWriteMask) == 1 && integer(depthCompareFunc) == GL_GREATER);
+    CHECK(integer(GL_BLEND_SRC_RGB) == GL_DST_ALPHA && integer(GL_BLEND_DST_RGB) == GL_ZERO);
+    CHECK(integer(GL_BLEND_SRC_ALPHA) == GL_ONE && integer(GL_BLEND_DST_ALPHA) == GL_ZERO);
+    CHECK(integer(GL_BLEND_EQUATION_RGB) == GL_FUNC_SUBTRACT && integer(GL_BLEND_EQUATION_ALPHA) == GL_FUNC_REVERSE_SUBTRACT);
+    CHECK(integer(GL_CURRENT_PROGRAM) == savedProgram &&
+          integer(GL_VERTEX_ARRAY_BINDING) == static_cast<GLint>(callerVao.id()) &&
+          integer(GL_DRAW_FRAMEBUFFER_BINDING) == savedFramebuffer);
+    enable(Cap::DepthTest);
+    enable(Cap::Blend);
+    disable(Cap::CullFace);
+    depthMask(false);
+    CHECK(particles::drawForwardParticles(camera, aspect, {&smokeSystem}) == 1);
+    CHECK(isEnabled(Cap::DepthTest) && isEnabled(Cap::Blend) && !isEnabled(Cap::CullFace) &&
+          integer(depthWriteMask) == 0);
+    if (!initialDepth.empty()) CHECK(initialDepth == readDepth());
+    auto combined = readColor();
+    CHECK(changedPixels(flameFrame, combined) > 100);
+    CHECK(lastError() == Error::NoError);
+
+    if (const char* screenshot = std::getenv("FUHGL_FORWARD_PARTICLE_SCREENSHOT")) {
+        // The scene is opaque; discard the incidental framebuffer alpha from
+        // blending before saving the review image.
+        for (std::size_t i = 3; i < combined.size(); i += 4) combined[i] = 255;
+        CHECK(fuhglgraphics::screenshot::writePng(screenshot, combined.data(), W, H));
+    }
+
+    // Solid wall spans the whole viewport in front of both emitters. It must
+    // be completely unchanged by either particle blend mode.
+    opaque.push_back({&wall, nullptr, translate({0.f, 2.f, 3.f})});
+    drawOpaque();
+    const auto wallOnly = readColor();
+    CHECK(lastError() == Error::NoError);
+    CHECK(changedPixels(background, wallOnly) > std::size_t(W * H / 2));
+    // The attachment is intentionally bound again only for the sampler-free pass.
+    depth.bind(GL_TEXTURE0);
+    CHECK(particles::drawForwardParticles(camera, aspect, {&fireSystem, &smokeSystem}) == 2);
+    CHECK(changedPixels(wallOnly, readColor()) == 0);
+    CHECK(lastError() == Error::NoError);
+    std::fprintf(stderr, "forward particles: %s (%d checks)\n",
+                 fuhglgraphicstest::failures() ? "FAIL" : "PASS", fuhglgraphicstest::checks());
+    return fuhglgraphicstest::failures() ? 1 : 0;
+}

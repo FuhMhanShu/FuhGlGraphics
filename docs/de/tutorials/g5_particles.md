@@ -55,6 +55,55 @@ for (auto& c : scene.root().children())
 renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems);
 ```
 
+## Forward-Renderer (GameEngine / eigene Viewports)
+
+Dasselbe Partikelsystem kann auch ohne DeferredRenderer gezeichnet werden.
+Die neue `particles::drawForwardParticles`-Funktion verwendet eine Variante
+des vorhandenen Billboard-Shaders ohne G-Buffer-Tiefensampler. Das ist
+insbesondere auf WebGL 2 wichtig: eine gerade als Renderziel gebundene
+Tiefentextur darf nicht gleichzeitig abgetastet werden.
+
+```cpp
+// Beim Frame: zuerst alle undurchsichtigen Objekte, dann Partikel, dann HUD.
+// Der Aufrufer bindet einen Farb-/Tiefen-Framebuffer und setzt den Viewport.
+renderer.render(camera, items, width, height);
+// Bei einem eigenen Renderer-Target: renderer.target()->bind();
+particles::drawForwardParticles(camera, float(width) / height, {&fire, &smoke});
+```
+
+Die Funktion simuliert keine Partikel (weiterhin `system.update(dt)`),
+setzt keine Framebuffer, zeichnet additive Feuer/Funken und Alpha-Rauch mit
+Hardware-Tiefentest, aber ohne Tiefenschreiben. Sie stellt Programm, VAO,
+Blend-, Depth- und Cull-Zustand wieder her. Alpha-Emitter werden in
+Aufrufreihenfolge gezeichnet, nicht pro Partikel sortiert. Der gewohnte
+Soft-Particle-Übergang an Geometriekanten bleibt dem Deferred-Pass
+vorbehalten. Der Forward-Pass ist für den direkten Farb-/Tiefenpfad ohne
+nachgeschaltete HDR-Komposition gedacht; Bloom-/HDR-Integration ist separat.
+
+`gl_smoke_forward_particles` testet beide Blend-Modi, Verdeckung durch
+eine echte Wand, unveränderte GL-Zustände und eine gebundene Tiefentextur
+als Renderziel. Mit einem aktuellen GL-Kontext lässt sich das echte
+Framebuffer-Bild exportieren:
+
+```bash
+cmake --build build --target fuhglgraphics_gl_smoke_forward_particles
+FUHGL_BACKEND=surfaceless FUHGL_FORWARD_PARTICLE_SCREENSHOT=forward_particles.png \
+  ./build/tests/fuhglgraphics_gl_smoke_forward_particles
+```
+
+Tatsächliche Framebuffer-Aufnahmen des Forward-Smoke-Tests (Mesa
+GL 4.5 Compute und GL 3.3 CPU-Fallback; zusätzlich OpenGL ES getestet).
+Die einfache Testszene dient der Render-Abnahme, nicht der künstlerischen
+Gestaltung eines Zaubers.
+
+![Forward-Feuer und Alpha-Rauch, GPU](../../images/g5_forward_particles.png)
+
+![Forward-Feuer und Alpha-Rauch, CPU-Fallback](../../images/g5_forward_particles_cpu.png)
+
+Der CI-Job `gl-smoke` lädt dieses Bild als Artifact
+`forward-particle-review` hoch. Der WebGL-Smoke-Suite ist derselbe Test
+zugeordnet.
+
 ## Demo + Ergebnis
 
 `examples/particles_screenshot` baut eine Campfire-Szene (Holzscheite, Sonne, Sky-Cubemap,

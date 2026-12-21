@@ -137,6 +137,12 @@ target_link_libraries(fuhglgraphics_gl_smoke_particles PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_particles COMMAND fuhglgraphics_gl_smoke_particles)
 set_tests_properties(fuhglgraphics_gl_smoke_particles PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 
+# Forward particles: same emitters, caller-owned depth target, both blend modes.
+add_executable(fuhglgraphics_gl_smoke_forward_particles gl_smoke_forward_particles.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_forward_particles PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_forward_particles COMMAND fuhglgraphics_gl_smoke_forward_particles)
+set_tests_properties(fuhglgraphics_gl_smoke_forward_particles PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
 # Headless GL smoke test for the G35 flame billboard mode (label "gl_context"): renders
 # the same emitter with flame on/off and verifies the frames differ and the sim clock
 # (uTime flicker uniform) advances. Skips (exit code 77) without GL >= 3.3.

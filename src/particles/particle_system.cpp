@@ -5,11 +5,13 @@
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
+#include <fuhgl/gl/state.hpp>
 #include <fuhgl/render/material.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 namespace fuhglgraphics::particles {
 
@@ -75,6 +77,7 @@ struct ParticleSystem::Impl {
     fuhgl::Buffer instanceVbo{fuhgl::Buffer::Target::Array};
     // shared render path
     fuhgl::render::Material billboardMat;
+    fuhgl::render::Material forwardBillboardMat; // sampler-free fragment variant
     fuhgl::VertexArray vaoGpu, vaoCpu;
     fuhgl::Buffer quadVbo{fuhgl::Buffer::Target::Array};
     float emitAcc = 0.f;
@@ -102,21 +105,31 @@ bool ParticleSystem::create(int maxParticles, const EmitterConfig& cfg) {
     im.quadVbo.bind();
     im.quadVbo.setData(sizeof(quad), quad, fuhgl::Buffer::Usage::StaticDraw);
 
-    if (!im.billboardMat.create()) return false;
-    {
+    // Compile both variants from the same shader source. Keeping the sampler
+    // out of the forward program entirely also avoids texture feedback checks
+    // on WebGL when the depth texture is attached to the draw framebuffer.
+    auto createBillboard = [](fuhgl::render::Material& material, const char* fragment) {
+        if (!material.create()) return false;
         fuhgl::Shader vs(fuhgl::Shader::Type::Vertex), fs(fuhgl::Shader::Type::Fragment);
-        if (!vs.compile(kBillboardVert) || !fs.compile(kBillboardFrag)) {
+        if (!vs.compile(kBillboardVert) || !fs.compile(fragment)) {
             std::fprintf(stderr, "ParticleSystem: billboard shader: %s%s\n", vs.infoLog().c_str(),
                          fs.infoLog().c_str());
             return false;
         }
-        im.billboardMat.program().attach(vs);
-        im.billboardMat.program().attach(fs);
-        if (!im.billboardMat.program().link()) {
-            std::fprintf(stderr, "ParticleSystem: billboard link: %s\n", im.billboardMat.program().infoLog().c_str());
+        material.program().attach(vs);
+        material.program().attach(fs);
+        if (!material.program().link()) {
+            std::fprintf(stderr, "ParticleSystem: billboard link: %s\n", material.program().infoLog().c_str());
             return false;
         }
-    }
+        return true;
+    };
+    std::string forwardSource = kBillboardFrag;
+    const auto versionEnd = forwardSource.find('\n');
+    if (versionEnd == std::string::npos) return false;
+    forwardSource.insert(versionEnd + 1, "#define FUH_PARTICLE_FORWARD 1\n");
+    if (!createBillboard(im.billboardMat, kBillboardFrag) ||
+        !createBillboard(im.forwardBillboardMat, forwardSource.c_str())) return false;
 
     const std::size_t bytes = static_cast<std::size_t>(maxParticles) * 4 * sizeof(float) * 4; // 4x vec4
     if (gpu_) {
@@ -268,15 +281,27 @@ int ParticleSystem::aliveCount() {
 
 void ParticleSystem::beginPass(const fuhgl::Camera& camera, float aspect, int viewportW, int viewportH,
                                int depthTexUnit) const {
-    fuhgl::Program& p = impl_->billboardMat.program();
-    impl_->billboardMat.bind();
-    const fuhgl::math::Mat4 view = camera.view();
-    p.setUniform("uViewProj", camera.viewProj(aspect));
-    p.setUniform("uInvView", view.inverse());
+    if (!ready_) return;
+    setBillboardUniforms(camera, aspect, false);
+    auto& p = impl_->billboardMat.program();
     p.setUniform("uViewport", fuhgl::math::Vec2(static_cast<float>(viewportW), static_cast<float>(viewportH)));
     p.setUniform("uSceneDepth", depthTexUnit);
     p.setUniform("uCsZNear", camera.zNear());
     p.setUniform("uCsZFar", camera.zFar());
+}
+
+void ParticleSystem::beginForwardPass(const fuhgl::Camera& camera, float aspect) const {
+    if (!ready_) return;
+    setBillboardUniforms(camera, aspect, true);
+}
+
+void ParticleSystem::setBillboardUniforms(const fuhgl::Camera& camera, float aspect, bool forward) const {
+    auto& material = forward ? impl_->forwardBillboardMat : impl_->billboardMat;
+    auto& p = material.program();
+    material.bind();
+    const fuhgl::math::Mat4 view = camera.view();
+    p.setUniform("uViewProj", camera.viewProj(aspect));
+    p.setUniform("uInvView", view.inverse());
     p.setUniform("uBlendMode", emitter_.blend == BlendMode::Additive ? 0 : 1);
     p.setUniform("uFlame", emitter_.flame ? 1 : 0); // G35 flame mode
     p.setUniform("uStreak", emitter_.flame ? 0.f : emitter_.streak); // G38 rain streaks
@@ -313,6 +338,89 @@ void ParticleSystem::drawPass() const {
         fuhgl::gl::drawArraysInstanced(fuhgl::gl::Primitive::TriangleStrip, 0, 4, impl_->sim.alive());
     }
     fuhgl::VertexArray::unbind();
+}
+
+namespace {
+// Core's typed state helpers do not currently expose these two query enums.
+constexpr fuhgl::gl::GLenum kDepthWriteMask = 0x0B72;
+constexpr fuhgl::gl::GLenum kDepthFunc = 0x0B74;
+
+/// Preserve just the GL state changed by this pass, including separate RGB/alpha
+/// blend equations and factors. The framebuffer, viewport and textures are untouched.
+class ForwardParticleState {
+public:
+    ForwardParticleState() {
+        using namespace fuhgl::gl;
+        auto& api = functions();
+        depthTest_ = isEnabled(Cap::DepthTest);
+        blend_ = isEnabled(Cap::Blend);
+        cull_ = isEnabled(Cap::CullFace);
+        api.glGetIntegerv(kDepthWriteMask, &depthWrite_);
+        api.glGetIntegerv(kDepthFunc, &depthCompare_);
+        api.glGetIntegerv(GL_BLEND_SRC_RGB, &sourceRgb_);
+        api.glGetIntegerv(GL_BLEND_DST_RGB, &destinationRgb_);
+        api.glGetIntegerv(GL_BLEND_SRC_ALPHA, &sourceAlpha_);
+        api.glGetIntegerv(GL_BLEND_DST_ALPHA, &destinationAlpha_);
+        api.glGetIntegerv(GL_BLEND_EQUATION_RGB, &equationRgb_);
+        api.glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &equationAlpha_);
+        api.glGetIntegerv(GL_CURRENT_PROGRAM, &program_);
+        api.glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao_);
+        enable(Cap::DepthTest);
+        depthFunc(CompareFunc::LessEqual);
+        depthMask(false);
+        disable(Cap::CullFace);
+        enable(Cap::Blend);
+        blendEquation(BlendEquation::FuncAdd);
+    }
+
+    ~ForwardParticleState() {
+        using namespace fuhgl::gl;
+        auto& api = functions();
+        depthMask(depthWrite_ != 0);
+        api.glDepthFunc(static_cast<GLenum>(depthCompare_));
+        api.glBlendFuncSeparate(static_cast<GLenum>(sourceRgb_), static_cast<GLenum>(destinationRgb_),
+                                static_cast<GLenum>(sourceAlpha_), static_cast<GLenum>(destinationAlpha_));
+        api.glBlendEquationSeparate(static_cast<GLenum>(equationRgb_), static_cast<GLenum>(equationAlpha_));
+        restore(Cap::DepthTest, depthTest_);
+        restore(Cap::Blend, blend_);
+        restore(Cap::CullFace, cull_);
+        api.glUseProgram(static_cast<GLuint>(program_));
+        api.glBindVertexArray(static_cast<GLuint>(vao_));
+    }
+    ForwardParticleState(const ForwardParticleState&) = delete;
+    ForwardParticleState& operator=(const ForwardParticleState&) = delete;
+private:
+    static void restore(fuhgl::gl::Cap cap, bool enabled) {
+        if (enabled) fuhgl::gl::enable(cap);
+        else fuhgl::gl::disable(cap);
+    }
+    bool depthTest_ = false, blend_ = false, cull_ = false;
+    fuhgl::gl::GLint depthWrite_ = 0, depthCompare_ = 0;
+    fuhgl::gl::GLint sourceRgb_ = 0, destinationRgb_ = 0, sourceAlpha_ = 0, destinationAlpha_ = 0;
+    fuhgl::gl::GLint equationRgb_ = 0, equationAlpha_ = 0, program_ = 0, vao_ = 0;
+};
+} // namespace
+
+std::size_t drawForwardParticles(const fuhgl::Camera& camera, float aspect,
+                                 const std::vector<const ParticleSystem*>& systems) {
+    if (!std::isfinite(aspect) || aspect <= 0.f ||
+        std::none_of(systems.begin(), systems.end(), [](const auto* system) {
+            return system && system->isReady();
+        })) return 0;
+    using namespace fuhgl::gl;
+    const ForwardParticleState restoreState;
+    std::size_t drawn = 0;
+    for (const ParticleSystem* system : systems) {
+        if (!system || !system->isReady()) continue;
+        if (system->emitter().blend == BlendMode::Additive)
+            blendFunc(BlendFactor::One, BlendFactor::One);
+        else
+            blendFunc(BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha);
+        system->beginForwardPass(camera, aspect);
+        system->drawPass();
+        ++drawn;
+    }
+    return drawn;
 }
 
 } // namespace fuhglgraphics::particles
