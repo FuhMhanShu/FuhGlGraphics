@@ -248,6 +248,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `mode` is no longer a required argument of the tool schema (it defaults to `landscape`, as the handler always did; with `params` it comes from the file).
 - Tests: `tests/test_mcp.cpp` (round trip via `returnParams` → `params` gives the same `worldHash`, bare and partial params, mixing, bad files). Docs: console cookbook, G31 tutorial (en/de), Procedural worlds.
 
+### Fixed (browser screenshot capture)
+
+- WebGL example smoke tests opt into `capture=1`: after 25 real rendered frames the page drains the GL work once and stops issuing rendering commands without destroying its visible canvas or context. Ordinary demos keep animating. The screenshot has a bounded 120-second timeout, retains the canvas/GL checks, verifies the capture frame before and after the image, and reports the scene being captured.
+
 ### Added (WG2a: the native effect tests in the browser)
 
 - `tests/web_gl_smoke`: every `gl_smoke_*` test (except `gl_smoke_pi5`) is built as a browser page with Emscripten (`FUHGLGRAPHICS_BUILD_WEB_TESTS`, target `fuhglgraphics_web_gl_smoke`). `tests/web/gl-smoke-suite.mjs` runs them in Chromium, compares each exit code with `tests/web/gl-smoke-expected.json` and fails on WebGL console errors; `web.yml` runs it. Result: 48 pass, 4 skip (GL 4.3 compute).

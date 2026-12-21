@@ -26,7 +26,10 @@
 #include <fuhgl/gl/info.hpp>
 #include <fuhgl/skybox.hpp>
 
+#include "../web_capture.hpp"
+
 #include <emscripten.h>
+#include <fuhgl/gl/state.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -352,6 +355,7 @@ struct State {
     gr::DeferredRenderer renderer;
     fuhgl::Skybox sky;
     int frames = 0, width = 0, height = 0;
+    fuhglgraphics::examples::WebCapture capture;
     double startMs = 0.0, buildEndMs = 0.0;
 };
 std::unique_ptr<fuhgl::App> app;
@@ -393,6 +397,9 @@ bool init(fuhgl::Window& window) {
     state = std::make_unique<State>();
     State& s = *state;
     s.startMs = emscripten_get_now();
+    s.capture = fuhglgraphics::examples::WebCapture(EM_ASM_INT({
+        return new URLSearchParams(location.search).get("capture") === "1";
+    }) != 0);
     const std::string name = queryParam("scene").empty() ? "terrain" : queryParam("scene");
     setData("scene", name);
     if (name == "terrain") s.scene = std::make_unique<TerrainScene>();
@@ -435,6 +442,9 @@ bool init(fuhgl::Window& window) {
 
 void frame(fuhgl::Window& window, float) {
     State& s = *state;
+    // Leave the context and presented canvas alive. Only the opt-in capture
+    // page stops submitting GL work; normal browser pages keep animating.
+    if (!s.capture.shouldRender(s.frames)) return;
     const int w = window.framebufferWidth(), h = window.framebufferHeight();
     if (w <= 8 || h <= 8) return;
     if (w != s.width || h != s.height) {
@@ -458,10 +468,21 @@ void frame(fuhgl::Window& window, float) {
         setData("glError", error == fuhgl::gl::Error::NoError ? "none" : std::to_string(static_cast<int>(error)));
         if (failure.empty() && error != fuhgl::gl::Error::NoError) failure = "GL error";
         setData("firstImageMs", std::to_string(static_cast<int>(emscripten_get_now() - s.startMs)));
-        if (failure.empty()) status("passed", sc.name + ": checks passed; the camera keeps moving");
+        if (failure.empty()) status("passed", sc.name + ": checks passed");
         else status("failed", sc.name + ": " + failure);
     }
     setData("frames", std::to_string(s.frames));
+    if (s.capture.isCaptureFrame(s.frames)) {
+        // Drain the submitted frame once, before the browser compositor takes
+        // its screenshot. Do not stop App (that would destroy the GL context).
+        fuhgl::gl::finish();
+        const auto error = fuhgl::gl::lastError();
+        if (error != fuhgl::gl::Error::NoError) {
+            setData("glError", std::to_string(static_cast<int>(error)));
+            status("failed", "GL error at capture frame");
+        }
+        setData("captureReady", "yes");
+    }
 }
 
 } // namespace

@@ -93,6 +93,14 @@ Local result in headless Chromium (SwiftShader), same values on both G-buffer pa
 The character build (marching-cubes surface, skin weights) is the slowest step in WebAssembly.
 Particles keep their CPU path (G5, native `gl_smoke_particles`); they are not part of these scenes.
 
+The browser tests opt into `capture=1`, which renders 25 real frames (including the existing
+frame-16 checks and animation), drains the GL command queue once, then leaves the canvas
+and context alive without submitting more renders. The test verifies the exact frame and
+GL status before and after the compositor screenshot, with a bounded 120-second capture
+timeout. This avoids continuous SwiftShader rendering competing with the screenshot;
+the ordinary URLs still animate. Neither a missing screenshot nor a failed image/GL
+check is accepted. Unit tests cover the capture policy and failure propagation.
+
 ## WG2a: the native effect tests in the browser
 
 WG2 ports the effects to the browser one by one. The first step checks all of them at once: the
