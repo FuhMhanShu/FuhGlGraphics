@@ -148,7 +148,7 @@ dust and caustics to 1x, drips to 0.8x, fog to 0.7x and detail to 0.5x of its va
 | `caustics` | patches of moving light in `caustics` (`position` on the rock, `normal` into the cave, `radius`, `intensity`) on the walls around pools and along the stream. |
 | `detail` | extra dripstone columns (stalagmite and stalactite grown together) and scree heaps of small stones against the walls. |
 
-The generator only produces **data and geometry**. `particles::caveAtmosphere(cave, options)` (`particles/cave_effects.hpp`,
+The generator only produces **data and geometry**. `world::caveAtmosphere(cave, options)` (`world/cave_atmosphere.hpp`,
 pure CPU) turns it into emitters:
 
 - **drip** and **splash**: a drop that falls from each drip spot, and a small splash where it lands (at most `maxDrips` spots,
@@ -170,7 +170,7 @@ p.river = true;
 p.atmosphere = .8f;
 pg::CaveLevel cave;
 pg::generateCaveLevel(p, cave);
-const auto fx = fuhglgraphics::particles::caveAtmosphere(cave);
+const auto fx = fuhglgraphics::world::caveAtmosphere(cave);
 for (const auto& e : fx.emitters) { /* ParticleSystem::create(e.maxParticles, e.config) */ }
 ```
 

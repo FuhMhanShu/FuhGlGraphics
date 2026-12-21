@@ -101,6 +101,7 @@ add_library(fuhglgraphics STATIC
     src/world/tier_profile.cpp
     src/world/simulation.cpp
     src/world/sim_runtime.cpp
+    src/world/cave_atmosphere.cpp
     src/scene/picking.cpp
     src/scene/serialize.cpp
     src/scene/solid_shapes.cpp
@@ -120,7 +121,6 @@ add_library(fuhglgraphics STATIC
     src/mcp/tool_catalog_scene_query.cpp
     src/mcp/mcp_server.cpp
     src/particles/particle_system.cpp
-    src/particles/cave_effects.cpp
     src/anim/animation.cpp
     src/anim/gpu_skinner.cpp
     src/anim/cloth.cpp

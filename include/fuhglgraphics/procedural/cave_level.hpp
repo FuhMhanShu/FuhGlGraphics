@@ -18,7 +18,7 @@
 /// ceiling, dust and spore clouds, caustic patches on walls near water, extra
 /// dripstone columns and scree heaps. One dial (`atmosphere`) raises all of them
 /// at once; every part can also be set alone. The data is turned into particle
-/// emitters and fog settings by `particles::caveAtmosphere()`.
+/// emitters and fog settings by `world::caveAtmosphere()`.
 ///
 /// Conventions: meters, Y up. All meshes are world-space, indexed and
 /// vertex-colored (strata, damp streaks, moss, wet darkening and crevice

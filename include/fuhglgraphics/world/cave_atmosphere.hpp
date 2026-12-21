@@ -1,6 +1,6 @@
 #pragma once
 
-/// @file cave_effects.hpp
+/// @file cave_atmosphere.hpp
 /// @brief Atmosphere: turns the effect data of a generated cave (drip spots, fog banks, light
 /// shafts, dust and spore clouds) into particle emitters and fog hints. Pure CPU (no GL):
 /// the result is a list of `EmitterConfig`s that the application creates `ParticleSystem`s
@@ -13,14 +13,14 @@
 #include <string>
 #include <vector>
 
-namespace fuhglgraphics::particles {
+namespace fuhglgraphics::world {
 
 /// What an emitter stands for (for debugging and for choosing a material).
 enum class CaveEffectKind { Drip = 0, Splash, Fog, Dust, Spores, ShaftHaze };
 
 struct CaveEmitter {
     CaveEffectKind kind = CaveEffectKind::Dust;
-    EmitterConfig config;
+    particles::EmitterConfig config;
     int maxParticles = 64;            ///< size for `ParticleSystem::create`
 };
 
@@ -53,4 +53,4 @@ CaveAtmosphere caveAtmosphere(const procedural::CaveLevel& cave, const CaveAtmos
 /// "drip", "splash", "fog", "dust", "spores", "shaft_haze".
 const char* caveEffectKindName(CaveEffectKind kind);
 
-} // namespace fuhglgraphics::particles
+} // namespace fuhglgraphics::world

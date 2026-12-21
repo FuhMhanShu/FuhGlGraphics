@@ -17,7 +17,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - `dust`: dust clouds in the beams and in halls, glowing spores in fungal chambers (`CaveLevel::dust`). `caustics`: patches of
   moving light on the rock around pools and along the stream (`CaveLevel::caustics`, position and normal on the wall).
 - `detail`: extra dripstone columns and scree heaps against the walls.
-- `particles::caveAtmosphere()` (`particles/cave_effects.hpp`, no GL): turns drips, fog banks, dust, spores and light shafts into
+- `world::caveAtmosphere()` (`world/cave_atmosphere.hpp`, no GL): turns drips, fog banks, dust, spores and light shafts into
   `EmitterConfig`s (falling drops, splashes, fog sprites, motes, beam haze) plus a fog / volumetric look. Caps and switches in
   `CaveAtmosphereOptions`.
 - Catalog: `level.cave` gains `atmosphere`, `lightShafts`, `dust`, `caustics`, `detail`. Preview flags `--atmosphere`, `--shafts`,

@@ -1,6 +1,7 @@
 // PA-1c: grown cave levels (generateCaveLevel).
 #include "test_framework.hpp"
-#include <fuhglgraphics/particles/cave_effects.hpp>
+#include <fuhglgraphics/particles/particle_system.hpp>
+#include <fuhglgraphics/world/cave_atmosphere.hpp>
 #include <fuhglgraphics/procedural/cave_level.hpp>
 #include <fuhglgraphics/scene/picking.hpp>
 
@@ -478,7 +479,8 @@ void atmosphereData() {
 
 /// Atmosphere: caveAtmosphere() turns the effect data into particle emitters.
 void atmosphereEmitters() {
-    namespace pt = fuhglgraphics::particles;
+    namespace pt = fuhglgraphics::world;
+    namespace pp = fuhglgraphics::particles;
     CaveLevelParams p;
     p.cutawayHeight = 0;
     p.chamberCount = 6;
@@ -522,7 +524,7 @@ void atmosphereEmitters() {
     // The drops really run in the CPU simulation.
     for (const auto& e : a.emitters) {
         if (e.kind != pt::CaveEffectKind::Drip) continue;
-        pt::CpuSim sim(e.config.seed);
+        pp::CpuSim sim(e.config.seed);
         int peak = 0;
         for (int i = 0; i < 1200; ++i) {
             sim.emit(e.config, 1.f / 60.f);

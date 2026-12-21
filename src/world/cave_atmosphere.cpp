@@ -1,9 +1,9 @@
-#include <fuhglgraphics/particles/cave_effects.hpp>
+#include <fuhglgraphics/world/cave_atmosphere.hpp>
 
 #include <algorithm>
 #include <cmath>
 
-namespace fuhglgraphics::particles {
+namespace fuhglgraphics::world {
 
 using fuhgl::math::Vec3;
 
@@ -31,7 +31,7 @@ CaveAtmosphere caveAtmosphere(const procedural::CaveLevel& cave, const CaveAtmos
     const float k = clampf(options.intensity, 0.f, 2.f);
     if (k <= 0.f) return out;
     unsigned seed = 101u;
-    auto add = [&](CaveEffectKind kind, EmitterConfig cfg) {
+    auto add = [&](CaveEffectKind kind, particles::EmitterConfig cfg) {
         cfg.seed = seed++;
         CaveEmitter e;
         e.kind = kind;
@@ -48,7 +48,7 @@ CaveAtmosphere caveAtmosphere(const procedural::CaveLevel& cave, const CaveAtmos
             const auto& dp = cave.drips[n * total / want];
             const float h = std::max(.3f, dp.source.y - dp.impact.y);
             const float fall = std::sqrt(2.f * h / 9.81f);
-            EmitterConfig drop;
+            particles::EmitterConfig drop;
             drop.position = dp.source;
             drop.direction = {0, -1, 0};
             drop.speed = 0.f;
@@ -61,11 +61,11 @@ CaveAtmosphere caveAtmosphere(const procedural::CaveLevel& cave, const CaveAtmos
             drop.alpha = .55f;
             drop.gravity = -9.81f;
             drop.drag = 0.f;
-            drop.blend = BlendMode::Additive;
+            drop.blend = particles::BlendMode::Additive;
             drop.streak = .02f;
             add(CaveEffectKind::Drip, drop);
 
-            EmitterConfig splash;
+            particles::EmitterConfig splash;
             splash.position = dp.impact + Vec3{0, .02f, 0};
             splash.direction = {0, 1, 0};
             splash.speed = dp.intoWater ? .9f : .6f;
@@ -78,7 +78,7 @@ CaveAtmosphere caveAtmosphere(const procedural::CaveLevel& cave, const CaveAtmos
             splash.alpha = .45f;
             splash.gravity = -4.f;
             splash.drag = 1.f;
-            splash.blend = BlendMode::Additive;
+            splash.blend = particles::BlendMode::Additive;
             add(CaveEffectKind::Splash, splash);
         }
     }
@@ -91,7 +91,7 @@ CaveAtmosphere caveAtmosphere(const procedural::CaveLevel& cave, const CaveAtmos
         order.resize(std::min<std::size_t>(order.size(), static_cast<std::size_t>(options.maxFog)));
         for (std::size_t i : order) {
             const auto& fg = cave.fog[i];
-            EmitterConfig e;
+            particles::EmitterConfig e;
             e.position = fg.center + Vec3{0, fg.height * .5f, 0};
             e.spawnBox = {fg.radius * .7f, fg.height * .35f, fg.radius * .7f};
             e.direction = {1, 0, 0};
@@ -105,7 +105,7 @@ CaveAtmosphere caveAtmosphere(const procedural::CaveLevel& cave, const CaveAtmos
             e.alpha = clampf(.05f + .22f * fg.density, .04f, .25f);
             e.gravity = 0.f;
             e.drag = 1.f;
-            e.blend = BlendMode::Alpha;
+            e.blend = particles::BlendMode::Alpha;
             add(CaveEffectKind::Fog, e);
         }
     }
@@ -115,7 +115,7 @@ CaveAtmosphere caveAtmosphere(const procedural::CaveLevel& cave, const CaveAtmos
         int used = 0;
         for (const auto& du : cave.dust) {
             if (used++ >= options.maxDust) break;
-            EmitterConfig e;
+            particles::EmitterConfig e;
             e.position = du.center + Vec3{0, du.height * .5f, 0};
             e.spawnBox = {du.radius, du.height * .5f, du.radius};
             e.direction = {0, 1, 0};
@@ -130,7 +130,7 @@ CaveAtmosphere caveAtmosphere(const procedural::CaveLevel& cave, const CaveAtmos
             e.gravity = du.spores ? .01f : -.01f;
             e.wind = {.015f, 0, .01f};
             e.drag = .8f;
-            e.blend = BlendMode::Additive;
+            e.blend = particles::BlendMode::Additive;
             add(du.spores ? CaveEffectKind::Spores : CaveEffectKind::Dust, e);
         }
     }
@@ -139,7 +139,7 @@ CaveAtmosphere caveAtmosphere(const procedural::CaveLevel& cave, const CaveAtmos
     if (options.shafts) {
         for (const auto& sh : cave.shafts) {
             const float h = std::max(1.f, sh.ceilingY - sh.foot.y);
-            EmitterConfig e;
+            particles::EmitterConfig e;
             e.position = sh.foot + Vec3{0, h * .5f, 0};
             e.spawnBox = {sh.radius * .8f, h * .5f, sh.radius * .8f};
             e.direction = {0, 1, 0};
@@ -153,7 +153,7 @@ CaveAtmosphere caveAtmosphere(const procedural::CaveLevel& cave, const CaveAtmos
             e.alpha = .05f * sh.intensity;
             e.gravity = 0.f;
             e.drag = 1.f;
-            e.blend = BlendMode::Additive;
+            e.blend = particles::BlendMode::Additive;
             add(CaveEffectKind::ShaftHaze, e);
         }
     }
@@ -168,4 +168,4 @@ CaveAtmosphere caveAtmosphere(const procedural::CaveLevel& cave, const CaveAtmos
     return out;
 }
 
-} // namespace fuhglgraphics::particles
+} // namespace fuhglgraphics::world
