@@ -194,6 +194,12 @@ std::vector<AssetParamSpec> caveParams() {
         fParam("dust", 0, 1, 0, "dust in the light shafts and spores around fungi (data for particle effects)"),
         fParam("caustics", 0, 1, 0, "moving light patches on walls near water (data)"),
         fParam("detail", 0, 1, 0, "extra dripstone columns and scree heaps"),
+        fParam("mineShare", 0, 1, 0, "share of the tunnels that become mine galleries (box cross section, timber frames)"),
+        fParam("timberSpacing", 1.5, 4, 2.4, "distance between the wooden support frames in a gallery"),
+        bParam("rails", true, "rails and sleepers in the galleries (only with mineShare)"),
+        fParam("carts", 0, 1, 0.3, "mine carts on the rails (only with mineShare)"),
+        fParam("mineStorage", 0, 1, 0.3, "storage niches in the gallery walls (only with mineShare)"),
+        fParam("collapse", 0, 1, 0.15, "cave-ins with rubble and fallen beams (only with mineShare)"),
     };
 }
 
@@ -636,6 +642,12 @@ bool generateAsset(const AssetDefinition& def, CaveLevel& out, std::string* err)
     p.dust = fv(r, "dust");
     p.caustics = fv(r, "caustics");
     p.detail = fv(r, "detail");
+    p.mineShare = fv(r, "mineShare");
+    p.timberSpacing = fv(r, "timberSpacing");
+    p.rails = r.at("rails").asBool();
+    p.carts = fv(r, "carts");
+    p.mineStorage = fv(r, "mineStorage");
+    p.collapse = fv(r, "collapse");
     return generateCaveLevel(p, out, err);
 }
 

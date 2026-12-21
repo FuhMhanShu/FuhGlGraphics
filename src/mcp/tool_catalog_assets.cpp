@@ -207,7 +207,7 @@ io::Json tAssetGenerate(const io::Json& a, ToolHost& host, std::string* err) {
             attachGroup(host, a, base,
                         {{"rock", &cave.rock}, {"floor", &cave.floor}, {"stones", &cave.stones},
                          {"formations", &cave.formations}, {"water", &cave.water}, {"flow", &cave.flow},
-                         {"crystals", &cave.crystals}, {"fungi", &cave.fungi}},
+                         {"crystals", &cave.crystals}, {"fungi", &cave.fungi}, {"timber", &cave.timber}, {"iron", &cave.iron}},
                         r);
         break;
     }

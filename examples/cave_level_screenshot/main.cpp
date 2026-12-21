@@ -7,6 +7,7 @@
 //   --river, --crystals F, --mushrooms F (PA-3d)
 //   --atmosphere F, --shafts F, --dust F, --caustics F, --detail F (atmosphere: skylight holes need --closed; data only,
 //                    the forward renderer draws the holes, columns and scree but no particles)
+//   --mines F, --timber M, --no-rails, --carts F, --storage F, --collapse F (mine galleries; timber = frame spacing in m)
 //   --fauna F        bats, spiders, olms and cave fish (PA-3e; density 0..1, drawn 2.5x for readability)
 #include <fuhglgraphics/procedural/cave_fauna.hpp>
 #include <fuhglgraphics/procedural/cave_level.hpp>
@@ -97,15 +98,21 @@ int main(int argc, char** argv) {
         else if (arg == "--dust") { if (!number(params.dust)) return 2; }
         else if (arg == "--caustics") { if (!number(params.caustics)) return 2; }
         else if (arg == "--detail") { if (!number(params.detail)) return 2; }
+        else if (arg == "--mines") { if (!number(params.mineShare)) return 2; }
+        else if (arg == "--timber") { if (!number(params.timberSpacing)) return 2; }
+        else if (arg == "--no-rails") params.rails = false;
+        else if (arg == "--carts") { if (!number(params.carts)) return 2; }
+        else if (arg == "--storage") { if (!number(params.mineStorage)) return 2; }
+        else if (arg == "--collapse") { if (!number(params.collapse)) return 2; }
         else if (arg == "--width") { if (!number(width) || width < 64 || width > 4096) return 2; }
         else if (arg == "--height") { if (!number(height) || height < 64 || height > 4096) return 2; }
         else {
-            std::fprintf(stderr, "Usage: cave_level_screenshot [--mode level|chamber] [--era medieval|antique|modern] [--seed N] "
-                                 "[--chambers N] [--chamber N] [--voxel S] [--closed] [--river] [--crystals F] [--mushrooms F] [--atmosphere F] [--shafts F] [--dust F] [--caustics F] [--detail F] [--fauna F] [--width W] [--height H] [--out file.png]\n");
+            std::fprintf(stderr, "Usage: cave_level_screenshot [--mode level|chamber|mine] [--era medieval|antique|modern] [--seed N] "
+                                 "[--chambers N] [--chamber N] [--voxel S] [--closed] [--river] [--crystals F] [--mushrooms F] [--atmosphere F] [--shafts F] [--dust F] [--caustics F] [--detail F] [--mines F] [--timber M] [--no-rails] [--carts F] [--storage F] [--collapse F] [--fauna F] [--width W] [--height H] [--out file.png]\n");
             return 2;
         }
     }
-    if (mode != "level" && mode != "chamber") return 2;
+    if (mode != "level" && mode != "chamber" && mode != "mine") return 2;
     pg::CaveLevel cave;
     std::string error;
     const auto t0 = std::chrono::steady_clock::now();
@@ -129,7 +136,7 @@ int main(int argc, char** argv) {
     renderer.addLight(fuhgl::render::Light::directional({.6f, -.5f, .5f}, {.4f, .48f, .6f}, .35f));
 
     fuhgl::IsometricCamera camera;
-    camera.yaw = .62f; camera.pitch = mode == "chamber" ? 1.f : .92f;
+    camera.yaw = .62f; camera.pitch = mode == "level" ? .92f : 1.f;
     camera.distance = 200; camera.nearPlane = .1f; camera.farPlane = 500;
     Scene scene;
     scene.right = camera.right(); scene.up = camera.up();
@@ -145,9 +152,17 @@ int main(int argc, char** argv) {
         scene.clipHi = c.center + Vec3{c.radius * 1.35f, 0, c.radius * 1.35f};
         std::printf("Chamber %d: %s, radius %.1f, floor %.2f\n", chamber, pg::caveChamberTypeName(c.type), c.radius, c.floorHeight);
     }
+    if (mode == "mine") {   // close-up of the middle of a mine gallery (--chamber N picks the N-th gallery)
+        if (cave.rails.empty() && cave.frames.empty()) { std::fprintf(stderr, "no mine gallery (use --mines 1)\n"); return 2; }
+        const std::size_t n = cave.rails.empty() ? 0 : static_cast<std::size_t>(std::max(0, chamber)) % cave.rails.size();
+        const Vec3 m = cave.rails.empty() ? cave.frames.front().position : cave.rails[n].path[cave.rails[n].path.size() / 2];
+        scene.clip = true;
+        scene.clipLo = m - Vec3{7.f, 0, 7.f};
+        scene.clipHi = m + Vec3{7.f, 0, 7.f};
+    }
     const Mat4 id = translate(Vec3{});
-    const MeshData* parts[] = {&cave.rock, &cave.floor, &cave.stones, &cave.formations, &cave.water, &cave.flow, &cave.crystals, &cave.fungi};
-    for (int i = 0; i < 8; ++i) {
+    const MeshData* parts[] = {&cave.rock, &cave.floor, &cave.stones, &cave.formations, &cave.water, &cave.flow, &cave.crystals, &cave.fungi, &cave.timber, &cave.iron};
+    for (int i = 0; i < 10; ++i) {
         const auto& m = cave.materials[static_cast<std::size_t>(i)];
         scene.mesh(*parts[i], id, scene.material(m.metallic, m.roughness, m.emissive), i < 2);
     }
@@ -180,7 +195,7 @@ int main(int argc, char** argv) {
         }
         std::printf("fauna: %zu creatures\n", creatures);
     }
-    const Vec3 focus = mode == "chamber" ? (scene.clipLo + scene.clipHi) * .5f : Vec3{};
+    const Vec3 focus = mode != "level" ? (scene.clipLo + scene.clipHi) * .5f : Vec3{};
     std::vector<pg::DungeonLevelLight> sorted = cave.lights;
     std::stable_sort(sorted.begin(), sorted.end(), [&](const auto& a, const auto& b) {
         return length(a.position - focus) < length(b.position - focus);

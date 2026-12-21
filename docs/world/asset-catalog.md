@@ -91,7 +91,8 @@ document each one, and `assetGenerators()` carries the range and one line per pa
 - `level.cave`: `era`, `chamberCount`, `loops`, `spacing`, `minRadius`, `maxRadius`, `heightVariation`,
   `terraceChance`, `wetness`, `stoneDensity`, `formations`, `furnish`, `cutawayHeight`, `voxelSize`,
   `shellThickness`, `river`, `crystals`, `mushrooms`, `drips`, `fog`, `atmosphere`, `lightShafts`, `dust`, `caustics`,
-  `detail`.
+  `detail`, `mineShare`, `timberSpacing`, `rails`, `carts`, `mineStorage`, `collapse` (mine galleries, see
+  [cave levels](cave-levels.md)).
 
 Some rules tie parameters together; the catalog checks them with the same arithmetic as the generators and names
 the offender: `roomCount` at most `gridWidth * gridDepth`; `portalHeight` at most `wallHeight - 0.3`; a single-cell

@@ -20,6 +20,11 @@
 /// at once; every part can also be set alone. The data is turned into particle
 /// emitters and fog settings by `world::caveAtmosphere()`.
 ///
+/// Mines (optional, generator version 4): a share of the tunnels (`mineShare`) becomes
+/// a mine gallery with a rectangular cross section and a flat floor, wooden support
+/// frames, rails with sleepers, mine carts, storage niches in the walls and a few
+/// cave-ins. The wood and iron are two extra meshes (`timber`, `iron`).
+///
 /// Conventions: meters, Y up. All meshes are world-space, indexed and
 /// vertex-colored (strata, damp streaks, moss, wet darkening and crevice
 /// occlusion are baked into the colors). Suggested PBR values per mesh are in
@@ -33,7 +38,7 @@
 
 namespace fuhglgraphics::procedural {
 
-inline constexpr unsigned kCaveLevelGeneratorVersion = 3;
+inline constexpr unsigned kCaveLevelGeneratorVersion = 4;
 
 /// Stable order; append only.
 enum class CaveChamberType { Entrance = 0, Exit, Grotto, Hall, Pool };
@@ -70,6 +75,13 @@ struct CaveLevelParams {
     float dust = 0;                    ///< 0..1 dust in the light shafts and spores around fungi (data)
     float caustics = 0;                ///< 0..1 moving light patches on walls near water (data)
     float detail = 0;                  ///< 0..1 extra dripstone columns and scree heaps
+    // Mine additions (generator version 4; mineShare = 0 keeps a plain cave, the rest only matters with mines)
+    float mineShare = 0;               ///< 0..1 share of the tunnels that become mine galleries
+    float timberSpacing = 2.4f;        ///< 1.5..4 m between the wooden support frames
+    bool rails = true;                 ///< rails and sleepers in the galleries
+    float carts = .3f;                 ///< 0..1 mine carts on the rails
+    float mineStorage = .3f;           ///< 0..1 storage niches in the gallery walls
+    float collapse = .15f;             ///< 0..1 cave-ins (rubble heaps and fallen beams)
 };
 
 struct CaveChamber {
@@ -87,6 +99,7 @@ struct CaveTunnel {
     std::vector<fuhgl::math::Vec3> path; ///< floor-level polyline from A's center to B's center
     float width = 0;                   ///< nominal clear width
     float grade = 0;                   ///< max ramp slope (rise / run) between the chambers
+    bool mine = false;                 ///< a mine gallery (box cross section, flat floor, support frames)
 };
 
 struct CavePuddle {
@@ -97,7 +110,7 @@ struct CavePuddle {
 };
 
 struct CaveMaterial {
-    std::string name;                  ///< "rock", "wet_floor", "slick_stone", "formation", "water", "flow", "crystal", "fungus"
+    std::string name;                  ///< "rock", "wet_floor", "slick_stone", "formation", "water", "flow", "crystal", "fungus", "timber", "iron"
     float metallic = 0, roughness = .9f;
     fuhgl::math::Vec3 emissive{};      ///< glow added to the lit color (crystals, fungi)
 };
@@ -157,6 +170,42 @@ struct CaveCaustic {
     unsigned chamber = 0;
 };
 
+/// Rails of a mine gallery: the center line on the floor (gauge 0.6 m).
+struct CaveRail {
+    unsigned tunnel = 0;
+    std::vector<fuhgl::math::Vec3> path;  ///< center line, from chamber A to chamber B
+    float gauge = .6f;
+};
+
+/// A wooden support frame (two posts and a cap beam) across a gallery.
+struct CaveTimberFrame {
+    fuhgl::math::Vec3 position{};         ///< on the floor at the middle of the frame
+    float yaw = 0;                        ///< direction of the beam across the gallery, radians about +Y
+    unsigned tunnel = 0;
+};
+
+/// A mine cart standing on the rails.
+struct CaveMineCart {
+    fuhgl::math::Vec3 position{};         ///< on the rails
+    float yaw = 0;                        ///< direction of travel
+    unsigned tunnel = 0;
+};
+
+/// A storage niche cut into the wall of a gallery.
+struct CaveStorageNiche {
+    fuhgl::math::Vec3 center{};           ///< on the floor at the middle of the niche
+    fuhgl::math::Vec3 mouth{};            ///< on the floor where it opens into the gallery
+    float yaw = 0;                        ///< direction along the wall
+    unsigned tunnel = 0;
+};
+
+/// A cave-in: a rubble heap and fallen beams beside the walkway.
+struct CaveCollapse {
+    fuhgl::math::Vec3 center{};
+    float radius = 1;
+    unsigned tunnel = 0;
+};
+
 struct CaveLevel {
     std::vector<CaveChamber> chambers;
     std::vector<CaveTunnel> tunnels;
@@ -172,13 +221,20 @@ struct CaveLevel {
     fuhgl::render::MeshData flow;      ///< stream ribbon and waterfall sheet (v = distance downstream, for scrolling)
     fuhgl::render::MeshData crystals;  ///< crystal clusters (bright vertex colors)
     fuhgl::render::MeshData fungi;     ///< mushrooms (glowing caps)
-    std::vector<CaveMaterial> materials; ///< same order as the eight meshes above
+    fuhgl::render::MeshData timber;    ///< mine: support frames, sleepers, cart bodies, fallen beams
+    fuhgl::render::MeshData iron;      ///< mine: rails and cart wheels
+    std::vector<CaveMaterial> materials; ///< same order as the ten meshes above
     std::vector<CaveStream> streams;
     std::vector<CaveDrip> drips;
     std::vector<CaveFog> fog;
     std::vector<CaveLightShaft> shafts;
     std::vector<CaveDust> dust;
     std::vector<CaveCaustic> caustics;
+    std::vector<CaveRail> rails;
+    std::vector<CaveTimberFrame> frames;
+    std::vector<CaveMineCart> carts;
+    std::vector<CaveStorageNiche> niches;
+    std::vector<CaveCollapse> collapses;
     std::vector<AssetSocket> sockets;  ///< entrance, exit, chamber/<id>/center, chamber/<id>/spawn_<n>, tunnel/<id>, spring, river_mouth
     std::vector<unsigned> crystalChambers, fungalChambers;
     AssetBounds bounds;                ///< all cave meshes

@@ -161,8 +161,8 @@ void props(const CaveLevel& d) {
 }
 
 void outputs(const CaveLevel& d) {
-    CHECK((d.materials.size()) == (static_cast<std::size_t>(8)));
-    const MeshData* meshes[] = {&d.rock, &d.floor, &d.stones, &d.formations, &d.water, &d.flow, &d.crystals, &d.fungi};
+    CHECK((d.materials.size()) == (static_cast<std::size_t>(10)));
+    const MeshData* meshes[] = {&d.rock, &d.floor, &d.stones, &d.formations, &d.water, &d.flow, &d.crystals, &d.fungi, &d.timber, &d.iron};
     for (const MeshData* m : meshes) CHECK(validMesh(*m, d.bounds));
     CHECK(d.rock.indices.size() > 3000);
     CHECK(d.floor.indices.size() > 3000);
@@ -566,6 +566,120 @@ void atmosphereEmitters() {
     CHECK(s2.emitters.size() == a.emitters.size() && s2.emitters[0].config.rate > a.emitters[0].config.rate);
 }
 
+float distToPath(Vec3 q, const CaveTunnel& t) {
+    float best = 1e9f;
+    for (const Vec3& a : t.path) best = std::min(best, std::hypot(a.x - q.x, a.z - q.z));
+    return best;
+}
+/// Phase 3: mine galleries (timber frames, rails, carts, storage niches, cave-ins).
+void mines() {
+    // Default: no mines, nothing of the new data, no new meshes.
+    {
+        CaveLevelParams p;
+        p.chamberCount = 6;
+        CaveLevel d;
+        CHECK(generate(p, d));
+        for (const auto& t : d.tunnels) CHECK(!t.mine);
+        CHECK(d.rails.empty() && d.frames.empty() && d.carts.empty() && d.niches.empty() && d.collapses.empty());
+        CHECK(d.timber.indices.empty() && d.iron.indices.empty());
+    }
+    for (unsigned seed : {7u, 21u}) {
+        CaveLevelParams p;
+        p.seed = seed;
+        p.chamberCount = 6;
+        p.mineShare = 1.f;
+        p.carts = 1.f;
+        p.mineStorage = 1.f;
+        p.collapse = .8f;
+        p.furnish = true;
+        CaveLevel d;
+        CHECK(generate(p, d));
+        std::size_t mineTunnels = 0;
+        for (const auto& t : d.tunnels) mineTunnels += t.mine ? 1 : 0;
+        CHECK(mineTunnels >= 1);
+        CHECK(!d.frames.empty() && !d.rails.empty());
+        CHECK(!d.timber.indices.empty() && !d.iron.indices.empty());
+        CHECK(validMesh(d.timber, d.bounds) && validMesh(d.iron, d.bounds));
+        passable(d, p.cutawayHeight);
+        // Rails lie on the floor of a mine gallery.
+        for (const auto& r : d.rails) {
+            CHECK(r.tunnel < d.tunnels.size() && d.tunnels[r.tunnel].mine);
+            CHECK(r.path.size() >= 3);
+            for (std::size_t i = 0; i < r.path.size(); i += 3) {
+                const float down = castCave(d, r.path[i] + Vec3{0, .5f, 0}, {0, -1, 0});
+                CHECK(std::fabs(down - .5f) < .2f);
+            }
+        }
+        // Frames: in mine galleries only, evenly spaced, standing on the floor, never inside a cave-in.
+        for (std::size_t i = 0; i < d.frames.size(); ++i) {
+            const auto& f = d.frames[i];
+            CHECK(f.tunnel < d.tunnels.size() && d.tunnels[f.tunnel].mine);
+            CHECK(distToPath(f.position, d.tunnels[f.tunnel]) < 1.5f);
+            for (std::size_t j = i + 1; j < d.frames.size(); ++j) {
+                if (d.frames[j].tunnel != f.tunnel) continue;
+                const Vec3 q = d.frames[j].position;
+                CHECK(std::hypot(q.x - f.position.x, q.z - f.position.z) > p.timberSpacing * .6f);
+            }
+            for (const auto& c : d.collapses)
+                if (c.tunnel == f.tunnel) CHECK(std::hypot(c.center.x - f.position.x, c.center.z - f.position.z) > 1.f);
+        }
+        // Carts stand on the rails, apart from each other.
+        for (std::size_t i = 0; i < d.carts.size(); ++i) {
+            CHECK(d.tunnels[d.carts[i].tunnel].mine);
+            float rd = 1e9f;
+            for (const auto& r : d.rails)
+                if (r.tunnel == d.carts[i].tunnel) {
+                    for (std::size_t k = 0; k + 1 < r.path.size(); ++k) {
+                        // distance to the segment (xz)
+                        const Vec3 a = r.path[k], b = r.path[k + 1], c = d.carts[i].position;
+                        const float vx = b.x - a.x, vz = b.z - a.z, l2 = vx * vx + vz * vz;
+                        const float t = l2 > 0 ? std::clamp(((c.x - a.x) * vx + (c.z - a.z) * vz) / l2, 0.f, 1.f) : 0.f;
+                        rd = std::min(rd, std::hypot(c.x - (a.x + vx * t), c.z - (a.z + vz * t)));
+                    }
+                }
+            CHECK(rd < .15f);
+            for (std::size_t j = i + 1; j < d.carts.size(); ++j)
+                CHECK(std::hypot(d.carts[i].position.x - d.carts[j].position.x, d.carts[i].position.z - d.carts[j].position.z) > 1.5f);
+        }
+        // Storage niches are open pockets next to the gallery; cave-ins sit beside the walkway.
+        for (const auto& n : d.niches) {
+            CHECK(d.tunnels[n.tunnel].mine);
+            const float down = castCave(d, n.center + Vec3{0, 1.f, 0}, {0, -1, 0});
+            CHECK(down > .6f && down < 1.6f);
+            CHECK(castCave(d, n.center + Vec3{0, .8f, 0}, {0, 1, 0}) > 1.f);
+            CHECK(distToPath(n.center, d.tunnels[n.tunnel]) > .5f);
+        }
+        for (const auto& c : d.collapses) {
+            CHECK(d.tunnels[c.tunnel].mine);
+            CHECK(c.radius > .5f);
+            CHECK(distToPath(c.center, d.tunnels[c.tunnel]) > .5f);
+        }
+        // Same input, same level.
+        CaveLevel again;
+        CHECK(generate(p, again));
+        CHECK(again.contentHash == d.contentHash);
+        CHECK(again.frames.size() == d.frames.size() && again.carts.size() == d.carts.size() && again.niches.size() == d.niches.size());
+    }
+    // Switches: no rails / carts / niches / cave-ins; timber spacing changes the frame count; the share changes the level.
+    CaveLevelParams p;
+    p.chamberCount = 6;
+    p.mineShare = 1.f;
+    CaveLevel base, off, dense, sparse, half;
+    CHECK(generate(p, base));
+    CaveLevelParams q = p;
+    q.rails = false; q.carts = 0; q.mineStorage = 0; q.collapse = 0;
+    CHECK(generate(q, off));
+    CHECK(off.rails.empty() && off.carts.empty() && off.niches.empty() && off.collapses.empty() && !off.frames.empty());
+    q = p; q.timberSpacing = 1.5f; q.collapse = 0;
+    CHECK(generate(q, dense));
+    q.timberSpacing = 4.f;
+    CHECK(generate(q, sparse));
+    CHECK(dense.frames.size() > sparse.frames.size());
+    q = p; q.mineShare = .4f;
+    CHECK(generate(q, half));
+    CHECK(half.contentHash != base.contentHash);
+}
+
 void invalid() {
     std::string error;
     CaveLevel d;
@@ -588,6 +702,12 @@ void invalid() {
     p = {}; p.shellThickness = 5; rejects(p);
     p = {}; p.crystals = 2; rejects(p);
     p = {}; p.fog = -1; rejects(p);
+    p = {}; p.mineShare = 1.5f; rejects(p);
+    p = {}; p.timberSpacing = 1.f; rejects(p);
+    p = {}; p.timberSpacing = 5.f; rejects(p);
+    p = {}; p.carts = -.1f; rejects(p);
+    p = {}; p.mineStorage = 2.f; rejects(p);
+    p = {}; p.collapse = -1.f; rejects(p);
 }
 }  // namespace
 
@@ -599,6 +719,7 @@ int main() {
     features();
     atmosphereData();
     atmosphereEmitters();
+    mines();
     invalid();
     std::printf("cave_level: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
     return fuhglgraphicstest::failures() ? 1 : 0;

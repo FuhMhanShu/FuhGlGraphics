@@ -174,9 +174,9 @@ const auto fx = fuhglgraphics::world::caveAtmosphere(cave);
 for (const auto& e : fx.emitters) { /* ParticleSystem::create(e.maxParticles, e.config) */ }
 ```
 
-`materials` now has eight entries in mesh order: rock, wet_floor,
-slick_stone, formation, water, flow, crystal, fungus. `CaveMaterial` gained
-`emissive`.
+`materials` now has ten entries in mesh order: rock, wet_floor,
+slick_stone, formation, water, flow, crystal, fungus, timber, iron.
+`CaveMaterial` gained `emissive`.
 
 The [cave fauna](cave-fauna.md) (PA-3e) populates these caves:
 
@@ -187,11 +187,43 @@ The [cave fauna](cave-fauna.md) (PA-3e) populates these caves:
 
 ![A fungal grotto with its fauna, perspective](../images/pa3_cave.png)
 
+## Mines: galleries with rails, carts and storage (generator version 4)
+
+Version 4 turns tunnels into **mine galleries**. All settings default to "off" (`mineShare = 0`), so with the defaults the caves
+are the same as in version 3 (only the hashes change).
+
+| Parameter | Effect |
+|---|---|
+| `mineShare` | share of the tunnels that become galleries (0..1). From 0.3 up, the longest tunnel is always one. A gallery has a flat floor and a box cross section (2.5–2.8 m high) instead of the round cave profile. |
+| `timberSpacing` | distance between the wooden support frames (1.5–4 m, default 2.4): two posts and a cap beam. Every third frame carries a warm, flickering lamp. |
+| `rails` | rails and sleepers along the gallery floor (`CaveLevel::rails`, `iron` and `timber` meshes). |
+| `carts` | mine carts on the rails (`carts`, up to 3 per gallery), with lumps of ore. |
+| `mineStorage` | storage niches in the gallery wall (`niches`, up to 3 per gallery) with a frame at the mouth, crates, barrels and tools inside (with `furnish`). |
+| `collapse` | cave-ins (`collapses`): a heap of rubble and fallen beams next to the walkway; there are no frames at the spot. |
+
+A cave-in never blocks the walkway: the rubble lies beside the center line, so the connectivity and head-room checks still hold.
+Mines and the stream (`river`) can be combined. The data is in `CaveLevel::tunnels[i].mine`, `rails`, `frames`, `carts`, `niches`
+and `collapses`; the new meshes are `timber` and `iron`.
+
+```cpp
+pg::CaveLevelParams p;
+p.mineShare = 1.f;      // all tunnels become galleries
+p.timberSpacing = 2.f;
+p.carts = .8f;
+p.collapse = .3f;
+pg::CaveLevel cave;
+pg::generateCaveLevel(p, cave);
+```
+
+Known limits: the rails stop at the chamber edge only by the tunnel length (they continue a little into the chamber), carts
+stand still (no movement or tipping), and there is no ore vein in the rock yet.
+
 ## Preview and tests
 
-`fuhglgraphics_cave_level_screenshot [--mode level|chamber] [--era ...]
+`fuhglgraphics_cave_level_screenshot [--mode level|chamber|mine] [--era ...]
 [--seed N] [--chambers N] [--chamber N] [--voxel V] [--closed]
-[--river] [--crystals F] [--mushrooms F] [--atmosphere F] [--shafts F] [--dust F] [--caustics F] [--detail F] [--fauna F]`.
+[--river] [--crystals F] [--mushrooms F] [--atmosphere F] [--shafts F] [--dust F] [--caustics F] [--detail F] [--mines F] [--timber M] [--no-rails] [--carts F] [--storage F] [--collapse F] [--fauna F]`.
+`--mode mine` shows a close-up of one gallery (`--chamber N` picks which).
 `fuhglgraphics_grown_world_screenshot --scene cave` renders a perspective view
 of a stream and fungus chamber with its fauna.
 Unit test `fuhglgraphics_test_cave_level` (connectivity, depths, height

@@ -280,8 +280,8 @@ bool sceneCave(Scene& sc, const Options& o) {
     std::string error;
     const auto t0 = std::chrono::steady_clock::now();
     if (!pg::generateCaveLevel(cp, cave, &error)) { std::fprintf(stderr, "%s\n", error.c_str()); return false; }
-    const MeshData* parts[] = {&cave.rock, &cave.floor, &cave.stones, &cave.formations, &cave.water, &cave.flow, &cave.crystals, &cave.fungi};
-    for (int i = 0; i < 8; ++i) {
+    const MeshData* parts[] = {&cave.rock, &cave.floor, &cave.stones, &cave.formations, &cave.water, &cave.flow, &cave.crystals, &cave.fungi, &cave.timber, &cave.iron};
+    for (int i = 0; i < 10; ++i) {
         const auto& m = cave.materials[static_cast<std::size_t>(i)];
         sc.mesh(*parts[i], Mat4{}, sc.material(m.metallic, m.roughness, m.emissive), false);
     }
