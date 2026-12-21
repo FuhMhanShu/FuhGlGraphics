@@ -126,6 +126,13 @@ int main() {
                  fireSystem.gpu() ? 1 : 0, version().major, version().minor);
 
     auto drawOpaque = [&] {
+        // Only the forward particle program is deliberately tested with its
+        // attachment bound as a texture. The opaque pipeline has other active
+        // samplers: WebGL rejects feedback even for a sampler whose branch is
+        // not taken. Detach the texture-unit binding (not the FBO attachment)
+        // before drawing the opaque scene.
+        functions().glActiveTexture(GL_TEXTURE0);
+        Texture::unbind(Texture::Target::Tex2D);
         target.bind();
         depthMask(true);
         disable(Cap::Blend);
@@ -137,6 +144,7 @@ int main() {
     };
     drawOpaque();
     const auto background = readColor();
+    CHECK(lastError() == Error::NoError);
     auto readDepth = [] {
         std::vector<float> values(std::size_t(W) * H);
         readPixels(0, 0, W, H, GL_DEPTH_COMPONENT, GL_FLOAT, values.data());
@@ -197,6 +205,10 @@ int main() {
     opaque.push_back({&wall, nullptr, translate({0.f, 2.f, 3.f})});
     drawOpaque();
     const auto wallOnly = readColor();
+    CHECK(lastError() == Error::NoError);
+    CHECK(changedPixels(background, wallOnly) > std::size_t(W * H / 2));
+    // The attachment is intentionally bound again only for the sampler-free pass.
+    depth.bind(GL_TEXTURE0);
     CHECK(particles::drawForwardParticles(camera, aspect, {&fireSystem, &smokeSystem}) == 2);
     CHECK(changedPixels(wallOnly, readColor()) == 0);
     CHECK(lastError() == Error::NoError);
