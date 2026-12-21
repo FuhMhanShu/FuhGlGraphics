@@ -54,6 +54,53 @@ for (auto& c : scene.root().children())
 renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems);
 ```
 
+## Forward renderer (GameEngine / custom viewports)
+
+The same particle system can be drawn without a DeferredRenderer.
+`particles::drawForwardParticles` uses a variant of the existing billboard
+shader without a G-buffer depth sampler. This is especially important on
+WebGL 2: sampling a depth texture attached to the active draw target would
+create a feedback loop.
+
+```cpp
+// Each frame: opaque objects first, then particles, then HUD.
+// Bind a color/depth framebuffer and set its viewport first.
+renderer.render(camera, items, width, height);
+// With an owned renderer target: renderer.target()->bind();
+particles::drawForwardParticles(camera, float(width) / height, {&fire, &smoke});
+```
+
+The function does not simulate particles (continue calling
+`system.update(dt)`) or bind framebuffers. It draws additive fire/sparks
+and alpha smoke with hardware depth testing, but no depth writes. It
+restores program, VAO, blending, depth and culling state. Alpha emitters
+are drawn in caller order, without per-particle sorting. The soft-particle
+intersection fade remains specific to the deferred path. The forward
+pass targets direct color/depth rendering without HDR post composition;
+HDR/bloom integration is a separate step.
+
+`gl_smoke_forward_particles` checks both blend modes, occlusion by actual
+opaque geometry, state restoration and a depth texture attached to the
+render target. Export a real framebuffer image:
+
+```bash
+cmake --build build --target fuhglgraphics_gl_smoke_forward_particles
+FUHGL_BACKEND=surfaceless FUHGL_FORWARD_PARTICLE_SCREENSHOT=forward_particles.png \
+  ./build/tests/fuhglgraphics_gl_smoke_forward_particles
+```
+
+Actual framebuffer captures of the forward smoke test (Mesa GL 4.5
+compute and GL 3.3 CPU fallback; also tested on OpenGL ES).
+This simple test scene verifies rendering rather than a finished spell design.
+
+![Forward fire and alpha smoke, GPU](../../images/g5_forward_particles.png)
+
+![Forward fire and alpha smoke, CPU fallback](../../images/g5_forward_particles_cpu.png)
+
+CI uploads this screenshot from the `gl-smoke` job as
+`forward-particle-review`. The same test is registered in the WebGL smoke
+suite.
+
 ## Demo + result
 
 `examples/particles_screenshot` builds a campfire scene (log pile, sun, sky cubemap, CSM

@@ -7,6 +7,8 @@
 #include <fuhglgraphics/particles/particle_system.hpp>
 
 #include <cmath>
+#include <limits>
+#include <fuhgl/cam/first_person.hpp>
 
 using namespace fuhglgraphics::particles;
 
@@ -105,7 +107,17 @@ void testCpuSimSpawnBox() {
     CHECK_NEAR(a.particles[0].vel.x, b.particles[0].vel.x, 1e-7f);
 }
 
+void testForwardEmptyPass() {
+    // Invalid dimensions and a list without ready systems are headless no-ops.
+    fuhgl::FirstPersonCamera camera;
+    CHECK(drawForwardParticles(camera, 1.f, {}) == 0);
+    CHECK(drawForwardParticles(camera, 1.f, {nullptr}) == 0);
+    CHECK(drawForwardParticles(camera, 0.f, {nullptr}) == 0);
+    CHECK(drawForwardParticles(camera, std::numeric_limits<float>::quiet_NaN(), {nullptr}) == 0);
+}
+
 void runParticlesTests() {
+    testForwardEmptyPass();
     testCpuSimEmit();
     testCpuSimSpawnBox();
     testCpuSimIntegrate();

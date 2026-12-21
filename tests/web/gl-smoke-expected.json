@@ -32,6 +32,9 @@
     "gl_smoke_flare": {
       "outcome": "pass"
     },
+    "gl_smoke_forward_particles": {
+      "outcome": "pass"
+    },
     "gl_smoke_fx": {
       "outcome": "pass"
     },

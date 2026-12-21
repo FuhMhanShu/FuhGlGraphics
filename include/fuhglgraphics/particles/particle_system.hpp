@@ -12,6 +12,8 @@
 /// systems into FrameData::particleSystems; DeferredRenderer::render(..., &particleSystems)
 /// draws them in a "particles" post pass (additive or alpha blend, depth-tested against the
 /// G-buffer depth, soft particle fade) between the lighting and the TAA pass.
+/// Forward clients can instead call drawForwardParticles() into their existing
+/// color/depth target after opaque rendering (no sampled depth texture needed).
 ///
 /// Conventions like the rest of the repo: PIMPL, movable, no exceptions (bool + log),
 /// namespace fuhglgraphics::particles.
@@ -19,6 +21,7 @@
 #include <fuhgl/cam/camera.hpp>
 #include <fuhgl/math.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -125,11 +128,18 @@ public:
     /// frame inside the renderer's particles pass, before drawPass()).
     void beginPass(const fuhgl::Camera& camera, float aspect, int viewportW, int viewportH,
                    int depthTexUnit) const;
+    /// @brief Binds the forward billboard variant. It does not declare or sample
+    /// a scene-depth texture; hardware depth testing against the bound target
+    /// provides occlusion. Prefer drawForwardParticles() to set rendering state.
+    void beginForwardPass(const fuhgl::Camera& camera, float aspect) const;
     /// @brief Draws all particles as instanced billboards (blend func set by the caller
     /// according to blendMode()).
     void drawPass() const;
 
 private:
+    /// Shared simulation/visual parameters; only the deferred program uses
+    /// viewport and sampled scene depth.
+    void setBillboardUniforms(const fuhgl::Camera& camera, float aspect, bool forward) const;
     struct Impl;
     std::unique_ptr<Impl> impl_;
     EmitterConfig emitter_;
@@ -138,5 +148,16 @@ private:
     bool gpu_ = false;
     float time_ = 0.f; ///< G35: total simulated seconds, forwarded as uTime to the billboard FS
 };
+
+/// Draw ready systems in caller-provided order into the currently bound
+/// framebuffer, after opaque rendering and before overlays. A conventional
+/// depth attachment and the caller's viewport are required. Uses LEQUAL,
+/// no depth writes, additive/alpha blending and no culling. Restores the
+/// program, VAO, depth, blend and cull state it changes. Does not bind a target,
+/// clear, simulate or run a post-processing chain. Alpha systems are not sorted;
+/// supply back-to-front order where needed. Returns number of drawn systems.
+/// Empty input or invalid aspect returns 0 without touching GL.
+std::size_t drawForwardParticles(const fuhgl::Camera& camera, float aspect,
+                                 const std::vector<const ParticleSystem*>& systems);
 
 } // namespace fuhglgraphics::particles

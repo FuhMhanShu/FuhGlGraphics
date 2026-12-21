@@ -3,9 +3,11 @@ in vec2 vUV;
 in vec4 vColor;
 in float vLifeFrac;
 in float vSeed;
+#ifndef FUH_PARTICLE_FORWARD
 uniform sampler2D uSceneDepth; // unit set by beginPass (the G-buffer depth)
 uniform vec2 uViewport;        // internal render resolution
 uniform float uCsZNear, uCsZFar;
+#endif
 uniform int uBlendMode;        // 0 = additive (premultiplied), 1 = alpha
 uniform int uFlame;            // G35: 1 = teardrop flame shading instead of a soft round sprite
 uniform float uTime;           // G35: simulation time, scrolls the flame turbulence upward
@@ -19,9 +21,11 @@ vec3 blackbody(float T) {
     int i = int(floor(x)); int j = min(i + 1, 15); float f = x - float(i);
     return mix(uBBColor[i] * uBBLum[i], uBBColor[j] * uBBLum[j], f);
 }
+#ifndef FUH_PARTICLE_FORWARD
 float linearize(float d) {
     return 2.0 * uCsZNear * uCsZFar / max(uCsZFar + uCsZNear - (2.0 * d - 1.0) * (uCsZFar - uCsZNear), 1e-6);
 }
+#endif
 // --- G35 flame helpers: deterministic 2D value noise + 3-octave fbm -------------------
 float hash21(vec2 p) {
     p = fract(p * vec2(234.34, 435.345));
@@ -50,10 +54,16 @@ float fbm2(vec2 p) {
 }
 void main() {
     float lifeFade = smoothstep(0.0, 0.1, vLifeFrac) * smoothstep(1.0, 0.6, vLifeFrac);
+#ifdef FUH_PARTICLE_FORWARD
+    // Forward already has a depth attachment. Do not sample it (which would
+    // create a feedback loop); hardware testing occludes these fragments.
+    float depthFade = 1.0;
+#else
     // soft particles: fade when geometry is close in front of the billboard
     float sceneD = linearize(texture(uSceneDepth, gl_FragCoord.xy / uViewport).r);
     float partD = linearize(gl_FragCoord.z);
     float depthFade = clamp((sceneD - partD) / 0.3, 0.0, 1.0);
+#endif
     if (uFlame == 1) {
         // G35 flame: teardrop mask in billboard space, vUV.y = -1 base .. +1 tip
         float yy = vUV.y * 0.5 + 0.5;              // 0 at the base .. 1 at the tip
