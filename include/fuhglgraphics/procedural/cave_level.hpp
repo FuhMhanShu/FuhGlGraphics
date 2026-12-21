@@ -38,7 +38,7 @@
 
 namespace fuhglgraphics::procedural {
 
-inline constexpr unsigned kCaveLevelGeneratorVersion = 4;
+inline constexpr unsigned kCaveLevelGeneratorVersion = 5;
 
 /// Stable order; append only.
 enum class CaveChamberType { Entrance = 0, Exit, Grotto, Hall, Pool };
@@ -82,6 +82,12 @@ struct CaveLevelParams {
     float carts = .3f;                 ///< 0..1 mine carts on the rails
     float mineStorage = .3f;           ///< 0..1 storage niches in the gallery walls
     float collapse = .15f;             ///< 0..1 cave-ins (rubble heaps and fallen beams)
+    // Water additions (generator version 5; all off by default)
+    int streamCount = 0;               ///< 0..4 underground streams (river = true means at least 1); as many as the layout has free chamber runs
+    float lakes = 0;                   ///< 0..1 share of the bigger chambers that get a lake with a shallow shore
+    float lakeSize = 1.f;              ///< .5..2 lake radius factor (radius = lakeSize * .5 * chamber radius, 2.2..6 m, never more than the chamber leaves free next to its lanes)
+    float flooded = 0;                 ///< 0..1 share of the mine galleries with a flooded stretch (needs mineShare)
+    float bridges = 0;                 ///< 0..1 footbridges over streams, jetties into lakes and boardwalks over flooded galleries
 };
 
 struct CaveChamber {
@@ -107,6 +113,7 @@ struct CavePuddle {
     float radius = 0;                  ///< hollow radius (the visible shore is irregular)
     float depth = 0;                   ///< water depth at the center
     unsigned chamber = 0;
+    bool lake = false;                 ///< a lake (from `lakes`), not a puddle
 };
 
 struct CaveMaterial {
@@ -206,6 +213,25 @@ struct CaveCollapse {
     unsigned tunnel = 0;
 };
 
+/// A flooded stretch of a mine gallery: the floor is lowered and a water strip covers it.
+struct CaveFlood {
+    unsigned tunnel = 0;
+    float s0 = 0, s1 = 0;                 ///< arc length range along the tunnel
+    float depth = 0;                      ///< how far the floor is lowered
+    std::vector<fuhgl::math::Vec3> path;  ///< water surface center line
+    float width = 0;
+};
+
+enum class CaveBridgeKind { Footbridge, Jetty, Boardwalk };
+
+/// A wooden walkway over water: plank deck from `start` to `end` (world positions of the deck center line ends).
+struct CaveBridge {
+    CaveBridgeKind kind = CaveBridgeKind::Footbridge;
+    fuhgl::math::Vec3 start{}, end{};
+    float width = 1.f;
+    unsigned chamber = 0;                 ///< chamber (footbridge, jetty) or tunnel (boardwalk) it belongs to
+};
+
 struct CaveLevel {
     std::vector<CaveChamber> chambers;
     std::vector<CaveTunnel> tunnels;
@@ -235,6 +261,8 @@ struct CaveLevel {
     std::vector<CaveMineCart> carts;
     std::vector<CaveStorageNiche> niches;
     std::vector<CaveCollapse> collapses;
+    std::vector<CaveFlood> floods;
+    std::vector<CaveBridge> bridges;
     std::vector<AssetSocket> sockets;  ///< entrance, exit, chamber/<id>/center, chamber/<id>/spawn_<n>, tunnel/<id>, spring, river_mouth
     std::vector<unsigned> crystalChambers, fungalChambers;
     AssetBounds bounds;                ///< all cave meshes

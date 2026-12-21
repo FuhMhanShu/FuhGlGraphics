@@ -104,11 +104,16 @@ int main(int argc, char** argv) {
         else if (arg == "--carts") { if (!number(params.carts)) return 2; }
         else if (arg == "--storage") { if (!number(params.mineStorage)) return 2; }
         else if (arg == "--collapse") { if (!number(params.collapse)) return 2; }
+        else if (arg == "--streams") { float v = 0; if (!number(v)) return 2; params.streamCount = static_cast<int>(v); }
+        else if (arg == "--lakes") { if (!number(params.lakes)) return 2; }
+        else if (arg == "--lake-size") { if (!number(params.lakeSize)) return 2; }
+        else if (arg == "--flooded") { if (!number(params.flooded)) return 2; }
+        else if (arg == "--bridges") { if (!number(params.bridges)) return 2; }
         else if (arg == "--width") { if (!number(width) || width < 64 || width > 4096) return 2; }
         else if (arg == "--height") { if (!number(height) || height < 64 || height > 4096) return 2; }
         else {
             std::fprintf(stderr, "Usage: cave_level_screenshot [--mode level|chamber|mine] [--era medieval|antique|modern] [--seed N] "
-                                 "[--chambers N] [--chamber N] [--voxel S] [--closed] [--river] [--crystals F] [--mushrooms F] [--atmosphere F] [--shafts F] [--dust F] [--caustics F] [--detail F] [--mines F] [--timber M] [--no-rails] [--carts F] [--storage F] [--collapse F] [--fauna F] [--width W] [--height H] [--out file.png]\n");
+                                 "[--chambers N] [--chamber N] [--voxel S] [--closed] [--river] [--crystals F] [--mushrooms F] [--atmosphere F] [--shafts F] [--dust F] [--caustics F] [--detail F] [--mines F] [--timber M] [--no-rails] [--carts F] [--storage F] [--collapse F] [--streams N] [--lakes F] [--lake-size F] [--flooded F] [--bridges F] [--fauna F] [--width W] [--height H] [--out file.png]\n");
             return 2;
         }
     }
