@@ -218,11 +218,38 @@ pg::generateCaveLevel(p, cave);
 Known limits: the rails stop at the chamber edge only by the tunnel length (they continue a little into the chamber), carts
 stand still (no movement or tipping), and there is no ore vein in the rock yet.
 
+## Water: more streams, lakes, flooded galleries, bridges (generator version 5)
+
+All settings default to "off", so with the defaults the caves are the same as in version 4 (only the hashes change).
+
+| Parameter | Effect |
+|---|---|
+| `streamCount` | 0..4 underground streams. `river = true` still gives one stream; `streamCount` raises it. Each stream runs through its own free run of chambers, so there are only as many streams as the layout has (a stream needs at least two chambers). Extra streams add sockets `spring_<n>` and `river_mouth_<n>`. |
+| `lakes` | share of the bigger chambers (half size from 4.5 m) that get a lake: a wide, deep hollow with a shallow shore. It lies beside the lanes through the chamber center, so the walkway stays open. A stream ends in a lake when there is one in its last chamber. Lakes are entries of `puddles` with `lake = true`. |
+| `lakeSize` | .5..2, lake radius factor (radius = `lakeSize` * .5 * chamber radius, 2.2..6 m, and never more than the chamber leaves free). |
+| `flooded` | share of the mine galleries with a flooded stretch (`mineShare` needed): the floor is lowered by 0.35–0.5 m (wading depth) and a water strip covers it (`floods`, `water` mesh). Frames, rails and the walkway stay; carts and cave-ins keep away from the water. |
+| `bridges` | wooden walkways (`bridges`, `timber` mesh): a footbridge over a stream inside a chamber, a jetty from the shore into a lake, a boardwalk over a flooded gallery. |
+
+```cpp
+pg::CaveLevelParams p;
+p.streamCount = 2;
+p.lakes = .6f;
+p.mineShare = 1.f;
+p.flooded = .5f;
+p.bridges = 1.f;
+pg::CaveLevel cave;
+pg::generateCaveLevel(p, cave);
+```
+
+Known limits: water is still flat discs and strips (no flow in lakes, no ripples; the `flow` ribbon is only for streams), lakes and
+flooded galleries have no shore decals or foam, a stream never crosses a tunnel (so a footbridge appears only inside chambers), and
+the bridges are plain plank decks without gates or ladders.
+
 ## Preview and tests
 
 `fuhglgraphics_cave_level_screenshot [--mode level|chamber|mine] [--era ...]
 [--seed N] [--chambers N] [--chamber N] [--voxel V] [--closed]
-[--river] [--crystals F] [--mushrooms F] [--atmosphere F] [--shafts F] [--dust F] [--caustics F] [--detail F] [--mines F] [--timber M] [--no-rails] [--carts F] [--storage F] [--collapse F] [--fauna F]`.
+[--river] [--crystals F] [--mushrooms F] [--atmosphere F] [--shafts F] [--dust F] [--caustics F] [--detail F] [--mines F] [--timber M] [--no-rails] [--carts F] [--storage F] [--collapse F] [--streams N] [--lakes F] [--lake-size F] [--flooded F] [--bridges F] [--fauna F]`.
 `--mode mine` shows a close-up of one gallery (`--chamber N` picks which).
 `fuhglgraphics_grown_world_screenshot --scene cave` renders a perspective view
 of a stream and fungus chamber with its fauna.

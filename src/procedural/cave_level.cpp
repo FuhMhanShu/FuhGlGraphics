@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <queue>
 #include <utility>
 
@@ -27,7 +28,7 @@ namespace {
 using namespace grown;
 
 // ------------------------------------------------------------------ cave description
-struct Dip { float x, z, r, depth; bool river = false; };
+struct Dip { float x, z, r, depth; bool river = false; bool lake = false; };
 struct Pillar { float x, z, waist, foot; };
 struct Niche { float x = 0, z = 0, tx = 1, tz = 0, hl = 1.3f, hd = 1.3f, fy = 0, h = 2.2f; };  ///< storage niche in a gallery wall (box)
 struct NicheInfo { Niche g; unsigned tunnel = 0; float side = 1, s = 0; };
@@ -121,6 +122,17 @@ struct River {
     float levelAt(unsigned seg, float t) const { return level[seg] + (level[seg + 1] - level[seg]) * t; }
 };
 
+/// One stretch of a mine gallery that stands in water: the floor is lowered between s0 and s1 (arc length of the tunnel).
+struct FloodRange { unsigned tunnel = 0; float s0 = 0, s1 = 0, depth = .45f; };
+
+/// Everything one underground stream needs while it is built.
+struct StreamBuild {
+    River river;
+    CaveStream stream;
+    float springPoolR = 0, endPoolR = 0;
+    Vec3 springWall{}, springDir{};
+};
+
 class Field {
 public:
     Field(const CaveLevelParams& params, std::vector<Chamber>& c, std::vector<Tunnel>& t)
@@ -129,8 +141,9 @@ public:
     math::Noise noise;
     std::vector<Chamber>& ch;
     std::vector<Tunnel>& tu;
-    const River* river = nullptr;
+    std::vector<const River*> rivers;
     std::vector<Niche> niches;
+    std::vector<FloodRange> floods;   // flooded stretches of mine galleries (tunnel index in .tunnel)
 
     float bumps(float x, float z) const {
         return .1f * noise.perlin2(x * .55f + 11.f, z * .55f) + .045f * noise.perlin2(x * 2.3f, z * 2.3f + 7.f);
@@ -192,7 +205,10 @@ public:
             } else {
                 if (t.mine) {
                     // Mine gallery: straight walls, flat floor, flat ceiling, hardly any wall noise.
-                    d = std::max(std::max(dist - t.w + n3 * .1f, fl - q.y), q.y - (fl + t.H) + n3 * .1f);
+                    const float roof = fl + t.H;
+                    for (const FloodRange& fr : floods)
+                        if (&tu[fr.tunnel] == &t) fl -= fr.depth * smooth01(fr.s0 - .1f, fr.s0 + .9f, s) * (1.f - smooth01(fr.s1 - .9f, fr.s1 + .1f, s));
+                    d = std::max(std::max(dist - t.w + n3 * .1f, fl - q.y), q.y - roof + n3 * .1f);
                 } else {
                     const float wid = t.w * (1.f + .2f * noise.perlin2(s * .35f + t.phase, 3.3f));
                     fl += bumps(q.x, q.z);
@@ -219,7 +235,7 @@ public:
                 const float pd = std::sqrt(dx * dx + dz * dz) - r + n3 * .25f;
                 f = smax(f, -pd, .8f);
             }
-        if (river) {
+        for (const River* river : rivers) {
             // Stream channel: a rounded trough below the floor, open upward to the floor.
             float dist, t;
             unsigned seg;
@@ -302,6 +318,7 @@ bool validParams(const CaveLevelParams& p) {
     if (!inRange(p.crystals, 0, 1) || !inRange(p.mushrooms, 0, 1) || !inRange(p.drips, 0, 1) || !inRange(p.fog, 0, 1)) return false;
     if (!inRange(p.atmosphere, 0, 1) || !inRange(p.lightShafts, 0, 1) || !inRange(p.dust, 0, 1) || !inRange(p.caustics, 0, 1) || !inRange(p.detail, 0, 1)) return false;
     if (!inRange(p.mineShare, 0, 1) || !inRange(p.timberSpacing, 1.5f, 4.f) || !inRange(p.carts, 0, 1) || !inRange(p.mineStorage, 0, 1) || !inRange(p.collapse, 0, 1)) return false;
+    if (p.streamCount < 0 || p.streamCount > 4 || !inRange(p.lakes, 0, 1) || !inRange(p.lakeSize, .5f, 2.f) || !inRange(p.flooded, 0, 1) || !inRange(p.bridges, 0, 1)) return false;
     const bool era = p.era == Era::Medieval || p.era == Era::Antique || p.era == Era::Modern;
     return era && p.chamberCount >= 2 && p.chamberCount <= 32 && p.loops >= 0 && p.loops <= 16 &&
            inRange(p.spacing, 10, 40) && inRange(p.minRadius, 2.5f, 12) && inRange(p.maxRadius, p.minRadius, 14) &&
@@ -509,6 +526,40 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
         }
     }
 
+    // ---- Lakes: a wide, deep hollow with a shallow shore in some of the bigger chambers (own random stream).
+    if (p.lakes > 0) {
+        Rng lr(p.seed * 7211u + 43u);
+        for (Chamber& c : ch) {
+            if (c.R < 4.5f || lr.unit() >= p.lakes) continue;
+            // The lake must fit into the chamber and leave the lanes through the center walkable.
+            const float r = std::min(clampf(p.lakeSize * c.R * .5f, 2.2f, 6.f), (c.R * .95f - .3f) / 1.6f - .05f);
+            const float offMin = r * .6f + .3f, offMax = c.R * .95f - r;
+            if (r < 1.8f || offMin > offMax) continue;
+            for (int attempt = 0; attempt < 40; ++attempt) {
+                const float a = lr.range(0, kTwoPi), off = lr.range(offMin, offMax);
+                const float x = c.x + dm::cos(a) * off, z = c.z + dm::sin(a) * off;
+                if (c.terrace && std::fabs((x - c.x) * c.tdx + (z - c.z) * c.tdz - c.toff) < r + 1.4f) continue;
+                bool ok = true;
+                for (const Tunnel& t : tu) {
+                    float dist, s;
+                    t.nearest(x, z, dist, s);
+                    ok = ok && dist > r * .6f + .3f;
+                }
+                if (!ok) continue;
+                std::vector<Dip> keep;
+                for (const Dip& o : c.dips) if (std::hypot(o.x - x, o.z - z) >= o.r + r) keep.push_back(o);
+                c.dips.swap(keep);
+                std::vector<Pillar> pk;
+                for (const Pillar& pl : c.pillars) if (std::hypot(pl.x - x, pl.z - z) >= pl.foot + r) pk.push_back(pl);
+                c.pillars.swap(pk);
+                Dip lake{x, z, r, lr.range(1.1f, 1.5f)};
+                lake.lake = true;
+                c.dips.push_back(lake);
+                break;
+            }
+        }
+    }
+
     // ---- Atmosphere: extra dripstone columns and skylight holes. Own random streams and
     //      nothing happens when `detail` / `lightShafts` are 0, so older seeds stay the same.
     if (p.detail > 0 || p.lightShafts > 0) {
@@ -606,21 +657,32 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
     // ---- field and volume
     Field field(p, ch, tu);
     for (const NicheInfo& n : nicheInfo) field.niches.push_back(n.g);
+    // ---- flooded stretches of the galleries (own random stream; nothing happens with flooded 0)
+    if (p.flooded > 0) {
+        Rng fl(p.seed * 5009u + 23u);
+        for (unsigned t = 0; t < tu.size(); ++t) {
+            if (!tu[t].mine || tu[t].s1 - tu[t].s0 < 4.f || fl.unit() >= p.flooded) continue;
+            const float span = tu[t].s1 - tu[t].s0;
+            const float len = clampf(span * fl.range(.4f, .75f), 3.f, span - 1.f);
+            const float s0 = tu[t].s0 + .5f + fl.unit() * (span - 1.f - len);
+            field.floods.push_back({t, s0, s0 + len, fl.range(.35f, .5f)});
+        }
+    }
 
     // ---- underground stream (PA-3d): chain of chambers going down, polyline
     //      through the tunnels (kept to one side), bed below the floor that never
     //      rises downstream, plunge pool under a waterfall and an end pool.
-    River river;
-    CaveStream stream;
-    float springPoolR = 0, endPoolR = 0;
-    Vec3 springWall{}, springDir{};
-    if (p.river) {
-        Rng rr(p.seed * 6151u + 29u);
+    std::deque<StreamBuild> builds;   // stable addresses: the field keeps pointers to the channels
+    std::vector<char> streamUsed(ch.size(), 0);
+    const int streamTarget = std::max(p.streamCount, p.river ? 1 : 0);
+    for (int si = 0; si < streamTarget; ++si) {
+        Rng rr(p.seed * 6151u + 29u + static_cast<unsigned>(si) * 7919u);
         std::vector<unsigned> chain;
         float bestScore = -1;
         for (unsigned start = 0; start < ch.size(); ++start) {
+            if (streamUsed[start]) continue;
             std::vector<unsigned> c{start};
-            std::vector<char> seen(ch.size(), 0);
+            std::vector<char> seen(streamUsed);
             seen[start] = 1;
             unsigned cur = start;
             while (c.size() < 6) {
@@ -643,7 +705,17 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
             for (unsigned t : ch[a].tunnels) if (tu[t].a == b || tu[t].b == b) return static_cast<int>(t);
             return -1;
         };
-        if (chain.size() >= 2) {
+        if (chain.size() < 2) break;   // no further free run of chambers for another stream
+        {
+            for (unsigned id : chain) streamUsed[id] = 1;
+            builds.emplace_back();
+            StreamBuild& sbd = builds.back();
+            River& river = sbd.river;
+            CaveStream& stream = sbd.stream;
+            float& springPoolR = sbd.springPoolR;
+            float& endPoolR = sbd.endPoolR;
+            Vec3& springWall = sbd.springWall;
+            Vec3& springDir = sbd.springDir;
             river.w = rr.range(.5f, .65f);
             // Spring: on the wall of the first chamber, away from its outgoing tunnel.
             const Chamber& c0 = ch[chain[0]];
@@ -757,7 +829,7 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
             }
             river.pts = pts;
             river.index();
-            field.river = &river;
+            field.rivers.push_back(&river);
             stream.chambers = chain;
         }
     }
@@ -788,12 +860,14 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
         const Chamber& c = ch[id];
         for (const Dip& dp : c.dips) {
             const float bottom = field.surfaceY(dp.x, dp.z, field.chamberFloor(c, dp.x, dp.z));
-            if (dp.river && !river.pts.empty()) {
-                float dist, t;
-                unsigned seg;
-                float level = river.level.front();
-                if (river.nearest(dp.x, dp.z, dist, seg, t)) level = river.levelAt(seg, t);
-                if (level > bottom + .05f) d.puddles.push_back({{dp.x, level, dp.z}, dp.r, level - bottom, id});
+            if (dp.river && !builds.empty()) {
+                float level = builds.front().river.level.front(), best = 1e9f;
+                for (const StreamBuild& sb : builds) {
+                    float dist, t;
+                    unsigned seg;
+                    if (sb.river.nearest(dp.x, dp.z, dist, seg, t) && dist < best) { best = dist; level = sb.river.levelAt(seg, t); }
+                }
+                if (level > bottom + .05f) d.puddles.push_back({{dp.x, level, dp.z}, dp.r, level - bottom, id, dp.lake});
                 continue;
             }
             float rim = 1e9f;
@@ -802,9 +876,9 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
                 const float x = dp.x + dm::cos(a) * dp.r * 1.12f, z = dp.z + dm::sin(a) * dp.r * 1.12f;
                 rim = std::min(rim, field.surfaceY(x, z, field.chamberFloor(c, x, z)));
             }
-            const float level = std::min(bottom + dp.depth * .6f, rim - .03f);
+            const float level = std::min(bottom + dp.depth * (dp.lake ? .85f : .6f), rim - .03f);
             if (level < bottom + .04f) continue;
-            d.puddles.push_back({{dp.x, level, dp.z}, dp.r, level - bottom, id});
+            d.puddles.push_back({{dp.x, level, dp.z}, dp.r, level - bottom, id, dp.lake});
         }
     }
     auto nearPuddle = [&](Vec3 q, float& wet) {
@@ -813,10 +887,12 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
             const float dist = std::hypot(q.x - pd.center.x, q.z - pd.center.z);
             if (std::fabs(q.y - pd.center.y) < 1.5f) wet = std::max(wet, 1.f - smooth01(pd.radius * .6f, pd.radius * 1.9f, dist));
         }
-        float dist, t;
-        unsigned seg;
-        if (!river.pts.empty() && river.nearest(q.x, q.z, dist, seg, t) && std::fabs(q.y - river.levelAt(seg, t)) < 1.2f)
-            wet = std::max(wet, 1.f - smooth01(river.w * .9f, river.w * 2.8f, dist));
+        for (const StreamBuild& sb : builds) {
+            float dist, t;
+            unsigned seg;
+            if (sb.river.nearest(q.x, q.z, dist, seg, t) && std::fabs(q.y - sb.river.levelAt(seg, t)) < 1.2f)
+                wet = std::max(wet, 1.f - smooth01(sb.river.w * .9f, sb.river.w * 2.8f, dist));
+        }
     };
 
     // ---- rock shading and floor/wall split
@@ -908,8 +984,13 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
     }
 
     // ---- stream ribbon, waterfall, foam rings
-    if (!river.pts.empty()) {
-        Rng fr(p.seed * 4099u + 7u);
+    int streamIndex = 0;
+    for (StreamBuild& sbd : builds) {
+        River& river = sbd.river;
+        CaveStream& stream = sbd.stream;
+        const float springPoolR = sbd.springPoolR, endPoolR = sbd.endPoolR;
+        const Vec3 springWall = sbd.springWall, springDir = sbd.springDir;
+        Rng fr(p.seed * 4099u + 7u + static_cast<unsigned>(streamIndex++) * 6269u);
         const std::vector<Vec3>& P = river.pts;
         const Vec3 p0{P.front().x, river.level.front(), P.front().z}, pe{P.back().x, river.level.back(), P.back().z};
         MeshOut o{&d.flow};
@@ -1030,9 +1111,11 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
     };
     auto dry = [&](float x, float z, float r) {
         for (const auto& pd : d.puddles) if (std::hypot(x - pd.center.x, z - pd.center.z) < pd.radius * .9f + r) return false;
-        float dist, t;
-        unsigned seg;
-        if (!river.pts.empty() && river.nearest(x, z, dist, seg, t) && dist < river.w * 1.35f + r) return false;
+        for (const StreamBuild& sb : builds) {
+            float dist, t;
+            unsigned seg;
+            if (sb.river.nearest(x, z, dist, seg, t) && dist < sb.river.w * 1.35f + r) return false;
+        }
         return true;
     };
     auto vacant = [&](unsigned id, float x, float z, float r) {
@@ -1588,7 +1671,7 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
             return y - .04f;
         };
         // Two posts and a cap beam across `across` at `q`; false when the spot is not a clean gallery profile.
-        auto frame = [&](Vec3 q, Vec3 across, float half, float* floorY) {
+        auto frame = [&](Vec3 q, Vec3 across, float half, float* floorY, float tol = .5f) {
             float fy[2], cy[2];
             Vec3 foot[2];
             for (int k = 0; k < 2; ++k) {
@@ -1596,7 +1679,7 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
                 foot[k] = q + across * (sg * half);
                 fy[k] = field.surfaceY(foot[k].x, foot[k].z, q.y);
                 cy[k] = ceilingAt(foot[k].x, foot[k].z, fy[k]);
-                if (cy[k] - fy[k] < 1.5f || std::fabs(fy[k] - q.y) > .5f) return false;
+                if (cy[k] - fy[k] < 1.5f || std::fabs(fy[k] - q.y) > tol) return false;
             }
             const float beamY = std::min(cy[0], cy[1]) - .12f;
             for (int k = 0; k < 2; ++k) {
@@ -1613,6 +1696,10 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
             const Vec3 tan = safeNormalize(Vec3{q2.x - q1.x, 0, q2.z - q1.z}, {1, 0, 0});
             return std::pair<Vec3, Vec3>{q, tan};
         };
+        auto inFlood = [&](unsigned ti, float s, float pad) {
+            for (const FloodRange& fr : field.floods) if (fr.tunnel == ti && s > fr.s0 - pad && s < fr.s1 + pad) return true;
+            return false;
+        };
         std::vector<std::vector<float>> caveIns(tu.size());   // arc length of the cave-ins per tunnel
         for (unsigned ti : mineIds) {
             const Tunnel& T = tu[ti];
@@ -1622,6 +1709,7 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
                     const float s = mr.range(T.s0 + 3.f, T.s1 - 3.f);
                     bool near = false;
                     for (float o : caveIns[ti]) near = near || std::fabs(o - s) < 3.f;
+                    near = near || inFlood(ti, s, 1.5f);
                     for (const NicheInfo& ni : nicheInfo) near = near || (ni.tunnel == ti && std::fabs(ni.s - s) < ni.g.hl + 2.f);
                     if (near) continue;
                     caveIns[ti].push_back(s);
@@ -1663,7 +1751,7 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
                 const auto [q, tan] = frameAt(T, s);
                 const Vec3 perp{-tan.z, 0, tan.x};
                 float fy = q.y;
-                if (!frame(q, perp, T.w - .22f, &fy)) continue;
+                if (!frame(q, perp, T.w - .22f, &fy, inFlood(ti, s, .3f) ? 1.1f : .5f)) continue;
                 d.frames.push_back({{q.x, fy, q.z}, std::atan2(-perp.z, perp.x), ti});
                 if (fi % 3 == 1) {
                     DungeonLevelLight l;
@@ -1696,6 +1784,7 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
                     const float s = mr.range(T.s0 + 2.5f, T.s1 - 2.5f);
                     bool blocked = false;
                     for (float o : caveIns[ti]) blocked = blocked || std::fabs(o - s) < 2.2f;
+                    blocked = blocked || inFlood(ti, s, 1.f);
                     for (const NicheInfo& ni : nicheInfo) blocked = blocked || (ni.tunnel == ti && std::fabs(ni.s - s) < ni.g.hl + 1.2f);
                     for (const auto& oc : d.carts) blocked = blocked || (oc.tunnel == ti && std::hypot(oc.position.x - T.pointAt(s).x, oc.position.z - T.pointAt(s).z) < 2.f);
                     if (blocked) continue;
@@ -1779,6 +1868,164 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
         }
     }
 
+    // ---- water works: flooded galleries (water strip), footbridges, jetties and boardwalks
+    {
+        const Vec3 upv{0, 1, 0};
+        for (const FloodRange& fr : field.floods) {
+            const Tunnel& T = tu[fr.tunnel];
+            CaveFlood cf;
+            cf.tunnel = fr.tunnel; cf.s0 = fr.s0; cf.s1 = fr.s1; cf.depth = fr.depth; cf.width = 2.f * (T.w - .05f);
+            MeshOut o{&d.water};
+            int prev = -1;
+            const int n = std::max(2, static_cast<int>((fr.s1 - fr.s0) / .5f));
+            for (int i = 0; i <= n; ++i) {
+                const float sA = fr.s0 + (fr.s1 - fr.s0) * static_cast<float>(i) / static_cast<float>(n);
+                const Vec3 q = T.pointAt(sA), q2 = T.pointAt(std::min(T.L, sA + .3f)), q1 = T.pointAt(std::max(0.f, sA - .3f));
+                const Vec3 tan = safeNormalize(Vec3{q2.x - q1.x, 0, q2.z - q1.z}, {1, 0, 0});
+                const Vec3 side{-tan.z, 0, tan.x};
+                const float lvl = T.rampAt(sA) - .1f;
+                cf.path.push_back({q.x, lvl, q.z});
+                const unsigned first = static_cast<unsigned>(d.water.vertexCount());
+                for (int k = 0; k < 2; ++k) {
+                    const float sg = k ? 1.f : -1.f;
+                    o.vertex(Vec3{q.x, lvl, q.z} + side * (sg * (T.w - .05f)), upv, Vec3{.14f, .22f, .24f}, static_cast<float>(k), sA * .5f);
+                }
+                if (prev >= 0) {
+                    const unsigned q0 = static_cast<unsigned>(prev);
+                    o.quad(q0, q0 + 1, first + 1, first);
+                }
+                prev = static_cast<int>(first);
+            }
+            d.floods.push_back(cf);
+        }
+        if (p.bridges > 0) {
+            Rng br(p.seed * 4421u + 61u);
+            const Vec3 woodA{.3f, .2f, .12f}, woodB{.46f, .33f, .2f};
+            auto wood = [&]() { return mix3(woodA, woodB, br.unit()); };
+            // Plank deck along a center line (at least two points), with a stringer on each side.
+            auto deck = [&](const std::vector<Vec3>& pts, float width) {
+                for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+                    const Vec3 a = pts[i], b = pts[i + 1], v = b - a;
+                    const float horiz = std::hypot(v.x, v.z), len = std::sqrt(horiz * horiz + v.y * v.y);
+                    if (len < 1e-3f) continue;
+                    const float yaw = std::atan2(-v.z, v.x), tilt = std::atan2(v.y, horiz);
+                    const Vec3 dir = v / len, side{-v.z / std::max(horiz, 1e-4f), 0, v.x / std::max(horiz, 1e-4f)};
+                    for (float t = .12f; t < len - .05f; t += .27f) {
+                        const float jitter = br.range(-.015f, .015f);
+                        box(d.timber, a + dir * t + upv * jitter, {.1f, .03f, width * .5f + br.range(0.f, .03f)}, yaw, 0.f, tilt, wood());
+                    }
+                    for (float sg : {-1.f, 1.f})
+                        box(d.timber, (a + b) * .5f + side * (sg * (width * .5f - .06f)) - upv * .08f, {len * .5f, .045f, .045f}, yaw, 0.f, tilt, wood() * .85f);
+                }
+            };
+            auto post = [&](Vec3 top, float bottomY, float half) {
+                const float h = std::max(.05f, (top.y - bottomY) * .5f);
+                box(d.timber, {top.x, bottomY + h, top.z}, {half, h, half}, br.range(0, kTwoPi), 0.f, 0.f, wood() * .8f);
+            };
+            auto propNear = [&](Vec3 c, float r) {
+                for (const auto& o : d.props) if (std::hypot(o.position.x - c.x, o.position.z - c.z) < r) return true;
+                return false;
+            };
+            // Footbridges over streams, inside chambers.
+            for (std::size_t si = 0; si < builds.size(); ++si) {
+                const StreamBuild& sb = builds[si];
+                const std::vector<Vec3>& P = sb.river.pts;
+                for (unsigned id : sb.stream.chambers) {
+                    const Chamber& c = ch[id];
+                    if (br.unit() >= p.bridges * .8f) continue;
+                    std::vector<std::size_t> cand;
+                    for (std::size_t i = 2; i + 2 < P.size(); ++i) {
+                        if (std::hypot(P[i].x - c.x, P[i].z - c.z) > c.R * .6f) continue;
+                        if (std::hypot(P[i].x - P.front().x, P[i].z - P.front().z) < sb.springPoolR * 1.6f) continue;
+                        if (std::hypot(P[i].x - P.back().x, P[i].z - P.back().z) < sb.endPoolR * 1.3f) continue;
+                        cand.push_back(i);
+                    }
+                    for (int attempt = 0; attempt < 6 && !cand.empty(); ++attempt) {
+                        const std::size_t i = cand[br.index(cand.size())];
+                        const Vec3 tan = safeNormalize(Vec3{P[i + 1].x - P[i - 1].x, 0, P[i + 1].z - P[i - 1].z}, {1, 0, 0});
+                        const Vec3 side{-tan.z, 0, tan.x};
+                        const float half = sb.river.w * .92f + .65f;
+                        const Vec3 pa = Vec3{P[i].x, 0, P[i].z} + side * half, pb = Vec3{P[i].x, 0, P[i].z} - side * half;
+                        const float ya = field.surfaceY(pa.x, pa.z, P[i].y + .6f), yb = field.surfaceY(pb.x, pb.z, P[i].y + .6f);
+                        if (std::fabs(ya - yb) > .45f || std::fabs(ya - (sb.river.level[i] + .2f)) > .9f) continue;
+                        if (field.cave({pa.x, ya + 1.4f, pa.z}) > -.1f || field.cave({pb.x, yb + 1.4f, pb.z}) > -.1f) continue;
+                        if (propNear({P[i].x, 0, P[i].z}, 1.5f)) continue;
+                        const float y = std::max(ya, yb) + .09f;
+                        const Vec3 a{pa.x, y, pa.z}, b{pb.x, y, pb.z};
+                        deck({a, b}, .95f);
+                        for (const Vec3 e : {a, b}) {
+                            for (float sg : {-1.f, 1.f}) {
+                                const Vec3 lat = tan * (sg * .45f);
+                                post({e.x + lat.x, y + .8f, e.z + lat.z}, y - .35f, .04f);
+                            }
+                        }
+                        for (float sg : {-1.f, 1.f}) {
+                            const Vec3 lat = tan * (sg * .45f);
+                            const Vec3 ra{a.x + lat.x, y + .8f, a.z + lat.z}, rb{b.x + lat.x, y + .8f, b.z + lat.z};
+                            const Vec3 v = rb - ra;
+                            box(d.timber, (ra + rb) * .5f, {std::hypot(v.x, v.z) * .5f, .03f, .035f}, std::atan2(-v.z, v.x), 0.f, 0.f, wood());
+                        }
+                        d.bridges.push_back({CaveBridgeKind::Footbridge, a, b, .95f, id});
+                        break;
+                    }
+                }
+            }
+            // Jetties into lakes.
+            for (const auto& pd : d.puddles) {
+                if (!pd.lake || br.unit() >= p.bridges) continue;
+                const Chamber& c = ch[pd.chamber];
+                for (int attempt = 0; attempt < 10; ++attempt) {
+                    const float ang = br.range(0, kTwoPi);
+                    const Vec3 dir{dm::cos(ang), 0, dm::sin(ang)};
+                    // Shore: first point walking outward where the floor comes up to the water level.
+                    float shore = -1;
+                    for (float r = pd.radius * .3f; r < pd.radius * 1.5f; r += .1f) {
+                        const float x = pd.center.x + dir.x * r, z = pd.center.z + dir.z * r;
+                        if (field.surfaceY(x, z, pd.center.y) > pd.center.y - .02f) { shore = r; break; }
+                    }
+                    if (shore < 1.2f) continue;
+                    const float lenOut = std::min(2.8f, shore - .5f);
+                    const Vec3 landP = Vec3{pd.center.x, 0, pd.center.z} + dir * (shore + .5f);
+                    const Vec3 tipP = Vec3{pd.center.x, 0, pd.center.z} + dir * (shore - lenOut);
+                    const float y0 = field.surfaceY(landP.x, landP.z, pd.center.y);
+                    if (field.cave({landP.x, y0 + 1.5f, landP.z}) > -.1f || propNear(landP, 1.4f)) continue;
+                    if (std::hypot(landP.x - c.x, landP.z - c.z) > c.R * .95f) continue;
+                    const float y = pd.center.y + .3f;
+                    const Vec3 a{landP.x, y, landP.z}, b{tipP.x, y, tipP.z};
+                    deck({a, b}, .9f);
+                    const Vec3 side{-dir.z, 0, dir.x};
+                    for (int k = 0; k < 3; ++k)
+                        for (float sg : {-1.f, 1.f}) {
+                            const Vec3 q = a + (b - a) * (static_cast<float>(k) / 2.f) + side * (sg * .4f);
+                            post({q.x, y, q.z}, field.surfaceY(q.x, q.z, pd.center.y) - .05f, .05f);
+                        }
+                    d.bridges.push_back({CaveBridgeKind::Jetty, a, b, .9f, pd.chamber});
+                    break;
+                }
+            }
+            // Boardwalks over flooded galleries.
+            for (const CaveFlood& cf : d.floods) {
+                if (br.unit() >= p.bridges) continue;
+                const Tunnel& T = tu[cf.tunnel];
+                std::vector<Vec3> line;
+                for (float sA = cf.s0 + .3f; sA <= cf.s1 - .3f + 1e-3f; sA += .5f) {
+                    const Vec3 q = T.pointAt(sA);
+                    line.push_back({q.x, T.rampAt(sA) - .02f, q.z});
+                }
+                if (line.size() < 3) continue;
+                deck(line, .95f);
+                for (std::size_t i = 0; i < line.size(); i += 3)
+                    for (float sg : {-1.f, 1.f}) {
+                        const std::size_t j = std::min(i + 1, line.size() - 1);
+                        const Vec3 tan = safeNormalize(Vec3{line[j].x - line[i == 0 ? 0 : i - 1].x, 0, line[j].z - line[i == 0 ? 0 : i - 1].z}, {1, 0, 0});
+                        const Vec3 q = line[i] + Vec3{-tan.z, 0, tan.x} * (sg * .38f);
+                        post({q.x, q.y - .09f, q.z}, field.surfaceY(q.x, q.z, q.y - .3f) - .04f, .05f);
+                    }
+                d.bridges.push_back({CaveBridgeKind::Boardwalk, line.front(), line.back(), .95f, cf.tunnel});
+            }
+        }
+    }
+
     // ---- chambers, tunnels, sockets
     for (unsigned id = 0; id < ch.size(); ++id) {
         const Chamber& c = ch[id];
@@ -1817,9 +2064,12 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
     }
     d.sockets.push_back({"entrance", d.chambers[d.entrance].center, {0, 0, 1}});
     d.sockets.push_back({"exit", d.chambers[d.exit].center, {0, 0, 1}});
-    for (const auto& st : d.streams) {
-        d.sockets.push_back({"spring", st.springFoot, fuhgl::math::normalize(Vec3{-springDir.x, 0, -springDir.z + 1e-5f})});
-        d.sockets.push_back({"river_mouth", st.mouth, {0, 0, 1}});
+    for (std::size_t i = 0; i < d.streams.size(); ++i) {
+        const auto& st = d.streams[i];
+        const Vec3 sdir = builds[i].springDir;
+        const std::string suffix = i ? "_" + std::to_string(i) : "";
+        d.sockets.push_back({"spring" + suffix, st.springFoot, fuhgl::math::normalize(Vec3{-sdir.x, 0, -sdir.z + 1e-5f})});
+        d.sockets.push_back({"river_mouth" + suffix, st.mouth, {0, 0, 1}});
     }
     d.materials = {{"rock", 0.f, .92f, {}},       {"wet_floor", 0.f, .38f, {}},          {"slick_stone", 0.f, .16f, {}},
                    {"formation", 0.f, .45f, {}},  {"water", .05f, .04f, {}},             {"flow", .05f, .06f, {}},
@@ -1848,6 +2098,9 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
     for (const auto& ct : d.carts) for (float f : {ct.position.x, ct.position.y, ct.position.z, ct.yaw}) h = fnvF(h, f);
     for (const auto& nc : d.niches) for (float f : {nc.center.x, nc.center.y, nc.center.z, nc.mouth.x, nc.mouth.z}) h = fnvF(h, f);
     for (const auto& co : d.collapses) for (float f : {co.center.x, co.center.y, co.center.z, co.radius}) h = fnvF(h, f);
+    for (const auto& fl2 : d.floods) for (float f : {fl2.s0, fl2.s1, fl2.depth}) h = fnvF(h, f);
+    for (const auto& b2 : d.bridges) for (float f : {b2.start.x, b2.start.y, b2.start.z, b2.end.x, b2.end.z}) h = fnvF(h, f);
+    for (const auto& pd2 : d.puddles) h = fnvU(h, pd2.lake ? 1u : 0u);
     for (const auto& dp : d.drips) for (float f : {dp.source.x, dp.source.y, dp.source.z, dp.interval}) h = fnvF(h, f);
     for (const auto& fg : d.fog) for (float f : {fg.center.x, fg.center.y, fg.center.z, fg.radius, fg.density}) h = fnvF(h, f);
     for (const auto& sh : d.shafts) for (float f : {sh.top.x, sh.top.y, sh.top.z, sh.foot.y, sh.ceilingY, sh.radius, sh.intensity}) h = fnvF(h, f);

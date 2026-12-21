@@ -680,6 +680,137 @@ void mines() {
     CHECK(half.contentHash != base.contentHash);
 }
 
+/// Phase 4: several streams, lakes, flooded galleries and wooden walkways.
+void water() {
+    {   // Default: none of it.
+        CaveLevelParams p;
+        p.chamberCount = 6;
+        CaveLevel d;
+        CHECK(generate(p, d));
+        CHECK(d.floods.empty() && d.bridges.empty() && d.streams.empty());
+        for (const auto& pd : d.puddles) CHECK(!pd.lake);
+    }
+    for (unsigned seed : {7u, 21u}) {   // streams
+        CaveLevelParams p;
+        p.seed = seed;
+        p.chamberCount = 12;
+        p.streamCount = 3;
+        p.bridges = 1.f;
+        CaveLevel d;
+        CHECK(generate(p, d));
+        CHECK(d.streams.size() >= 2 && d.streams.size() <= 3);
+        std::vector<char> used(d.chambers.size(), 0);
+        for (std::size_t i = 0; i < d.streams.size(); ++i) {
+            const auto& st = d.streams[i];
+            CHECK(st.path.size() >= 4 && st.path.size() == st.width.size());
+            for (std::size_t k = 1; k < st.path.size(); ++k) CHECK(st.path[k].y <= st.path[k - 1].y + 1e-4f);   // never uphill
+            for (unsigned c : st.chambers) { CHECK(!used[c]); used[c] = 1; }   // every stream has its own chambers
+            CHECK(st.fallHeight > 1.f);
+            const std::string suffix = i ? "_" + std::to_string(i) : "";
+            bool spring = false, mouth = false;
+            for (const auto& so : d.sockets) { spring = spring || so.name == "spring" + suffix; mouth = mouth || so.name == "river_mouth" + suffix; }
+            CHECK(spring && mouth);
+        }
+        passable(d, p.cutawayHeight);
+        puddles(d);
+        for (const auto& b : d.bridges) {
+            if (b.kind != CaveBridgeKind::Footbridge) continue;
+            CHECK(b.chamber < d.chambers.size());
+            const float len = std::hypot(b.end.x - b.start.x, b.end.z - b.start.z);
+            CHECK(len > 1.5f && len < 4.f);
+            // Deck stands just above the banks.
+            CHECK(std::fabs(b.start.y - b.end.y) < .01f);
+            CHECK(castCave(d, b.start + Vec3{0, .3f, 0}, {0, -1, 0}) < .9f);
+        }
+        CHECK(!d.timber.indices.empty());
+    }
+    {   // river = true still means exactly one stream, and streamCount raises it.
+        CaveLevelParams p;
+        p.chamberCount = 12;
+        p.river = true;
+        CaveLevel one, two;
+        CHECK(generate(p, one));
+        CHECK(one.streams.size() == 1);
+        p.streamCount = 2;
+        CHECK(generate(p, two));
+        CHECK(two.streams.size() >= 1 && two.streams.size() <= 2);
+        CHECK(two.contentHash != one.contentHash || two.streams.size() == 1);
+    }
+    for (unsigned seed : {7u, 21u}) {   // lakes
+        CaveLevelParams p;
+        p.seed = seed;
+        p.chamberCount = 10;
+        p.lakes = 1.f;
+        p.bridges = 1.f;
+        CaveLevel d;
+        CHECK(generate(p, d));
+        std::size_t lakes = 0;
+        for (const auto& pd : d.puddles) {
+            if (!pd.lake) continue;
+            ++lakes;
+            CHECK(pd.radius >= 2.2f && pd.radius <= 6.f);
+            CHECK(pd.depth > .4f);
+        }
+        CHECK(lakes >= 1);
+        passable(d, p.cutawayHeight);
+        puddles(d);
+        for (const auto& b : d.bridges) {
+            if (b.kind != CaveBridgeKind::Jetty) continue;
+            // The jetty reaches out over a lake: its tip is above water, its start on land.
+            bool over = false;
+            for (const auto& pd : d.puddles)
+                over = over || (pd.lake && std::hypot(b.end.x - pd.center.x, b.end.z - pd.center.z) < pd.radius * .8f && b.end.y > pd.center.y);
+            CHECK(over);
+            CHECK(castCave(d, b.start + Vec3{0, .3f, 0}, {0, -1, 0}) < 1.f);
+        }
+        CaveLevelParams small = p, big = p;
+        small.lakeSize = .5f;
+        big.lakeSize = 2.f;
+        CaveLevel smaller, bigger;
+        CHECK(generate(small, smaller));
+        CHECK(generate(big, bigger));
+        float rBig = 0;
+        for (const auto& pd : smaller.puddles) if (pd.lake) CHECK(std::fabs(pd.radius - 2.2f) < 1e-3f);   // .5 * .5 * R stays under the 2.2 m floor
+        for (const auto& pd : bigger.puddles) if (pd.lake) rBig = std::max(rBig, pd.radius);
+        CHECK(rBig > 2.6f);
+    }
+    for (unsigned seed : {7u, 21u}) {   // flooded galleries
+        CaveLevelParams p;
+        p.seed = seed;
+        p.chamberCount = 6;
+        p.mineShare = 1.f;
+        p.flooded = 1.f;
+        p.bridges = 1.f;
+        CaveLevel d;
+        CHECK(generate(p, d));
+        CHECK(!d.floods.empty());
+        std::size_t boardwalks = 0;
+        for (const auto& b : d.bridges) boardwalks += b.kind == CaveBridgeKind::Boardwalk ? 1 : 0;
+        CHECK(boardwalks >= 1);
+        for (const auto& f : d.floods) {
+            CHECK(d.tunnels[f.tunnel].mine);
+            CHECK(f.s1 - f.s0 >= 3.f && f.depth >= .35f && f.depth <= .5f && f.path.size() >= 3);
+            const Vec3 m = f.path[f.path.size() / 2];
+            // The floor lies below the water surface, wading depth.
+            const float down = castCave(d, m + Vec3{0, .5f, 0}, {0, -1, 0});
+            CHECK(down > .5f + .12f && down < .5f + .6f);
+            CHECK(castCave(d, m + Vec3{0, .3f, 0}, {0, 1, 0}) > 1.f);
+        }
+        CHECK(!d.water.indices.empty());
+        CHECK(validMesh(d.water, d.bounds) && validMesh(d.timber, d.bounds));
+        passable(d, p.cutawayHeight);
+        CaveLevel again;
+        CHECK(generate(p, again));
+        CHECK(again.contentHash == d.contentHash);
+        // Without bridges there is no boardwalk and no extra timber.
+        CaveLevelParams q = p;
+        q.bridges = 0;
+        CaveLevel nb;
+        CHECK(generate(q, nb));
+        CHECK(nb.bridges.empty() && !nb.floods.empty() && nb.timber.indices.size() < d.timber.indices.size());
+    }
+}
+
 void invalid() {
     std::string error;
     CaveLevel d;
@@ -708,6 +839,13 @@ void invalid() {
     p = {}; p.carts = -.1f; rejects(p);
     p = {}; p.mineStorage = 2.f; rejects(p);
     p = {}; p.collapse = -1.f; rejects(p);
+    p = {}; p.streamCount = 5; rejects(p);
+    p = {}; p.streamCount = -1; rejects(p);
+    p = {}; p.lakes = 1.5f; rejects(p);
+    p = {}; p.lakeSize = .2f; rejects(p);
+    p = {}; p.lakeSize = 3.f; rejects(p);
+    p = {}; p.flooded = -.1f; rejects(p);
+    p = {}; p.bridges = 2.f; rejects(p);
 }
 }  // namespace
 
@@ -720,6 +858,7 @@ int main() {
     atmosphereData();
     atmosphereEmitters();
     mines();
+    water();
     invalid();
     std::printf("cave_level: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
     return fuhglgraphicstest::failures() ? 1 : 0;

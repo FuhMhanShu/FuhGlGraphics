@@ -200,6 +200,11 @@ std::vector<AssetParamSpec> caveParams() {
         fParam("carts", 0, 1, 0.3, "mine carts on the rails (only with mineShare)"),
         fParam("mineStorage", 0, 1, 0.3, "storage niches in the gallery walls (only with mineShare)"),
         fParam("collapse", 0, 1, 0.15, "cave-ins with rubble and fallen beams (only with mineShare)"),
+        iParam("streamCount", 0, 4, 0, "underground streams (river = true means at least one; as many as the layout has free chamber runs)"),
+        fParam("lakes", 0, 1, 0, "share of the bigger chambers that get a lake with a shallow shore"),
+        fParam("lakeSize", 0.5, 2, 1, "lake radius factor"),
+        fParam("flooded", 0, 1, 0, "share of the mine galleries with a flooded stretch (only with mineShare)"),
+        fParam("bridges", 0, 1, 0, "footbridges over streams, jetties into lakes, boardwalks over flooded galleries"),
     };
 }
 
@@ -648,6 +653,11 @@ bool generateAsset(const AssetDefinition& def, CaveLevel& out, std::string* err)
     p.carts = fv(r, "carts");
     p.mineStorage = fv(r, "mineStorage");
     p.collapse = fv(r, "collapse");
+    p.streamCount = r.at("streamCount").asInt();
+    p.lakes = fv(r, "lakes");
+    p.lakeSize = fv(r, "lakeSize");
+    p.flooded = fv(r, "flooded");
+    p.bridges = fv(r, "bridges");
     return generateCaveLevel(p, out, err);
 }
 
