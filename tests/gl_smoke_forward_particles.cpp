@@ -10,6 +10,8 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <limits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -199,6 +201,75 @@ int main() {
         for (std::size_t i = 3; i < combined.size(); i += 4) combined[i] = 255;
         CHECK(fuhglgraphics::screenshot::writePng(screenshot, combined.data(), W, H));
     }
+
+    // Recycle a used system from a different emitter without recompiling
+    // either billboard program or replacing storage. Verify the reset frame
+    // and deterministic replay against a *freshly created* fire system.
+    particles::ParticleSystem reused;
+    CHECK(reused.create(2048, smoke));
+    for (int step = 0; step < 17; ++step) reused.update(1.f / 30.f);
+    CHECK(reused.aliveCount() > 0 && reused.time() > 0.f);
+    reused.beginForwardPass(camera, aspect);
+    const auto reuseProgram = integer(GL_CURRENT_PROGRAM);
+    const GLenum particleBinding = reused.gpu() ? GL_SHADER_STORAGE_BUFFER_BINDING : 0x8894;
+    const auto previousBuffer = integer(particleBinding);
+    CHECK(previousBuffer != 0 && reuseProgram != 0);
+    CHECK(reused.reset(fire));
+    CHECK(integer(GL_CURRENT_PROGRAM) == reuseProgram && integer(particleBinding) == previousBuffer);
+    CHECK(reused.isReady() && reused.maxParticles() == 2048 && reused.gpu() == fireSystem.gpu());
+    CHECK(reused.aliveCount() == 0 && reused.time() == 0.f && reused.emitter().seed == fire.seed);
+    reused.beginForwardPass(camera, aspect);
+    CHECK(integer(GL_CURRENT_PROGRAM) == reuseProgram);
+    drawOpaque();
+    CHECK(particles::drawForwardParticles(camera, aspect, {&reused}) == 1);
+    CHECK(changedPixels(background, readColor()) == 0);
+    for (int step = 0; step < 36; ++step) reused.update(1.f / 30.f);
+    CHECK(reused.aliveCount() == fireSystem.aliveCount() && reused.time() == fireSystem.time());
+    drawOpaque();
+    CHECK(particles::drawForwardParticles(camera, aspect, {&reused}) == 1);
+    auto replay = readColor();
+    CHECK(changedPixels(flameFrame, replay) == 0);
+    CHECK(lastError() == Error::NoError);
+    if (const char* screenshot = std::getenv("FUHGL_PARTICLE_REUSE_SCREENSHOT")) {
+        for (std::size_t i = 3; i < replay.size(); i += 4) replay[i] = 255;
+        CHECK(fuhglgraphics::screenshot::writePng(screenshot, replay.data(), W, H));
+    }
+
+    // Fill, partially wrap, then overwhelm a tiny capacity. The compute
+    // backend reuses slots; the CPU backend drops births at its capacity.
+    // Both must retain a correct alive count and draw only valid data.
+    particles::ParticleSystem capped;
+    auto busy = fire;
+    busy.lifetime = 5.f;
+    busy.rate = 100.f;
+    CHECK(capped.create(16, busy));
+    capped.update(0.1f);
+    CHECK(capped.aliveCount() == 10);
+    busy.rate = 80.f;
+    capped.setEmitter(busy);
+    capped.update(0.1f);
+    CHECK(capped.aliveCount() == (capped.gpu() ? 10 : 16));
+    busy.rate = std::numeric_limits<float>::max();
+    capped.setEmitter(busy);
+    for (int step = 0; step < 4; ++step) capped.update(0.1f);
+    CHECK(capped.aliveCount() == 16);
+    drawOpaque();
+    CHECK(particles::drawForwardParticles(camera, aspect, {&capped}) == 1);
+    CHECK(changedPixels(background, readColor()) > 0);
+    busy.rate = 0.f;
+    capped.setEmitter(busy);
+    capped.update(8.f);
+    CHECK(capped.aliveCount() == 0);
+    drawOpaque();
+    CHECK(particles::drawForwardParticles(camera, aspect, {&capped}) == 1);
+    CHECK(changedPixels(background, readColor()) == 0);
+    CHECK(lastError() == Error::NoError);
+    CHECK(!capped.create(particles::maxParticleCapacity + 1, fire) && capped.isReady());
+    particles::ParticleSystem moved(std::move(capped));
+    CHECK(!capped.isReady() && !capped.reset(fire));
+    CHECK(moved.reset(fire) && moved.maxParticles() == 16);
+    CHECK(capped.create(16, fire)); // moved-from object may be recreated
+    CHECK(lastError() == Error::NoError);
 
     // Solid wall spans the whole viewport in front of both emitters. It must
     // be completely unchanged by either particle blend mode.

@@ -101,6 +101,43 @@ CI uploads this screenshot from the `gl-smoke` job as
 `forward-particle-review`. The same test is registered in the WebGL smoke
 suite.
 
+## Reusing an emitter's resources
+
+Keep stopped particle systems in a small pool **owned by the rendering context**.
+The next effect of the same capacity and backend can call `reset(newConfig)`
+instead of compiling both billboard variants and allocating buffers again:
+
+```cpp
+// With the original GL context current:
+if (system.reset(newConfig)) {
+    system.update(1.f / 60.f); // starts from an empty, deterministic simulation
+}
+```
+
+`reset` clears every GPU or CPU instance slot, both GPU counters, CPU particles
+and upload staging, fractional births, time and random state. It preserves the
+shader programs, VAOs, allocated buffers and capacity; `setEmitter` instead
+changes the configuration of an ongoing simulation. A failed reset must not be
+drawn or returned to the pool. Release pooled systems before destroying the
+context; never share them process-wide or across unrelated GL contexts.
+
+The capacity is between 1 and `maxParticleCapacity` (1,048,576 slots, 64 MiB
+of particle attributes). CPU emission drops excess births when the budget is
+full and the compute path recycles occupied slots with an exact alive count.
+Both bound work per step and drop excess whole births rather than accumulating
+a backlog. CPU instance uploads reuse their allocated storage. The total
+number and capacity of idle systems is up to the consumer (no global cache).
+
+The following are real forward-test framebuffer captures **after resetting a
+used smoke system and replaying the fire configuration**. The test compares
+the empty reset against the opaque background and the replay against a fresh
+system, and verifies bounded emission and expiration. Capture via
+`FUHGL_PARTICLE_REUSE_SCREENSHOT=reuse.png`.
+
+![Reused system, compute path GL 4.5](../../images/g5_particle_reuse.png)
+
+![Reused system, CPU path GL 3.3](../../images/g5_particle_reuse_cpu.png)
+
 ## Demo + result
 
 `examples/particles_screenshot` builds a campfire scene (log pile, sun, sky cubemap, CSM

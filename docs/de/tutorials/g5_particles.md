@@ -104,6 +104,45 @@ Der CI-Job `gl-smoke` lädt dieses Bild als Artifact
 `forward-particle-review` hoch. Der WebGL-Smoke-Suite ist derselbe Test
 zugeordnet.
 
+## Emitter-Ressourcen wiederverwenden
+
+Gestoppte Partikelsysteme können in einem kleinen, **dem Render-Kontext
+gehörenden** Pool aufbewahrt werden. Für den nächsten Effekt mit gleicher
+Kapazität und gleichem Backend genügt `reset(newConfig)`, statt Shader und
+Puffer nochmals zu erstellen:
+
+```cpp
+// Mit dem ursprünglichen GL-Kontext als aktuellem Kontext:
+if (system.reset(newConfig)) {
+    system.update(1.f / 60.f); // leere, deterministische Simulation
+}
+```
+
+`reset` leert sämtliche GPU- bzw. CPU-Instanzslots, beide GPU-Zähler,
+CPU-Partikel und Upload-Zwischenspeicher sowie Emissionsrest, Zeit und
+Zufallszustand. Shaderprogramme, VAOs, Puffer und Kapazität bleiben erhalten.
+`setEmitter` dagegen ändert die Einstellungen der laufenden Simulation.
+Ein System mit fehlgeschlagenem Reset nicht zeichnen oder in den Pool geben.
+Alle gepoolten Systeme vor dem GL-Kontext freigeben, niemals global oder
+zwischen fremden Kontexten teilen.
+
+Die Kapazität liegt zwischen 1 und `maxParticleCapacity` (1.048.576 Slots bzw.
+64 MiB Partikelattribute). Bei vollem Budget verwirft die CPU neue Partikel;
+der Compute-Pfad überschreibt Slots mit korrektem Lebendzähler. Beide
+begrenzen die Arbeit pro Schritt und verwerfen überschüssige ganze Emissionen
+ohne Rückstau. CPU-Uploads nutzen den vorhandenen Speicher. Die Gesamtzahl
+und Kapazität ruhender Systeme begrenzt der Aufrufer (kein globaler Cache).
+
+Hier sind echte Forward-Test-Framebuffer **nach dem Reset eines zuvor
+benutzten Rauchsystems und der erneuten Simulation als Feuer**. Der Test
+vergleicht den leeren Reset mit dem Hintergrund und das Replay mit einem
+neuen System. Er prüft auch begrenzte Emission und Ablauf der Lebensdauer.
+Aufnahme über `FUHGL_PARTICLE_REUSE_SCREENSHOT=reuse.png`.
+
+![Wiederverwendetes System, Compute GL 4.5](../../images/g5_particle_reuse.png)
+
+![Wiederverwendetes System, CPU GL 3.3](../../images/g5_particle_reuse_cpu.png)
+
 ## Demo + Ergebnis
 
 `examples/particles_screenshot` baut eine Campfire-Szene (Holzscheite, Sonne, Sky-Cubemap,

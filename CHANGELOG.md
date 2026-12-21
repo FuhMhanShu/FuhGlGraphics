@@ -548,6 +548,15 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - `DeferredRenderer::materialPermutations` (opt-in): the G-buffer pass compiles one program per feature set of the drawn materials (albedo texture / normal map / height map / sim tint) via ShaderLibrary defines (`MAT_STATIC`, `MAT_TEX`, `MAT_NORMAL`, `MAT_HEIGHT`, `MAT_SIMTINT`), lazily and through the program-binary cache. Materials without a height map no longer run the parallax march. `materialVariantCount()` reports the compiled sets. The default path and the image are unchanged (bit-identical, `gl_smoke_material_permutations`).
 
+### Added (G5 particle resource reuse)
+
+- `ParticleSystem::reset(cfg)` restarts a system in its owning GL context without
+  recreating shader programs, VAOs or buffers; all particle slots, counters,
+  CPU state, emission fraction, seed and simulation time are reset.
+- Per-system capacity is bounded; CPU saturation no longer draws stale or
+  out-of-range instance data, and the compute path counts recycled slots correctly.
+  Unit tests and the forward framebuffer smoke cover reset, replay and saturation.
+
 ### Changed (shader library: particles and character GLSL as files)
 
 - The remaining GLSL literals (particle billboard/emit/integrate, character morph, pose driver, skinning, skin/eye pixel, SSSS) moved to `shaders/particles/` and `shaders/character/`, looked up with `shader::embeddedSource(name)`; the build embeds `.comp` files as well. Shader text is byte-identical except two ASCII-only comment fixes.

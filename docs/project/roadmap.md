@@ -47,6 +47,11 @@ See [procedural game assets](../world/procedural-game-assets.md) for precise
 responsibilities, proposed data contracts and test gates. Original roadmap
 phases remain valid; work is sliced to avoid destabilizing existing generators.
 
+For M7/VFX-A, context-local particle resource reuse is available via
+[`ParticleSystem::reset`](../en/tutorials/g5_particles.md#reusing-an-emitters-resources)
+with bounded emission and framebuffer replay tests. Pool ownership and aggregate
+budgets belong to the Engine consumer, not a process-wide graphics cache.
+
 ## Complementary web-platform track (planned, 2026-12-15)
 
 **Status 2026-12-18:** first browser spike (W3b) done — the G3 demo scene renders in Chromium with WebGL 2 on FuhGLCore's web SDK, incl. TAA, IBL and CSM ([web demo](../en/tutorials/web-demo.md)). This covers parts of WG1/WG2 for one scene; WG1 itself is complete (below), the other increments stay open.
