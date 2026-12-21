@@ -7,10 +7,6 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed (browser screenshot capture)
-
-- WebGL example smoke tests opt into `capture=1`: after 25 real rendered frames the page drains the GL work once and stops issuing rendering commands without destroying its visible canvas or context. Ordinary demos keep animating. The screenshot has a bounded 120-second timeout, retains the canvas/GL checks, verifies the capture frame before and after the image, and reports the scene being captured.
-
 ### Added (cave water: generator version 5)
 
 - `CaveLevelParams`: `streamCount` (0..4; `river = true` means at least one), `lakes` (0..1), `lakeSize` (.5..2), `flooded` (0..1, mine
@@ -251,6 +247,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 - The result always carries `worldVersion`; `returnParams: true` adds the effective params in the saved-world format, so a client can store a world and send it back.
 - `mode` is no longer a required argument of the tool schema (it defaults to `landscape`, as the handler always did; with `params` it comes from the file).
 - Tests: `tests/test_mcp.cpp` (round trip via `returnParams` → `params` gives the same `worldHash`, bare and partial params, mixing, bad files). Docs: console cookbook, G31 tutorial (en/de), Procedural worlds.
+
+### Fixed (browser screenshot capture)
+
+- WebGL example smoke tests opt into `capture=1`: after 25 real rendered frames the page drains the GL work once and stops issuing rendering commands without destroying its visible canvas or context. Ordinary demos keep animating. The screenshot has a bounded 120-second timeout, retains the canvas/GL checks, verifies the capture frame before and after the image, and reports the scene being captured.
 
 ### Added (WG2a: the native effect tests in the browser)
 
