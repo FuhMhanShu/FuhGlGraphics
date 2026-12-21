@@ -42,6 +42,11 @@ jobs:
         run: |
           npm install --prefix tests/web --ignore-scripts --no-audit --no-fund
           tests/web/node_modules/.bin/playwright install --with-deps chromium
+      - name: Capture protocol unit tests
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror tests/web/capture_policy_test.cpp -o build-web/capture_policy_test
+          build-web/capture_policy_test
+          node --test tests/web/capture.test.mjs
       - name: Browser smoke
         run: |
           python3 -m http.server 8000 --bind 127.0.0.1 --directory build-web/site > /tmp/http.log 2>&1 &

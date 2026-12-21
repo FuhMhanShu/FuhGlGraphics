@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { captureFrame, captureUrl, assertVisibleCanvas } from './capture.mjs';
 const url=process.argv[2]??'http://127.0.0.1:8000/fuhglgraphics_web_demo.html';
 const directory=process.argv[3]??'build-web/artifacts';
 // WG1: expected G-buffer geometry passes (1, or 2 with "?gbuffer=4" in the URL)
@@ -21,8 +22,8 @@ try{
     if(/disabled/.test(text)&&/GPU skinning/.test(text))return;
     if(/disabled|INVALID|incomplete|Feedback loop|failed/i.test(text)&&!/Failed to load resource/.test(text))warnings.push(text);
   });
-  await page.goto(url);
-  await page.waitForFunction(()=>['passed','failed','unsupported'].includes(document.documentElement.dataset.result),null,{timeout:240000});
+  await page.goto(captureUrl(url));
+  await page.waitForFunction(()=>['passed','failed','unsupported'].includes(document.documentElement.dataset.result),null,{timeout:240000,polling:250});
   const data=await page.locator('html').evaluate(el=>({...el.dataset}));
   assert.equal(data.result,'passed',`${await page.locator('#status').textContent()} ${JSON.stringify(data)}`);
   assert.equal(data.api,'WebGL');
@@ -30,8 +31,8 @@ try{
   assert.ok(+data.meanLum>40,'scene lit');
   assert.equal(data.gbufferPasses,expectPasses,'G-buffer passes');
   assert.ok(+data.decalPixels>500,'decal visible');
-  await page.waitForFunction(()=>+document.documentElement.dataset.frames>24,null,{timeout:240000});
-  await page.screenshot({path:directory+'/'+shot});
+  const screenshot=await captureFrame(page,directory+'/'+shot,240000,'web demo');
+  assertVisibleCanvas(screenshot,'web demo');
   assert.deepEqual(errors,[]);
   assert.deepEqual(warnings,[],'no WebGL errors, feedback loops or disabled effects');
   console.log(`web demo smoke: mean luminance ${data.meanLum}, sky ${data.sky}, first image ${data.firstImageMs} ms, G-buffer passes ${data.gbufferPasses}, decal pixels ${data.decalPixels}`);

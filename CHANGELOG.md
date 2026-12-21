@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (browser screenshot capture)
+
+- WebGL example smoke tests opt into `capture=1`: after 25 real rendered frames the page drains the GL work once and stops issuing rendering commands without destroying its visible canvas or context. Ordinary demos keep animating. The screenshot has a bounded 120-second timeout, retains the canvas/GL checks, verifies the capture frame before and after the image, and reports the scene being captured.
+
 ### Added (cave mines: generator version 4)
 
 - `CaveLevelParams`: `mineShare` (share of the tunnels that become mine galleries, 0..1), `timberSpacing` (1.5..4 m, default 2.4),

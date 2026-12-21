@@ -96,6 +96,15 @@ Der Aufbau der Figur (Marching-Cubes-Oberfläche, Skin-Gewichte) ist in WebAssem
 Schritt. Partikel behalten ihren CPU-Pfad (G5, nativ `gl_smoke_particles`); sie sind nicht Teil
 dieser Szenen.
 
+Die Browser-Tests verwenden zusätzlich `capture=1`: 25 echte Frames werden gerendert
+(einschließlich der bisherigen Prüfungen in Frame 16 und der Animation), dann wird die
+GL-Warteschlange einmal geleert. Canvas und Kontext bleiben erhalten, ohne weitere
+Render-Aufträge abzugeben. Der Test prüft Frame-Nummer und GL-Status vor und nach dem
+Compositor-Screenshot; dafür gelten maximal 120 Sekunden. So konkurriert SwiftShader
+nicht ständig mit der Aufnahme. Normale URLs bleiben animiert. Fehlende Screenshots
+und fehlgeschlagene Bild-/GL-Prüfungen werden nicht akzeptiert. Unit-Tests prüfen die
+Aufnahmeregeln und die Weitergabe von Fehlern.
+
 ## WG2a: die nativen Effekt-Tests im Browser
 
 WG2 bringt die Effekte nacheinander in den Browser. Der erste Schritt prüft alle auf einmal: Die
