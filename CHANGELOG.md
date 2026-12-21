@@ -7,6 +7,17 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (cave water: generator version 5)
+
+- `CaveLevelParams`: `streamCount` (0..4; `river = true` means at least one), `lakes` (0..1), `lakeSize` (.5..2), `flooded` (0..1, mine
+  galleries with a flooded stretch) and `bridges` (0..1). All default to off, so earlier caves stay the same;
+  `kCaveLevelGeneratorVersion` is 5, so the hashes change.
+- Several streams, each with its own run of chambers (sockets `spring_<n>`, `river_mouth_<n>` for the extra ones); lakes with a
+  shallow shore (`CavePuddle::lake`); flooded gallery stretches (`CaveLevel::floods`, water strip, lowered floor); footbridges,
+  jetties and boardwalks (`CaveLevel::bridges`, `timber` mesh).
+- Catalog: `level.cave` gains the five water parameters. Preview: `cave_level_screenshot --streams`, `--lakes`, `--lake-size`,
+  `--flooded`, `--bridges`.
+
 ### Added (cave mines: generator version 4)
 
 - `CaveLevelParams`: `mineShare` (share of the tunnels that become mine galleries, 0..1), `timberSpacing` (1.5..4 m, default 2.4),
