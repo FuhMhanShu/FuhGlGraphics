@@ -29,12 +29,14 @@ using namespace grown;
 // ------------------------------------------------------------------ cave description
 struct Dip { float x, z, r, depth; bool river = false; };
 struct Pillar { float x, z, waist, foot; };
+struct Chimney { float x, z, r; };  ///< skylight hole through the ceiling (closed ceiling only)
 struct Chamber {
     float x = 0, z = 0, base = 0, R = 5, H = 6, angle = 0, stretch = 1, phase = 0;
     bool terrace = false;
     float tdx = 1, tdz = 0, toff = 0, th = 0;
     std::vector<Dip> dips;
     std::vector<Pillar> pillars;
+    std::vector<Chimney> chimneys;
     std::vector<unsigned> tunnels;
     CaveChamberType type = CaveChamberType::Grotto;
     int depth = 0;
@@ -227,6 +229,14 @@ public:
         const float thick = p.shellThickness * (1.f + .3f * noise.perlin2(q.x * .2f, q.z * .2f + 9.f));
         float s = std::max(-f, f - thick);
         if (p.cutawayHeight > 0) s = std::max(s, q.y - capAt(q.x, q.z, fb));
+        // Skylight holes: a vertical cylinder cut through the rock above the chamber ceiling.
+        for (const Chamber& c : ch)
+            for (const Chimney& ch2 : c.chimneys) {
+                const float dx = q.x - ch2.x, dz = q.z - ch2.z;
+                const float wob = .12f * noise.perlin2(q.x * 1.3f + 4.f, q.y * .9f + q.z * 1.1f);
+                const float g = std::max(std::sqrt(dx * dx + dz * dz) - ch2.r - wob, (c.base + c.H * .55f) - q.y);
+                s = std::max(s, -g);
+            }
         return s;
     }
     /// Highest floor surface below `guess + 1.6` (the field crosses from void to rock).
@@ -273,6 +283,7 @@ std::vector<int> kindsFor(Era era, int role) {
 }
 bool validParams(const CaveLevelParams& p) {
     if (!inRange(p.crystals, 0, 1) || !inRange(p.mushrooms, 0, 1) || !inRange(p.drips, 0, 1) || !inRange(p.fog, 0, 1)) return false;
+    if (!inRange(p.atmosphere, 0, 1) || !inRange(p.lightShafts, 0, 1) || !inRange(p.dust, 0, 1) || !inRange(p.caustics, 0, 1) || !inRange(p.detail, 0, 1)) return false;
     const bool era = p.era == Era::Medieval || p.era == Era::Antique || p.era == Era::Modern;
     return era && p.chamberCount >= 2 && p.chamberCount <= 32 && p.loops >= 0 && p.loops <= 16 &&
            inRange(p.spacing, 10, 40) && inRange(p.minRadius, 2.5f, 12) && inRange(p.maxRadius, p.minRadius, 14) &&
@@ -294,8 +305,16 @@ const char* caveChamberTypeName(CaveChamberType type) {
     return nullptr;
 }
 
-bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string* error) {
-    if (!validParams(p)) return fail(error, "Invalid cave parameters (era, counts, sizes or resolution)");
+bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::string* error) {
+    if (!validParams(pIn)) return fail(error, "Invalid cave parameters (era, counts, sizes or resolution)");
+    // The master dial `atmosphere` only raises the single settings, never lowers them.
+    CaveLevelParams p = pIn;
+    p.lightShafts = std::max(p.lightShafts, .6f * p.atmosphere);
+    p.dust = std::max(p.dust, p.atmosphere);
+    p.caustics = std::max(p.caustics, p.atmosphere);
+    p.drips = std::max(p.drips, .8f * p.atmosphere);
+    p.fog = std::max(p.fog, .7f * p.atmosphere);
+    p.detail = std::max(p.detail, .5f * p.atmosphere);
     Rng rng(p.seed);
     std::vector<Chamber> ch;
     std::vector<Tunnel> tu;
@@ -468,6 +487,52 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
                 for (const Dip& d : c.dips) ok = ok && std::hypot(d.x - pl.x, d.z - pl.z) > d.r + pl.foot;
                 for (const Pillar& o : c.pillars) ok = ok && std::hypot(o.x - pl.x, o.z - pl.z) > o.foot + pl.foot + 1.f;
                 if (ok) c.pillars.push_back(pl);
+            }
+        }
+    }
+
+    // ---- Atmosphere: extra dripstone columns and skylight holes. Own random streams and
+    //      nothing happens when `detail` / `lightShafts` are 0, so older seeds stay the same.
+    if (p.detail > 0 || p.lightShafts > 0) {
+        for (unsigned id = 0; id < ch.size(); ++id) {
+            Chamber& c = ch[id];
+            const auto dirs = tunnelDirs(c, id);
+            auto offLane = [&](float x, float z, float half) {
+                for (const auto& dd : dirs) {
+                    const float rx = x - c.x, rz = z - c.z, along = rx * dd.first + rz * dd.second;
+                    const float across = std::fabs(-rx * dd.second + rz * dd.first);
+                    if (along > 0 && across < half) return false;
+                }
+                return true;
+            };
+            if (p.detail > 0 && p.formations) {
+                Rng er(p.seed * 4231u + id * 131u + 9u);
+                const int want = static_cast<int>(p.detail * (c.type == CaveChamberType::Hall ? 2.6f : 1.3f) + er.unit());
+                for (int k = 0; k < want; ++k)
+                    for (int attempt = 0; attempt < 8; ++attempt) {
+                        const float a = er.range(0, kTwoPi), r = c.R * er.range(.25f, .6f);
+                        const Pillar pl{c.x + dm::cos(a) * r, c.z + dm::sin(a) * r, er.range(.3f, .5f), er.range(.8f, 1.2f)};
+                        bool ok = offLane(pl.x, pl.z, 2.4f);
+                        for (const Dip& dp : c.dips) ok = ok && std::hypot(dp.x - pl.x, dp.z - pl.z) > dp.r + pl.foot;
+                        for (const Pillar& o : c.pillars) ok = ok && std::hypot(o.x - pl.x, o.z - pl.z) > o.foot + pl.foot + 1.f;
+                        if (!ok) continue;
+                        c.pillars.push_back(pl);
+                        break;
+                    }
+            }
+            if (p.lightShafts > 0 && p.cutawayHeight == 0.f) {
+                Rng lr(p.seed * 7727u + id * 53u + 3u);
+                if (lr.unit() >= p.lightShafts) continue;
+                for (int attempt = 0; attempt < 10; ++attempt) {
+                    const float a = lr.range(0, kTwoPi), r = c.R * lr.range(0, .45f);
+                    const float rad = std::max(lr.range(.6f, 1.1f), p.voxelSize * 2.2f);
+                    const float x = c.x + dm::cos(a) * r, z = c.z + dm::sin(a) * r;
+                    bool ok = true;
+                    for (const Pillar& pl : c.pillars) ok = ok && std::hypot(pl.x - x, pl.z - z) > pl.foot + rad + .4f;
+                    if (!ok) continue;
+                    c.chimneys.push_back({x, z, rad});
+                    break;
+                }
             }
         }
     }
@@ -950,6 +1015,31 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
             const float tone = sr.range(.7f, 1.3f);
             appendSmooth(d.stones, pos, tri1, [&](Vec3, Vec3) { return Vec3{.3f, .28f, .26f} * tone; });
         }
+        // Atmosphere: scree heaps against the walls (own random stream, only with `detail`).
+        if (p.detail > 0) {
+            Rng sc(p.seed * 5413u + id * 211u + 21u);
+            const int heaps = static_cast<int>(p.detail * (1.5f + c.R * .35f) + sc.unit());
+            for (int k = 0; k < heaps; ++k) {
+                const float a = sc.range(0, kTwoPi), r = c.R * sc.range(.7f, .95f);
+                const float hx = c.x + dm::cos(a) * r, hz = c.z + dm::sin(a) * r, hr = sc.range(.7f, 1.2f);
+                if (!lanesClear(c, id, hx, hz, hr) || !vacant(id, hx, hz, hr) || !dry(hx, hz, hr)) continue;
+                const int n = 7 + static_cast<int>(sc.unit() * 8.f);
+                bool any = false;
+                for (int j = 0; j < n; ++j) {
+                    const float an = sc.range(0, kTwoPi), rr = hr * std::sqrt(sc.unit());
+                    const float x = hx + dm::cos(an) * rr, z = hz + dm::sin(an) * rr;
+                    const float rad = sc.range(.07f, .22f) * (1.f - .5f * rr / hr), yaw = sc.range(0, kTwoPi), tone = sc.range(.75f, 1.2f);
+                    const float y = field.surfaceY(x, z, field.chamberFloor(c, x, z)) + (1.f - rr / hr) * .3f;
+                    if (field.cave({x, y + .3f, z}) > -.05f) continue;
+                    std::vector<Vec3> pos(ico1.size());
+                    for (std::size_t i = 0; i < ico1.size(); ++i)
+                        pos[i] = rotYaw(Vec3{ico1[i].x * rad * 1.25f, ico1[i].y * rad * .75f, ico1[i].z * rad}, yaw) + Vec3{x, y, z};
+                    appendSmooth(d.stones, pos, tri1, [&](Vec3, Vec3) { return Vec3{.27f, .25f, .23f} * tone; });
+                    any = true;
+                }
+                if (any) occupied[id].push_back({hx, hz, hr});
+            }
+        }
         if (!p.formations) continue;
         // Stalagmites near the walls (sometimes in clusters); stalactites with a ceiling.
         const int mites = static_cast<int>((c.type == CaveChamberType::Hall ? 7.f : 4.f) * (.5f + .5f * p.stoneDensity));
@@ -1246,6 +1336,79 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
         }
     }
 
+    // ---- Atmosphere: light shafts, dust / spores and caustic patches (data for effects)
+    {
+        auto ceilingY = [&](Vec3 q) {
+            float y = q.y + .2f;
+            for (int i = 0; i < 120 && field.cave({q.x, y, q.z}) < 0; ++i) y += .15f;
+            return y - .05f;
+        };
+        for (unsigned id = 0; id < ch.size(); ++id) {
+            Rng lr(p.seed * 7727u + id * 53u + 99u);
+            for (const Chimney& cm : ch[id].chimneys) {
+                const float fy = field.surfaceY(cm.x, cm.z, field.chamberFloor(ch[id], cm.x, cm.z));
+                const Vec3 foot{cm.x, fy, cm.z};
+                const float ceil = ceilingY({cm.x, fy + .5f, cm.z});
+                CaveLightShaft sh;
+                sh.foot = foot;
+                sh.top = {cm.x, ceil + p.shellThickness, cm.z};
+                sh.ceilingY = ceil;
+                sh.radius = cm.r;
+                sh.intensity = lr.range(.7f, 1.f);
+                sh.chamber = id;
+                d.shafts.push_back(sh);
+                DungeonLevelLight l;
+                l.position = foot + Vec3{0, 1.4f, 0};
+                l.color = {.78f, .86f, 1.f};
+                l.intensity = .8f * sh.intensity;
+                l.radius = std::max(3.5f, ch[id].R * .8f);
+                l.flicker = false;
+                l.room = id;
+                d.lights.push_back(l);
+                if (p.dust > 0)
+                    d.dust.push_back({foot, cm.r * 1.4f, std::max(1.f, ceil - fy), .5f * p.dust, false, id});
+            }
+            // Ambient dust in big halls, spores in fungal chambers.
+            const Chamber& c = ch[id];
+            if (p.dust > 0 && c.type == CaveChamberType::Hall)
+                d.dust.push_back({{c.x, field.surfaceY(c.x, c.z, field.chamberFloor(c, c.x, c.z)), c.z}, c.R * .7f, 2.6f, .16f * p.dust, false, id});
+        }
+        if (p.dust > 0)
+            for (unsigned id : d.fungalChambers) {
+                const Chamber& c = ch[id];
+                d.dust.push_back({{c.x, field.surfaceY(c.x, c.z, field.chamberFloor(c, c.x, c.z)), c.z}, c.R * .6f, 2.2f, .3f * p.dust, true, id});
+            }
+        if (p.caustics > 0) {
+            Rng cr(p.seed * 4099u + 53u);
+            auto patches = [&](Vec3 water, float reach, unsigned chamber) {
+                const int n = std::max(1, static_cast<int>(p.caustics * 5.f + .5f));
+                const float a0 = cr.range(0, kTwoPi);
+                for (int k = 0; k < n; ++k) {
+                    const float a = a0 + kTwoPi * static_cast<float>(k) / static_cast<float>(n) + cr.range(-.25f, .25f);
+                    const Vec3 dir{dm::cos(a), 0, dm::sin(a)};
+                    const Vec3 from = water + Vec3{0, .35f + cr.range(0, .5f), 0};
+                    float t = .3f;
+                    while (t < reach && field.cave(from + dir * t) < 0) t += .15f;
+                    if (t >= reach) continue;
+                    const Vec3 hit = from + dir * (t - .05f);
+                    const float e = .12f;
+                    const Vec3 grad{field.cave(hit + Vec3{e, 0, 0}) - field.cave(hit - Vec3{e, 0, 0}),
+                                    field.cave(hit + Vec3{0, e, 0}) - field.cave(hit - Vec3{0, e, 0}),
+                                    field.cave(hit + Vec3{0, 0, e}) - field.cave(hit - Vec3{0, 0, e})};
+                    const Vec3 nrm = safeNormalize(grad * -1.f, dir * -1.f);
+                    d.caustics.push_back({hit, nrm, cr.range(.8f, 1.5f), clampf(.45f + .55f * p.caustics * cr.range(.7f, 1.f), 0.f, 1.f), chamber});
+                }
+            };
+            for (const auto& pd : d.puddles)
+                if (pd.radius > .9f) patches(pd.center, pd.radius * 3.f + 6.f, pd.chamber);
+            for (const auto& st : d.streams)
+                for (std::size_t i = 0; i < st.path.size(); i += 24) {
+                    unsigned chamber = st.chambers.empty() ? 0u : st.chambers.front();
+                    patches(st.path[i], 6.f, chamber);
+                }
+        }
+    }
+
     // ---- props: era lights and a few containers/tools on flat, dry floor
     for (unsigned id = 0; id < ch.size() && p.furnish; ++id) {
         const Chamber& c = ch[id];
@@ -1366,6 +1529,9 @@ bool generateCaveLevel(const CaveLevelParams& p, CaveLevel& result, std::string*
     for (const MeshData* m : {&d.rock, &d.floor, &d.stones, &d.formations, &d.water, &d.flow, &d.crystals, &d.fungi}) h = fnvMesh(h, *m);
     for (const auto& dp : d.drips) for (float f : {dp.source.x, dp.source.y, dp.source.z, dp.interval}) h = fnvF(h, f);
     for (const auto& fg : d.fog) for (float f : {fg.center.x, fg.center.y, fg.center.z, fg.radius, fg.density}) h = fnvF(h, f);
+    for (const auto& sh : d.shafts) for (float f : {sh.top.x, sh.top.y, sh.top.z, sh.foot.y, sh.ceilingY, sh.radius, sh.intensity}) h = fnvF(h, f);
+    for (const auto& du : d.dust) for (float f : {du.center.x, du.center.y, du.center.z, du.radius, du.height, du.density}) h = fnvF(h, f);
+    for (const auto& ca : d.caustics) for (float f : {ca.position.x, ca.position.y, ca.position.z, ca.normal.x, ca.normal.y, ca.normal.z, ca.radius, ca.intensity}) h = fnvF(h, f);
     for (const auto& pl : d.props) {
         h = fnv(h, pl.assetId.data(), pl.assetId.size());
         h = fnvU(h, pl.seed);

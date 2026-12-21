@@ -14,6 +14,12 @@
 /// pool; crystal grottos and glowing fungi (with colored lights); drip spots and
 /// fog banks as data for particle / volumetric effects.
 ///
+/// Atmosphere (optional, generator version 3): skylight shafts through holes in a closed
+/// ceiling, dust and spore clouds, caustic patches on walls near water, extra
+/// dripstone columns and scree heaps. One dial (`atmosphere`) raises all of them
+/// at once; every part can also be set alone. The data is turned into particle
+/// emitters and fog settings by `particles::caveAtmosphere()`.
+///
 /// Conventions: meters, Y up. All meshes are world-space, indexed and
 /// vertex-colored (strata, damp streaks, moss, wet darkening and crevice
 /// occlusion are baked into the colors). Suggested PBR values per mesh are in
@@ -27,7 +33,7 @@
 
 namespace fuhglgraphics::procedural {
 
-inline constexpr unsigned kCaveLevelGeneratorVersion = 2;
+inline constexpr unsigned kCaveLevelGeneratorVersion = 3;
 
 /// Stable order; append only.
 enum class CaveChamberType { Entrance = 0, Exit, Grotto, Hall, Pool };
@@ -58,6 +64,12 @@ struct CaveLevelParams {
     float mushrooms = 0;               ///< 0..1 share of chambers with glowing fungi
     float drips = .5f;                 ///< 0..1 drip spots (data for particle effects)
     float fog = .4f;                   ///< 0..1 low fog banks over water (data for volumetric fog)
+    // Atmosphere additions (all off by default, so older seeds stay the same)
+    float atmosphere = 0;              ///< 0..1 master dial: raises lightShafts, dust, caustics, drips, fog and detail together
+    float lightShafts = 0;             ///< 0..1 share of chambers with a skylight hole in the ceiling (closed ceiling only)
+    float dust = 0;                    ///< 0..1 dust in the light shafts and spores around fungi (data)
+    float caustics = 0;                ///< 0..1 moving light patches on walls near water (data)
+    float detail = 0;                  ///< 0..1 extra dripstone columns and scree heaps
 };
 
 struct CaveChamber {
@@ -116,6 +128,35 @@ struct CaveFog {
     float radius = 2.f, height = .8f, density = .3f;
 };
 
+/// Skylight through a hole in the ceiling (only with a closed ceiling, `cutawayHeight == 0`).
+/// A beam falls straight down from `top` to `foot`.
+struct CaveLightShaft {
+    fuhgl::math::Vec3 top{};              ///< center of the opening on the outer side of the rock
+    fuhgl::math::Vec3 foot{};             ///< where the beam reaches the floor
+    fuhgl::math::Vec3 direction{0, -1, 0};///< beam direction (normalized)
+    float ceilingY = 0;                   ///< height of the cave ceiling under the opening
+    float radius = .8f;                   ///< radius of the opening
+    float intensity = 1.f;                ///< 0..1 brightness of the beam
+    unsigned chamber = 0;
+};
+
+/// A cloud of floating particles: dust (in beams and halls) or glowing spores (fungal chambers).
+struct CaveDust {
+    fuhgl::math::Vec3 center{};           ///< base center (on the floor or at the beam foot)
+    float radius = 1.f, height = 2.f, density = .3f;
+    bool spores = false;                  ///< true: glowing spores (fungal chamber), false: grey dust
+    unsigned chamber = 0;
+};
+
+/// A patch of moving, rippling light on a wall near water.
+struct CaveCaustic {
+    fuhgl::math::Vec3 position{};         ///< on the rock surface
+    fuhgl::math::Vec3 normal{0, 1, 0};    ///< points into the cave
+    float radius = 1.f;                   ///< patch radius
+    float intensity = .5f;                ///< 0..1
+    unsigned chamber = 0;
+};
+
 struct CaveLevel {
     std::vector<CaveChamber> chambers;
     std::vector<CaveTunnel> tunnels;
@@ -135,6 +176,9 @@ struct CaveLevel {
     std::vector<CaveStream> streams;
     std::vector<CaveDrip> drips;
     std::vector<CaveFog> fog;
+    std::vector<CaveLightShaft> shafts;
+    std::vector<CaveDust> dust;
+    std::vector<CaveCaustic> caustics;
     std::vector<AssetSocket> sockets;  ///< entrance, exit, chamber/<id>/center, chamber/<id>/spawn_<n>, tunnel/<id>, spring, river_mouth
     std::vector<unsigned> crystalChambers, fungalChambers;
     AssetBounds bounds;                ///< all cave meshes
