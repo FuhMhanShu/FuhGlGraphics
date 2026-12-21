@@ -116,9 +116,65 @@ void testForwardEmptyPass() {
     CHECK(drawForwardParticles(camera, std::numeric_limits<float>::quiet_NaN(), {nullptr}) == 0);
 }
 
+void testCpuSimResetAndCapacity() {
+    EmitterConfig cfg;
+    cfg.rate = 3.f;
+    cfg.lifetime = 2.f;
+    CpuSim sim(91u);
+    sim.particles.reserve(8);
+    sim.emit(cfg, 0.9f, 8);
+    CHECK(sim.alive() == 2 && sim.emitAcc > 0.f);
+    const auto storage = sim.particles.capacity();
+    sim.reset(0u);
+    CHECK(sim.alive() == 0 && sim.emitAcc == 0.f && sim.rng == 1u);
+    CHECK(sim.particles.capacity() == storage);
+    CpuSim fresh(0u);
+    for (int step = 0; step < 3; ++step) {
+        sim.emit(cfg, 0.25f, 8);
+        fresh.emit(cfg, 0.25f, 8);
+        sim.integrate(cfg, 0.25f);
+        fresh.integrate(cfg, 0.25f);
+    }
+    CHECK(sim.alive() == fresh.alive() && sim.rng == fresh.rng);
+    CHECK(sim.emitAcc == fresh.emitAcc);
+    CHECK(sim.alive() == 2);
+    for (int i = 0; i < sim.alive(); ++i) {
+        CHECK(sim.particles[i].life == fresh.particles[i].life);
+        CHECK(sim.particles[i].pos.x == fresh.particles[i].pos.x);
+        CHECK(sim.particles[i].pos.y == fresh.particles[i].pos.y);
+        CHECK(sim.particles[i].seed == fresh.particles[i].seed);
+    }
+    cfg.rate = std::numeric_limits<float>::max();
+    sim.emit(cfg, 2.f, 8); // overflowing rate*dt still cannot allocate beyond the limit
+    CHECK(sim.alive() == 8);
+    sim.emit(cfg, 1.f, 8);
+    CHECK(sim.alive() == 8 && sim.emitAcc == 0.f);
+    sim.integrate(cfg, 4.f);
+    CHECK(sim.alive() == 0);
+    cfg.rate = 1.f;
+    sim.emit(cfg, 0.25f, 8); // no queued births after capacity is freed
+    CHECK(sim.alive() == 0);
+    sim.emit(cfg, std::numeric_limits<float>::quiet_NaN(), 8);
+    sim.emit(cfg, -1.f, 8);
+    cfg.rate = std::numeric_limits<float>::infinity();
+    sim.emit(cfg, 1.f, 8);
+    CHECK(sim.alive() == 0 && sim.emitAcc == 0.25f);
+    cfg.rate = 10.f;
+    cfg.lifetime = 0.f;
+    sim.emit(cfg, 1.f, 8);
+    CHECK(sim.alive() == 0);
+    ParticleSystem uncreated;
+    CHECK(!uncreated.reset(cfg));
+    CHECK(!uncreated.create(0, cfg));
+    CHECK(!uncreated.create(maxParticleCapacity + 1, cfg));
+    CHECK(!uncreated.create(8, cfg)); // no GL context is required for these checks
+    CHECK(!uncreated.isReady());
+}
+
 void runParticlesTests() {
     testForwardEmptyPass();
     testCpuSimEmit();
     testCpuSimSpawnBox();
     testCpuSimIntegrate();
+    testCpuSimResetAndCapacity();
 }

@@ -9,11 +9,56 @@
 #include <fuhgl/render/material.hpp>
 
 #include <algorithm>
+#include <array>
+#include <new>
+#include <limits>
+#include <utility>
 #include <cmath>
 #include <cstdio>
 #include <string>
 
 namespace fuhglgraphics::particles {
+
+namespace {
+constexpr std::size_t particleBytes = 16 * sizeof(float);
+constexpr fuhgl::gl::GLbitfield bufferUpdateBarrier = 0x0200u; // GL_BUFFER_UPDATE_BARRIER_BIT
+
+// Never convert an unbounded float to int. Keep only the fractional remainder,
+// including when a full emitter must drop some or all of the requested births.
+int boundedEmission(float& accumulator, float rate, float dt, int capacity) {
+    if (!std::isfinite(rate) || rate <= 0.f || !std::isfinite(dt) || dt <= 0.f)
+        return 0;
+    const float requested = accumulator + rate * dt;
+    if (!std::isfinite(requested)) {
+        accumulator = 0.f;
+        return capacity;
+    }
+    const float whole = std::floor(requested);
+    accumulator = requested - whole;
+    return whole >= static_cast<float>(capacity) ? capacity : static_cast<int>(whole);
+}
+
+bool validLifetime(float lifetime) {
+    return std::isfinite(lifetime) && lifetime > 0.f &&
+           lifetime <= std::numeric_limits<float>::max() / 2.f;
+}
+
+// Zero the existing store in bounded chunks (also supported on GLES/WebGL 2).
+// Preserve the caller's generic binding and leave indexed bindings/VAOs intact.
+void clearBuffer(const fuhgl::Buffer& buffer, fuhgl::Buffer::Target target,
+                 fuhgl::gl::GLenum binding, std::size_t bytes) {
+    using namespace fuhgl::gl;
+    static constexpr std::array<std::uint32_t, 16384> zeros{};
+    GLint previous = 0;
+    functions().glGetIntegerv(binding, &previous);
+    buffer.bind();
+    for (std::size_t offset = 0; offset < bytes; offset += sizeof(zeros)) {
+        const auto count = std::min(sizeof(zeros), bytes - offset);
+        buffer.setSubData(static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(count), zeros.data());
+    }
+    functions().glBindBuffer(static_cast<GLenum>(target), static_cast<GLuint>(previous));
+}
+} // namespace
 
 // --- CpuSim (pure, no GL) -------------------------------------------------------------
 
@@ -22,10 +67,16 @@ float CpuSim::nextRand() {
     return static_cast<float>(rng & 0xFFFFFFu) / static_cast<float>(0x1000000u);
 }
 
-void CpuSim::emit(const EmitterConfig& cfg, float dt) {
-    emitAcc += cfg.rate * dt;
-    const int n = static_cast<int>(emitAcc);
-    emitAcc -= static_cast<float>(n);
+void CpuSim::reset(unsigned seed) {
+    particles.clear();
+    emitAcc = 0.f;
+    rng = seed ? seed : 1u;
+}
+
+void CpuSim::emit(const EmitterConfig& cfg, float dt, int capacity) {
+    if (!validLifetime(cfg.lifetime)) return;
+    const int available = std::max(0, std::clamp(capacity, 0, maxParticleCapacity) - alive());
+    const int n = boundedEmission(emitAcc, cfg.rate, dt, available);
     const fuhgl::math::Vec3 dir = fuhgl::math::normalize(cfg.direction);
     for (int i = 0; i < n; ++i) {
         const float r1 = nextRand(), r2 = nextRand(), r3 = nextRand(), r4 = nextRand();
@@ -50,6 +101,7 @@ void CpuSim::emit(const EmitterConfig& cfg, float dt) {
 }
 
 void CpuSim::integrate(const EmitterConfig& cfg, float dt) {
+    if (!std::isfinite(dt) || dt <= 0.f) return;
     for (Particle& p : particles) {
         if (p.life <= 0.f) continue;
         p.life -= dt;
@@ -69,39 +121,60 @@ int CpuSim::alive() const { return static_cast<int>(particles.size()); }
 
 struct ParticleSystem::Impl {
     // GPU path (GL >= 4.3)
-    fuhgl::Buffer ssbo{fuhgl::Buffer::Target::ShaderStorage};   // binding 0: Particle[]
-    fuhgl::Buffer counter{fuhgl::Buffer::Target::ShaderStorage}; // binding 1: uint count
+    fuhgl::Buffer ssbo;   // binding 0: Particle[]
+    fuhgl::Buffer counter; // binding 1: uint count
     fuhgl::Program emitProg, integrateProg;
     // CPU fallback path
     CpuSim sim;
-    fuhgl::Buffer instanceVbo{fuhgl::Buffer::Target::Array};
+    fuhgl::Buffer instanceVbo;
+    std::vector<float> cpuUpload;
     // shared render path
     fuhgl::render::Material billboardMat;
     fuhgl::render::Material forwardBillboardMat; // sampler-free fragment variant
     fuhgl::VertexArray vaoGpu, vaoCpu;
-    fuhgl::Buffer quadVbo{fuhgl::Buffer::Target::Array};
+    fuhgl::Buffer quadVbo;
     float emitAcc = 0.f;
     unsigned frameSeed = 0;
+
+    bool clearSlots(bool gpu, int capacity) {
+        using namespace fuhgl::gl;
+        const auto bytes = static_cast<std::size_t>(capacity) * particleBytes;
+        if (gpu) {
+            memoryBarrier(bufferUpdateBarrier);
+            clearBuffer(ssbo, fuhgl::Buffer::Target::ShaderStorage, GL_SHADER_STORAGE_BUFFER_BINDING, bytes);
+            clearBuffer(counter, fuhgl::Buffer::Target::ShaderStorage, GL_SHADER_STORAGE_BUFFER_BINDING,
+                        2 * sizeof(unsigned));
+        } else {
+            constexpr GLenum arrayBufferBinding = 0x8894; // GL_ARRAY_BUFFER_BINDING
+            clearBuffer(instanceVbo, fuhgl::Buffer::Target::Array, arrayBufferBinding, bytes);
+        }
+        if (lastError() != Error::NoError) {
+            std::fprintf(stderr, "ParticleSystem: unable to clear particle buffers\n");
+            return false;
+        }
+        return true;
+    }
 };
 
-ParticleSystem::ParticleSystem() : impl_(std::make_unique<Impl>()) {}
+ParticleSystem::ParticleSystem() = default;
 ParticleSystem::~ParticleSystem() = default;
 ParticleSystem::ParticleSystem(ParticleSystem&&) noexcept = default;
 ParticleSystem& ParticleSystem::operator=(ParticleSystem&&) noexcept = default;
 
-bool ParticleSystem::create(int maxParticles, const EmitterConfig& cfg) {
-    if (maxParticles <= 0) return false;
-    emitter_ = cfg;
-    maxParticles_ = maxParticles;
-    Impl& im = *impl_;
-    im.sim = CpuSim(cfg.seed);
-
+bool ParticleSystem::create(int maxParticles, const EmitterConfig& cfg) try {
+    if (maxParticles <= 0 || maxParticles > maxParticleCapacity || !fuhgl::gl::isInitialized())
+        return false;
+    // Stage resources so an invalid request or failed initialization cannot
+    // partially overwrite a working system. The caller owns the GL context.
+    auto candidate = std::make_unique<Impl>();
+    Impl& im = *candidate;
+    im.sim.reset(cfg.seed);
     const fuhgl::gl::Version v = fuhgl::gl::version();
-    gpu_ = v.atLeast(4, 3) && fuhgl::gl::functions().glDispatchCompute != nullptr;
+    const bool gpu = v.atLeast(4, 3) && fuhgl::gl::functions().glDispatchCompute != nullptr;
 
     // shared: quad corners (TRIANGLE_STRIP) + billboard program
     const float quad[8] = {-1.f, -1.f, 1.f, -1.f, -1.f, 1.f, 1.f, 1.f};
-    im.quadVbo.create(fuhgl::Buffer::Target::Array);
+    if (!im.quadVbo.create(fuhgl::Buffer::Target::Array)) return false;
     im.quadVbo.bind();
     im.quadVbo.setData(sizeof(quad), quad, fuhgl::Buffer::Usage::StaticDraw);
 
@@ -131,12 +204,12 @@ bool ParticleSystem::create(int maxParticles, const EmitterConfig& cfg) {
     if (!createBillboard(im.billboardMat, kBillboardFrag) ||
         !createBillboard(im.forwardBillboardMat, forwardSource.c_str())) return false;
 
-    const std::size_t bytes = static_cast<std::size_t>(maxParticles) * 4 * sizeof(float) * 4; // 4x vec4
-    if (gpu_) {
-        im.ssbo.create(fuhgl::Buffer::Target::ShaderStorage);
+    const std::size_t bytes = static_cast<std::size_t>(maxParticles) * particleBytes; // 4x vec4
+    if (gpu) {
+        if (!im.ssbo.create(fuhgl::Buffer::Target::ShaderStorage)) return false;
         im.ssbo.bind();
         im.ssbo.setData(static_cast<fuhgl::gl::GLsizeiptr>(bytes), nullptr, fuhgl::Buffer::Usage::DynamicDraw);
-        im.counter.create(fuhgl::Buffer::Target::ShaderStorage);
+        if (!im.counter.create(fuhgl::Buffer::Target::ShaderStorage)) return false;
         im.counter.bind();
         const unsigned zeros[2] = {0, 0}; // emitted, alive
         im.counter.setData(sizeof(zeros), zeros, fuhgl::Buffer::Usage::DynamicDraw);
@@ -147,7 +220,7 @@ bool ParticleSystem::create(int maxParticles, const EmitterConfig& cfg) {
                 std::fprintf(stderr, "ParticleSystem: %s compute: %s\n", name, cs.infoLog().c_str());
                 return false;
             }
-            prog.create();
+            if (!prog.create()) return false;
             prog.attach(cs);
             if (!prog.link()) {
                 std::fprintf(stderr, "ParticleSystem: %s link: %s\n", name, prog.infoLog().c_str());
@@ -162,7 +235,7 @@ bool ParticleSystem::create(int maxParticles, const EmitterConfig& cfg) {
         im.integrateProg.bindShaderStorageBlock("Particles", 0);
 
         // VAO: quad at attrib 0, SSBO as divisor-1 instance attributes 4..7 (like GpuCuller)
-        im.vaoGpu.create();
+        if (!im.vaoGpu.create()) return false;
         im.vaoGpu.bind();
         fuhgl::gl::functions().glBindBuffer(fuhgl::gl::GL_ARRAY_BUFFER, im.quadVbo.id());
         im.vaoGpu.setAttrib(0, 2, fuhgl::gl::GL_FLOAT, false, 2 * sizeof(float), 0);
@@ -176,10 +249,12 @@ bool ParticleSystem::create(int maxParticles, const EmitterConfig& cfg) {
         }
     } else {
         // CPU fallback: dynamic instance VBO with the same 4x vec4 layout
-        im.instanceVbo.create(fuhgl::Buffer::Target::Array);
+        im.sim.particles.reserve(static_cast<std::size_t>(maxParticles));
+        im.cpuUpload.reserve(static_cast<std::size_t>(maxParticles) * 16);
+        if (!im.instanceVbo.create(fuhgl::Buffer::Target::Array)) return false;
         im.instanceVbo.bind();
         im.instanceVbo.setData(static_cast<fuhgl::gl::GLsizeiptr>(bytes), nullptr, fuhgl::Buffer::Usage::StreamDraw);
-        im.vaoCpu.create();
+        if (!im.vaoCpu.create()) return false;
         im.vaoCpu.bind();
         fuhgl::gl::functions().glBindBuffer(fuhgl::gl::GL_ARRAY_BUFFER, im.quadVbo.id());
         im.vaoCpu.setAttrib(0, 2, fuhgl::gl::GL_FLOAT, false, 2 * sizeof(float), 0);
@@ -193,46 +268,70 @@ bool ParticleSystem::create(int maxParticles, const EmitterConfig& cfg) {
         }
     }
     fuhgl::VertexArray::unbind();
+    if (!im.clearSlots(gpu, maxParticles)) return false;
+    impl_ = std::move(candidate);
+    emitter_ = cfg;
+    maxParticles_ = maxParticles;
+    gpu_ = gpu;
+    time_ = 0.f;
     ready_ = true;
+    return true;
+} catch (const std::bad_alloc&) {
+    std::fprintf(stderr, "ParticleSystem: unable to allocate particle resources\n");
+    return false;
+}
+
+bool ParticleSystem::reset(const EmitterConfig& cfg) {
+    if (!isReady() || !fuhgl::gl::isInitialized()) return false;
+    if (!impl_->clearSlots(gpu_, maxParticles_)) {
+        ready_ = false;
+        return false;
+    }
+    impl_->sim.reset(cfg.seed);
+    impl_->cpuUpload.clear();
+    impl_->emitAcc = 0.f;
+    impl_->frameSeed = 0;
+    emitter_ = cfg;
+    time_ = 0.f;
     return true;
 }
 
 void ParticleSystem::setEmitter(const EmitterConfig& cfg) { emitter_ = cfg; }
 
 void ParticleSystem::update(float dt) {
-    if (!ready_ || dt <= 0.f) return;
+    if (!isReady() || !std::isfinite(dt) || dt <= 0.f) return;
     time_ += dt; // G35: drives the uTime flame-flicker uniform in beginPass
     Impl& im = *impl_;
     if (gpu_) {
-        im.emitAcc += emitter_.rate * dt;
-        const int n = static_cast<int>(im.emitAcc);
-        im.emitAcc -= static_cast<float>(n);
-        auto& f = fuhgl::gl::functions();
-        // recycle all slots when the next emission would overflow the SSBO
-        unsigned count[2] = {0, 0};
-        im.counter.bind();
-        im.counter.getSubData(0, sizeof(count), count);
-        if (count[0] + static_cast<unsigned>(n) > static_cast<unsigned>(maxParticles_)) {
-            const unsigned zeros[2] = {0, 0};
-            im.counter.setSubData(0, sizeof(zeros), zeros);
-        }
+        const int n = validLifetime(emitter_.lifetime)
+            ? boundedEmission(im.emitAcc, emitter_.rate, dt, maxParticles_) : 0;
         im.ssbo.bindBase(0);
         im.counter.bindBase(1);
-        im.emitProg.use();
-        im.emitProg.setUniform("uEmitCount", n);
-        im.emitProg.setUniform("uMax", static_cast<unsigned>(maxParticles_));
-        im.emitProg.setUniform("uPos", emitter_.position);
-        im.emitProg.setUniform("uSpawnBox", emitter_.spawnBox);
-        im.emitProg.setUniform("uDir", fuhgl::math::normalize(emitter_.direction));
-        im.emitProg.setUniform("uSpeed", emitter_.speed);
-        im.emitProg.setUniform("uSpread", emitter_.spread);
-        im.emitProg.setUniform("uLifetime", emitter_.lifetime);
-        im.emitProg.setUniform("uSize", emitter_.size);
-        im.emitProg.setUniform("uColor", emitter_.color);
-        im.emitProg.setUniform("uAlpha", emitter_.alpha);
-        im.emitProg.setUniform("uSeed", emitter_.seed + im.frameSeed);
-        fuhgl::gl::dispatchCompute(static_cast<fuhgl::gl::GLuint>((n + 63) / 64), 1, 1);
-        fuhgl::gl::memoryBarrier(fuhgl::gl::GL_SHADER_STORAGE_BARRIER_BIT | 0x1000u); // + ATOMIC_COUNTER bit
+        if (n > 0) {
+            // Restart the write cursor on wrap, preserving live slots that will
+            // not be overwritten. The shader updates the alive count per slot.
+            unsigned emitted = 0;
+            im.counter.getSubData(0, sizeof(emitted), &emitted);
+            if (emitted + static_cast<unsigned>(n) > static_cast<unsigned>(maxParticles_)) {
+                emitted = 0;
+                im.counter.setSubData(0, sizeof(emitted), &emitted);
+            }
+            im.emitProg.use();
+            im.emitProg.setUniform("uEmitCount", n);
+            im.emitProg.setUniform("uMax", static_cast<unsigned>(maxParticles_));
+            im.emitProg.setUniform("uPos", emitter_.position);
+            im.emitProg.setUniform("uSpawnBox", emitter_.spawnBox);
+            im.emitProg.setUniform("uDir", fuhgl::math::normalize(emitter_.direction));
+            im.emitProg.setUniform("uSpeed", emitter_.speed);
+            im.emitProg.setUniform("uSpread", emitter_.spread);
+            im.emitProg.setUniform("uLifetime", emitter_.lifetime);
+            im.emitProg.setUniform("uSize", emitter_.size);
+            im.emitProg.setUniform("uColor", emitter_.color);
+            im.emitProg.setUniform("uAlpha", emitter_.alpha);
+            im.emitProg.setUniform("uSeed", emitter_.seed + im.frameSeed);
+            fuhgl::gl::dispatchCompute(static_cast<fuhgl::gl::GLuint>((n + 63) / 64), 1, 1);
+            fuhgl::gl::memoryBarrier(fuhgl::gl::GL_SHADER_STORAGE_BARRIER_BIT);
+        }
         im.integrateProg.use();
         im.integrateProg.setUniform("uDt", dt);
         im.integrateProg.setUniform("uMax", static_cast<unsigned>(maxParticles_));
@@ -242,15 +341,14 @@ void ParticleSystem::update(float dt) {
         im.integrateProg.setUniform("uSize0", emitter_.size);
         im.integrateProg.setUniform("uGrow", emitter_.grow);
         fuhgl::gl::dispatchCompute(static_cast<fuhgl::gl::GLuint>((maxParticles_ + 63) / 64), 1, 1);
-        fuhgl::gl::memoryBarrier(fuhgl::gl::GL_SHADER_STORAGE_BARRIER_BIT | fuhgl::gl::GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
+        fuhgl::gl::memoryBarrier(fuhgl::gl::GL_SHADER_STORAGE_BARRIER_BIT | fuhgl::gl::GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | bufferUpdateBarrier);
         ++im.frameSeed;
-        (void)f;
     } else {
-        im.sim.emit(emitter_, dt);
+        im.sim.emit(emitter_, dt, maxParticles_);
         im.sim.integrate(emitter_, dt);
         // upload alive particles into the instance VBO (4x vec4 per particle)
-        std::vector<float> data;
-        data.reserve(im.sim.particles.size() * 16);
+        auto& data = im.cpuUpload;
+        data.clear();
         for (const CpuSim::Particle& p : im.sim.particles) {
             const float a[4] = {p.pos.x, p.pos.y, p.pos.z, p.size};
             const float b[4] = {p.vel.x, p.vel.y, p.vel.z, p.life};
@@ -263,15 +361,12 @@ void ParticleSystem::update(float dt) {
         }
         im.instanceVbo.bind();
         const auto bytes = static_cast<fuhgl::gl::GLsizeiptr>(data.size() * sizeof(float));
-        const auto cap = static_cast<fuhgl::gl::GLsizeiptr>(maxParticles_) * 64;
-        if (bytes > cap) return;
-        im.instanceVbo.setData(cap, nullptr, fuhgl::Buffer::Usage::StreamDraw); // orphan
         if (!data.empty()) im.instanceVbo.setSubData(0, bytes, data.data());
     }
 }
 
 int ParticleSystem::aliveCount() {
-    if (!ready_) return 0;
+    if (!isReady()) return 0;
     if (!gpu_) return impl_->sim.alive();
     unsigned count[2] = {0, 0};
     impl_->counter.bind();
@@ -281,7 +376,7 @@ int ParticleSystem::aliveCount() {
 
 void ParticleSystem::beginPass(const fuhgl::Camera& camera, float aspect, int viewportW, int viewportH,
                                int depthTexUnit) const {
-    if (!ready_) return;
+    if (!isReady()) return;
     setBillboardUniforms(camera, aspect, false);
     auto& p = impl_->billboardMat.program();
     p.setUniform("uViewport", fuhgl::math::Vec2(static_cast<float>(viewportW), static_cast<float>(viewportH)));
@@ -291,7 +386,7 @@ void ParticleSystem::beginPass(const fuhgl::Camera& camera, float aspect, int vi
 }
 
 void ParticleSystem::beginForwardPass(const fuhgl::Camera& camera, float aspect) const {
-    if (!ready_) return;
+    if (!isReady()) return;
     setBillboardUniforms(camera, aspect, true);
 }
 
@@ -329,7 +424,7 @@ void ParticleSystem::setBillboardUniforms(const fuhgl::Camera& camera, float asp
 }
 
 void ParticleSystem::drawPass() const {
-    if (!ready_) return;
+    if (!isReady()) return;
     if (gpu_) {
         impl_->vaoGpu.bind();
         fuhgl::gl::drawArraysInstanced(fuhgl::gl::Primitive::TriangleStrip, 0, 4, maxParticles_);

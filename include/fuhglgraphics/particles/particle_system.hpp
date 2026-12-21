@@ -68,6 +68,9 @@ struct EmitterConfig {
                               ///< e.g. 0.02 for rain); `size` is then the streak width.
 };
 
+/// Maximum supported slots per system (64 MiB of particle attributes).
+inline constexpr int maxParticleCapacity = 1'048'576;
+
 /// @brief Pure CPU simulation core — the same math as the integrate/emit compute shaders,
 /// without any GL dependency (unit-testable headless). Used as the GL < 4.3 fallback.
 struct CpuSim {
@@ -83,8 +86,11 @@ struct CpuSim {
     unsigned rng = 0;
 
     explicit CpuSim(unsigned seed = 1u) : rng(seed ? seed : 1u) {}
-    /// @brief Emits rate*dt particles (accumulated fractionally) at the emitter.
-    void emit(const EmitterConfig& cfg, float dt);
+    /// @brief Clears live particles, fractional emission and RNG; retains vector storage.
+    void reset(unsigned seed);
+    /// @brief Emits rate*dt (fractionally accumulated), dropping requests above the
+    /// available capacity. Excess whole particles never become a future backlog.
+    void emit(const EmitterConfig& cfg, float dt, int capacity = maxParticleCapacity);
     /// @brief Advances all particles by dt (gravity, wind, drag, aging) and compacts dead ones.
     void integrate(const EmitterConfig& cfg, float dt);
     int alive() const;
@@ -108,11 +114,17 @@ public:
     ParticleSystem(ParticleSystem&&) noexcept;
     ParticleSystem& operator=(ParticleSystem&&) noexcept;
 
-    /// @brief Creates the system for up to `maxParticles` particles (SSBO/VBO + shaders).
+    /// @brief Creates the system for 1..maxParticleCapacity slots (SSBO/VBO + shaders).
+    /// Requires the owning current GL context, including for recreation/destruction.
     bool create(int maxParticles, const EmitterConfig& cfg);
-    bool isReady() const { return ready_; }
-    bool gpu() const { return gpu_; }        ///< true: compute path (GL >= 4.3)
-    int maxParticles() const { return maxParticles_; }
+    /// @brief Reuses all GL resources in the same current context, with unchanged
+    /// capacity and backend. Clears all slots/counters, time and random state, and
+    /// installs cfg. False on an unready system or GL failure; never draw stale data
+    /// after a failed clear. Unlike setEmitter(), this starts a new simulation.
+    bool reset(const EmitterConfig& cfg);
+    bool isReady() const { return impl_ && ready_; }
+    bool gpu() const { return isReady() && gpu_; } ///< true: compute path (GL >= 4.3)
+    int maxParticles() const { return isReady() ? maxParticles_ : 0; }
 
     void setEmitter(const EmitterConfig& cfg);
     const EmitterConfig& emitter() const { return emitter_; }
@@ -120,7 +132,7 @@ public:
     /// @brief Emits + integrates one step (GPU: compute dispatch; CPU: CpuSim).
     void update(float dt);
     /// @brief Accumulated simulation time in seconds (drives the flame flicker uniform).
-    float time() const { return time_; }
+    float time() const { return isReady() ? time_ : 0.f; }
     /// @brief Alive particle count (exact on CPU; GPU reads the atomic counter back).
     int aliveCount();
 

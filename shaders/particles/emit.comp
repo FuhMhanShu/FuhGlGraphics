@@ -19,7 +19,7 @@ void main() {
     if (int(i) >= uEmitCount) return;
     uint idx = atomicAdd(emitted, 1u);
     if (idx >= uMax) return;
-    atomicAdd(alive, 1u);
+    bool wasAlive = p[idx].b.w > 0.0;
     // seed from the slot only: the slots of one emit call are always the same contiguous range,
     // but which invocation gets which slot (atomicAdd) varies run to run -- mixing in the
     // invocation index made the particle field non-deterministic
@@ -28,6 +28,10 @@ void main() {
     vec3 jitter = vec3(r1 - 0.5, r2 - 0.5, r3 - 0.5) * 2.0 * uSpread;
     vec3 vel = uDir * uSpeed + jitter * uSpeed;
     float life = uLifetime * (0.5 + r4);
+    // Each invocation owns a distinct slot. Recycling a live slot replaces
+    // that particle, rather than adding a second particle to the alive count.
+    if (!wasAlive && life > 0.0) atomicAdd(alive, 1u);
+    else if (wasAlive && life <= 0.0) atomicAdd(alive, 0xFFFFFFFFu);
     vec3 pos = uPos;
     if (any(greaterThan(uSpawnBox, vec3(0.0))))
         pos += (vec3(hash(s + 4u), hash(s + 5u), hash(s + 6u)) * 2.0 - 1.0) * uSpawnBox;

@@ -161,6 +161,12 @@ Linux X11 + EGL / macOS Cocoa. The editor runs on all three.
   G3 renderer's "particles" post pass (additive/alpha blend, soft-particle depth fade vs the
   G-buffer depth); on GL 3.3–4.2 the identical math runs on the CPU (`CpuSim`, unit-tested)
   and is streamed as instance data — F39-style fallback, toggle `render::Effect::Particles`.
+  Context-local resource reuse: `ParticleSystem::reset(cfg)` retains shaders and
+  buffers, clears every simulation slot and counter, and deterministically restarts
+  the emitter without recompilation. Both paths enforce the per-system capacity;
+  CPU uploads are bounded and the GPU counts recycled slots correctly. The real
+  forward framebuffer smoke verifies reset, replay, and saturation. A caller-owned
+  pool controls aggregate resource lifetime and budget.
   G9 integration: `scene::ParticleEmitterComponent` → `FrameData::particleSystems` →
   `DeferredRenderer::render(..., &particleSystems)`. See `tests/test_particles.cpp`,
   `tests/gl_smoke_particles.cpp`, `examples/particles_screenshot`,
