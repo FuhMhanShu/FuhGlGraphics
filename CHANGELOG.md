@@ -7,6 +7,19 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (cave mines: generator version 4)
+
+- `CaveLevelParams`: `mineShare` (share of the tunnels that become mine galleries, 0..1), `timberSpacing` (1.5..4 m, default 2.4),
+  `rails` (default true), `carts`, `mineStorage`, `collapse` (each 0..1; defaults 0.3, 0.3, 0.15, only used with `mineShare`).
+  `mineShare = 0` (the default) keeps the earlier caves; `kCaveLevelGeneratorVersion` is 4, so the hashes change.
+- Galleries have a flat floor and a box cross section, wooden support frames with flickering lamps, rails with sleepers, mine carts
+  with ore, storage niches with props and cave-ins (rubble and fallen beams beside the walkway). Data: `CaveTunnel::mine`,
+  `CaveLevel::rails`, `frames`, `carts`, `niches`, `collapses`.
+- `CaveLevel` gets two meshes, `timber` and `iron` (ten meshes and ten `materials` now); `generated_asset` and the MCP asset tools
+  carry them.
+- Catalog: `level.cave` gains the six mine parameters. Preview: `cave_level_screenshot --mode mine` and the flags `--mines`,
+  `--timber`, `--no-rails`, `--carts`, `--storage`, `--collapse`.
+
 ### Added (cave atmosphere: generator version 3)
 
 - `CaveLevelParams`: `atmosphere` (master dial, 0..1), `lightShafts`, `dust`, `caustics`, `detail` (each 0..1, default 0).

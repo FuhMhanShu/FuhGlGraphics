@@ -98,12 +98,13 @@ bool buildGeneratedAssetGlb(const pg::AssetDefinition& def, std::vector<unsigned
     case pg::AssetOutput::CaveLevel: {
         pg::CaveLevel cave;
         if (!pg::generateAsset(def, cave, &msg)) return bad(err, msg);
-        // the eight meshes and CaveLevel::materials share one order
+        // the ten meshes and CaveLevel::materials share one order
         const std::pair<const char*, const MeshData*> meshes[] = {
             {"rock", &cave.rock},       {"floor", &cave.floor},       {"stones", &cave.stones},
             {"formations", &cave.formations}, {"water", &cave.water}, {"flow", &cave.flow},
-            {"crystals", &cave.crystals}, {"fungi", &cave.fungi}};
-        for (std::size_t i = 0; i < 8; ++i) {
+            {"crystals", &cave.crystals}, {"fungi", &cave.fungi},
+            {"timber", &cave.timber}, {"iron", &cave.iron}};
+        for (std::size_t i = 0; i < 10; ++i) {
             addPart(parts, meshes[i].first, *meshes[i].second);
             if (meshes[i].second->vertexCount() && i < cave.materials.size()) {
                 parts.back().metallic = cave.materials[i].metallic;
