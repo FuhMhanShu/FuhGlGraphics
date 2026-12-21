@@ -135,6 +135,45 @@ material is emissive. `fungalChambers` lists them.
 **Fog (`fog`, 0..1)** is data for volumetric fog. Each `CaveFog` is a low bank
 (`center`, `radius`, `height`, `density`) over pools and along the stream.
 
+## Atmosphere: light shafts, dust, caustics (generator version 3)
+
+Version 3 adds settings that stage a cave. All default to 0, so with the defaults the caves are the same as in version 2
+(only the hashes change). The master dial **`atmosphere`** (0..1) raises the single settings together: shafts to at least 0.6x,
+dust and caustics to 1x, drips to 0.8x, fog to 0.7x and detail to 0.5x of its value. It never lowers a setting you made yourself.
+
+| Parameter | Effect |
+|---|---|
+| `lightShafts` | share of chambers with a round skylight hole (radius 0.6–1.1 m) through the ceiling. Only with a closed ceiling (`cutawayHeight = 0`); an open cut-away cave has no use for holes and gets none. Each hole is in `shafts` (`top`, `foot`, `ceilingY`, `radius`, `intensity`) and adds a cool daylight light at the beam foot. |
+| `dust` | clouds in `dust`: grey dust inside every beam and in halls, glowing spores (`spores = true`) in fungal chambers. |
+| `caustics` | patches of moving light in `caustics` (`position` on the rock, `normal` into the cave, `radius`, `intensity`) on the walls around pools and along the stream. |
+| `detail` | extra dripstone columns (stalagmite and stalactite grown together) and scree heaps of small stones against the walls. |
+
+The generator only produces **data and geometry**. `world::caveAtmosphere(cave, options)` (`world/cave_atmosphere.hpp`,
+pure CPU) turns it into emitters:
+
+- **drip** and **splash**: a drop that falls from each drip spot, and a small splash where it lands (at most `maxDrips` spots,
+  evenly spread);
+- **fog**: slow soft sprites over the largest fog banks (`maxFog`);
+- **dust** and **spores**: tiny drifting motes in each cloud (`maxDust`);
+- **shaft_haze**: a soft glow inside each beam, so the beam shows even without a volumetric pass.
+
+The result also has a `look` (fog color and density, volumetric strength and a forward-scattering value that is higher when
+there are beams). Create one `ParticleSystem` per emitter with `CaveEmitter::maxParticles`, or attach the configs as
+`ParticleEmitterComponent`s. Known limits: drops fade out at the end of their life, which is randomised by the particle system
+(lifetime x 0.5..1.5), so some vanish before they land; there are no ripple rings on the water yet; the caustic patches are
+data for a decal or light-cookie pass that is not part of this change.
+
+```cpp
+pg::CaveLevelParams p;
+p.cutawayHeight = 0;       // closed ceiling: skylight holes
+p.river = true;
+p.atmosphere = .8f;
+pg::CaveLevel cave;
+pg::generateCaveLevel(p, cave);
+const auto fx = fuhglgraphics::world::caveAtmosphere(cave);
+for (const auto& e : fx.emitters) { /* ParticleSystem::create(e.maxParticles, e.config) */ }
+```
+
 `materials` now has eight entries in mesh order: rock, wet_floor,
 slick_stone, formation, water, flow, crystal, fungus. `CaveMaterial` gained
 `emissive`.
@@ -152,7 +191,7 @@ The [cave fauna](cave-fauna.md) (PA-3e) populates these caves:
 
 `fuhglgraphics_cave_level_screenshot [--mode level|chamber] [--era ...]
 [--seed N] [--chambers N] [--chamber N] [--voxel V] [--closed]
-[--river] [--crystals F] [--mushrooms F] [--fauna F]`.
+[--river] [--crystals F] [--mushrooms F] [--atmosphere F] [--shafts F] [--dust F] [--caustics F] [--detail F] [--fauna F]`.
 `fuhglgraphics_grown_world_screenshot --scene cave` renders a perspective view
 of a stream and fungus chamber with its fauna.
 Unit test `fuhglgraphics_test_cave_level` (connectivity, depths, height

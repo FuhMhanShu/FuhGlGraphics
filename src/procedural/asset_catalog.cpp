@@ -189,6 +189,11 @@ std::vector<AssetParamSpec> caveParams() {
         fParam("mushrooms", 0, 1, 0, "share of chambers with glowing fungi"),
         fParam("drips", 0, 1, 0.5, "drip spots (data for particle effects)"),
         fParam("fog", 0, 1, 0.4, "low fog banks over water (data for volumetric fog)"),
+        fParam("atmosphere", 0, 1, 0, "master dial: raises lightShafts, dust, caustics, drips, fog and detail together"),
+        fParam("lightShafts", 0, 1, 0, "share of chambers with a skylight hole in the ceiling (closed ceiling only)"),
+        fParam("dust", 0, 1, 0, "dust in the light shafts and spores around fungi (data for particle effects)"),
+        fParam("caustics", 0, 1, 0, "moving light patches on walls near water (data)"),
+        fParam("detail", 0, 1, 0, "extra dripstone columns and scree heaps"),
     };
 }
 
@@ -626,6 +631,11 @@ bool generateAsset(const AssetDefinition& def, CaveLevel& out, std::string* err)
     p.mushrooms = fv(r, "mushrooms");
     p.drips = fv(r, "drips");
     p.fog = fv(r, "fog");
+    p.atmosphere = fv(r, "atmosphere");
+    p.lightShafts = fv(r, "lightShafts");
+    p.dust = fv(r, "dust");
+    p.caustics = fv(r, "caustics");
+    p.detail = fv(r, "detail");
     return generateCaveLevel(p, out, err);
 }
 

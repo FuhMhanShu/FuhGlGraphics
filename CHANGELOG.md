@@ -7,6 +7,22 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (cave atmosphere: generator version 3)
+
+- `CaveLevelParams`: `atmosphere` (master dial, 0..1), `lightShafts`, `dust`, `caustics`, `detail` (each 0..1, default 0).
+  `atmosphere` only raises the single settings (and drips, fog), never lowers them. All zeros keep the earlier caves;
+  `kCaveLevelGeneratorVersion` is 3, so the hashes change.
+- `lightShafts`: with a closed ceiling (`cutawayHeight = 0`) that share of the chambers gets a round skylight hole through the rock
+  (`CaveLevel::shafts`, plus a cool daylight light at the beam foot). Open (cut-away) caves get none.
+- `dust`: dust clouds in the beams and in halls, glowing spores in fungal chambers (`CaveLevel::dust`). `caustics`: patches of
+  moving light on the rock around pools and along the stream (`CaveLevel::caustics`, position and normal on the wall).
+- `detail`: extra dripstone columns and scree heaps against the walls.
+- `world::caveAtmosphere()` (`world/cave_atmosphere.hpp`, no GL): turns drips, fog banks, dust, spores and light shafts into
+  `EmitterConfig`s (falling drops, splashes, fog sprites, motes, beam haze) plus a fog / volumetric look. Caps and switches in
+  `CaveAtmosphereOptions`.
+- Catalog: `level.cave` gains `atmosphere`, `lightShafts`, `dust`, `caustics`, `detail`. Preview flags `--atmosphere`, `--shafts`,
+  `--dust`, `--caustics`, `--detail` in `cave_level_screenshot`.
+
 ### Added (dungeon levels v2: chapels, prisons and kitchens)
 
 - `DungeonLevelParams::roomMix` (`chapel`, `prison`, `kitchen`, each 0..1) and `maxPerType` (1..16, default 2) turn a share of the

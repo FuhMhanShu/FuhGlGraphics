@@ -1,5 +1,7 @@
 // PA-1c: grown cave levels (generateCaveLevel).
 #include "test_framework.hpp"
+#include <fuhglgraphics/particles/particle_system.hpp>
+#include <fuhglgraphics/world/cave_atmosphere.hpp>
 #include <fuhglgraphics/procedural/cave_level.hpp>
 #include <fuhglgraphics/scene/picking.hpp>
 
@@ -341,6 +343,229 @@ void features() {
     CHECK(d.drips.empty() && d.fog.empty());
 }
 
+float totalFogDensity(const CaveLevel& d) {
+    float sum = 0;
+    for (const auto& f : d.fog) sum += f.density;
+    return sum;
+}
+
+/// Atmosphere: skylight shafts, dust and spores, caustics, columns and scree, the master dial.
+void atmosphereData() {
+    int caustics = 0, causticsOnWall = 0;
+    for (unsigned seed : {7u, 21u, 3u}) {
+        CaveLevelParams base;
+        base.seed = seed;
+        base.cutawayHeight = 0;     // closed ceiling: only then a hole means a skylight
+        base.chamberCount = 6;
+        base.river = true;
+        base.mushrooms = .6f;
+        base.voxelSize = .4f;
+        CaveLevel b;
+        CHECK(generate(base, b));
+        // Defaults: nothing of the new data.
+        CHECK(b.shafts.empty() && b.dust.empty() && b.caustics.empty());
+
+        CaveLevelParams p = base;
+        p.lightShafts = 1;
+        p.dust = 1;
+        CaveLevel d;
+        CHECK(generate(p, d));
+        structure(p, d);
+        outputs(d);
+        passable(d, 0);
+        CHECK(!d.shafts.empty());
+        CHECK(d.shafts.size() * 2 >= d.chambers.size());
+        CHECK((d.lights.size()) == (b.lights.size() + d.shafts.size()));
+        int spores = 0, dustInBeams = 0;
+        for (const auto& du : d.dust) {
+            CHECK(du.chamber < d.chambers.size());
+            CHECK(du.radius > 0 && du.height > 0 && du.density > 0);
+            (du.spores ? spores : dustInBeams)++;
+        }
+        CHECK(spores == static_cast<int>(d.fungalChambers.size()));
+        CHECK(dustInBeams >= static_cast<int>(d.shafts.size()));
+        for (const auto& sh : d.shafts) {
+            CHECK(sh.chamber < d.chambers.size());
+            CHECK(sh.radius >= .6f && sh.radius <= 1.1f + 1e-4f);
+            CHECK(sh.intensity >= .7f - 1e-4f && sh.intensity <= 1.f + 1e-4f);
+            CHECK(sh.foot.y < sh.ceilingY && sh.ceilingY < sh.top.y);
+            CHECK(std::fabs(sh.direction.y + 1.f) < 1e-4f);
+            // The beam path is open: nothing blocks a ray from the floor up through the hole ...
+            const Vec3 from = sh.foot + Vec3{0, .4f, 0};
+            CHECK(castCave(d, from, {0, 1, 0}) > 1e8f);
+            // ... while the same spot is closed rock without the hole.
+            CHECK(castCave(b, from, {0, 1, 0}) < 1e8f);
+        }
+        // An open view (cutaway) has no need for holes: no shafts, same cave.
+        CaveLevelParams open = p;
+        open.cutawayHeight = 2.8f;
+        CaveLevel o, o0;
+        CHECK(generate(open, o));
+        open.lightShafts = 0;
+        open.dust = 0;
+        CHECK(generate(open, o0));
+        CHECK(o.shafts.empty());
+        CHECK(o.rock.vertices.size() == o0.rock.vertices.size());
+
+        // Master dial: raises the single settings and keeps the cave valid.
+        CaveLevelParams a = base;
+        a.atmosphere = 1;
+        a.detail = 0;
+        CaveLevel at;
+        CHECK(generate(a, at));
+        structure(a, at);
+        outputs(at);
+        passable(at, 0);
+        CHECK(!at.shafts.empty() && !at.dust.empty());
+        CHECK(totalFogDensity(at) > totalFogDensity(b));
+        CHECK(at.contentHash != b.contentHash);
+        CaveLevel at2;
+        CHECK(generate(a, at2));
+        CHECK(at.contentHash == at2.contentHash && at.shafts.size() == at2.shafts.size());
+
+        // Caustics sit on the wall near water and face into the cave.
+        CaveLevelParams cp = base;
+        cp.caustics = 1;
+        CaveLevel c;
+        CHECK(generate(cp, c));
+        CHECK(!c.caustics.empty());
+        for (const auto& ca : c.caustics) {
+            CHECK(ca.chamber < c.chambers.size());
+            CHECK(ca.radius >= .8f && ca.intensity > 0 && ca.intensity <= 1.f);
+            CHECK(std::fabs(std::sqrt(ca.normal.x * ca.normal.x + ca.normal.y * ca.normal.y + ca.normal.z * ca.normal.z) - 1.f) < 1e-3f);
+            ++caustics;
+            const float into = castCave(c, ca.position + ca.normal * .5f, ca.normal * -1.f);
+            if (into < 1.2f) ++causticsOnWall;
+        }
+
+        // Detail: extra columns and scree; the cave stays walkable.
+        CaveLevelParams dp = base;
+        dp.detail = 1;
+        CaveLevel dd;
+        CHECK(generate(dp, dd));
+        structure(dp, dd);
+        outputs(dd);
+        passable(dd, 0);
+        CHECK(dd.stones.indices.size() > b.stones.indices.size());
+        CHECK(dd.contentHash != b.contentHash);
+    }
+    CHECK(caustics > 0);
+    CHECK(causticsOnWall * 10 >= caustics * 7);   // at least 70 % really lie on the rock
+    std::printf("atmosphere: caustics %d (on rock %d)\n", caustics, causticsOnWall);
+
+    // Each setting changes the content hash on its own; the dials are validated.
+    CaveLevelParams p0;
+    CaveLevel h0;
+    CHECK(generate(p0, h0));
+    for (int which = 0; which < 5; ++which) {
+        CaveLevelParams p = p0;
+        p.cutawayHeight = 0;
+        CaveLevelParams q = p;
+        (which == 0 ? q.lightShafts : which == 1 ? q.dust : which == 2 ? q.caustics : which == 3 ? q.detail : q.atmosphere) = .8f;
+        CaveLevel x, y;
+        CHECK(generate(p, x));
+        CHECK(generate(q, y));
+        CHECK(x.contentHash != y.contentHash || which == 1 || which == 2);  // dust and caustics need fungi / water to show
+    }
+    for (int which = 0; which < 5; ++which) {
+        for (float bad : {-.1f, 1.1f}) {
+            CaveLevelParams p;
+            (which == 0 ? p.lightShafts : which == 1 ? p.dust : which == 2 ? p.caustics : which == 3 ? p.detail : p.atmosphere) = bad;
+            CaveLevel x;
+            CHECK(!generate(p, x));
+        }
+    }
+}
+
+/// Atmosphere: caveAtmosphere() turns the effect data into particle emitters.
+void atmosphereEmitters() {
+    namespace pt = fuhglgraphics::world;
+    namespace pp = fuhglgraphics::particles;
+    CaveLevelParams p;
+    p.cutawayHeight = 0;
+    p.chamberCount = 6;
+    p.river = true;
+    p.mushrooms = .6f;
+    p.atmosphere = 1;
+    p.voxelSize = .4f;
+    CaveLevel d;
+    CHECK(generate(p, d));
+
+    const pt::CaveAtmosphere a = pt::caveAtmosphere(d);
+    int kinds[6] = {};
+    for (const auto& e : a.emitters) {
+        ++kinds[static_cast<int>(e.kind)];
+        CHECK(std::isfinite(e.config.position.x) && std::isfinite(e.config.position.y) && std::isfinite(e.config.position.z));
+        CHECK(e.config.position.y > d.bounds.minimum.y - 1.f && e.config.position.y < d.bounds.maximum.y + 1.f);
+        CHECK(e.config.rate > 0 && e.config.lifetime > 0 && e.config.size > 0);
+        CHECK(e.config.alpha > 0 && e.config.alpha <= 1.f);
+        CHECK(e.maxParticles >= 8);
+        CHECK(pt::caveEffectKindName(e.kind) != nullptr);
+    }
+    const auto count = [&](pt::CaveEffectKind k) { return kinds[static_cast<int>(k)]; };
+    CHECK(count(pt::CaveEffectKind::Drip) > 0 && count(pt::CaveEffectKind::Drip) == count(pt::CaveEffectKind::Splash));
+    CHECK(count(pt::CaveEffectKind::Fog) > 0);
+    CHECK(count(pt::CaveEffectKind::Dust) > 0);
+    CHECK(count(pt::CaveEffectKind::Spores) > 0);
+    CHECK(count(pt::CaveEffectKind::ShaftHaze) == static_cast<int>(d.shafts.size()));
+    CHECK(a.look.volumetricAnisotropy > pt::CaveAtmosphereLook{}.volumetricAnisotropy - 1e-4f);
+
+    // A drop falls from the ceiling spot to the floor: the longest-lived one lands at the floor.
+    for (const auto& e : a.emitters) {
+        if (e.kind != pt::CaveEffectKind::Drip) continue;
+        const float fall = e.config.lifetime * 1.5f;
+        const float dropped = .5f * 9.81f * fall * fall;
+        bool matched = false;
+        for (const auto& dp : d.drips)
+            if (std::fabs(dp.source.x - e.config.position.x) < 1e-4f && std::fabs(dp.source.y - e.config.position.y) < 1e-4f &&
+                std::fabs((dp.source.y - dp.impact.y) - dropped) < .05f) matched = true;
+        CHECK(matched);
+    }
+    // The drops really run in the CPU simulation.
+    for (const auto& e : a.emitters) {
+        if (e.kind != pt::CaveEffectKind::Drip) continue;
+        pp::CpuSim sim(e.config.seed);
+        int peak = 0;
+        for (int i = 0; i < 1200; ++i) {
+            sim.emit(e.config, 1.f / 60.f);
+            sim.integrate(e.config, 1.f / 60.f);
+            peak = std::max(peak, sim.alive());
+        }
+        CHECK(peak > 0 && peak <= e.maxParticles);   // drops are rare: look at the peak, not the last frame
+        break;
+    }
+
+    // Caps and switches.
+    pt::CaveAtmosphereOptions few;
+    few.maxDrips = 3;
+    few.maxFog = 2;
+    few.maxDust = 1;
+    const pt::CaveAtmosphere f = pt::caveAtmosphere(d, few);
+    int drips = 0, fog = 0, dust = 0;
+    for (const auto& e : f.emitters) {
+        drips += e.kind == pt::CaveEffectKind::Drip;
+        fog += e.kind == pt::CaveEffectKind::Fog;
+        dust += e.kind == pt::CaveEffectKind::Dust || e.kind == pt::CaveEffectKind::Spores;
+    }
+    CHECK(drips == 3 && fog <= 2 && dust == 1);
+    pt::CaveAtmosphereOptions none;
+    none.drips = none.fog = none.dust = none.shafts = false;
+    CHECK(pt::caveAtmosphere(d, none).emitters.empty());
+    pt::CaveAtmosphereOptions off;
+    off.intensity = 0;
+    CHECK(pt::caveAtmosphere(d, off).emitters.empty());
+    CHECK(pt::caveAtmosphere(CaveLevel{}).emitters.empty());
+    // Deterministic, and a stronger intensity emits more.
+    const pt::CaveAtmosphere a2 = pt::caveAtmosphere(d);
+    CHECK(a.emitters.size() == a2.emitters.size());
+    for (std::size_t i = 0; i < a.emitters.size() && i < a2.emitters.size(); ++i)
+        CHECK(a.emitters[i].config.seed == a2.emitters[i].config.seed && a.emitters[i].config.rate == a2.emitters[i].config.rate);
+    pt::CaveAtmosphereOptions strong;
+    strong.intensity = 2;
+    const pt::CaveAtmosphere s2 = pt::caveAtmosphere(d, strong);
+    CHECK(s2.emitters.size() == a.emitters.size() && s2.emitters[0].config.rate > a.emitters[0].config.rate);
+}
+
 void invalid() {
     std::string error;
     CaveLevel d;
@@ -372,6 +597,8 @@ int main() {
     level();
     variants();
     features();
+    atmosphereData();
+    atmosphereEmitters();
     invalid();
     std::printf("cave_level: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());
     return fuhglgraphicstest::failures() ? 1 : 0;

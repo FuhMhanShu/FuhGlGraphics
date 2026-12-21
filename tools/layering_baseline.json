@@ -100,6 +100,7 @@
       "gpu",
       "io",
       "math",
+      "particles",
       "procedural",
       "render",
       "scene",

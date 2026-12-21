@@ -380,7 +380,7 @@ void levelsMatchTheGenerators() {
     CHECK(cave.contentHash != 0);
     CHECK(cave.contentHash == caveBack.contentHash && cave.contentHash == caveDirect.contentHash);
     CHECK(cave.chambers.size() == 3 && !cave.streams.empty());
-    CHECK(assetInstanceKey(cd).rfind("level.cave:level@v2#", 0) == 0);
+    CHECK(assetInstanceKey(cd).rfind("level.cave:level@v" + std::to_string(kCaveLevelGeneratorVersion) + "#", 0) == 0);
 
     // the output type has to match the generator; a mismatch changes nothing
     PropAsset prop;

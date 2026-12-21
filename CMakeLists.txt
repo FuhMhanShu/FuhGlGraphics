@@ -101,6 +101,7 @@ add_library(fuhglgraphics STATIC
     src/world/tier_profile.cpp
     src/world/simulation.cpp
     src/world/sim_runtime.cpp
+    src/world/cave_atmosphere.cpp
     src/scene/picking.cpp
     src/scene/serialize.cpp
     src/scene/solid_shapes.cpp

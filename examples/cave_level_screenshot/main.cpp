@@ -5,6 +5,8 @@
 //   --mode chamber   one chamber up close (--chamber N, default: the largest)
 //   --era medieval|antique|modern, --seed N, --chambers N, --voxel S, --closed
 //   --river, --crystals F, --mushrooms F (PA-3d)
+//   --atmosphere F, --shafts F, --dust F, --caustics F, --detail F (atmosphere: skylight holes need --closed; data only,
+//                    the forward renderer draws the holes, columns and scree but no particles)
 //   --fauna F        bats, spiders, olms and cave fish (PA-3e; density 0..1, drawn 2.5x for readability)
 #include <fuhglgraphics/procedural/cave_fauna.hpp>
 #include <fuhglgraphics/procedural/cave_level.hpp>
@@ -90,11 +92,16 @@ int main(int argc, char** argv) {
         else if (arg == "--fauna") { if (!number(fauna) || fauna < 0 || fauna > 1) return 2; }
         else if (arg == "--crystals") { if (!number(params.crystals)) return 2; }
         else if (arg == "--mushrooms") { if (!number(params.mushrooms)) return 2; }
+        else if (arg == "--atmosphere") { if (!number(params.atmosphere)) return 2; }
+        else if (arg == "--shafts") { if (!number(params.lightShafts)) return 2; }
+        else if (arg == "--dust") { if (!number(params.dust)) return 2; }
+        else if (arg == "--caustics") { if (!number(params.caustics)) return 2; }
+        else if (arg == "--detail") { if (!number(params.detail)) return 2; }
         else if (arg == "--width") { if (!number(width) || width < 64 || width > 4096) return 2; }
         else if (arg == "--height") { if (!number(height) || height < 64 || height > 4096) return 2; }
         else {
             std::fprintf(stderr, "Usage: cave_level_screenshot [--mode level|chamber] [--era medieval|antique|modern] [--seed N] "
-                                 "[--chambers N] [--chamber N] [--voxel S] [--closed] [--river] [--crystals F] [--mushrooms F] [--fauna F] [--width W] [--height H] [--out file.png]\n");
+                                 "[--chambers N] [--chamber N] [--voxel S] [--closed] [--river] [--crystals F] [--mushrooms F] [--atmosphere F] [--shafts F] [--dust F] [--caustics F] [--detail F] [--fauna F] [--width W] [--height H] [--out file.png]\n");
             return 2;
         }
     }
