@@ -3,11 +3,13 @@ in vec2 vUV;
 uniform sampler2D uSrc;     // unit 0: LDR chain input (output resolution)
 uniform sampler2D uGNormal; // unit 1: G-buffer normal, n*0.5+0.5 (internal resolution)
 uniform sampler2D uGDepth;  // unit 2: G-buffer depth (internal resolution)
+uniform sampler2D uGPbr;    // unit 3: G-buffer pbr, a = subsurface factor (leaves, grass)
 uniform int uComicEnabled;
 uniform float uLevels;        // posterize color levels (clamped >= 2)
 uniform float uEdgeStrength;  // Sobel response scale
 uniform float uEdgeThreshold; // response above this starts an ink edge
 uniform float uSaturation;    // cel saturation boost (1 = unchanged)
+uniform float uPlantInk;      // ink left on thin materials (subsurface > 0), 1 = all
 uniform vec3 uInkColor;       // ink/outline color
 uniform vec2 uTexelG;         // 1 / internal G-buffer size
 uniform float uZNear, uZFar;
@@ -36,5 +38,15 @@ void main() {
     float lum = dot(cel, vec3(0.299, 0.587, 0.114));
     cel = clamp(mix(vec3(lum), cel, uSaturation), 0.0, 1.0); // cel saturation
     float edge = smoothstep(uEdgeThreshold, uEdgeThreshold * 2.5, edgeResponse(vUV) * uEdgeStrength);
+    if (uPlantInk < 1.0) {
+        // Leaves and blades are smaller than a few pixels: outlines would turn them black. The
+        // neighbours count too, or the ground next to a blade still gets its outline.
+        float thin = texture(uGPbr, vUV).a;
+        for (int i = 0; i < 8; ++i) {
+            vec2 o = vec2(cos(float(i) * 0.7854), sin(float(i) * 0.7854)) * uTexelG;
+            thin = max(thin, texture(uGPbr, vUV + o).a);
+        }
+        edge *= mix(1.0, uPlantInk, step(0.02, thin));
+    }
     FragColor = vec4(mix(cel, uInkColor, edge), 1.0);
 }

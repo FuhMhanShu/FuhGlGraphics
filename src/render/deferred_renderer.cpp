@@ -907,7 +907,7 @@ bool DeferredRenderer::buildPostGraph() {
         chain = cp.output;
     }
     // G40: built-in comic look pass (Effect::ComicLook) after the custom passes
-    rg.pass("comic", {chain, "gNormal", "gDepth"}, {"comic"},
+    rg.pass("comic", {chain, "gNormal", "gDepth", "gPbr"}, {"comic"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawComic(ctx); });
     im.post.setPassEnabled("comic", comicEnabled_ && effectSupported(Effect::ComicLook));
     // G40: "present" pass — no outputs, copies the final chain end into output(). It declares
@@ -3199,7 +3199,10 @@ void DeferredRenderer::drawComic(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(0, chainInputBefore(customPasses_.size())); // previous chain pass output, or "ldr"
     ctx.bindInput(1, "gNormal");
     ctx.bindInput(2, "gDepth");
+    ctx.bindInput(3, "gPbr");
     drawFs(impl_->comicMat, [&](fuhgl::Program& p) {
+        p.setUniform(p.uniformLocation("uGPbr"), 3);
+        p.setUniform("uPlantInk", std::clamp(comicPlantInk, 0.f, 1.f));
         p.setUniform(p.uniformLocation("uSrc"), 0);
         p.setUniform(p.uniformLocation("uGNormal"), 1);
         p.setUniform(p.uniformLocation("uGDepth"), 2);

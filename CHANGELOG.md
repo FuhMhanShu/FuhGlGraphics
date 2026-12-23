@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (comic look on vegetation)
+
+- `DeferredRenderer::comicPlantInk` (default 1 = unchanged): less ink on and around thin materials
+  (subsurface > 0), so grass and leaves keep their colour under `Effect::ComicLook`.
+
 ### Added (cave water: generator version 5)
 
 - `CaveLevelParams`: `streamCount` (0..4; `river = true` means at least one), `lakes` (0..1), `lakeSize` (.5..2), `flooded` (0..1, mine

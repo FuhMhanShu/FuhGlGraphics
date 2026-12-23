@@ -655,6 +655,9 @@ public:
     float comicLevels = 6.f;          ///< posterize color levels (>= 2)
     float comicEdgeStrength = 1.4f;   ///< ink edge intensity (Sobel response scale)
     float comicEdgeThreshold = 0.06f; ///< Sobel response above which a pixel becomes an edge
+    /// Ink left on and around thin materials (subsurface > 0: leaves, grass), 0..1. 1 = like
+    /// everything else; lower keeps meadows and tree crowns from turning black.
+    float comicPlantInk = 1.f;
     float comicSaturation = 1.35f;    ///< cel color saturation boost (1 = unchanged)
     fuhgl::math::Vec3 comicInkColor{0.04f, 0.03f, 0.05f}; ///< ink/outline color
 
