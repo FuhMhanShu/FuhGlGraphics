@@ -5,6 +5,7 @@
 #include "tests.hpp"
 
 #include <fuhglgraphics/procedural/footprint_building.hpp>
+#include <fuhglgraphics/procedural/half_timbered.hpp>
 #include <fuhglgraphics/procedural/geo_features.hpp>
 #include <fuhglgraphics/procedural/heightmap_import.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
@@ -489,6 +490,72 @@ void testFootprintBuilding() {
     CHECK(procedural::buildFootprintBuilding(bad2).walls.vertexCount() == 0u);
 }
 
+// Triangles whose winding disagrees with their normal.
+int wrongWinding(const fuhgl::render::MeshData& m) {
+    int bad = 0;
+    for (std::size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+        const float* v[3];
+        for (int k = 0; k < 3; ++k) v[k] = &m.vertices[m.indices[i + k] * 11];
+        const Vec3 a{v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
+        const Vec3 b{v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
+        const Vec3 n = fuhgl::math::cross(a, b);
+        if (n.x * v[0][3] + n.y * v[0][4] + n.z * v[0][5] < -1e-5f) ++bad;
+    }
+    return bad;
+}
+
+void testHalfTimberedHouse() {
+    procedural::HalfTimberedParams p;
+    p.width = 8.f;
+    p.depth = 11.f;
+    p.crooked = 0.f;
+    p.seed = 5;
+    const auto straight = procedural::buildHalfTimberedHouse(p);
+    CHECK(straight.windowCount > 10);
+    CHECK_NEAR(straight.eaveHeight, 0.35f + 2.f * 2.7f, 1e-4);
+    CHECK(straight.ridgeHeight > straight.eaveHeight + 4.f); // steep
+    for (const auto* part : {&straight.walls, &straight.stone, &straight.roof, &straight.details, &straight.glass}) {
+        CHECK(part->vertexCount() > 0u);
+        CHECK(wrongWinding(*part) == 0);
+    }
+    CHECK(straight.details.indices.size() / 3 < 8000u);
+    // crooked: same parts, walls bend by centimetres to decimetres, the foot stays in place
+    p.crooked = 1.f;
+    const auto bent = procedural::buildHalfTimberedHouse(p);
+    CHECK(bent.walls.vertexCount() == straight.walls.vertexCount());
+    float most = 0.f, foot = 0.f;
+    for (std::size_t v = 0; v < bent.walls.vertexCount(); ++v) {
+        const float *a = &straight.walls.vertices[v * 11], *b = &bent.walls.vertices[v * 11];
+        const float moved = std::fabs(a[0] - b[0]) + std::fabs(a[1] - b[1]) + std::fabs(a[2] - b[2]);
+        most = std::max(most, moved);
+        if (a[1] <= 0.35f) foot = std::max(foot, moved);
+    }
+    CHECK(most > 0.1f && most < 1.5f);
+    CHECK(foot < 1e-4f);
+    CHECK(procedural::buildHalfTimberedHouse(p).walls.vertices == bent.walls.vertices); // deterministic
+    // a side shared with a neighbor has no windows
+    p.party[0] = p.party[1] = true;
+    const auto row = procedural::buildHalfTimberedHouse(p);
+    for (std::size_t v = 0; v < row.glass.vertexCount(); ++v) CHECK(std::fabs(row.glass.vertices[v * 11 + 3]) < 0.5f);
+    p.barn = true;
+    CHECK(procedural::buildHalfTimberedHouse(p).windowCount == 0);
+
+    // plots: a long block becomes a row, an L keeps its shape, nothing overlaps
+    const auto block = procedural::medievalPlots({{0.f, 0.f}, {40.f, 0.f}, {40.f, 11.f}, {0.f, 11.f}}, 3);
+    CHECK(block.size() >= 4u && block.size() <= 6u);
+    const std::vector<Vec2> ell = {{0.f, 0.f}, {24.f, 0.f}, {24.f, 9.f}, {9.f, 9.f}, {9.f, 24.f}, {0.f, 24.f}};
+    const auto wings = procedural::medievalPlots(ell, 3);
+    CHECK(wings.size() >= 3u);
+    float area = 0.f;
+    for (std::size_t i = 0; i < wings.size(); ++i) {
+        area += wings[i].width * wings[i].depth;
+        CHECK(!(wings[i].center.x > 9.5f && wings[i].center.y > 9.5f)); // not in the yard
+        for (std::size_t j = 0; j < wings.size(); ++j) CHECK(i == j || !wings[i].contains(wings[j].center));
+    }
+    CHECK(area > 0.85f * procedural::footprintSignedArea(ell) && area < 1.1f * procedural::footprintSignedArea(ell));
+    CHECK(procedural::medievalPlots({{0.f, 0.f}, {1.f, 0.f}, {2.f, 0.f}}, 1).empty());
+}
+
 void runGeoFeaturesTests() {
     testParse();
     testMappingAndClip();
@@ -496,4 +563,5 @@ void runGeoFeaturesTests() {
     testSnowline();
     testPavedFixedRoad();
     testFootprintBuilding();
+    testHalfTimberedHouse();
 }

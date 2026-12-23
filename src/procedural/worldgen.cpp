@@ -13,6 +13,7 @@
 #include <fuhglgraphics/procedural/geo_features.hpp>
 #include <fuhglgraphics/procedural/citygen.hpp>
 #include <fuhglgraphics/procedural/footprint_building.hpp>
+#include <fuhglgraphics/procedural/half_timbered.hpp>
 #include <fuhglgraphics/procedural/landmarks.hpp>
 
 #include <fuhglgraphics/procedural/plant.hpp>
@@ -790,7 +791,9 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 switch (static_cast<GeoLanduse>(w.landuse[static_cast<std::size_t>(i) + g * j])) {
                 case GeoLanduse::Rock: rock = std::max(rock, 0.9f); grass *= 0.1f; break;
                 case GeoLanduse::Glacier: snow = 1.f; grass = 0.f; break;
-                case GeoLanduse::Built: rock = std::max(rock, 0.25f); grass *= 0.55f; break;
+                case GeoLanduse::Built:
+                    if (p.era == Era::Medieval) break; // gardens and meadows between the houses, no sealed yards
+                    rock = std::max(rock, 0.25f); grass *= 0.55f; break;
                 case GeoLanduse::Farmland: sand = std::max(sand, 0.25f); break;
                 case GeoLanduse::Wetland: sand = std::max(sand, 0.3f); break;
                 default: break;
@@ -1430,7 +1433,8 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 const bool attached = std::any_of(party[ci].begin(), party[ci].end(), [](char c) { return c != 0; });
                 const float boxFill = area / (lenU * lenV);
                 const bool simpleHouse = !attached && boxFill >= 0.85f && area <= 220.f * upm * upm && floors <= 3 &&
-                                         gb.roofShape != "flat" && !p.geoFootprintBuildingsOnly;
+                                         gb.roofShape != "flat" && !p.geoFootprintBuildingsOnly &&
+                                         p.era != Era::Medieval;
                 if (!simpleHouse) {
                     const float fl = dmath::hypot(fx, fz);
                     GeoFootprint fp;
@@ -1690,6 +1694,176 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 }
         }
         for (auto& b : w.buildings) b.position.y = w.heightAt(b.position.x, b.position.z);
+        // no grass through the floor: trampled / paved ground inside the outline
+        const auto clearGround = [&](const std::vector<fuhgl::math::Vec2>& ring) {
+            float bx0 = 1e30f, bx1 = -1e30f, bz0 = 1e30f, bz1 = -1e30f;
+            for (const auto& v : ring) {
+                bx0 = std::min(bx0, v.x); bx1 = std::max(bx1, v.x);
+                bz0 = std::min(bz0, v.y); bz1 = std::max(bz1, v.y);
+            }
+            const Blocker inside = Blocker::polygon(ring);
+            const std::size_t i0 = gridIdxAt(bx0, bz0), i1 = gridIdxAt(bx1, bz1);
+            for (int j = static_cast<int>(i0 / g); j <= static_cast<int>(i1 / g); ++j)
+                for (int i = static_cast<int>(i0 % g); i <= static_cast<int>(i1 % g); ++i) {
+                    const auto xz = cellPos(i, j);
+                    if (inside.contains(xz.x, xz.y, 0.f))
+                        w.splatmap[(static_cast<std::size_t>(i) + g * j) * 4 + 0] = 0;
+                }
+        };
+        // Medieval worlds: today's outlines only say where houses stand. Every outline becomes a few
+        // narrow, crooked half-timbered houses, churches become a medieval church.
+        if (p.era == Era::Medieval && !geoFootprints.empty()) {
+            const float upm = geoUpm;
+            const auto isType = [](const GeoBuilding& gb, std::initializer_list<const char*> l) {
+                for (const char* t : l)
+                    if (gb.type == t) return true;
+                return false;
+            };
+            struct Lot { MedievalPlot plot; std::size_t footprint; }; // plot in meters, world axes
+            std::vector<Lot> lots;
+            for (std::size_t f = 0; f < geoFootprints.size(); ++f) {
+                if (isType(*geoFootprints[f].src, {"church", "cathedral", "chapel"})) continue;
+                std::vector<fuhgl::math::Vec2> ring;
+                for (const auto& v : geoFootprints[f].ring) ring.push_back(v * (1.f / upm));
+                for (const MedievalPlot& plot : medievalPlots(ring, geoFootprints[f].seed)) lots.push_back({plot, f});
+            }
+            std::size_t firstLot = 0;
+            for (std::size_t f = 0; f < geoFootprints.size(); ++f) {
+                const GeoFootprint& fp = geoFootprints[f];
+                clearGround(fp.ring);
+                Rng brng(fp.seed);
+                if (isType(*fp.src, {"church", "cathedral", "chapel"})) {
+                    const Obb2 ob = computeObb(fp.ring);
+                    const bool alongU = ob.halfU >= ob.halfV;
+                    const float size = std::clamp(2.f * std::max(ob.halfU, ob.halfV) / upm, 14.f, 34.f);
+                    const fuhgl::math::Vec2 axis = alongU ? ob.axisU : ob.axisV;
+                    const LandmarkMesh lm = makeChurch(size, fp.seed);
+                    PlacedMesh pm;
+                    pm.mesh = lm.walls;
+                    pm.roofMesh = lm.roof;
+                    pm.detailMesh = lm.details;
+                    pm.interiorMesh = lm.interior;
+                    pm.facade = static_cast<int>(FacadeMaterial::Stone);
+                    pm.roofMaterial = static_cast<int>(RoofMaterial::ClayTiles);
+                    // the landmark is plain coloured: give it the metric UVs and light tints the house materials expect
+                    const auto dress = [](fuhgl::render::MeshData& md, const fuhgl::math::Vec2& tile, const fuhgl::math::Vec3& tint) {
+                        for (std::size_t v = 0; v + 10 < md.vertices.size(); v += 11) {
+                            float* q = &md.vertices[v];
+                            const bool alongZ = std::fabs(q[3]) > std::fabs(q[5]), level = std::fabs(q[4]) > 0.9f;
+                            const float slope = std::max(0.35f, dmath::sqrt(std::max(0.f, 1.f - q[4] * q[4])));
+                            q[6] = tint.x; q[7] = tint.y; q[8] = tint.z;
+                            q[9] = (alongZ && !level ? q[2] : q[0]) / tile.x;
+                            q[10] = (level ? q[2] : q[1] / slope) / tile.y;
+                        }
+                    };
+                    dress(pm.mesh, facadeTileMeters(FacadeMaterial::Stone), {0.95f, 0.93f, 0.88f});
+                    dress(pm.roofMesh, roofTileMeters(RoofMaterial::ClayTiles), {0.86f, 0.84f, 0.80f});
+                    pm.position = {ob.center.x, w.heightAt(ob.center.x, ob.center.y), ob.center.y};
+                    pm.rotY = dmath::atan2(-axis.x, -axis.y);
+                    pm.scale = upm;
+                    w.buildings.push_back(std::move(pm));
+                    continue;
+                }
+                std::size_t endLot = firstLot;
+                while (endLot < lots.size() && lots[endLot].footprint == f) ++endLot;
+                fuhgl::math::Vec2 c{0.f, 0.f};
+                for (const auto& v : fp.ring) c = c + v;
+                c = c * (1.f / static_cast<float>(fp.ring.size()));
+                const float y0 = w.heightAt(c.x, c.y);
+                const float areaM = footprintSignedArea(fp.ring) / (upm * upm);
+                const bool barn = areaM < 38.f || isType(*fp.src, {"garage", "garages", "shed", "carport", "hut", "greenhouse", "kiosk", "toilets", "service"});
+                const float roofRoll = brng.nextf();
+                const RoofMaterial covering = barn ? (roofRoll < 0.6f ? RoofMaterial::WoodShingles : RoofMaterial::Thatch)
+                                              : roofRoll < 0.8f ? RoofMaterial::ClayTiles
+                                              : roofRoll < 0.92f ? RoofMaterial::WoodShingles : RoofMaterial::Thatch;
+                PlacedMesh houses, masonry; // one draw per material and outline, not per house
+                for (std::size_t l = firstLot; l < endLot; ++l) {
+                    const MedievalPlot& plot = lots[l].plot;
+                    const fuhgl::math::Vec2 ax = plot.axis, az{-plot.axis.y, plot.axis.x};
+                    HalfTimberedParams hp;
+                    hp.width = plot.width;
+                    hp.depth = plot.depth;
+                    hp.seed = fp.seed + static_cast<std::uint32_t>(l - firstLot) * 7919u;
+                    hp.barn = barn;
+                    hp.crooked = 1.4f;
+                    hp.roofMaterial = covering;
+                    const fuhgl::math::Vec2 out[4] = {ax, {-ax.x, -ax.y}, az, {-az.x, -az.y}};
+                    float bestFront = -1e30f;
+                    for (int side = 0; side < 4; ++side) {
+                        const float reach = (side < 2 ? plot.width : plot.depth) * 0.5f + 0.8f;
+                        const float span = side < 2 ? plot.depth : plot.width;
+                        const fuhgl::math::Vec2 t = side < 2 ? az : ax;
+                        int hits = 0;
+                        for (int k = -1; k <= 1; ++k) {
+                            const fuhgl::math::Vec2 q = plot.center + out[side] * reach + t * (span * 0.33f * k);
+                            for (std::size_t o = 0; o < lots.size(); ++o) {
+                                if (o == l) continue;
+                                const fuhgl::math::Vec2 e = lots[o].plot.center - q;
+                                if (std::fabs(e.x) > 30.f || std::fabs(e.y) > 30.f || !lots[o].plot.contains(q)) continue;
+                                ++hits;
+                                break;
+                            }
+                        }
+                        hp.party[side] = hits >= 2;
+                        const float facing = out[side].x * fp.front.x + out[side].y * fp.front.y - (hits >= 2 ? 10.f : 0.f);
+                        if (facing > bestFront) { bestFront = facing; hp.doorSide = hits >= 2 ? -1 : side; }
+                    }
+                    hp.groundMin = 1e30f;
+                    hp.groundMax = -1e30f;
+                    for (int corner = 0; corner < 5; ++corner) {
+                        const float sx = corner == 4 ? 0.f : (corner & 1) ? 0.5f : -0.5f, sz = corner == 4 ? 0.f : (corner & 2) ? 0.5f : -0.5f;
+                        const fuhgl::math::Vec2 q = (plot.center + ax * (plot.width * sx) + az * (plot.depth * sz)) * upm;
+                        const float dy = (w.heightAt(q.x, q.y) - y0) / upm;
+                        hp.groundMin = std::min(hp.groundMin, dy);
+                        hp.groundMax = std::max(hp.groundMax, dy);
+                    }
+                    const bool large = plot.width * plot.depth > 60.f;
+                    hp.floors = barn ? 1 : large ? (brng.nextf() < 0.3f ? 3 : 2) : (brng.nextf() < 0.35f ? 1 : 2);
+                    hp.floorHeight = 2.6f + 0.35f * brng.nextf();
+                    hp.roofPitchDeg = (barn ? 42.f : 49.f) + 8.f * brng.nextf();
+                    hp.jetty = 0.18f + 0.2f * brng.nextf();
+                    hp.stoneGround = brng.nextf() < 0.3f;
+                    // lime-washed panels, mostly white, some ochre, rose or grey
+                    static const fuhgl::math::Vec3 lime[8] = {
+                        {0.97f, 0.95f, 0.89f}, {0.96f, 0.93f, 0.85f}, {0.98f, 0.96f, 0.92f}, {0.95f, 0.91f, 0.80f},
+                        {0.97f, 0.94f, 0.87f}, {0.93f, 0.80f, 0.56f}, {0.92f, 0.76f, 0.64f}, {0.84f, 0.84f, 0.80f}};
+                    static const fuhgl::math::Vec3 wood[4] = {
+                        {0.23f, 0.14f, 0.085f}, {0.18f, 0.11f, 0.07f}, {0.29f, 0.17f, 0.10f}, {0.25f, 0.18f, 0.13f}};
+                    hp.wallTint = barn ? fuhgl::math::Vec3{0.62f, 0.50f, 0.40f} : lime[brng.next() % 8u];
+                    hp.timberColor = wood[brng.next() % 4u];
+                    hp.roofTint = fuhgl::math::Vec3{0.86f, 0.84f, 0.80f} * (0.82f + 0.3f * brng.nextf());
+                    HalfTimberedMesh hm = buildHalfTimberedHouse(hp);
+                    const fuhgl::math::Vec2 off = plot.center - c * (1.f / upm);
+                    const auto append = [&](fuhgl::render::MeshData& dst, fuhgl::render::MeshData& src) {
+                        for (std::size_t v = 0; v + 10 < src.vertices.size(); v += 11)
+                            for (std::size_t part = 0; part < 6; part += 3) { // position, then normal
+                                float* q = &src.vertices[v + part];
+                                const float x = q[0], z = q[2];
+                                q[0] = ax.x * x + az.x * z + (part == 0 ? off.x : 0.f);
+                                q[2] = ax.y * x + az.y * z + (part == 0 ? off.y : 0.f);
+                            }
+                        appendMeshData(dst, src);
+                    };
+                    append(houses.mesh, hm.walls);
+                    append(houses.roofMesh, hm.roof);
+                    append(houses.detailMesh, hm.details);
+                    append(houses.glassMesh, hm.glass);
+                    append(masonry.mesh, hm.stone);
+                }
+                firstLot = endLot;
+                if (houses.mesh.vertexCount() == 0) continue;
+                houses.roofType = static_cast<int>(RoofType::Gable);
+                houses.facade = static_cast<int>(barn ? FacadeMaterial::Wood : FacadeMaterial::Plaster);
+                houses.roofMaterial = static_cast<int>(covering);
+                masonry.facade = static_cast<int>(FacadeMaterial::Stone);
+                for (PlacedMesh* pm : {&houses, &masonry}) {
+                    pm->position = {c.x, y0, c.y};
+                    pm->scale = upm;
+                    w.buildings.push_back(std::move(*pm));
+                }
+            }
+            geoFootprints.clear();
+        }
         // geo footprint buildings on the final terrain (no pad: the plinth follows the slope)
         for (const GeoFootprint& fp : geoFootprints) {
             const float upm = geoUpm;
@@ -1779,20 +1953,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             pm.position = {c.x, y0, c.y};
             pm.scale = upm;
             w.buildings.push_back(std::move(pm));
-            // no grass through the floor: trampled / paved ground inside the outline
-            float bx0 = 1e30f, bx1 = -1e30f, bz0 = 1e30f, bz1 = -1e30f;
-            for (const auto& v : fp.ring) {
-                bx0 = std::min(bx0, v.x); bx1 = std::max(bx1, v.x);
-                bz0 = std::min(bz0, v.y); bz1 = std::max(bz1, v.y);
-            }
-            const Blocker inside = Blocker::polygon(fp.ring);
-            const std::size_t i0 = gridIdxAt(bx0, bz0), i1 = gridIdxAt(bx1, bz1);
-            for (int j = static_cast<int>(i0 / g); j <= static_cast<int>(i1 / g); ++j)
-                for (int i = static_cast<int>(i0 % g); i <= static_cast<int>(i1 % g); ++i) {
-                    const auto xz = cellPos(i, j);
-                    if (inside.contains(xz.x, xz.y, 0.f))
-                        w.splatmap[(static_cast<std::size_t>(i) + g * j) * 4 + 0] = 0;
-                }
+            clearGround(fp.ring);
         }
         for (auto& b : w.landmarks) b.position.y = w.heightAt(b.position.x, b.position.z) - 0.1f;
         // no grass under the city plates (the plate covers the terrain; grass would poke through)

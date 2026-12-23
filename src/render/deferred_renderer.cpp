@@ -3203,6 +3203,8 @@ void DeferredRenderer::drawComic(fuhgl::render::RenderGraph::PassContext& ctx) {
     drawFs(impl_->comicMat, [&](fuhgl::Program& p) {
         p.setUniform(p.uniformLocation("uGPbr"), 3);
         p.setUniform("uPlantInk", std::clamp(comicPlantInk, 0.f, 1.f));
+        p.setUniform("uInkFade", std::max(comicInkFade, 0.f));
+        p.setUniform(p.uniformLocation("uKeepHue"), comicKeepHue ? 1 : 0);
         p.setUniform(p.uniformLocation("uSrc"), 0);
         p.setUniform(p.uniformLocation("uGNormal"), 1);
         p.setUniform(p.uniformLocation("uGDepth"), 2);

@@ -10,6 +10,8 @@ uniform float uEdgeStrength;  // Sobel response scale
 uniform float uEdgeThreshold; // response above this starts an ink edge
 uniform float uSaturation;    // cel saturation boost (1 = unchanged)
 uniform float uPlantInk;      // ink left on thin materials (subsurface > 0), 1 = all
+uniform float uInkFade;       // distance where inner lines start to fade, 0 = off
+uniform int uKeepHue;         // 1: steps on the brightest channel, the hue stays
 uniform vec3 uRimColor;       // light along silhouettes facing the sun, (0,0,0) = off
 uniform vec2 uRimStep;        // uv step on screen towards the light
 uniform vec3 uInkColor;       // ink/outline color
@@ -30,6 +32,7 @@ float edgeResponse(vec2 uv) {
         vec3 nn = texture(uGNormal, uv + o).rgb * 2.0 - 1.0;
         normalEdge = max(normalEdge, length(nn - n0));
     }
+    if (uInkFade > 0.0) normalEdge *= mix(1.0, 0.2, smoothstep(uInkFade, uInkFade * 3.0, d0));
     return depthEdge * 0.6 + normalEdge * 0.5;
 }
 void main() {
@@ -37,6 +40,12 @@ void main() {
     if (uComicEnabled != 1) { FragColor = vec4(c, 1.0); return; }
     float levels = max(uLevels, 2.0);
     vec3 cel = floor(c * levels + 0.5) / levels; // posterize
+    if (uKeepHue == 1) {
+        float top = max(c.r, max(c.g, c.b));
+        // never down to black: the darkest step keeps half a level
+        cel = c * (max(floor(top * levels + 0.5), 0.5) / levels / max(top, 1e-4));
+        cel = mix(c, cel, smoothstep(0.0, 0.5 / levels, top));
+    }
     float lum = dot(cel, vec3(0.299, 0.587, 0.114));
     cel = clamp(mix(vec3(lum), cel, uSaturation), 0.0, 1.0); // cel saturation
     float edge = smoothstep(uEdgeThreshold, uEdgeThreshold * 2.5, edgeResponse(vUV) * uEdgeStrength);

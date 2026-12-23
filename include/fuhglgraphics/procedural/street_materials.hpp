@@ -25,6 +25,7 @@ enum class StreetSurface {
     BlockPavers,    ///< 20 x 10 cm concrete block pavers, running bond
     Gravel,         ///< loose rounded gravel / chippings
     GraniteCurb,    ///< granite curb stone, 1 m blocks (u along the curb)
+    Fieldstones,    ///< medieval paving: pale, hand-cut stones of 25 to 60 cm in wavy courses, wide joints
     Count
 };
 
