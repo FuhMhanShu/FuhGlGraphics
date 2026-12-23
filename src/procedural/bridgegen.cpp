@@ -717,8 +717,9 @@ void BridgeGenerator::blendShoreTerrain(std::vector<float>& heightmap, const Roa
     for (const RoadPath& path : net.paths) {
         for (const BridgeSpan& span : path.spans) {
             // The deck runs straight from shore to shore: ground that bulges through it (one bank
-            // higher than the other) is dug away under the whole width.
-            if (span.last > span.first && span.last < path.points.size() && span.span > 1e-3f) {
+            // higher than the other) is dug away under the whole width. Only for given roads (geo
+            // import, no sites): routed networks keep their terrain and with it the world hash.
+            if (path.fromSite < 0 && path.toSite < 0 && span.last > span.first && span.last < path.points.size() && span.span > 1e-3f) {
                 const float side = roadPathHalfWidth(p, path) + cell;
                 float along = 0.f;
                 for (std::size_t k = span.first; k < span.last; ++k) {

@@ -11,7 +11,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - `applyGeoWater()` keeps the ground under roads that run beside a river or up to a bridge. The
   carved bank no longer pulls them down, so bridge decks meet the road at its own height.
-- Bridges: ground that bulges through a sloped deck is dug away (`blendShoreTerrain()`).
+- Bridges of given (OSM) roads: ground that bulges through a sloped deck is dug away (`blendShoreTerrain()`).
 
 ### Added (comic look: rim light)
 
