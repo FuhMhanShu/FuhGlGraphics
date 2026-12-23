@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (license)
+
+- License changed from the FuhGlGraphics Source-Available License v1.0 to PolyForm Noncommercial 1.0.0: free for private, educational and other
+  noncommercial use, paid license for commercial use. Earlier revisions keep their license. See
+  [LICENSING.md](LICENSING.md).
+
 ### Fixed (rivers over bridge decks)
 
 - `applyGeoWater()`: a river sinks towards every OSM bridge until it runs at least 0.9 m below the deck.
