@@ -135,7 +135,7 @@ int main() {
         frame.effects.applyTo(renderer);
         for (int i = 0; i < 2; ++i)
             renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems,
-                            frame.lightProbes, &frame.decals);
+                            frame.lightProbes, &frame.decals, nullptr, nullptr, &frame.subsurface);
         fuhgl::gl::flush();
         renderer.output().bind();
         std::vector<unsigned char> px(static_cast<std::size_t>(W) * H * 4, 0);
@@ -145,6 +145,14 @@ int main() {
 
     const std::vector<unsigned char> pxOff = renderFrame(false);
     const std::vector<unsigned char> pxComic = renderFrame(true);
+
+    // comicPlantInk = 0: thin materials (subsurface > 0) keep their colour, no outlines around them
+    for (const char* name : {"crate1", "crate2"})
+        for (auto& child : scene.root().children())
+            if (child->name() == name) child->find<scene::MeshComponent>()->meshes.front().subsurface = 0.3f;
+    renderer.comicPlantInk = 0.f;
+    const std::vector<unsigned char> pxPlants = renderFrame(true);
+    renderer.comicPlantInk = 1.f;
 
     // --- custom pass: red tint chained after the tonemap ---
     fuhgl::render::Material tintMat;
@@ -206,6 +214,10 @@ int main() {
     }
     if (ink <= 0) { // posterized scene with box edges must produce near-black ink pixels
         std::fprintf(stderr, "gl_smoke_comic: FAIL (no ink pixels)\n");
+        ok = false;
+    }
+    if (inkCount(pxPlants) * 2 > ink) {
+        std::fprintf(stderr, "gl_smoke_comic: FAIL (comicPlantInk left %ld of %ld ink pixels)\n", inkCount(pxPlants), ink);
         ok = false;
     }
     if (diffTint < total / 10) { // the custom pass must visibly tint the frame
