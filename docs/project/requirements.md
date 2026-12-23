@@ -92,7 +92,7 @@ Game rules (including loot/encounters, physics and networking) stay outside FuhG
 | N4 | Build | CMake ≥ 3.20, static library fuhglgraphics, install + export for find_package(FuhGlGraphics); options FUHGLGRAPHICS_BUILD_TESTS / FUHGLGRAPHICS_ENABLE_HARDENING / FUHGLGRAPHICS_FUHGLCORE_DIR / FUHGLGRAPHICS_FUHGLCORE_GIT_TAG; plus qmake via FuhGlGraphics.pro |
 | N5 | Tests | mini test runner (no framework), labels unit + gl_context (headless EGL smoke); per feature: unit test + gl_smoke + tutorial en/de + CI screenshot + REQUIREMENTS/USER_GUIDE/README/CHANGELOG entries |
 | N6 | Documentation | README.md + README.de.md, docs/ with language picker, REQUIREMENTS / USER_GUIDE / DEVELOPMENT / Doxyfile, tutorials en+de, images/ |
-| N7 | Licensing | MIT repo; glTF royalty-free; no CC-BY assets vendored |
+| N7 | Licensing | PolyForm Noncommercial 1.0.0 (commercial use needs a paid license, see [LICENSING.md](../../LICENSING.md)); glTF royalty-free; no CC-BY assets vendored |
 
 ## 5. Platforms / GL baseline
 
