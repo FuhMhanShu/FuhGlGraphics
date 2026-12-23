@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (rivers over bridge decks)
+
+- `applyGeoWater()`: a river sinks towards every OSM bridge until it runs at least 0.9 m below the deck.
+- `generateWorld()` hands the roads to `applyGeoWater()`: the rules for roads beside rivers had no effect there.
+
 ### Added (medieval towns from OSM outlines)
 
 - `procedural/half_timbered.hpp`: `medievalPlots()` and `buildHalfTimberedHouse()`, crooked half-timbered

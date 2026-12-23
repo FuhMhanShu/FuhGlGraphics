@@ -490,6 +490,28 @@ void testFootprintBuilding() {
     CHECK(procedural::buildFootprintBuilding(bad2).walls.vertexCount() == 0u);
 }
 
+/// Flat land hardly higher than its river: the bridge still needs room above the water.
+void testBridgeAboveRiver() {
+    auto hm = valleyDem();
+    for (int y = 0; y < 129; ++y)
+        for (int x = 0; x < 129; ++x) hm->meters[static_cast<std::size_t>(x) + 129u * y] = 800.f - 0.004f * (4.f * y);
+    auto f = std::make_shared<procedural::GeoFeatures>();
+    CHECK(procedural::parseGeoFeatures(kFeatures, *f));
+    const procedural::GeneratedWorld w = procedural::generateWorld(geoParams(hm, f));
+    int above = 0;
+    for (std::size_t b = 0; b < w.bridges.vertexCount(); ++b) {
+        const float* deck = &w.bridges.vertices[b * 11];
+        if (deck[4] < 0.9f) continue; // upper sides only
+        for (const auto& river : w.geoRivers)
+            for (const auto& point : river.path) {
+                if (std::hypot(point.pos.x - deck[0], point.pos.z - deck[2]) > 6.f) continue;
+                CHECK(deck[1] > point.pos.y + 0.5f);
+                ++above;
+            }
+    }
+    CHECK(above > 0);
+}
+
 // Triangles whose winding disagrees with their normal.
 int wrongWinding(const fuhgl::render::MeshData& m) {
     int bad = 0;
@@ -560,6 +582,7 @@ void runGeoFeaturesTests() {
     testParse();
     testMappingAndClip();
     testGeoWorld();
+    testBridgeAboveRiver();
     testSnowline();
     testPavedFixedRoad();
     testFootprintBuilding();
