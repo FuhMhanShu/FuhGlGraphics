@@ -658,6 +658,12 @@ public:
     /// Ink left on and around thin materials (subsurface > 0: leaves, grass), 0..1. 1 = like
     /// everything else; lower keeps meadows and tree crowns from turning black.
     float comicPlantInk = 1.f;
+    /// Distance in world units from which inner lines (creases, beams, window bars) fade; from three
+    /// times that on a fifth is left. Silhouettes keep their outline. 0 = off.
+    float comicInkFade = 0.f;
+    /// true: the colour steps follow the brightest channel, so shaded colours keep their hue;
+    /// false: every channel gets its own steps (harsher, colours shift).
+    bool comicKeepHue = false;
     /// Rim light of the comic look: silhouettes facing SceneView::sunDirection get this colour
     /// (added after the cel steps). (0,0,0) = off.
     fuhgl::math::Vec3 comicRimColor{0.f, 0.f, 0.f};

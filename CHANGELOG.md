@@ -7,6 +7,15 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (medieval towns from OSM outlines)
+
+- `procedural/half_timbered.hpp`: `medievalPlots()` and `buildHalfTimberedHouse()`, crooked half-timbered
+  houses with real beams. Geo worlds with `Era::Medieval` use them for all OSM buildings, churches become
+  `makeChurch()`. Modern and generated worlds stay unchanged.
+- Comic look: `DeferredRenderer::comicInkFade` (inner lines fade with distance, so half-timbered walls do
+  not turn black) and `comicKeepHue` (steps without colour shift). Both off by default.
+- `StreetSurface::Fieldstones`: pale medieval paving. Paved streets of medieval worlds get wandering edges.
+
 ### Changed (geo import: roads beside rivers)
 
 - `applyGeoWater()` keeps the ground under roads that run beside a river or up to a bridge. The
