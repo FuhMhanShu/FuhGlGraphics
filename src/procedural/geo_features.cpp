@@ -535,15 +535,42 @@ void applyGeoWater(const GeoFeatures& f, const ImportedHeightmap& hm, float unit
         std::vector<const water::River*> ptrs;
         for (const auto& r : w.geoRivers) ptrs.push_back(&r);
         const water::RiverCarver carver(ptrs, std::max(4.f, 2.f * cell));
+        // A road beside the river or up to a bridge keeps its height, like on a quay wall: the
+        // sloped bank would pull it down and leave the bridge head in a ditch.
+        constexpr float kQuayBlend = 2.f;
+        std::vector<float> quay(n, 0.f); // 1 = keep the ground, 0 = carve
+        for (const GeoLine& road : f.roads) {
+            if (road.bridge || skipGeoRoad(road)) continue;
+            const float keep = 0.5f * std::max(1.f, geoRoadWidthMeters(road) * m) + 0.5f * m + 0.5f * cell;
+            const float reach = keep + kQuayBlend * m;
+            const std::vector<Vec2> line = toWorld(road.points);
+            for (std::size_t k = 0; k + 1 < line.size(); ++k) {
+                const Vec2 a = line[k], b = line[k + 1];
+                const float dx = b.x - a.x, dz = b.y - a.y, len2 = std::max(1e-6f, dx * dx + dz * dz);
+                const auto toCell = [&](float v) { return static_cast<int>(std::floor(std::min(half, std::max(-half, v)) / cell + half / cell)); };
+                const int i0 = std::max(0, toCell(std::min(a.x, b.x) - reach)), i1 = std::min(g - 1, toCell(std::max(a.x, b.x) + reach) + 1);
+                const int j0 = std::max(0, toCell(std::min(a.y, b.y) - reach)), j1 = std::min(g - 1, toCell(std::max(a.y, b.y) + reach) + 1);
+                for (int j = j0; j <= j1; ++j)
+                    for (int i = i0; i <= i1; ++i) {
+                        const Vec2 c = cellPos(i, j);
+                        const float t = std::min(1.f, std::max(0.f, ((c.x - a.x) * dx + (c.y - a.y) * dz) / len2));
+                        const float d = std::hypot(c.x - a.x - dx * t, c.y - a.y - dz * t);
+                        float& q = quay[static_cast<std::size_t>(i) + static_cast<std::size_t>(g) * j];
+                        q = std::max(q, 1.f - smoothstep(keep, reach, d));
+                    }
+            }
+        }
         for (int j = 0; j < g; ++j)
             for (int i = 0; i < g; ++i) {
                 const std::size_t idx = static_cast<std::size_t>(i) + static_cast<std::size_t>(g) * j;
                 if (lakeMask[idx]) continue; // the basin stays (no levee at a river mouth)
                 const Vec2 c = cellPos(i, j);
                 const float h = w.heightmap[idx] * hs;
-                w.heightmap[idx] = carver.carve(c.x, c.y, h) / hs;
+                const float carved = carver.carve(c.x, c.y, h);
                 float surf = 0.f;
-                if (carver.waterAt(c.x, c.y, &surf)) {
+                const bool wet = carver.waterAt(c.x, c.y, &surf);
+                w.heightmap[idx] = (wet ? carved : carved + (h - carved) * quay[idx]) / hs;
+                if (wet) {
                     w.waterMask[idx] = 1;
                     w.flowmap[idx] = 1.f;
                 }
