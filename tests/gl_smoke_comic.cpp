@@ -146,6 +146,11 @@ int main() {
     const std::vector<unsigned char> pxOff = renderFrame(false);
     const std::vector<unsigned char> pxComic = renderFrame(true);
 
+    // rim light: only silhouettes change, and only when a colour is set
+    renderer.comicRimColor = {1.f, 0.6f, 0.2f};
+    const std::vector<unsigned char> pxRim = renderFrame(true);
+    renderer.comicRimColor = {0.f, 0.f, 0.f};
+
     // comicPlantInk = 0: thin materials (subsurface > 0) keep their colour, no outlines around them
     for (const char* name : {"crate1", "crate2"})
         for (auto& child : scene.root().children())
@@ -214,6 +219,12 @@ int main() {
     }
     if (ink <= 0) { // posterized scene with box edges must produce near-black ink pixels
         std::fprintf(stderr, "gl_smoke_comic: FAIL (no ink pixels)\n");
+        ok = false;
+    }
+    long rimPixels = 0;
+    for (std::size_t i = 0; i + 2 < pxRim.size(); i += 4) rimPixels += int(pxRim[i]) > int(pxComic[i]) + 25;
+    if (rimPixels < 20 || rimPixels > total / 5) {
+        std::fprintf(stderr, "gl_smoke_comic: FAIL (rim light on %ld of %ld pixels)\n", rimPixels, total);
         ok = false;
     }
     if (inkCount(pxPlants) * 2 > ink) {

@@ -658,6 +658,10 @@ public:
     /// Ink left on and around thin materials (subsurface > 0: leaves, grass), 0..1. 1 = like
     /// everything else; lower keeps meadows and tree crowns from turning black.
     float comicPlantInk = 1.f;
+    /// Rim light of the comic look: silhouettes facing SceneView::sunDirection get this colour
+    /// (added after the cel steps). (0,0,0) = off.
+    fuhgl::math::Vec3 comicRimColor{0.f, 0.f, 0.f};
+    float comicRimWidth = 2.f; ///< width of the rim in pixels of the internal resolution
     float comicSaturation = 1.35f;    ///< cel color saturation boost (1 = unchanged)
     fuhgl::math::Vec3 comicInkColor{0.04f, 0.03f, 0.05f}; ///< ink/outline color
 

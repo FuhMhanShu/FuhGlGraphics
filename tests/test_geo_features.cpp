@@ -232,6 +232,16 @@ void testGeoWorld() {
     bool bridgeOverRiver = false;
     for (std::size_t i = 0; i < w.bridgeMask.size(); ++i) bridgeOverRiver = bridgeOverRiver || (w.bridgeMask[i] && w.waterMask[i]);
     CHECK(bridgeOverRiver);
+    // nothing of the ground bulges through the deck (heads excluded)
+    for (int k = 2; k <= 8; ++k) {
+        const Vec2 c = procedural::importedPixelToWorld(*hm, 512.f, {57.f + 1.4f * static_cast<float>(k), 50.f});
+        float deck = -1e9f;
+        for (std::size_t v = 0; v < w.bridges.vertexCount(); ++v) {
+            const float* b = &w.bridges.vertices[v * 11];
+            if (b[4] > 0.7f && std::hypot(b[0] - c.x, b[2] - c.y) < 5.f) deck = std::max(deck, b[1]);
+        }
+        CHECK(deck > -1e8f && w.heightAt(c.x, c.y) < deck);
+    }
 
     // buildings: house + L-shape placed (the shed in the river and the tiny kiosk skipped),
     // the house's front door faces the road to its south (+z: rotY ~ 0), it stands on the ground

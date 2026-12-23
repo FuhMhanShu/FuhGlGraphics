@@ -3212,6 +3212,23 @@ void DeferredRenderer::drawComic(fuhgl::render::RenderGraph::PassContext& ctx) {
         p.setUniform("uEdgeThreshold", comicEdgeThreshold);
         p.setUniform("uSaturation", comicSaturation);
         p.setUniform("uInkColor", comicInkColor);
+        fuhgl::math::Vec3 rim{0.f, 0.f, 0.f};
+        fuhgl::math::Vec2 rimStep{0.f, 0.f};
+        if (curScene_ && curScene_->camera && comicRimWidth > 0.f) {
+            // Direction of the light on screen; none when it stands behind the viewer's axis.
+            const auto view = curScene_->camera->view();
+            const auto& l = curScene_->sunDirection;
+            const float x = view(0, 0) * l.x + view(0, 1) * l.y + view(0, 2) * l.z;
+            const float y = view(1, 0) * l.x + view(1, 1) * l.y + view(1, 2) * l.z;
+            const float len = std::sqrt(x * x + y * y);
+            if (len > 0.05f) {
+                rim = comicRimColor;
+                rimStep = {x / len * comicRimWidth / std::max(1.f, static_cast<float>(internalWidth_)),
+                           y / len * comicRimWidth / std::max(1.f, static_cast<float>(internalHeight_))};
+            }
+        }
+        p.setUniform("uRimColor", rim);
+        p.setUniform("uRimStep", rimStep);
         p.setUniform("uTexelG", fuhgl::math::Vec2(internalWidth_ > 0 ? 1.f / static_cast<float>(internalWidth_) : 1.f,
                                                   internalHeight_ > 0 ? 1.f / static_cast<float>(internalHeight_) : 1.f));
         if (curScene_ && curScene_->camera) {

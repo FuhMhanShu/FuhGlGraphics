@@ -716,6 +716,36 @@ void BridgeGenerator::blendShoreTerrain(std::vector<float>& heightmap, const Roa
     const int cr = static_cast<int>(std::ceil(blend / cell)) + 1;
     for (const RoadPath& path : net.paths) {
         for (const BridgeSpan& span : path.spans) {
+            // The deck runs straight from shore to shore: ground that bulges through it (one bank
+            // higher than the other) is dug away under the whole width. Only for given roads (geo
+            // import, no sites): routed networks keep their terrain and with it the world hash.
+            if (path.fromSite < 0 && path.toSite < 0 && span.last > span.first && span.last < path.points.size() && span.span > 1e-3f) {
+                const float side = roadPathHalfWidth(p, path) + cell;
+                float along = 0.f;
+                for (std::size_t k = span.first; k < span.last; ++k) {
+                    const Vec3 &q = path.points[k], &r = path.points[k + 1];
+                    const float dx = r.x - q.x, dz = r.z - q.z, len = dmath::hypot(dx, dz);
+                    if (len < 1e-4f) continue;
+                    const auto grid = [&](float v, float size, int count) { return clamp01(v / size + 0.5f) * (count - 1); };
+                    const int x0 = std::max(1, static_cast<int>(grid(std::min(q.x, r.x) - side, net.sizeX, gw)));
+                    const int x1 = std::min(gw - 2, static_cast<int>(grid(std::max(q.x, r.x) + side, net.sizeX, gw)) + 1);
+                    const int z0 = std::max(1, static_cast<int>(grid(std::min(q.z, r.z) - side, net.sizeZ, gh)));
+                    const int z1 = std::min(gh - 2, static_cast<int>(grid(std::max(q.z, r.z) + side, net.sizeZ, gh)) + 1);
+                    for (int z = z0; z <= z1; ++z)
+                        for (int x = x0; x <= x1; ++x) {
+                            const float wx = (static_cast<float>(x) / (gw - 1) - 0.5f) * net.sizeX - q.x;
+                            const float wz = (static_cast<float>(z) / (gh - 1) - 0.5f) * net.sizeZ - q.z;
+                            const float t = (wx * dx + wz * dz) / (len * len);
+                            if (t < 0.f || t > 1.f || std::fabs(wx * dz - wz * dx) / len > side) continue;
+                            const float s = along + t * len;
+                            if (s < 0.5f * cell || s > span.span - 0.5f * cell) continue; // the heads keep their ground
+                            float& h = heightmap[static_cast<std::size_t>(x) + static_cast<std::size_t>(gw) * z];
+                            const float deck = deckHeightAt(span, s / span.span) * roadNorm;
+                            if (h > deck - 0.05f * roadNorm) h = clamp01(deck - (p.bridges.slabThickness + 0.1f) * roadNorm);
+                        }
+                    along += len;
+                }
+            }
             for (int end = 0; end < 2; ++end) {
                 const Vec3& a = end == 0 ? span.anchorA : span.anchorB;
                 const float endDeck = !span.sloped ? span.deckY : (end == 0 ? span.deckA : span.deckB);

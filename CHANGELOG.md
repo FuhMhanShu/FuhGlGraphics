@@ -7,6 +7,17 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (geo import: roads beside rivers)
+
+- `applyGeoWater()` keeps the ground under roads that run beside a river or up to a bridge. The
+  carved bank no longer pulls them down, so bridge decks meet the road at its own height.
+- Bridges of given (OSM) roads: ground that bulges through a sloped deck is dug away (`blendShoreTerrain()`).
+
+### Added (comic look: rim light)
+
+- `DeferredRenderer::comicRimColor` / `comicRimWidth` (default off): light along silhouettes that
+  face the sun, in screen space.
+
 ### Added (comic look on vegetation)
 
 - `DeferredRenderer::comicPlantInk` (default 1 = unchanged): less ink on and around thin materials

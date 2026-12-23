@@ -10,6 +10,8 @@ uniform float uEdgeStrength;  // Sobel response scale
 uniform float uEdgeThreshold; // response above this starts an ink edge
 uniform float uSaturation;    // cel saturation boost (1 = unchanged)
 uniform float uPlantInk;      // ink left on thin materials (subsurface > 0), 1 = all
+uniform vec3 uRimColor;       // light along silhouettes facing the sun, (0,0,0) = off
+uniform vec2 uRimStep;        // uv step on screen towards the light
 uniform vec3 uInkColor;       // ink/outline color
 uniform vec2 uTexelG;         // 1 / internal G-buffer size
 uniform float uZNear, uZFar;
@@ -47,6 +49,15 @@ void main() {
             thin = max(thin, texture(uGPbr, vUV + o).a);
         }
         edge *= mix(1.0, uPlantInk, step(0.02, thin));
+    }
+    if (dot(uRimColor, uRimColor) > 0.0) {
+        // Screen-space rim light: towards the light the scene falls away behind this surface.
+        float near = linearize(texture(uGDepth, vUV).r);
+        float behind = linearize(texture(uGDepth, vUV + uRimStep).r);
+        float rim = smoothstep(0.015, 0.05, (behind - near) / max(near, 1.0));
+        rim *= step(near, uZFar * 0.9) * (1.0 - step(0.02, texture(uGPbr, vUV).a) * 0.6);
+        cel = min(cel + uRimColor * rim * (0.35 + 0.65 * lum), vec3(1.0));
+        edge *= 1.0 - 0.7 * rim;
     }
     FragColor = vec4(mix(cel, uInkColor, edge), 1.0);
 }
