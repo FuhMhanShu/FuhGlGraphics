@@ -486,6 +486,29 @@ void applyGeoWater(const GeoFeatures& f, const ImportedHeightmap& hm, float unit
         for (const auto& piece : clipPolylineToSquare(toWorld(rv.points), half - cell)) {
             const std::vector<Vec2> pts = resample(piece, step);
             if (pts.size() < 2) continue;
+            // Room below the bridges: the measured ground is hardly higher than the water, so a deck
+            // would lie on it. The river sinks towards a bridge with a gentle slope.
+            constexpr float kBridgeRoom = 0.9f, kApproachSlope = 0.02f;
+            std::vector<float> ceiling(pts.size(), 1e30f);
+            for (const GeoLine& road : f.roads) {
+                if (!road.bridge || skipGeoRoad(road) || road.points.size() < 2) continue;
+                const std::vector<Vec2> line = toWorld(road.points);
+                const auto inside = [&](const Vec2& q) { return std::fabs(q.x) <= half && std::fabs(q.y) <= half; };
+                if (!inside(line.front()) || !inside(line.back())) continue;
+                const float deck = std::min(w.heightAt(line.front().x, line.front().y), w.heightAt(line.back().x, line.back().y));
+                const float near = 0.5f * std::max(1.f, geoRoadWidthMeters(road) * m) + step;
+                for (std::size_t i = 0; i < pts.size(); ++i)
+                    for (std::size_t k = 0; k + 1 < line.size(); ++k) {
+                        const Vec2 a = line[k], b = line[k + 1];
+                        const float dx = b.x - a.x, dz = b.y - a.y;
+                        const float t = std::min(1.f, std::max(0.f, ((pts[i].x - a.x) * dx + (pts[i].y - a.y) * dz) /
+                                                                        std::max(1e-6f, dx * dx + dz * dz)));
+                        if (std::hypot(pts[i].x - a.x - dx * t, pts[i].y - a.y - dz * t) <= near)
+                            ceiling[i] = std::min(ceiling[i], deck - kBridgeRoom * m);
+                    }
+            }
+            for (std::size_t i = pts.size() - 1; i-- > 0;)
+                ceiling[i] = std::min(ceiling[i], ceiling[i + 1] + kApproachSlope * std::hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y));
             water::River river;
             float surface = 0.f, dist = 0.f;
             for (std::size_t i = 0; i < pts.size(); ++i) {
@@ -496,7 +519,7 @@ void applyGeoWater(const GeoFeatures& f, const ImportedHeightmap& hm, float unit
                     break; // the river ends in a lake
                 const float terrain = w.heightAt(p.x, p.y);
                 if (i > 0) dist += std::hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y);
-                const float target = terrain - bankDrop;
+                const float target = std::min(terrain - bankDrop, ceiling[i]);
                 surface = i == 0 ? target
                                  : std::min(surface - minSlope * std::hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y), target);
                 water::RiverPoint rp;

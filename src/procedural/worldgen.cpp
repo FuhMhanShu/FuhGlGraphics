@@ -718,6 +718,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         GeoFeatures water;
         if (p.geoRivers) water.rivers = p.geoFeatures->rivers;
         if (p.geoLakes) water.lakes = p.geoFeatures->lakes;
+        if (p.geoRoads) water.roads = p.geoFeatures->roads; // quays and room below bridges
         applyGeoWater(water, *p.importedTerrain, importFit->unitsPerMeter, w);
     }
     if (importFit && p.geoFeatures && p.importedTerrain && p.geoLanduse && !p.geoFeatures->landuse.empty())
