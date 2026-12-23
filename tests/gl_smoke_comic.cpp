@@ -128,11 +128,13 @@ int main() {
     renderer.setEffectEnabled(render::Effect::Taa, false);
     scene.root().effects.enable(render::Effect::Tonemap);
 
+    float edgeThreshold = 0.f; // 0 = default; the scene's effect parameters overwrite the renderer's
     auto renderFrame = [&](bool comic) {
         scene::FrameData frame;
         scene.fillFrame(frame, nullptr, W, H);
         if (comic) frame.effects.enable(render::Effect::ComicLook);
         frame.effects.applyTo(renderer);
+        if (edgeThreshold > 0.f) renderer.comicEdgeThreshold = edgeThreshold;
         for (int i = 0; i < 2; ++i)
             renderer.render(frame.view, &frame.materialIds, &frame.castShadow, &frame.particleSystems,
                             frame.lightProbes, &frame.decals, nullptr, nullptr, &frame.subsurface);
@@ -158,6 +160,17 @@ int main() {
     renderer.comicPlantInk = 0.f;
     const std::vector<unsigned char> pxPlants = renderFrame(true);
     renderer.comicPlantInk = 1.f;
+
+    // comicInkFade: far inner lines go, silhouettes stay. comicKeepHue: other steps, same outlines.
+    edgeThreshold = 0.3f; // a faded crease still counts at the sensitive default
+    const std::vector<unsigned char> pxLines = renderFrame(true);
+    renderer.comicInkFade = 0.01f;
+    const std::vector<unsigned char> pxFade = renderFrame(true);
+    renderer.comicInkFade = 0.f;
+    edgeThreshold = 0.f;
+    renderer.comicKeepHue = true;
+    const std::vector<unsigned char> pxHue = renderFrame(true);
+    renderer.comicKeepHue = false;
 
     // --- custom pass: red tint chained after the tonemap ---
     fuhgl::render::Material tintMat;
@@ -229,6 +242,20 @@ int main() {
     }
     if (inkCount(pxPlants) * 2 > ink) {
         std::fprintf(stderr, "gl_smoke_comic: FAIL (comicPlantInk left %ld of %ld ink pixels)\n", inkCount(pxPlants), ink);
+        ok = false;
+    }
+    long lighter = 0, darker = 0; // without its line a pixel shows the surface again
+    for (std::size_t i = 0; i + 2 < pxFade.size(); i += 4) {
+        const int change = int(pxFade[i]) + pxFade[i + 1] + pxFade[i + 2] - pxLines[i] - pxLines[i + 1] - pxLines[i + 2];
+        lighter += change > 40;
+        darker += change < -40;
+    }
+    if (lighter < 50 || darker > 0) {
+        std::fprintf(stderr, "gl_smoke_comic: FAIL (comicInkFade: %ld pixels lighter, %ld darker)\n", lighter, darker);
+        ok = false;
+    }
+    if (pxHue == pxComic || inkCount(pxHue) == 0) {
+        std::fprintf(stderr, "gl_smoke_comic: FAIL (comicKeepHue changed nothing or lost the ink)\n");
         ok = false;
     }
     if (diffTint < total / 10) { // the custom pass must visibly tint the frame

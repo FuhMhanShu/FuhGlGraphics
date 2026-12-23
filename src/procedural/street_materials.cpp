@@ -23,6 +23,7 @@ const char* streetSurfaceName(StreetSurface s) {
         case StreetSurface::BlockPavers: return "block_pavers";
         case StreetSurface::Gravel: return "gravel";
         case StreetSurface::GraniteCurb: return "granite_curb";
+        case StreetSurface::Fieldstones: return "fieldstones";
         default: return nullptr;
     }
 }
@@ -35,6 +36,7 @@ fuhgl::math::Vec2 streetTileMeters(StreetSurface s) {
         case StreetSurface::BlockPavers: return {0.8f, 0.8f};   // 4 x 8 pavers of 20 x 10 cm
         case StreetSurface::Gravel: return {1.0f, 1.0f};
         case StreetSurface::GraniteCurb: return {1.0f, 0.5f};   // one 1 m curb block per tile
+        case StreetSurface::Fieldstones: return {3.0f, 3.0f};   // 8 courses of about 37 cm
         default: return {1.f, 1.f};
     }
 }
@@ -199,6 +201,38 @@ Texel curb(float u, float v, unsigned seed) {
     return t;
 }
 
+// --- medieval paving: hand-cut stones in wavy courses -----------------------------------------
+Texel fieldstones(float u, float v, unsigned seed) {
+    const int rows = 8, columns = 7;
+    // wavy courses and crooked joints: bend the lattice with periodic noise
+    const float y = v * rows + 0.7f * (pnoise(u, v, 4, 701u + seed) - 0.5f) + 0.25f * (pnoise(u, v, 14, 702u + seed) - 0.5f);
+    const int cy = static_cast<int>(std::floor(y)), ry = ((cy % rows) + rows) % rows;
+    const float x = u * columns + hashf(ry, 0, 703u + seed) + 0.3f * (pnoise(u, v, 12, 704u + seed) - 0.5f);
+    // joints move per stone, so widths differ
+    const auto joint = [&](int i) { return i + 0.5f * (hashf(((i % columns) + columns) % columns, ry, 705u + seed) - 0.5f); };
+    int cx = static_cast<int>(std::floor(x));
+    if (x < joint(cx)) --cx;
+    else if (x >= joint(cx + 1)) ++cx;
+    const int rx = ((cx % columns) + columns) % columns;
+    const float left = joint(cx), width = joint(cx + 1) - left;
+    // distance to the nearest joint in courses, with rounded corners
+    const float dx = std::min(x - left, left + width - x) * (static_cast<float>(rows) / columns), dy = std::min(y - cy, cy + 1.f - y);
+    const float r = 0.2f, qx = std::max(0.f, r - dx), qy = std::max(0.f, r - dy);
+    const float inside = std::min({dx, dy, r - std::sqrt(qx * qx + qy * qy)});
+    const float face = smooth(0.035f, 0.085f, inside), dome = smooth(0.05f, 0.4f, inside);
+    const float tone = hashf(rx, ry, 706u + seed), kind = hashf(rx, ry, 707u + seed);
+    Vec3 c = mixc(Vec3{0.60f, 0.58f, 0.52f}, Vec3{0.80f, 0.78f, 0.71f}, tone);
+    if (kind > 0.85f) c = mixc(Vec3{0.62f, 0.54f, 0.43f}, Vec3{0.74f, 0.65f, 0.53f}, tone);
+    else if (kind < 0.15f) c = mixc(Vec3{0.50f, 0.52f, 0.53f}, Vec3{0.62f, 0.64f, 0.64f}, tone);
+    c = c * (0.9f + 0.12f * pfbm(u, v, 24, 3, 708u + seed)) * (0.94f + 0.08f * dome);
+    const float moss = smooth(0.5f, 0.66f, pfbm(u, v, 5, 3, 709u + seed));
+    const Vec3 gap = mixc(Vec3{0.24f, 0.21f, 0.17f}, Vec3{0.23f, 0.29f, 0.12f}, moss);
+    Texel t;
+    t.c = mixc(gap, c, face);
+    t.h = 0.08f + 0.92f * face * (0.75f + 0.25f * dome);
+    return t;
+}
+
 } // namespace
 
 MaterialTextureSet makeStreetTextures(StreetSurface s, int size, unsigned seed) {
@@ -216,6 +250,8 @@ MaterialTextureSet makeStreetTextures(StreetSurface s, int size, unsigned seed) 
             return bake(size, tile, 0.02f, 0.9f, 8.f, [&](float u, float v) { return gravel(u, v, seed); });
         case StreetSurface::GraniteCurb:
             return bake(size, tile, 0.006f, 0.7f, 5.f, [&](float u, float v) { return curb(u, v, seed); });
+        case StreetSurface::Fieldstones:
+            return bake(size, tile, 0.03f, 0.75f, 9.f, [&](float u, float v) { return fieldstones(u, v, seed); });
         default: break;
     }
     return bake(size, tile, 0.f, 0.8f, 1.f, [](float, float) { return Texel{}; });

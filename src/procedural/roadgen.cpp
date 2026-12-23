@@ -956,11 +956,19 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                 // highway shoulders (beyond the carriageway): gravel
                 if (path.cls == RoadClass::Highway && std::fabs(cc.t) > p.highwayWidth * 0.5f / hw + 1e-3f && !cc.skirt)
                     col = {0.36f, 0.34f, 0.30f};
-                const float off = cc.t * hw;
+                float off = cc.t * hw;
+                const bool oldStreet = p.era == Era::Medieval && path.paved && path.cls != RoadClass::Highway;
+                if (oldStreet) {
+                    // hand-laid street: the edge wanders, only inwards, so it stays on its bench
+                    const float side = cc.t < 0.f ? 17.f : 91.f, wander = std::min(0.9f, hw * 0.3f);
+                    const float ex = sta.c.x + side, ez = sta.c.z - side;
+                    off *= 1.f - std::fabs(cc.t) * wander / hw * (0.65f * roadNoise(ex * 0.3f, ez * 0.3f, 0x3Bu) + 0.35f * roadNoise(ex * 1.4f, ez * 1.4f, 0x3Cu));
+                }
                 const float px = sta.c.x + nx * off, pz = sta.c.z + nz * off;
                 // wear: low-frequency patches + fine grain (deterministic in world space)
                 const float n = roadNoise(px * 0.45f, pz * 0.45f, 0x51u) * 0.6f + roadNoise(px * 2.3f, pz * 2.3f, 0x77u) * 0.4f;
                 col = col * (0.86f + 0.28f * n);
+                if (oldStreet && std::fabs(cc.t) > 0.999f) col = col * 0.6f; // dirty gutter
                 float y;
                 if (cc.skirt) {
                     const float edgeY = heightConservative(in, px, pz) + lift;
