@@ -164,7 +164,7 @@ OSM buildings come in two kinds:
     sheds, stone and steep slate roofs for churches; roofs in slate or clay tiles.
 
 In **medieval worlds** (`p.era = Era::Medieval`) today's outlines only say where houses stand.
-`medievalPlots()` cuts each one into narrow plots of about 7 to 11 m, and `buildHalfTimberedHouse()`
+`medievalPlots()` cuts each one into narrow plots of about 6 to 11 m, and `buildHalfTimberedHouse()`
 (`procedural/half_timbered.hpp`) puts a house on each: steep gable roof, jettied storeys, real beams,
 stone plinth, dormers and chimney. One smooth warp bends walls, beams, windows and roof together
 (`HalfTimberedParams::crooked`), so no wall is quite straight. Churches become `makeChurch()`, garages and

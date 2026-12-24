@@ -7,6 +7,16 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (shadows of several lamps)
+
+- `DeferredRenderer::enableLampShadows(lamps, mapSize)`: the point lights nearest to `lampShadowFocus` cast
+  shadows, up to 8 at once. Only `lampShadowUpdates` of them are drawn again per frame. Off by default.
+- `InstanceBatch::selectShadowCastersNear()`: only the instances within reach of a lamp are drawn.
+
+### Changed (medieval houses)
+
+- `medievalPlots()` cuts wide outlines more often, so no single house gets a roof as high as a church.
+
 ### Changed (license)
 
 - License changed from the FuhGlGraphics Source-Available License v1.0 to PolyForm Noncommercial 1.0.0: free for private, educational and other

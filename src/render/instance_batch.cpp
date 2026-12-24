@@ -364,6 +364,21 @@ void InstanceBatch::cullShadowSpheres(const fuhgl::math::Mat4& viewProj, const f
 void InstanceBatch::cullShadowCasters(const fuhgl::math::Mat4& viewProj, const fuhgl::math::Vec3& lightDir) {
     if (count_ <= 0) return;
     cullShadowSpheres(viewProj, lightDir, impl_->world.data(), count_, impl_->sphere, impl_->shadowTmp);
+    applyShadowCasters();
+}
+
+void InstanceBatch::selectShadowCastersNear(const fuhgl::math::Vec3& center, float radius) {
+    if (count_ <= 0) return;
+    impl_->shadowTmp.clear();
+    if (fuhgl::math::length(fuhgl::math::Vec3{bounds_.x, bounds_.y, bounds_.z} - center) <= bounds_.w + radius)
+        for (int i = 0; i < count_; ++i) {
+            const fuhgl::math::Vec4 s = fuhgl::math::transformSphere(impl_->world[static_cast<std::size_t>(i)], impl_->sphere);
+            if (fuhgl::math::length(fuhgl::math::Vec3{s.x, s.y, s.z} - center) <= s.w + radius) impl_->shadowTmp.push_back(i);
+        }
+    applyShadowCasters();
+}
+
+void InstanceBatch::applyShadowCasters() {
     if (!impl_->shadowAll && impl_->shadowTmp == impl_->shadowIdx) return; // unchanged: no upload
     impl_->shadowIdx.swap(impl_->shadowTmp);
     impl_->shadowAll = false;

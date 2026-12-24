@@ -19,6 +19,7 @@ The `shadows` pass runs before the G-buffer; the lighting pass samples the maps.
 | single depth map | `enableShadows(size)` | for small scenes |
 | cascaded (CSM) | `enableCsmShadows(size, cascades)` | `shadowSnapToTexels` (texel-snapped cascades, less swimming), `shadowCascadeBlend` (cross-fade at splits) |
 | point light (cube) | `enablePointShadow(lightIndex, size)` | one light; with clustered lighting the light is addressed by its global index, so lights beyond 64 can cast shadows |
+| several lamps | `enableLampShadows(lamps, size)` | the nearest point lights with a range up to 60, at most 8; not together with VSM |
 | contact | `contactShadowsEnabled = true` | screen-space ray march: `contactShadowStrength/MaxDist/Thickness/Steps` |
 
 **Filters** (`setShadowFilter`): `Pcf3x3`, `Poisson`, `Pcss` (contact-hardening, `shadowLightSize`),
@@ -38,6 +39,7 @@ renderer.setShadowFilter(fuhgl::render::ShadowFilter::Pcss);
 renderer.shadowLightSize = 0.8f;
 renderer.contactShadowsEnabled = true;
 renderer.enablePointShadow(/*lightIndex=*/-1, 1024);    // first point light
+renderer.enableLampShadows(6, 256);                      // lanterns and torches around lampShadowFocus
 ```
 
 ## Example
@@ -51,9 +53,14 @@ Landscape with all four filters: `fuhglgraphics_landscape_screenshot --shadow-fi
 Shadow maps are redrawn every frame from the scene; cascades multiply the depth work. Use 1024–2048
 and 3–4 cascades; PCSS and VSM cost more than PCF. Water never casts shadows; glass casts none.
 
+**Lamp shadows** share one depth array (six layers per lamp) and the texture unit of the VSM moments, so no
+extra unit is needed. `lampShadowUpdates` (default 2) maps are drawn again per frame, the oldest first: with six
+lamps a moving shadow lags by up to three frames. Casters out of reach and those beside a cube face are skipped.
+`lampShadowNear` leaves out what is close to the flame, e.g. the lantern itself.
+
 ## Limitations
 
-One shadow-casting directional light and one cube-shadowed point light. No virtual shadow maps
+One shadow-casting directional light, one cube-shadowed point light and up to 8 lamps. No virtual shadow maps
 (deferred). Shadow maps are not aliasing candidates in the render graph.
 
 ## Related systems

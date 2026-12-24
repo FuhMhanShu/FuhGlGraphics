@@ -120,6 +120,8 @@ public:
     /// `lightDir`, can reach the frustum of `viewProj` in the mesh's instance data (re-uploaded
     /// only when the set changes).
     void cullShadowCasters(const fuhgl::math::Mat4& viewProj, const fuhgl::math::Vec3& lightDir);
+    /// @brief Keeps only the instances whose sphere touches the one around `center` (lamp shadows).
+    void selectShadowCastersNear(const fuhgl::math::Vec3& center, float radius);
     /// @brief All instances cast again (point/spot shadows, effect off).
     void resetShadowCasters();
     /// @brief Instances in the shadow pass (0 = do not draw the mesh in the shadow pass).
@@ -139,6 +141,7 @@ public:
                         const fuhgl::math::Vec3& cameraPos, const std::vector<float>& distances);
 
 private:
+    void applyShadowCasters();
     struct Impl;
     std::unique_ptr<Impl> impl_;
     fuhgl::render::Mesh* mesh_ = nullptr;
