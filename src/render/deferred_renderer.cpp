@@ -6,7 +6,6 @@
 #include "fuhglgraphics/shader/shader_library.hpp"
 #include "fuhglgraphics/render/material_block.hpp"
 
-#include <fuhglgraphics/procedural/detail_materials.hpp>
 #include <fuhglgraphics/anim/gpu_skinner.hpp>
 #include <fuhglgraphics/render/bloom.hpp>
 #include <fuhglgraphics/render/light_clusters.hpp>
@@ -1212,7 +1211,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         p.setUniform(l.materialId, mid);
         p.setUniform(l.wind, itemWind(mid)); // P4
         p.setUniform(l.cloth, itemCloth(mid)); // P6
-        p.setUniform(l.atlas, detailAtlasMaterialId != 0 && mid == detailAtlasMaterialId ? procedural::kDetailGrid : 0);
+        p.setUniform(l.atlas, detailAtlasMaterialId != 0 && mid == detailAtlasMaterialId ? detailAtlasGrid : 0);
         // G33: per-item subsurface factor -> oPbr.a (parallel array, 0 when absent / no preset)
         const bool preset = item.material && item.material->builtinShader;
         p.setUniform(l.sss, preset && subsurface && i < subsurface->size() ? (*subsurface)[i] : 0.f);
@@ -1318,7 +1317,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             bp.setUniform(bl->simTint, 0); // 12d: batches opt out (vegetation handles burns on the CPU)
             bp.setUniform(bl->wind, windOn && batch->wind > 0.f ? batch->wind : itemWind(batch->materialId)); // P4
             bp.setUniform(bl->cloth, itemCloth(batch->materialId)); // P6
-            bp.setUniform(bl->atlas, detailAtlasMaterialId != 0 && batch->materialId == detailAtlasMaterialId ? procedural::kDetailGrid : 0);
+            bp.setUniform(bl->atlas, detailAtlasMaterialId != 0 && batch->materialId == detailAtlasMaterialId ? detailAtlasGrid : 0);
             mats.bind(batchSlot[b]);
             if (preset) {
                 bindTex(0, fuhgl::render::kTextureUnitAlbedo, batch->material->albedoTexture);

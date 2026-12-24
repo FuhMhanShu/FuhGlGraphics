@@ -4,6 +4,7 @@
 
 #include <fuhglgraphics/procedural/detail_materials.hpp>
 #include <fuhglgraphics/procedural/mesh_builder.hpp>
+#include <fuhglgraphics/render/deferred_renderer.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,7 @@ using namespace fuhglgraphics;
 using fuhgl::math::Vec3;
 
 void runDetailMaterialsTests() {
+    CHECK(render::DeferredRenderer{}.detailAtlasGrid == procedural::kDetailGrid); // two layers, one number
     const auto atlas = procedural::makeDetailAtlas(64);
     CHECK(atlas.size == 64 * procedural::kDetailGrid);
     for (int m = 0; m < static_cast<int>(procedural::DetailMaterial::Count); ++m) {

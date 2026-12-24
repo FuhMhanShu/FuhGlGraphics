@@ -401,6 +401,7 @@ public:
     /// @brief Items and batches with this material ID take their textures from a material atlas, see
     /// procedural/detail_materials.hpp (relief for models with vertex colours). 0 = off.
     std::uint32_t detailAtlasMaterialId = 0;
+    int detailAtlasGrid = 4; ///< cells per side, as procedural::kDetailGrid
 
     /// @brief Shadows of several point lights at once (lanterns, torches): the `lamps` (1..8) nearest to
     /// `lampShadowFocus` get six depth layers each in one array. Only `lampShadowUpdates` lamps are drawn
