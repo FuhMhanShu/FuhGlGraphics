@@ -19,6 +19,11 @@ uniform int uPointShadows;                  // 1 = sample uShadowCube for uPoint
 uniform int uPointShadowLightIndex;
 uniform float uPointShadowStrength;
 uniform float uPointShadowRadius;           // cube PCF kernel radius in world units
+uniform int uLampShadows;                   // lamps with a shadow; their depth layers sit in uShadowMomentsArray
+uniform vec3 uLampShadowSlot[8];            // light index, first layer (then +X -X +Y -Y +Z -Z), strength
+uniform vec4 uLampShadowAt[8];              // position, far plane
+uniform float uLampShadowNear;
+uniform float uLampShadowSoft;              // soft edge as a share of a layer
 uniform int uContactShadows;                // 1 = screen-space contact shadows on the shadow light
 uniform float uContactShadowStrength;
 uniform float uContactShadowMaxDist;

@@ -398,6 +398,22 @@ public:
     void setPointShadowRange(float zn, float zf) { pointShadowNear_ = zn; pointShadowFar_ = zf; }
     void setPointShadowStrength(float s) { pointShadowStrength_ = s; }
 
+    /// @brief Shadows of several point lights at once (lanterns, torches): the `lamps` (1..8) nearest to
+    /// `lampShadowFocus` get six depth layers each in one array. Only `lampShadowUpdates` lamps are drawn
+    /// again per frame, so moving casters lag by a few frames; a new lamp fades its shadow in. Lights
+    /// with a range above 60 or no range never take part. Not together with ShadowFilter::Vsm, whose
+    /// texture unit it uses. Combines with the directional shadow and enablePointShadow().
+    void enableLampShadows(int lamps = 6, int mapSize = 256);
+    void disableLampShadows() { lampShadows_ = 0; }
+    int lampShadows() const { return lampShadows_; }
+    /// @brief Lamps whose shadow showed in the last frame.
+    int activeLampShadows() const { return lampCount_; }
+    fuhgl::math::Vec3 lampShadowFocus{0.f, 0.f, 0.f};
+    int lampShadowUpdates = 2;
+    float lampShadowStrength = 1.f;
+    float lampShadowNear = 0.3f;     ///< nearer casters, e.g. the lantern around the flame, throw no shadow
+    float lampShadowSoftness = 1.6f; ///< width of the soft edge in texels
+
     /// @brief Screen-space contact shadows on the shadow light (F46, Effect::ContactShadows):
     /// raymarched in the lighting pass against the G-buffer depth. Off by default.
     bool contactShadowsEnabled = false;
@@ -931,6 +947,19 @@ private:
     float pointShadowNear_ = 0.5f, pointShadowFar_ = 100.f;
     float pointShadowStrength_ = 1.f;
     fuhgl::render::CubeShadowMap pointShadowMap_; ///< F46: allocated when pointShadows_
+    static constexpr int kMaxLampShadows = 8;
+    struct LampShadow {
+        fuhgl::math::Vec3 position{0.f, 0.f, 0.f};
+        float reach = 0.f;      ///< far plane = range of the light
+        int light = -1;         ///< index into this frame's lights, -1 = slot unused
+        std::uint64_t drawn = 0;///< frame of the last update, 0 = never
+        float shown = 0.f;      ///< 0..1 fade
+    };
+    void renderLampShadows();   ///< chooses the lamps and redraws the oldest maps
+    int lampShadows_ = 0, lampShadowSize_ = 256, lampCount_ = 0;
+    std::uint64_t lampFrame_ = 0;
+    std::array<LampShadow, kMaxLampShadows> lampSlots_{};
+    fuhgl::render::ShadowTarget lampShadowMap_; ///< layers lamp * 6 + cube face
 
     const fuhgl::Texture* skyCube_ = nullptr;
     int glMajor_ = 0, glMinor_ = 0;

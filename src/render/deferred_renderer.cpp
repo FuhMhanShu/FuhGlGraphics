@@ -206,7 +206,7 @@ struct DeferredRenderer::Impl {
     // A4: registrations of every GPU resource owned here (removed with the Impl) + the
     // size-tracked aggregates whose memory lives in FuhGLCore objects / the graph pool
     std::vector<fuhglgraphics::gpu::TrackedResource> tracked;
-    fuhglgraphics::gpu::TrackedResource trackPost, trackShadow, trackCsm, trackPointShadow, trackMaterials;
+    fuhglgraphics::gpu::TrackedResource trackPost, trackShadow, trackCsm, trackPointShadow, trackLampShadow, trackMaterials;
     MaterialBlockBuffer materials; ///< B2: per-frame material uniform buffer (binding 2)
 };
 
@@ -542,6 +542,7 @@ bool DeferredRenderer::createInternal() {
     if (shadows_ && shadowSize_ > 0) impl_->shadowMap.create(shadowSize_, moments);
     if (csmEnabled_ && csmSize_ > 0) impl_->csm.create(csmSize_, csmCascades_, moments);
     if (pointShadows_ && pointShadowSize_ > 0) pointShadowMap_.create(pointShadowSize_, moments);
+    if (lampShadows_ > 0) enableLampShadows(lampShadows_, lampShadowSize_);
 
     // --- dummy samplers keep the lighting pass complete when shadows/IBL are off ---
     im.dummyShadowTex.bind();
@@ -654,6 +655,7 @@ void DeferredRenderer::registerGpuResources() {
     im.trackShadow = gpu::trackBytes(reg, "FGG.shadow.map", C::Shadow, 0);
     im.trackCsm = gpu::trackBytes(reg, "FGG.shadow.cascades", C::Shadow, 0);
     im.trackPointShadow = gpu::trackBytes(reg, "FGG.shadow.point_cube", C::Shadow, 0);
+    im.trackLampShadow = gpu::trackBytes(reg, "FGG.shadow.lamps", C::Shadow, 0);
     im.trackMaterials = gpu::trackBytes(reg, "FGG.materials.ubo", C::Internal, 0, gpu::ResourceKind::Buffer,
                                         gpu::Lifetime::Transient);
 }
@@ -678,6 +680,7 @@ void DeferredRenderer::refreshGpuTracking() {
     im.trackCsm.setBytes(im.csm.cascadeCount() > 0 ? shadowBytes(im.csm.size(), im.csm.cascadeCount(), im.csm.moments()) : 0u);
     im.trackMaterials.setBytes(im.materials.capacityBytes());
     im.trackPointShadow.setBytes(pointShadowMap_.size() > 0 ? shadowBytes(pointShadowMap_.size(), 6, pointShadowMap_.moments()) : 0u);
+    im.trackLampShadow.setBytes(lampShadows_ > 0 ? shadowBytes(lampShadowMap_.size(), lampShadows_ * 6, false) : 0u);
 }
 
 int DeferredRenderer::materialVariantCount() const {
@@ -938,7 +941,7 @@ bool DeferredRenderer::buildPostGraph() {
             }
     };
     rule("reflection", [this] { return curWater_ != nullptr; }, false);
-    rule("shadows", [this] { return shadows_ || csmEnabled_ || pointShadows_; }, false);
+    rule("shadows", [this] { return shadows_ || csmEnabled_ || pointShadows_ || lampShadows_ > 0; }, false);
     ssaoNeutral_ = hbaoNeutral_ = false; // fresh targets: write them once even when off
     rule("ssao", [this] { return effectEnabled(Effect::Ssao) || !ssaoNeutral_; }, false);
     rule("hbao", [this] { return effectEnabled(Effect::Hbao) || !hbaoNeutral_; }, false);
@@ -1727,6 +1730,104 @@ void DeferredRenderer::renderShadows() {
             }
         }
     }
+    renderLampShadows();
+}
+
+// Lamp shadows: the nearest point lights keep a slot as long as they stay in place, so their maps can be
+// reused; the oldest maps are drawn again, new ones first.
+void DeferredRenderer::renderLampShadows() {
+    lampCount_ = 0;
+    fuhgl::render::SceneView& s = *frame_.scene;
+    if (lampShadows_ <= 0 || lampShadowMap_.size() <= 0 || shadowFilter == fuhgl::render::ShadowFilter::Vsm) return;
+    ++lampFrame_;
+    const float near0 = std::max(0.02f, lampShadowNear);
+    std::vector<int> lamps;
+    for (std::size_t i = 0; i < s.lights.size(); ++i) {
+        const fuhgl::render::Light& l = s.lights[i];
+        if (l.type == fuhgl::render::LightType::Point && l.range > near0 * 2.f && l.range <= 60.f && l.intensity > 1e-3f)
+            lamps.push_back(static_cast<int>(i));
+    }
+    const auto near = [&](int i) { return fuhgl::math::length(s.lights[static_cast<std::size_t>(i)].position - lampShadowFocus); };
+    std::sort(lamps.begin(), lamps.end(), [&](int a, int b) { return near(a) < near(b); });
+    if (static_cast<int>(lamps.size()) > lampShadows_) lamps.resize(static_cast<std::size_t>(lampShadows_));
+    for (LampShadow& slot : lampSlots_) slot.light = -1;
+    std::vector<int> fresh;
+    for (int i : lamps) { // the same place keeps its map
+        const fuhgl::render::Light& l = s.lights[static_cast<std::size_t>(i)];
+        LampShadow* found = nullptr;
+        for (int k = 0; k < lampShadows_ && !found; ++k) {
+            LampShadow& slot = lampSlots_[static_cast<std::size_t>(k)];
+            if (slot.light < 0 && slot.drawn > 0 && fuhgl::math::length(slot.position - l.position) < 0.05f && std::fabs(slot.reach - l.range) < 0.05f)
+                found = &slot;
+        }
+        if (found) found->light = i;
+        else fresh.push_back(i);
+    }
+    for (int i : fresh)
+        for (int k = 0; k < lampShadows_; ++k) {
+            LampShadow& slot = lampSlots_[static_cast<std::size_t>(k)];
+            if (slot.light >= 0) continue;
+            const fuhgl::render::Light& l = s.lights[static_cast<std::size_t>(i)];
+            slot = LampShadow{};
+            slot.position = l.position;
+            slot.reach = l.range;
+            slot.light = i;
+            break;
+        }
+    for (int n = 0; n < std::max(1, lampShadowUpdates); ++n) {
+        int oldest = -1;
+        for (int k = 0; k < lampShadows_; ++k) {
+            const LampShadow& slot = lampSlots_[static_cast<std::size_t>(k)];
+            if (slot.light < 0 || slot.drawn == lampFrame_) continue;
+            if (oldest < 0 || slot.drawn < lampSlots_[static_cast<std::size_t>(oldest)].drawn) oldest = k;
+        }
+        if (oldest < 0) break;
+        LampShadow& slot = lampSlots_[static_cast<std::size_t>(oldest)];
+        // Only what the lamp can reach is drawn, per cube face only what lies in its pyramid.
+        struct Caster { fuhgl::render::DrawItem item; fuhgl::math::Vec3 at; float radius; };
+        std::vector<Caster> casters;
+        const auto batchOf = [&](const fuhgl::render::Mesh* mesh) -> InstanceBatch* {
+            if (instanceBatches_ && mesh)
+                for (InstanceBatch* b : *instanceBatches_) if (b && b->mesh() == mesh) return b;
+            return nullptr;
+        };
+        for (const fuhgl::render::DrawItem& item : frame_.shadowView->items) {
+            if (batchOf(item.mesh)) continue; // below
+            const fuhgl::render::Mesh* mesh = fuhgl::render::resolveLodMesh(item, slot.position, s.lodEnabled);
+            if (!mesh) continue;
+            const fuhgl::math::Vec4 ball = fuhgl::math::transformSphere(item.model, mesh->boundingSphere());
+            const fuhgl::math::Vec3 at = fuhgl::math::Vec3{ball.x, ball.y, ball.z} - slot.position;
+            if (fuhgl::math::length(at) <= ball.w + slot.reach) casters.push_back({item, at, ball.w});
+        }
+        if (instanceBatches_)
+            for (InstanceBatch* b : *instanceBatches_) {
+                if (!b || !b->castShadow || b->instanceCount() <= 0 || !b->mesh()) continue;
+                b->selectShadowCastersNear(slot.position, slot.reach);
+                if (b->shadowCasterCount() > 0)
+                    casters.push_back({fuhgl::render::DrawItem{b->mesh(), b->material, fuhgl::math::Mat4{}, nullptr}, {0.f, 0.f, 0.f}, 1e9f});
+            }
+        const auto faces = fuhgl::render::pointLightFaceVPs(slot.position, near0, slot.reach);
+        fuhgl::render::SceneView view = *frame_.shadowView;
+        for (int face = 0; face < 6; ++face) {
+            const int axis = face / 2;
+            const float sign = face % 2 == 0 ? 1.f : -1.f;
+            view.items.clear();
+            for (const Caster& c : casters) {
+                const float v[3] = {c.at.x, c.at.y, c.at.z};
+                const float along = v[axis] * sign, u = std::fabs(v[(axis + 1) % 3]), w = std::fabs(v[(axis + 2) % 3]);
+                const float margin = c.radius * 1.4142136f; // distance to the pyramid's sides at 45 degrees
+                if (along + margin >= u && along + margin >= w && along + c.radius > 0.f) view.items.push_back(c.item);
+            }
+            lampShadowMap_.render(view, faces[static_cast<std::size_t>(face)], oldest * 6 + face);
+        }
+        slot.drawn = lampFrame_;
+    }
+    for (int k = 0; k < lampShadows_; ++k) {
+        LampShadow& slot = lampSlots_[static_cast<std::size_t>(k)];
+        if (slot.light < 0 || slot.drawn == 0) continue;
+        slot.shown = std::min(1.f, slot.shown + frameDt_ * 3.f + (lampFrame_ < 8 ? 1.f : 0.f)); // the first frames show it at once
+        ++lampCount_;
+    }
 }
 
 // A5: body of the "gbuffer" graph pass (MSAA + depth G-buffer, own FBO).
@@ -2483,7 +2584,9 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
                     s.shadowMap && s.shadowMap->moments() ? s.shadowMap->momentsTextureId() : im.dummyMomentsTex.id());
     fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + fuhgl::render::kTextureUnitShadowMomentsArray);
     f.glBindTexture(fuhgl::gl::GL_TEXTURE_2D_ARRAY,
-                    s.cascades && s.cascades->moments() ? s.cascades->momentsTextureId() : im.dummyMomentsArrayTex.id());
+                    s.cascades && s.cascades->moments() ? s.cascades->momentsTextureId()
+                    : lampCount_ > 0 ? lampShadowMap_.textureId() // lamp shadows borrow the unit, see enableLampShadows()
+                                     : im.dummyMomentsArrayTex.id());
     // F46 point-light cube shadow (units 13/14; dummies when off)
     fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + fuhgl::render::kTextureUnitShadowCube);
     f.glBindTexture(fuhgl::gl::GL_TEXTURE_CUBE_MAP,
@@ -2821,6 +2924,19 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
             p.setUniform("uShadowNear", pointShadowMap_.nearPlane());
         } else {
             p.setUniform(p.uniformLocation("uPointShadows"), 0);
+        }
+        { // lamp shadows: which light uses which layers
+            int n = 0;
+            for (int k = 0; lampCount_ > 0 && k < lampShadows_; ++k) {
+                const LampShadow& slot = lampSlots_[static_cast<std::size_t>(k)];
+                if (slot.light < 0 || slot.drawn == 0) continue;
+                const std::string at = "[" + std::to_string(n++) + "]";
+                p.setUniform(("uLampShadowSlot" + at).c_str(), fuhgl::math::Vec3{static_cast<float>(slot.light), static_cast<float>(k * 6), slot.shown * lampShadowStrength});
+                p.setUniform(("uLampShadowAt" + at).c_str(), fuhgl::math::Vec4{slot.position.x, slot.position.y, slot.position.z, slot.reach});
+            }
+            p.setUniform(p.uniformLocation("uLampShadows"), n);
+            p.setUniform("uLampShadowNear", std::max(0.02f, lampShadowNear));
+            p.setUniform("uLampShadowSoft", lampShadowSoftness / static_cast<float>(std::max(1, lampShadowMap_.size())));
         }
         // contact shadows (F46): raymarch against the G-buffer depth in the lighting pass
         p.setUniform(p.uniformLocation("uContactShadows"), contactShadowsEnabled ? 1 : 0);
@@ -3660,6 +3776,15 @@ void DeferredRenderer::setShadowFilter(fuhgl::render::ShadowFilter f) {
         if (csmEnabled_ && csmSize_ > 0) impl_->csm.create(csmSize_, csmCascades_, wantMoments);
         if (pointShadows_ && pointShadowSize_ > 0) pointShadowMap_.create(pointShadowSize_, wantMoments);
     }
+}
+
+void DeferredRenderer::enableLampShadows(int lamps, int mapSize) {
+    lamps = std::clamp(lamps, 1, kMaxLampShadows);
+    mapSize = std::clamp(mapSize, 64, 2048);
+    for (LampShadow& slot : lampSlots_) slot = {};
+    lampFrame_ = 0;
+    lampShadowSize_ = mapSize;
+    lampShadows_ = lampShadowMap_.create(fuhgl::render::ShadowTargetKind::Tex2DArray, mapSize, lamps * 6) ? lamps : 0;
 }
 
 void DeferredRenderer::enablePointShadow(int lightIndex, int mapSize) {

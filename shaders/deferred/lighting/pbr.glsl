@@ -178,6 +178,32 @@ float pointShadowFactor(vec3 worldPos, vec3 N, vec3 L) {
         return cubeShadowMoments(uShadowCubeMoments, wp, uLightPos, uShadowFar, uMinVariance);
     return pointCubeShadow(wp, bias);
 }
+// Shadow of one of several lamps: picks the layer of the cube face the point lies in (same axes as a
+// cube map) and compares linear depth along that axis.
+float lampShadow(int k, vec3 wp, vec3 N, vec3 L) {
+    vec4 at = uLampShadowAt[k];
+    vec3 dir = wp + N * 0.06 - at.xyz;
+    vec3 ad = abs(dir);
+    float major = max(ad.x, max(ad.y, ad.z));
+    if (major >= at.w || major < uLampShadowNear) return 1.0;
+    float face;
+    vec2 uv;
+    if (major == ad.x) { face = dir.x > 0.0 ? 0.0 : 1.0; uv = vec2(dir.x > 0.0 ? -dir.z : dir.z, -dir.y); }
+    else if (major == ad.y) { face = dir.y > 0.0 ? 2.0 : 3.0; uv = vec2(dir.x, dir.y > 0.0 ? dir.z : -dir.z); }
+    else { face = dir.z > 0.0 ? 4.0 : 5.0; uv = vec2(dir.z > 0.0 ? dir.x : -dir.x, -dir.y); }
+    uv = uv / major * 0.5 + 0.5;
+    float n = uLampShadowNear, f = at.w;
+    float bias = 0.04 + major * 0.012 * (1.0 + 2.0 * (1.0 - clamp(dot(N, L), 0.0, 1.0)));
+    float turn = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831853;
+    float sum = 0.0;
+    for (int i = 0; i < 6; ++i) {
+        vec2 t = shadowPoissonTap(i, 6, turn) * uLampShadowSoft;
+        float st = texture(uShadowMomentsArray, vec3(clamp(uv + t, 0.002, 0.998), uLampShadowSlot[k].y + face)).r;
+        float lin = 2.0 * n * f / (f + n - (st * 2.0 - 1.0) * (f - n));
+        sum += major - bias <= lin ? 1.0 : 0.0;
+    }
+    return sum / 6.0;
+}
 vec3 pbrDirect(vec3 albedo, float metallic, float roughness, vec3 N, vec3 V, vec3 L, vec3 radiance) {
     vec3 H = normalize(L + V);
     float ndotl = max(dot(N, L), 0.0);
@@ -289,6 +315,12 @@ vec3 lightContribution(int i, vec3 L, float atten, vec3 lcol, vec3 albedo, float
         sh = mix(1.0, shadowFactor(worldPos, N, L), uShadowStrength);
     if (uPointShadows == 1 && i == uPointShadowLightIndex)
         sh *= mix(1.0, pointShadowFactor(worldPos, N, L), uPointShadowStrength);
+    for (int k = 0; k < uLampShadows && k < 8; ++k)
+        if (int(uLampShadowSlot[k].x + 0.5) == i) {
+            if (atten * max(lcol.r, max(lcol.g, lcol.b)) > 1e-4)
+                sh *= mix(1.0, lampShadow(k, worldPos, N, L), uLampShadowSlot[k].z);
+            break;
+        }
     if (uContactShadows == 1 && i == uShadowLightIndex) {
         vec3 viewPos = (uView * vec4(worldPos, 1.0)).xyz;
         vec3 dirView = normalize((uView * vec4(L, 0.0)).xyz);

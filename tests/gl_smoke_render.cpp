@@ -174,6 +174,35 @@ int main() {
     renderer.contactShadowsEnabled = false;
     renderer.disablePointShadow();
     scene.lights.pop_back();
+    { // shadows of several lamps: two lamps behind the box darken the ground before it, never brighten it
+        const auto picture = [&] {
+            std::vector<unsigned char> all(static_cast<std::size_t>(W) * H * 4);
+            renderer.output().bind();
+            fuhgl::gl::readPixels(0, 0, W, H, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, all.data());
+            return all;
+        };
+        const auto before = scene.lights;
+        scene.lights.push_back(fuhgl::render::Light::point({0.f, 2.6f, -2.5f}, {1.f, 0.8f, 0.6f}, 30.f, 30.f));
+        scene.lights.push_back(fuhgl::render::Light::point({3.f, 2.2f, -2.f}, {1.f, 0.8f, 0.6f}, 30.f, 30.f));
+        for (int i = 0; i < 3; ++i) renderer.render(scene, &materialIds); // let the frame history settle
+        const auto open = picture();
+        renderer.enableLampShadows(4, 256);
+        for (int i = 0; i < 3; ++i) renderer.render(scene, &materialIds);
+        const auto shaded = picture();
+        int darker = 0, brighter = 0;
+        for (std::size_t i = 0; i < open.size() * 3 / 10; i += 4) { // the lower rows: only ground
+            darker += open[i] > shaded[i] + 12;
+            brighter += shaded[i] > open[i] + 12;
+        }
+        std::fprintf(stderr, "gl_smoke_render: lamp shadows=%d darker=%d brighter=%d\n", renderer.activeLampShadows(), darker, brighter);
+        if (renderer.activeLampShadows() != 2 || darker < 500 || brighter > 0 || darker > W * H * 29 / 100 ||
+            fuhgl::gl::lastError() != fuhgl::gl::Error::NoError) {
+            std::fprintf(stderr, "gl_smoke_render: FAIL (lamp shadows)\n");
+            return 1;
+        }
+        renderer.disableLampShadows();
+        scene.lights = before;
+    }
 
     // render-scale path: internal resolution halves, output stays full size
     renderer.setRenderScale(0.5f);

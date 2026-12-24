@@ -565,6 +565,10 @@ void testHalfTimberedHouse() {
     // plots: a long block becomes a row, an L keeps its shape, nothing overlaps
     const auto block = procedural::medievalPlots({{0.f, 0.f}, {40.f, 0.f}, {40.f, 11.f}, {0.f, 11.f}}, 3);
     CHECK(block.size() >= 4u && block.size() <= 6u);
+    // a gable is only as wide as a town house, or its roof would top the church
+    for (float side = 6.f; side < 17.f; side += 0.5f)
+        for (const auto& plot : procedural::medievalPlots({{0.f, 0.f}, {side, 0.f}, {side, side}, {0.f, side}}, 5))
+            CHECK(std::min(plot.width, plot.depth) < 13.f);
     const std::vector<Vec2> ell = {{0.f, 0.f}, {24.f, 0.f}, {24.f, 9.f}, {9.f, 9.f}, {9.f, 24.f}, {0.f, 24.f}};
     const auto wings = procedural::medievalPlots(ell, 3);
     CHECK(wings.size() >= 3u);

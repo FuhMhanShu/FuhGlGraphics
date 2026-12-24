@@ -242,7 +242,8 @@ std::vector<MedievalPlot> medievalPlots(const std::vector<Vec2>& outline, std::u
         const float length = alongU ? w : d, across = alongU ? d : w;
         const int rows = across > 17.f ? 2 : 1;
         const float rowDepth = rows == 1 ? across : std::min(across * 0.5f, 12.f);
-        const int count = std::max(1, static_cast<int>(length / 8.6f + 0.35f));
+        // 6 to 11.5 m wide: a wider house gets a roof as high as a church
+        const int count = std::max(1, static_cast<int>(length / 7.6f + 0.42f));
         for (int row = 0; row < rows; ++row) {
             std::vector<float> share(static_cast<std::size_t>(count));
             float sum = 0.f;
