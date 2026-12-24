@@ -562,6 +562,13 @@ void testHalfTimberedHouse() {
     p.barn = true;
     CHECK(procedural::buildHalfTimberedHouse(p).windowCount == 0);
 
+    // flat beams: the same house with far fewer triangles, v runs across every beam
+    p.barn = false;
+    const auto boxes = procedural::buildHalfTimberedHouse(p);
+    p.flatBeams = true;
+    const auto flat = procedural::buildHalfTimberedHouse(p);
+    CHECK(flat.windowCount == boxes.windowCount && flat.details.indices.size() * 10 < 6 * boxes.details.indices.size());
+
     // plots: a long block becomes a row, an L keeps its shape, nothing overlaps
     const auto block = procedural::medievalPlots({{0.f, 0.f}, {40.f, 0.f}, {40.f, 11.f}, {0.f, 11.f}}, 3);
     CHECK(block.size() >= 4u && block.size() <= 6u);

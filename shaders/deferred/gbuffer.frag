@@ -34,6 +34,16 @@ uniform vec4 uScanOrm;          // AO strength, roughness scale, metallic scale,
 uniform sampler2D uScanOrmTex;       // unit 6
 uniform sampler2D uScanDetailNormal; // unit 7
 uniform sampler2D uScanDetailAlbedo; // unit 8
+uniform int uDetailAtlas;            // cells per side of a material atlas (procedural/detail_materials.hpp), 0 = plain textures
+// Atlas: u carries the material in steps of 64. The coordinates wrap inside the cell; the gradients of the
+// unwrapped ones keep the mip level steady across the seams.
+vec2 atlasCell = vec2(0.0);
+vec2 atlasDx = vec2(0.0), atlasDy = vec2(0.0);
+vec4 materialTexel(sampler2D t, vec2 uv) {
+    if (uDetailAtlas == 0) return texture(t, uv);
+    float g = float(uDetailAtlas);
+    return textureGrad(t, (atlasCell + 0.0625 + fract(uv) * 0.875) / g, atlasDx * 0.875 / g, atlasDy * 0.875 / g);
+}
 float p6Hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 float p6Weave(float s, float t) { // CPU twin: weaveHeight()
     float pw = sin(3.14159265 * fract(s)), pf = sin(3.14159265 * fract(t));
@@ -66,6 +76,13 @@ void main() {
     vec2 duv2 = dFdy(vUV);
     vec3 T = normalize(dp1 * duv2.y - dp2 * duv1.y);
     vec3 B = normalize(-dp1 * duv2.x + dp2 * duv1.x);
+    if (uDetailAtlas > 0) {
+        float layer = floor(uv.x / 64.0 + 0.5);
+        atlasCell = vec2(mod(layer, float(uDetailAtlas)), floor(layer / float(uDetailAtlas)));
+        atlasDx = duv1;
+        atlasDy = duv2;
+        uv.x -= layer * 64.0;
+    }
     // P6: shading model from the vertex tag (hair ribbons / garments) or the item (cloth mask)
     int model = 0;
     if (!USE_TEX && !USE_NORMAL && !USE_HEIGHT) {
@@ -99,7 +116,7 @@ void main() {
         // against h itself, which inverted every relief: mortar grooves stood out, bricks sank.)
         float layerDepth = 0.0;
         vec2 curUV = uv;
-        float d = 1.0 - texture(uHeightTex, curUV).r;
+        float d = 1.0 - materialTexel(uHeightTex, curUV).r;
         float prevD = d, prevLayer = 0.0;
         vec2 prevUV = curUV;
         for (int i = 0; i < 64 && float(i) < layers; ++i) {
@@ -109,7 +126,7 @@ void main() {
             prevLayer = layerDepth;
             curUV -= duv;
             layerDepth += 1.0 / layers;
-            d = 1.0 - texture(uHeightTex, curUV).r;
+            d = 1.0 - materialTexel(uHeightTex, curUV).r;
         }
         // occlusion refinement: intersect the ray with the linearized surface between the last
         // two layers (removes the stair-step banding of the plain linear search)
@@ -122,7 +139,7 @@ void main() {
         uv = curUV;
     }
     vec3 albedo = uAlbedo * vColor;
-    if (USE_TEX) albedo *= texture(uMatTex, uv).rgb;
+    if (USE_TEX) albedo *= materialTexel(uMatTex, uv).rgb;
     // P8: close-range detail weight (CPU twin scanDetailFade) + triplanar weights of the
     // geometric normal (scanTriplanarWeights); the textures are sampled whenever the item
     // has the map (uniform control flow keeps the implicit derivatives valid)
@@ -157,7 +174,7 @@ void main() {
         albedo = mix(albedo, vec3(0.045, 0.040, 0.036), 0.9 * clamp(f.a, 0.0, 1.0));
     }
     if (USE_NORMAL) {
-        vec3 nTS = texture(uNormalTex, uv).rgb * 2.0 - 1.0;
+        vec3 nTS = materialTexel(uNormalTex, uv).rgb * 2.0 - 1.0;
         N = normalize(T * nTS.x + B * nTS.y + N * nTS.z);
     }
     if ((uScanItem & 2) != 0) {

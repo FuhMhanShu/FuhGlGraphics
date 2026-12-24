@@ -49,6 +49,9 @@ struct HalfTimberedParams {
     fuhgl::math::Vec3 roofTint{1.f, 1.f, 1.f};
     RoofMaterial roofMaterial = RoofMaterial::ClayTiles;
     std::uint32_t seed = 0;
+    /// Beams are single faces with UVs for makeBeamTextures(): a normal map rounds their edges, about half of
+    /// the triangles remains. false = boxes, for renderers without normal maps.
+    bool flatBeams = false;
 };
 
 /// @brief Parts by material. Walls, stone and roof carry metric UVs and a tint, details plain colors.
