@@ -7,6 +7,16 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (relief instead of triangles)
+
+- `procedural/detail_materials.hpp`: `makeDetailAtlas()` (planks, timber, bark, thatch, hay, rock, iron, cloth, skin,
+  leaves, soil, masonry) and `projectDetail()`, which gives models with vertex colours parallax and normal maps by
+  colour. One draw call per model: `DeferredRenderer::detailAtlasMaterialId`.
+- `makeTrackTextures()`, `makeCropRowTextures()`, `makeTurfTextures()`, `makeBeamTextures()`: dirt tracks, field rows,
+  meadow and beams with relief.
+- `WorldGenParams::flatBeams` / `HalfTimberedParams::flatBeams`: beams of half-timbered houses as single faces, about
+  half the triangles. Off by default.
+
 ### Added (shadows of several lamps)
 
 - `DeferredRenderer::enableLampShadows(lamps, mapSize)`: the point lights nearest to `lampShadowFocus` cast

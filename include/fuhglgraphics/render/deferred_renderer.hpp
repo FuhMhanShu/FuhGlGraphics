@@ -398,6 +398,10 @@ public:
     void setPointShadowRange(float zn, float zf) { pointShadowNear_ = zn; pointShadowFar_ = zf; }
     void setPointShadowStrength(float s) { pointShadowStrength_ = s; }
 
+    /// @brief Items and batches with this material ID take their textures from a material atlas, see
+    /// procedural/detail_materials.hpp (relief for models with vertex colours). 0 = off.
+    std::uint32_t detailAtlasMaterialId = 0;
+
     /// @brief Shadows of several point lights at once (lanterns, torches): the `lamps` (1..8) nearest to
     /// `lampShadowFocus` get six depth layers each in one array. Only `lampShadowUpdates` lamps are drawn
     /// again per frame, so moving casters lag by a few frames; a new lamp fades its shadow in. Lights

@@ -47,7 +47,7 @@ bool insideRing(const std::vector<Vec2>& ring, float x, float y) {
 /// Four-sided patch, split so that the warp can bend it. a-b-c-d counter-clockwise seen from `n`.
 /// UV: meters along `along` and `up` from the origin, divided by the tile size.
 void patch(MeshData& md, const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, const Vec3& n, const Vec3& color,
-           const Vec3& along, const Vec3& up, const Vec2& tile, float cell = 1.9f) {
+           const Vec3& along, const Vec3& up, const Vec2& tile, float cell = 2.6f) {
     const auto length = [](const Vec3& v) { return dmath::sqrt(dot3(v, v)); };
     const int nu = std::clamp(static_cast<int>(std::ceil(std::max(length(b - a), length(c - d)) / cell)), 1, 24);
     const int nv = std::clamp(static_cast<int>(std::ceil(std::max(length(d - a), length(c - b)) / cell)), 1, 24);
@@ -80,7 +80,7 @@ struct Side {
 /// Beam on a wall from (u0,v0) to (u1,v1), `width` wide, from `back` to `front` in front of the plane.
 /// `ends` closes both ends; most beams run into others, and a town has a hundred thousand of them.
 void beam(MeshData& md, const Side& s, float u0, float v0, float u1, float v1, float width, float front,
-          const Vec3& color, float back = -0.01f, bool ends = false) {
+          const Vec3& color, float back = -0.01f, bool ends = false, bool flat = false) {
     const float du = u1 - u0, dv = v1 - v0, l = dmath::sqrt(du * du + dv * dv);
     if (l < 0.05f) return;
     const float pu = -dv / l * width * 0.5f, pv = du / l * width * 0.5f; // to the left of the direction
@@ -91,6 +91,18 @@ void beam(MeshData& md, const Side& s, float u0, float v0, float u1, float v1, f
     const auto face = [&](const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, const Vec3& n, float shade) {
         patch(md, a, b, c, d, n, color * shade, along, left, kPlainTile, 2.6f);
     };
+    if (flat) {
+        // u in repeats along the beam, v 0..1 across it; the start differs so that no two beams look alike
+        const std::size_t first = md.vertices.size();
+        face(corner(false, false, front), corner(true, false, front), corner(true, true, front), corner(false, true, front), s.n, 1.f);
+        const float from = dot3(corner(false, false, front), along), low = dot3(corner(false, false, front), left);
+        for (std::size_t k = first; k + 10 < md.vertices.size(); k += 11) {
+            const Vec3 q{md.vertices[k], md.vertices[k + 1], md.vertices[k + 2]};
+            md.vertices[k + 9] = (dot3(q, along) - from) / 1.6f + u0 * 0.37f + v0 * 0.61f;
+            md.vertices[k + 10] = std::clamp((dot3(q, left) - low) / width, 0.f, 1.f);
+        }
+        return;
+    }
     face(corner(false, false, front), corner(true, false, front), corner(true, true, front), corner(false, true, front), s.n, 1.f);
     face(corner(false, true, front), corner(true, true, front), corner(true, true, back), corner(false, true, back), left, 1.f);
     face(corner(false, false, back), corner(true, false, back), corner(true, false, front), corner(false, false, front), left * -1.f, 0.8f);
@@ -119,13 +131,18 @@ struct Builder {
     }
     Vec3 timber() { return p.timberColor * dice.in(0.82f, 1.2f); }
     void post(const Side& s, float u, float v0, float v1, float width = 0.2f) {
-        beam(out.details, s, u + dice.in(-0.03f, 0.03f), v0, u + dice.in(-0.03f, 0.03f), v1, width * dice.in(0.9f, 1.15f), 0.06f, timber());
+        lath(s, u + dice.in(-0.03f, 0.03f), v0, u + dice.in(-0.03f, 0.03f), v1, width * dice.in(0.9f, 1.15f), 0.06f, timber());
+    }
+    /// Everything that stands out by less than a hand's width may be a flat face, see flatBeams.
+    void lath(const Side& s, float u0, float v0, float u1, float v1, float width, float front, const Vec3& color, float back = -0.01f, bool ends = false) {
+        const bool flat = p.flatBeams && front < 0.14f;
+        beam(out.details, s, u0, v0, u1, v1, width, front, color, back, ends && !flat, flat);
     }
     void rail(const Side& s, float u0, float u1, float v, float width = 0.18f, float front = 0.07f) {
-        beam(out.details, s, u0, v + dice.in(-0.025f, 0.025f), u1, v + dice.in(-0.025f, 0.025f), width, front, timber());
+        lath(s, u0, v + dice.in(-0.025f, 0.025f), u1, v + dice.in(-0.025f, 0.025f), width, front, timber());
     }
     void brace(const Side& s, float u0, float v0, float u1, float v1) {
-        beam(out.details, s, u0, v0, u1, v1, 0.16f * dice.in(0.9f, 1.15f), 0.045f, timber());
+        lath(s, u0, v0, u1, v1, 0.16f * dice.in(0.9f, 1.15f), 0.045f, timber());
     }
     /// Window centred at `u`, sill at `v`.
     void window(const Side& s, float u, float v, float w, float h, bool boxes) {
@@ -133,12 +150,14 @@ struct Builder {
         const Vec3 wood = p.timberColor;
         patch(out.glass, s.at(l, v, 0.025f), s.at(r, v, 0.025f), s.at(r, v + h, 0.025f), s.at(l, v + h, 0.025f), s.n,
               {0.25f, 0.31f, 0.36f}, s.d, kUp, kPlainTile, 10.f);
-        beam(out.details, s, l - 0.12f, v - 0.05f, r + 0.12f, v - 0.05f, 0.11f, 0.13f, wood * 1.15f, 0.f, true);
-        beam(out.details, s, l - 0.1f, v + h + 0.05f, r + 0.1f, v + h + 0.05f, 0.1f, 0.09f, wood);
-        beam(out.details, s, l - 0.045f, v, l - 0.045f, v + h, 0.09f, 0.08f, wood);
-        beam(out.details, s, r + 0.045f, v, r + 0.045f, v + h, 0.09f, 0.08f, wood);
+        lath(s, l - 0.12f, v - 0.05f, r + 0.12f, v - 0.05f, 0.11f, 0.13f, wood * 1.15f, 0.f, true);
+        lath(s, l - 0.1f, v + h + 0.05f, r + 0.1f, v + h + 0.05f, 0.1f, 0.09f, wood);
+        lath(s, l - 0.045f, v, l - 0.045f, v + h, 0.09f, 0.08f, wood);
+        lath(s, r + 0.045f, v, r + 0.045f, v + h, 0.09f, 0.08f, wood);
         const auto bar = [&](float u0, float v0, float u1, float v1) {
             patch(out.details, s.at(u0, v0, 0.05f), s.at(u1, v0, 0.05f), s.at(u1, v1, 0.05f), s.at(u0, v1, 0.05f), s.n, frameColor, s.d, kUp, kPlainTile, 10.f);
+            if (p.flatBeams)
+                for (std::size_t k = out.details.vertices.size() - 44; k < out.details.vertices.size(); k += 11) out.details.vertices[k + 10] = 0.5f; // not on the edge of a beam
         };
         bar(u - 0.028f, v, u + 0.028f, v + h);
         bar(l, v + h * 0.55f - 0.025f, r, v + h * 0.55f + 0.025f);
@@ -146,14 +165,14 @@ struct Builder {
         if (!boxes) return;
         if (shutters)
             for (int k = -1; k <= 1; k += 2)
-                beam(out.details, s, u + k * (w * 0.5f + 0.1f + w * 0.24f), v - 0.02f, u + k * (w * 0.5f + 0.1f + w * 0.24f), v + h + 0.02f,
+                lath(s, u + k * (w * 0.5f + 0.1f + w * 0.24f), v - 0.02f, u + k * (w * 0.5f + 0.1f + w * 0.24f), v + h + 0.02f,
                      w * 0.44f, 0.1f, shutterColor * dice.in(0.9f, 1.1f), 0.05f, true);
         if (flowers && dice.chance(0.7f)) {
-            beam(out.details, s, l, v - 0.17f, r, v - 0.17f, 0.17f, 0.3f, wood * 1.3f, 0.08f, true);
+            lath(s, l, v - 0.17f, r, v - 0.17f, 0.17f, 0.3f, wood * 1.3f, 0.08f, !p.flatBeams);
             for (int k = 0; k < 4; ++k) {
                 const float at = l + w * (k + 0.5f) / 4.f;
                 const Vec3 color = k % 2 == 0 ? Vec3{0.75f, 0.09f, 0.08f} : Vec3{0.17f, 0.38f, 0.10f};
-                beam(out.details, s, at - 0.08f, v - 0.03f, at + 0.08f, v - 0.03f, 0.17f, dice.in(0.27f, 0.36f), color, 0.1f, true);
+                lath(s, at - 0.08f, v - 0.03f, at + 0.08f, v - 0.03f, 0.17f, dice.in(0.27f, 0.36f), color, 0.1f, !p.flatBeams);
             }
         }
     }
@@ -162,12 +181,12 @@ struct Builder {
         const Vec3 wood = Vec3{0.33f, 0.19f, 0.10f} * dice.in(0.85f, 1.15f);
         for (int k = 0; k < 4; ++k) { // boards
             const float at = u - w * 0.5f + w * (k + 0.5f) / 4.f;
-            beam(out.details, s, at, v - 0.05f, at, v + h, w / 4.f - 0.02f, 0.04f, wood * dice.in(0.85f, 1.15f), 0.f);
+            lath(s, at, v - 0.05f, at, v + h, w / 4.f - 0.02f, 0.04f, wood * dice.in(0.85f, 1.15f), 0.f);
         }
-        for (float at : {0.4f, 1.6f}) beam(out.details, s, u - w * 0.45f, v + at, u + w * 0.45f, v + at, 0.08f, 0.06f, {0.10f, 0.10f, 0.11f}, 0.03f);
-        for (int k = -1; k <= 1; k += 2) beam(out.details, s, u + k * (w * 0.5f + 0.08f), v - 0.1f, u + k * (w * 0.5f + 0.08f), v + h, 0.17f, 0.1f, p.timberColor);
-        beam(out.details, s, u - w * 0.5f - 0.2f, v + h + 0.09f, u + w * 0.5f + 0.2f, v + h + 0.09f, 0.19f, 0.13f, p.timberColor, 0.f, true);
-        beam(out.details, s, u - w * 0.7f, v - 0.12f, u + w * 0.7f, v - 0.12f, 0.2f, 0.45f, {0.48f, 0.46f, 0.43f}, 0.f, true); // step
+        for (float at : {0.4f, 1.6f}) lath(s, u - w * 0.45f, v + at, u + w * 0.45f, v + at, 0.08f, 0.06f, {0.10f, 0.10f, 0.11f}, 0.03f);
+        for (int k = -1; k <= 1; k += 2) lath(s, u + k * (w * 0.5f + 0.08f), v - 0.1f, u + k * (w * 0.5f + 0.08f), v + h, 0.17f, 0.1f, p.timberColor);
+        lath(s, u - w * 0.5f - 0.2f, v + h + 0.09f, u + w * 0.5f + 0.2f, v + h + 0.09f, 0.19f, 0.13f, p.timberColor, 0.f, true);
+        lath(s, u - w * 0.7f, v - 0.12f, u + w * 0.7f, v - 0.12f, 0.2f, 0.45f, {0.48f, 0.46f, 0.43f}, 0.f, true); // step
     }
 };
 
@@ -314,7 +333,7 @@ HalfTimberedMesh buildHalfTimberedHouse(const HalfTimberedParams& p) {
                 const int joists = std::max(2, static_cast<int>(L / 1.3f));
                 for (int k = 0; k <= joists; ++k) {
                     const float u = 0.12f + (L - 0.24f) * k / joists;
-                    beam(out.details, s, u, y0 - 0.24f, u, y0 - 0.02f, 0.17f, 0.05f, b.timber(), -p.jetty - 0.05f, true);
+                    b.lath(s, u, y0 - 0.24f, u, y0 - 0.02f, 0.17f, 0.05f, b.timber(), -p.jetty - 0.05f, true);
                 }
             }
             const int bays = std::max(1, static_cast<int>(L / 1.75f + 0.4f));
@@ -454,7 +473,7 @@ HalfTimberedMesh buildHalfTimberedHouse(const HalfTimberedParams& p) {
                     if (half2 == 0) patch(out.roof, a2, a, c2, c, n, p.roofTint, s.n, up, b.covering);
                     else patch(out.roof, a, a2, c, c2, n, p.roofTint, s.n, up, b.covering);
                     const float to = w * 0.5f; // board along the front edge
-                    beam(out.details, s, foot, y + wall - eaves * tanD, to, y + wall + peak, 0.13f, 0.33f, p.timberColor, 0.2f);
+                    b.lath(s, foot, y + wall - eaves * tanD, to, y + wall + peak, 0.13f, 0.33f, p.timberColor, 0.2f);
                 }
             }
         }

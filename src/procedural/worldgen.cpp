@@ -1782,6 +1782,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     const MedievalPlot& plot = lots[l].plot;
                     const fuhgl::math::Vec2 ax = plot.axis, az{-plot.axis.y, plot.axis.x};
                     HalfTimberedParams hp;
+                    hp.flatBeams = p.flatBeams;
                     hp.width = plot.width;
                     hp.depth = plot.depth;
                     hp.seed = fp.seed + static_cast<std::uint32_t>(l - firstLot) * 7919u;

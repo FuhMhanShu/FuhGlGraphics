@@ -114,6 +114,7 @@ struct WorldGenParams {
     /// (cobbled / Roman paved highways, no lane markings; Asphalt city streets become Cobble
     /// / Paving) and the bridges (no steel). Modern = the default rules, unchanged worlds.
     Era era = Era::Modern;
+    bool flatBeams = false; ///< medieval houses: see HalfTimberedParams::flatBeams
     /// Cities get the era's civic buildings (landmarks.hpp eraCivicBuildings: medieval church,
     /// market hall, manors; antique temples, basilica, villa; modern school, shopping hall,
     /// church) on lots near the centre, plus (era != Modern) a city wall; landscape worlds get

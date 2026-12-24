@@ -6,6 +6,7 @@
 #include "fuhglgraphics/shader/shader_library.hpp"
 #include "fuhglgraphics/render/material_block.hpp"
 
+#include <fuhglgraphics/procedural/detail_materials.hpp>
 #include <fuhglgraphics/anim/gpu_skinner.hpp>
 #include <fuhglgraphics/render/bloom.hpp>
 #include <fuhglgraphics/render/light_clusters.hpp>
@@ -1061,7 +1062,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     profiler_.counters().materialSlots = static_cast<std::uint32_t>(mats.slotCount());
     struct ItemLocs {
         fuhgl::gl::GLint model, instanced, materialId, sss, simTint, wind, cloth;
-        fuhgl::gl::GLint scanItem, scanDetail, scanOrm;
+        fuhgl::gl::GLint scanItem, scanDetail, scanOrm, atlas;
     };
     // P6 hair / cloth (G-buffer side: fibres, strand tangent, weave)
     const bool hairOn = effectEnabled(Effect::HairShading);
@@ -1120,10 +1121,10 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         return ItemLocs{p.uniformLocation("uModel"), p.uniformLocation("uInstanced"), p.uniformLocation("uMaterialId"),
                         p.uniformLocation("uSss"), p.uniformLocation("uSimTint"), p.uniformLocation("uVegWindBend"),
                         p.uniformLocation("uClothItem"), p.uniformLocation("uScanItem"),
-                        p.uniformLocation("uScanDetail"), p.uniformLocation("uScanOrm")};
+                        p.uniformLocation("uScanDetail"), p.uniformLocation("uScanOrm"), p.uniformLocation("uDetailAtlas")};
     };
     const bool skinAvailable = im.skinProgramReady && effectEnabled(Effect::GpuSkinning);
-    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     ItemLocs plainLocs = locsOf(prog); // leaves the plain program current
     // Material permutations: per feature mask (1 albedo tex, 2 normal map, 4 height map, 8 sim tint)
     // a compile-time variant of the G-buffer program; set up once per frame on first use.
@@ -1211,6 +1212,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         p.setUniform(l.materialId, mid);
         p.setUniform(l.wind, itemWind(mid)); // P4
         p.setUniform(l.cloth, itemCloth(mid)); // P6
+        p.setUniform(l.atlas, detailAtlasMaterialId != 0 && mid == detailAtlasMaterialId ? procedural::kDetailGrid : 0);
         // G33: per-item subsurface factor -> oPbr.a (parallel array, 0 when absent / no preset)
         const bool preset = item.material && item.material->builtinShader;
         p.setUniform(l.sss, preset && subsurface && i < subsurface->size() ? (*subsurface)[i] : 0.f);
@@ -1316,6 +1318,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             bp.setUniform(bl->simTint, 0); // 12d: batches opt out (vegetation handles burns on the CPU)
             bp.setUniform(bl->wind, windOn && batch->wind > 0.f ? batch->wind : itemWind(batch->materialId)); // P4
             bp.setUniform(bl->cloth, itemCloth(batch->materialId)); // P6
+            bp.setUniform(bl->atlas, detailAtlasMaterialId != 0 && batch->materialId == detailAtlasMaterialId ? procedural::kDetailGrid : 0);
             mats.bind(batchSlot[b]);
             if (preset) {
                 bindTex(0, fuhgl::render::kTextureUnitAlbedo, batch->material->albedoTexture);
