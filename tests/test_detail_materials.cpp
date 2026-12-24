@@ -28,7 +28,7 @@ void runDetailMaterialsTests() {
                 high = std::max<int>(high, atlas.height[i]);
             }
         CHECK(std::fabs(sum / (64. * 64. * 255.) - procedural::kDetailBrightness) < 0.08); // the vertex colour stays right
-        CHECK(m == 0 ? low == 255 : high > low);                                           // every material has relief
+        CHECK(m == 0 || m == static_cast<int>(procedural::DetailMaterial::Glow) ? low == 255 : high > low);                                           // every material has relief
     }
     CHECK(procedural::detailMaterialName(procedural::DetailMaterial::Count) == nullptr);
 

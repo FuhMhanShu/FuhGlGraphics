@@ -16,7 +16,7 @@ using fuhgl::math::Vec3;
 using fuhgl::render::MeshData;
 
 const char* detailMaterialName(DetailMaterial m) {
-    static const char* names[] = {"plain", "planks", "timber", "bark", "thatch", "hay", "rock", "iron", "cloth", "skin", "leaves", "soil", "masonry"};
+    static const char* names[] = {"plain", "planks", "timber", "bark", "thatch", "hay", "rock", "iron", "cloth", "skin", "leaves", "soil", "masonry", "glow"};
     const int i = static_cast<int>(m);
     return i >= 0 && i < static_cast<int>(DetailMaterial::Count) ? names[i] : nullptr;
 }

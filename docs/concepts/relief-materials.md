@@ -22,6 +22,8 @@ Every triangle takes the material whose colour is closest; brightness counts lit
 share the coordinates, so the relief sticks to the surface. The triangle count does not change, and a model stays
 one draw call however many materials it has.
 
+`DetailMaterial::Glow` has no relief: it shines in its vertex colour, `DeferredRenderer::detailGlow` sets how strongly.
+
 ## Finished surfaces
 
 | Function | Surface | UV |
@@ -36,7 +38,7 @@ one draw call however many materials it has.
 ## Limits
 
 - Parallax mapping does not change silhouettes: what stands out against the sky needs triangles.
-- The atlas has 16 cells, three of them are free.
+- The atlas has 16 cells, two of them are free.
 - Relief needs the deferred renderer. The atlas UVs are wrong for other renderers, use the plain vertex colours there.
 
 Related: [Materials](materials.md), [PBR](../rendering/pbr.md), source `src/procedural/detail_materials.cpp`,

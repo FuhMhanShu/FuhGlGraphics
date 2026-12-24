@@ -32,6 +32,7 @@ enum class DetailMaterial {
     Leaves,
     Soil,
     Masonry,   ///< rubble wall
+    Glow,      ///< shines by itself in the vertex colour (DeferredRenderer::detailGlow), e.g. eyes
     Count
 };
 /// @brief "plain", "planks", ... ; nullptr for invalid values.
