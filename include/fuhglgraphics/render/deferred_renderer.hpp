@@ -401,6 +401,8 @@ public:
     /// @brief Items and batches with this material ID take their textures from a material atlas, see
     /// procedural/detail_materials.hpp (relief for models with vertex colours). 0 = off.
     std::uint32_t detailAtlasMaterialId = 0;
+    std::uint32_t detailAtlasMaterialLast = 0; ///< end of a range of such IDs, 0 = only the one above
+    float detailGlow = 1.f; ///< emission of DetailMaterial::Glow (times its colour); high values bloom
     int detailAtlasGrid = 4; ///< cells per side, as procedural::kDetailGrid
 
     /// @brief Shadows of several point lights at once (lanterns, torches): the `lamps` (1..8) nearest to
@@ -688,6 +690,12 @@ public:
     /// Rim light of the comic look: silhouettes facing SceneView::sunDirection get this colour
     /// (added after the cel steps). (0,0,0) = off.
     fuhgl::math::Vec3 comicRimColor{0.f, 0.f, 0.f};
+    /// Figures that must stay readable: items with material IDs from first to last (first 0 = off). At game
+    /// distance the ink covers a small figure completely, so it gets less, plus a rim on its whole silhouette.
+    std::uint32_t comicFigureFirst = 0, comicFigureLast = 0;
+    float comicFigureInk = 0.35f;                            ///< share of the ink inside a figure
+    float comicFigureLift = 0.f;                             ///< opens the shadows on figures: gamma 1 + lift
+    fuhgl::math::Vec3 comicFigureRim{0.f, 0.f, 0.f};         ///< added along the silhouette
     float comicRimWidth = 2.f; ///< width of the rim in pixels of the internal resolution
     float comicSaturation = 1.35f;    ///< cel color saturation boost (1 = unchanged)
     fuhgl::math::Vec3 comicInkColor{0.04f, 0.03f, 0.05f}; ///< ink/outline color

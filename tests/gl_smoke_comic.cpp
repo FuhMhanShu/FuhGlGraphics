@@ -172,6 +172,15 @@ int main() {
     const std::vector<unsigned char> pxHue = renderFrame(true);
     renderer.comicKeepHue = false;
 
+    // comicFigure*: the crates (ID 2) as figures keep less ink, open shadows and get a rim; the ground stays.
+    renderer.comicFigureFirst = renderer.comicFigureLast = 2;
+    renderer.comicFigureInk = 0.f;
+    renderer.comicFigureLift = 0.5f;
+    renderer.comicFigureRim = {0.4f, 0.4f, 0.5f};
+    const std::vector<unsigned char> pxFigures = renderFrame(true);
+    renderer.comicFigureFirst = renderer.comicFigureLast = 0;
+    const std::vector<unsigned char> pxFiguresOff = renderFrame(true);
+
     // --- custom pass: red tint chained after the tonemap ---
     fuhgl::render::Material tintMat;
     if (!compileTint(tintMat)) {
@@ -252,6 +261,12 @@ int main() {
     }
     if (lighter < 50 || darker > 0) {
         std::fprintf(stderr, "gl_smoke_comic: FAIL (comicInkFade: %ld pixels lighter, %ld darker)\n", lighter, darker);
+        ok = false;
+    }
+    long figure = 0;
+    for (std::size_t i = 0; i + 2 < pxFigures.size(); i += 4) figure += int(pxFigures[i + 2]) > int(pxComic[i + 2]) + 25;
+    if (inkCount(pxFigures) >= ink || figure < 50 || figure > total / 2 || diffCount(pxFiguresOff, pxComic) > 0) {
+        std::fprintf(stderr, "gl_smoke_comic: FAIL (figures: ink %ld of %ld, %ld pixels lighter)\n", inkCount(pxFigures), ink, figure);
         ok = false;
     }
     if (pxHue == pxComic || inkCount(pxHue) == 0) {

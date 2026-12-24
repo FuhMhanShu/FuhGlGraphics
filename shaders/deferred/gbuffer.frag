@@ -34,6 +34,7 @@ uniform vec4 uScanOrm;          // AO strength, roughness scale, metallic scale,
 uniform sampler2D uScanOrmTex;       // unit 6
 uniform sampler2D uScanDetailNormal; // unit 7
 uniform sampler2D uScanDetailAlbedo; // unit 8
+uniform float uDetailGlow;           // emission of the atlas material "glow" (13)
 uniform int uDetailAtlas;            // cells per side of a material atlas (procedural/detail_materials.hpp), 0 = plain textures
 // Atlas: u carries the material in steps of 64. The coordinates wrap inside the cell; the gradients of the
 // unwrapped ones keep the mip level steady across the seams.
@@ -232,6 +233,7 @@ void main() {
     }
     oPbr = vec4(metal, rough, aoOut, uSss); // .a = subsurface factor (G33)
     oEmissive = vec4(uEmissive, 1.0);
+    if (uDetailAtlas > 0 && floor(vUV.x / 64.0 + 0.5) == 13.0) oEmissive.rgb += albedo * uDetailGlow;
     if (model == 1) {
         // strand direction = the iso-u line in the triangle plane (u runs across the ribbon and
         // changes fast, so its gradient is well conditioned; dP/dv from the tiny v derivatives

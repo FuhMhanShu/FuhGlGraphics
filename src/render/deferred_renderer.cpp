@@ -910,7 +910,7 @@ bool DeferredRenderer::buildPostGraph() {
         chain = cp.output;
     }
     // G40: built-in comic look pass (Effect::ComicLook) after the custom passes
-    rg.pass("comic", {chain, "gNormal", "gDepth", "gPbr"}, {"comic"},
+    rg.pass("comic", {chain, "gNormal", "gDepth", "gPbr", "gMatId"}, {"comic"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawComic(ctx); });
     im.post.setPassEnabled("comic", comicEnabled_ && effectSupported(Effect::ComicLook));
     // G40: "present" pass — no outputs, copies the final chain end into output(). It declares
@@ -1066,6 +1066,9 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     // P6 hair / cloth (G-buffer side: fibres, strand tangent, weave)
     const bool hairOn = effectEnabled(Effect::HairShading);
     const bool clothOn = effectEnabled(Effect::ClothShading);
+    const auto inDetailAtlas = [&](std::uint32_t id) {
+        return detailAtlasMaterialId != 0 && id >= detailAtlasMaterialId && id <= std::max(detailAtlasMaterialId, detailAtlasMaterialLast);
+    };
     auto itemCloth = [&](std::uint32_t materialId) {
         return clothOn && materialId < 32u && ((clothShading.materialMask >> materialId) & 1u) ? 1 : 0;
     };
@@ -1113,6 +1116,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         p.setUniform(p.uniformLocation("uClothItem"), 0);
         p.setUniform("uClothWeave", fuhgl::math::Vec2(std::clamp(clothShading.weave, 0.f, 1.f),
                                                       std::max(clothShading.threadsPerMeter, 1.f)));
+        p.setUniform("uDetailGlow", std::max(detailGlow, 0.f));
         p.setUniform(p.uniformLocation("uScanItem"), 0); // P8: per item below
         p.setUniform(p.uniformLocation("uScanOrmTex"), kTextureUnitScanOrm);
         p.setUniform(p.uniformLocation("uScanDetailNormal"), kTextureUnitScanDetailNormal);
@@ -1211,7 +1215,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         p.setUniform(l.materialId, mid);
         p.setUniform(l.wind, itemWind(mid)); // P4
         p.setUniform(l.cloth, itemCloth(mid)); // P6
-        p.setUniform(l.atlas, detailAtlasMaterialId != 0 && mid == detailAtlasMaterialId ? detailAtlasGrid : 0);
+        p.setUniform(l.atlas, inDetailAtlas(mid) ? detailAtlasGrid : 0);
         // G33: per-item subsurface factor -> oPbr.a (parallel array, 0 when absent / no preset)
         const bool preset = item.material && item.material->builtinShader;
         p.setUniform(l.sss, preset && subsurface && i < subsurface->size() ? (*subsurface)[i] : 0.f);
@@ -1317,7 +1321,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             bp.setUniform(bl->simTint, 0); // 12d: batches opt out (vegetation handles burns on the CPU)
             bp.setUniform(bl->wind, windOn && batch->wind > 0.f ? batch->wind : itemWind(batch->materialId)); // P4
             bp.setUniform(bl->cloth, itemCloth(batch->materialId)); // P6
-            bp.setUniform(bl->atlas, detailAtlasMaterialId != 0 && batch->materialId == detailAtlasMaterialId ? detailAtlasGrid : 0);
+            bp.setUniform(bl->atlas, inDetailAtlas(batch->materialId) ? detailAtlasGrid : 0);
             mats.bind(batchSlot[b]);
             if (preset) {
                 bindTex(0, fuhgl::render::kTextureUnitAlbedo, batch->material->albedoTexture);
@@ -3318,7 +3322,12 @@ void DeferredRenderer::drawComic(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(1, "gNormal");
     ctx.bindInput(2, "gDepth");
     ctx.bindInput(3, "gPbr");
+    ctx.bindInput(4, "gMatId");
     drawFs(impl_->comicMat, [&](fuhgl::Program& p) {
+        p.setUniform(p.uniformLocation("uGMatId"), 4);
+        p.setUniform("uFigureIds", fuhgl::math::Vec2(static_cast<float>(comicFigureFirst), static_cast<float>(std::max(comicFigureFirst, comicFigureLast))));
+        p.setUniform("uFigureLook", fuhgl::math::Vec2(std::clamp(comicFigureInk, 0.f, 1.f), std::max(comicFigureLift, 0.f)));
+        p.setUniform("uFigureRim", comicFigureRim);
         p.setUniform(p.uniformLocation("uGPbr"), 3);
         p.setUniform("uPlantInk", std::clamp(comicPlantInk, 0.f, 1.f));
         p.setUniform("uInkFade", std::max(comicInkFade, 0.f));

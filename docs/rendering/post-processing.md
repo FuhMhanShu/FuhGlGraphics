@@ -63,6 +63,12 @@ All post effects with their demos: [tech demos → post-processing](../demos.md#
 [G17 bloom](../en/tutorials/g17_bloom.md) · [G23 tonemap](../en/tutorials/g23_tonemap.md) ·
 [G10 DoF + HUD](../en/tutorials/g10_upgrades.md) · [G40 custom passes](../en/tutorials/g40_custom_post_passes.md).
 
+### Readable figures in the comic look
+
+At game distance the ink lines cover a small figure completely. Give figures their own material IDs and set
+`comicFigureFirst/Last` to that range: they keep only `comicFigureInk` of the inner lines, `comicFigureLift` opens
+their shadows and `comicFigureRim` draws a light edge around them. The rest of the frame does not change.
+
 ## Performance considerations
 
 Bloom and flare run at the internal resolution, DoF/CA/tonemap at output resolution. Disabled passes are

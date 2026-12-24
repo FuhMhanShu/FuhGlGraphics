@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (readable figures)
+
+- Comic look: `comicFigureFirst/Last`, `comicFigureInk`, `comicFigureLift`, `comicFigureRim`. Items with these material
+  IDs keep less ink and get a rim along their silhouette; small figures used to be painted almost black. Off by default.
+- `DetailMaterial::Glow` with `DeferredRenderer::detailGlow`; `detailAtlasMaterialLast` allows a range of atlas IDs.
+
 ### Added (relief instead of triangles)
 
 - `procedural/detail_materials.hpp`: `makeDetailAtlas()` (planks, timber, bark, thatch, hay, rock, iron, cloth, skin,
