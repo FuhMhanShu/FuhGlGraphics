@@ -36,6 +36,9 @@ public:
     /// The meshes drawn that way keep the instances until the next merge() or clear(), so they
     /// must outlive it, and one mesh must not be drawn by two scenes in turn.
     Result merge(FrameData& frame, const fuhgl::math::Vec3& eye);
+    /// @brief World transforms of the merged items by mesh. Give them to
+    /// render::DeferredRenderer::setItemPlaces(), so that a shadow map only draws the figures it can show.
+    const std::unordered_map<const fuhgl::render::Mesh*, std::vector<fuhgl::math::Mat4>>& places() const { return places_; }
     /// @brief Takes the instances away, e.g. to draw the meshes without merging again.
     void clear();
 

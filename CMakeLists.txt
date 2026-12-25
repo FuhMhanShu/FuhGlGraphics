@@ -36,7 +36,7 @@ set(FUHGLGRAPHICS_FUHGLCORE_GIT_TAG "main" CACHE STRING
     "Git ref of FuhGLCore used by the FetchContent fallback")
 # W3b: the browser build (emcmake) needs FuhGLCore's web SDK (W3a). It is pinned to a tested
 # revision; move the pin forward deliberately (docs/en/tutorials/web-demo.md).
-set(FUHGLGRAPHICS_FUHGLCORE_WEB_GIT_TAG "2e5f0abca8b50aff558afb4ef417cc9a4621ba1b" CACHE STRING
+set(FUHGLGRAPHICS_FUHGLCORE_WEB_GIT_TAG "cf6d7d290311c82e299ac7b80c3a4687d2820da2" CACHE STRING
     "Git ref of FuhGLCore used by the FetchContent fallback of the browser build")
 if(EMSCRIPTEN)
     set(_fuhglcore_git_tag ${FUHGLGRAPHICS_FUHGLCORE_WEB_GIT_TAG})

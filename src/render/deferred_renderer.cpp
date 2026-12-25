@@ -20,6 +20,7 @@
 #include "fuhglgraphics/shader/embedded_shaders.hpp"
 
 #include <fuhgl/fuhgl.hpp>
+#include <fuhgl/math/frustum.hpp>
 #include <fuhgl/render/lod.hpp>
 #include <fuhgl/render/shadow_glsl.hpp>
 
@@ -1265,6 +1266,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         }
         applyScan(p, l, item.material); // P8
     };
+    const fuhgl::math::Frustum itemFrustum = fuhgl::math::Frustum::fromViewProj(viewProj);
     auto drawItems = [&]() {
         for (std::size_t i = 0; i < scene.items.size(); ++i) {
             const fuhgl::render::DrawItem& item = scene.items[i];
@@ -1273,6 +1275,13 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             const fuhgl::render::Mesh* mesh =
                 fuhgl::render::resolveLodMesh(item, scene.camera->eye(), scene.lodEnabled, &lodLevel);
             if (!mesh) continue;
+            // Behind the camera or beside the picture: the items also hold everything that only casts shadows.
+            // (own shaders may move vertices, a skin does, instances have no single sphere)
+            if (cullItems && !(skins && i < skins->size() && (*skins)[i]) && mesh->instanceCount() == 0 &&
+                (!item.material || item.material->builtinShader)) {
+                const fuhgl::math::Vec4 ball = fuhgl::math::transformSphere(item.model, mesh->boundingSphere());
+                if (!itemFrustum.containsSphere({ball.x, ball.y, ball.z}, ball.w)) continue;
+            }
             if (lodLevel >= 0) scene.lastLodLevel = lodLevel;
             // G14: skinned item -> skinning program (GLSL 430 palette SSBO) when enabled+supported
             const anim::GpuSkinner* skin =
@@ -1738,7 +1747,8 @@ void DeferredRenderer::renderShadows() {
         impl_->csm.snapToTexels = shadowSnapToTexels;
         for (std::size_t i = 0; i < s.lights.size(); ++i) {
             if (s.lights[i].type == fuhgl::render::LightType::Directional) {
-                impl_->csm.render(*shadowView, *s.camera, s.lights[i], shadowCenter_, shadowRadius_, shadowZNear_, shadowZFar_);
+                if (frame_.casterChoice) renderCascades(*shadowView, s.lights[i]);
+                else impl_->csm.render(*shadowView, *s.camera, s.lights[i], shadowCenter_, shadowRadius_, shadowZNear_, shadowZFar_);
                 s.cascades = &impl_->csm;
                 s.shadowLightIndex = static_cast<int>(i);
                 s.shadowStrength = shadowStrength_;
@@ -1773,6 +1783,82 @@ void DeferredRenderer::renderShadows() {
         }
     }
     renderLampShadows();
+    showAllPlaces();
+}
+
+const fuhgl::render::Mesh* DeferredRenderer::placesWithin(const fuhgl::render::Mesh* mesh,
+                                                          const std::function<bool(const fuhgl::math::Vec4&)>& reaches,
+                                                          fuhgl::math::Vec4* around) {
+    const auto found = itemPlaces_ ? itemPlaces_->find(mesh) : ItemPlaces::const_iterator{};
+    if (!itemPlaces_ || found == itemPlaces_->end() || found->second.empty()) return mesh; // unknown: all
+    const std::vector<fuhgl::math::Mat4>& places = found->second;
+    placesFound_.clear();
+    fuhgl::math::Vec3 low{1e30f, 1e30f, 1e30f}, high = low * -1.f;
+    for (std::size_t i = 0; i < places.size(); ++i) {
+        const fuhgl::math::Vec4 ball = fuhgl::math::transformSphere(places[i], mesh->boundingSphere());
+        if (!reaches(ball)) continue;
+        placesFound_.push_back(static_cast<int>(i));
+        low = {std::min(low.x, ball.x - ball.w), std::min(low.y, ball.y - ball.w), std::min(low.z, ball.z - ball.w)};
+        high = {std::max(high.x, ball.x + ball.w), std::max(high.y, ball.y + ball.w), std::max(high.z, ball.z + ball.w)};
+    }
+    if (placesFound_.empty()) return nullptr;
+    if (around) {
+        const fuhgl::math::Vec3 middle = (low + high) * 0.5f;
+        *around = {middle.x, middle.y, middle.z, fuhgl::math::length(high - low) * 0.5f};
+    }
+    const auto shown = placesShown_.find(mesh); // none = still all of them
+    if (shown == placesShown_.end() ? placesFound_.size() == places.size() : shown->second == placesFound_) return mesh;
+    placesUpload_.clear();
+    for (const int i : placesFound_) placesUpload_.push_back(places[static_cast<std::size_t>(i)]);
+    const_cast<fuhgl::render::Mesh*>(mesh)->setInstanceData(placesUpload_.data(), static_cast<int>(placesUpload_.size()), fuhgl::Buffer::Usage::StreamDraw);
+    placesShown_[mesh] = placesFound_;
+    return mesh;
+}
+
+void DeferredRenderer::showAllPlaces() {
+    for (const auto& [mesh, shown] : placesShown_) {
+        const std::vector<fuhgl::math::Mat4>& places = itemPlaces_->at(mesh);
+        if (shown.size() != places.size())
+            const_cast<fuhgl::render::Mesh*>(mesh)->setInstanceData(places.data(), static_cast<int>(places.size()), fuhgl::Buffer::Usage::StreamDraw);
+    }
+    placesShown_.clear();
+}
+
+// Effect::ShadowCulling with cascades: each one draws only what lies inside its own light view. What is
+// left out would have been clipped anyway, so the picture is the same.
+void DeferredRenderer::renderCascades(const fuhgl::render::SceneView& all, const fuhgl::render::Light& sun) {
+    struct Caster { const fuhgl::render::DrawItem* item; const fuhgl::render::Mesh* mesh; fuhgl::math::Vec4 ball; };
+    std::vector<Caster> casters;
+    casters.reserve(all.items.size());
+    for (const fuhgl::render::DrawItem& item : all.items) {
+        const fuhgl::render::Mesh* mesh = fuhgl::render::resolveLodMesh(item, all.camera->eye(), all.lodEnabled);
+        if (!mesh) continue;
+        // many places at once (scene::ItemBatcher) have no single sphere
+        casters.push_back({&item, mesh, mesh->instanceCount() > 0 ? fuhgl::math::Vec4{0.f, 0.f, 0.f, -1.f}
+                                                                 : fuhgl::math::transformSphere(item.model, mesh->boundingSphere())});
+    }
+    fuhgl::render::SceneView view = all;
+    impl_->csm.render(all, *all.camera, sun, shadowCenter_, shadowRadius_, shadowZNear_, shadowZFar_,
+                      [&](int cascade, const fuhgl::math::Mat4& vp) -> const fuhgl::render::SceneView* {
+        const fuhgl::math::Frustum box = fuhgl::math::Frustum::fromViewProj(vp);
+        // rows of an orthographic matrix: clip units per world unit; the map is size() texels = 2 units wide
+        const float perUnit = std::max(fuhgl::math::length({vp(0, 0), vp(0, 1), vp(0, 2)}), fuhgl::math::length({vp(1, 0), vp(1, 1), vp(1, 2)}));
+        const float minRadius = shadowMinTexels / std::max(perUnit * static_cast<float>(impl_->csm.size()), 1e-6f);
+        view.items.clear();
+        const auto reaches = [&](const fuhgl::math::Vec4& ball) { return ball.w >= minRadius && box.containsSphere({ball.x, ball.y, ball.z}, ball.w); };
+        for (const Caster& c : casters)
+            if (c.ball.w < 0.f ? placesWithin(c.mesh, reaches) != nullptr : reaches(c.ball))
+                view.items.push_back({c.mesh, c.item->material, c.item->model, nullptr});
+        if (instanceBatches_)
+            for (InstanceBatch* b : *instanceBatches_) {
+                if (!b || !b->castShadow || b->instanceCount() <= 0 || !b->mesh()) continue;
+                const int level = b->levelAt(impl_->csm.splits()[static_cast<std::size_t>(cascade)]) + shadowLodBias;
+                if (const fuhgl::render::Mesh* mesh = b->selectShadowCastersIn(vp, level, minRadius))
+                    view.items.push_back({mesh, b->material, fuhgl::math::Mat4{}, nullptr});
+            }
+        profiler_.counters().shadowItems += static_cast<std::uint32_t>(view.items.size());
+        return &view;
+    });
 }
 
 // Lamp shadows: the nearest point lights keep a slot as long as they stay in place, so their maps can be
@@ -1838,7 +1924,10 @@ void DeferredRenderer::renderLampShadows() {
             const fuhgl::render::Mesh* mesh = fuhgl::render::resolveLodMesh(item, slot.position, s.lodEnabled);
             if (!mesh) continue;
             if (mesh->instanceCount() > 0) { // many places (scene::ItemBatcher): no single sphere
-                casters.push_back({item, {0.f, 0.f, 0.f}, 1e9f});
+                fuhgl::math::Vec4 around{0.f, 0.f, 0.f, 1e9f};
+                const auto inReach = [&](const fuhgl::math::Vec4& ball) { return fuhgl::math::length(fuhgl::math::Vec3{ball.x, ball.y, ball.z} - slot.position) <= ball.w + slot.reach; };
+                if (placesWithin(mesh, inReach, &around))
+                    casters.push_back({item, around.w > 1e8f ? fuhgl::math::Vec3{0.f, 0.f, 0.f} : fuhgl::math::Vec3{around.x, around.y, around.z} - slot.position, around.w});
                 continue;
             }
             const fuhgl::math::Vec4 ball = fuhgl::math::transformSphere(item.model, mesh->boundingSphere());
@@ -1848,9 +1937,9 @@ void DeferredRenderer::renderLampShadows() {
         if (instanceBatches_)
             for (InstanceBatch* b : *instanceBatches_) {
                 if (!b || !b->castShadow || b->instanceCount() <= 0 || !b->mesh()) continue;
-                b->selectShadowCastersNear(slot.position, slot.reach);
-                if (b->shadowCasterCount() > 0)
-                    casters.push_back({fuhgl::render::DrawItem{b->mesh(), b->material, fuhgl::math::Mat4{}, nullptr}, {0.f, 0.f, 0.f}, 1e9f});
+                const int level = b->levelAt(fuhgl::math::length(s.camera->eye() - slot.position)) + shadowLodBias; // no more leaves than are shown
+                if (const fuhgl::render::Mesh* mesh = b->selectShadowCastersNear(slot.position, slot.reach, level))
+                    casters.push_back({fuhgl::render::DrawItem{mesh, b->material, fuhgl::math::Mat4{}, nullptr}, {0.f, 0.f, 0.f}, 1e9f});
             }
         const auto faces = fuhgl::render::pointLightFaceVPs(slot.position, near0, slot.reach);
         fuhgl::render::SceneView view = *frame_.shadowView;
@@ -2018,6 +2107,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     }
 
     // per-item shadow casting (G9): the depth pass only draws items flagged castShadow
+    frame_.casterChoice = shadowCullingEnabled_ && csmEnabled_ && impl_->csm.cascadeCount() > 0 && !pointShadows_ && s.camera;
     fuhgl::render::SceneView shadowScene;
     const fuhgl::render::SceneView* shadowView = &s;
     const bool haveBatches = instanceBatches_ && !instanceBatches_->empty();
@@ -2059,6 +2149,11 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
             const fuhgl::math::Mat4 camVP = s.camera->projection(s.aspect) * s.camera->view();
             for (InstanceBatch* b : *instanceBatches_) {
                 if (!b || !b->castShadow || b->instanceCount() <= 0 || !b->mesh()) continue;
+                if (frame_.casterChoice) { // chosen again for each cascade
+                    const fuhgl::math::Vec3 dir = cullCasters ? fuhgl::math::normalize(sun->direction) : fuhgl::math::Vec3{0.f, -1.f, 0.f};
+                    profiler_.counters().shadowBatchInstances += static_cast<std::uint32_t>(b->prepareShadowCasters(camVP, cullCasters ? &dir : nullptr));
+                    continue;
+                }
                 if (cullCasters) b->cullShadowCasters(camVP, fuhgl::math::normalize(sun->direction));
                 else b->resetShadowCasters();
                 if (b->shadowCasterCount() <= 0) continue;

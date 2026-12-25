@@ -7,6 +7,15 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (less to draw)
+
+- `Effect::ShadowCulling` with cascades: each cascade draws only the casters inside its own light view, and instance batches cast with the
+  LOD level they are shown with instead of the full mesh. In a town this takes the sun shadow from 15 to 50 million triangles per frame to
+  about 2 million. New `shadowMinTexels`, `shadowLodBias`, `setItemPlaces()` and the counter `shadowItems`.
+- Items outside the view are left out of the G-buffer (`cullItems`, on by default).
+- Lamp shadows use the LOD level of a batch as well and draw only the members of a crowd within reach.
+- Needs FuhGLCore with `CascadeShadowMap::SceneFor`.
+
 ### Added (crowds)
 
 - `scene::ItemBatcher` merges equal draw items of a frame into instanced calls after `Scene::fillFrame()`: figures that share the meshes of
