@@ -35,7 +35,7 @@ float hash3(vec3 p) {
     p += dot(p, p.yxz + 33.33);
     return fract((p.x + p.y) * p.z);
 }
-float noise3(vec3 p) {
+float cloudNoise(vec3 p) {
     vec3 i = floor(p);
     vec3 f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
@@ -53,7 +53,7 @@ float noise3(vec3 p) {
 float fbm3(vec3 p) {
     float sum = 0.0, amp = 0.5, norm = 0.0;
     for (int i = 0; i < 4; ++i) {
-        sum += amp * noise3(p);
+        sum += amp * cloudNoise(p);
         norm += amp;
         amp *= 0.5;
         p = p * 2.03 + vec3(13.7, 7.1, 5.3);

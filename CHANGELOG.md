@@ -13,6 +13,7 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   Drivers with fewer than 31 now get a variant with `FEW_SAMPLERS`: the three cluster tables share one texture, SSAO
   and HBAO share a unit; light probes, voxel GI, VSM shadows and the single point-light cube are off. All other drivers
   keep the full shader. `FUHGLGRAPHICS_MAX_SAMPLERS=16` tests the variant anywhere.
+- `volumetric.frag`: its `noise3` clashed with the GLSL built-in of that name on macOS.
 - A program with more samplers than allowed is reported with its name and count.
 
 ### Added (readable figures)
