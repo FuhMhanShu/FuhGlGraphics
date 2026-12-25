@@ -1837,6 +1837,10 @@ void DeferredRenderer::renderLampShadows() {
             if (batchOf(item.mesh)) continue; // below
             const fuhgl::render::Mesh* mesh = fuhgl::render::resolveLodMesh(item, slot.position, s.lodEnabled);
             if (!mesh) continue;
+            if (mesh->instanceCount() > 0) { // many places (scene::ItemBatcher): no single sphere
+                casters.push_back({item, {0.f, 0.f, 0.f}, 1e9f});
+                continue;
+            }
             const fuhgl::math::Vec4 ball = fuhgl::math::transformSphere(item.model, mesh->boundingSphere());
             const fuhgl::math::Vec3 at = fuhgl::math::Vec3{ball.x, ball.y, ball.z} - slot.position;
             if (fuhgl::math::length(at) <= ball.w + slot.reach) casters.push_back({item, at, ball.w});

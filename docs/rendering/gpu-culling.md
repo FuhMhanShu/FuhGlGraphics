@@ -68,6 +68,22 @@ renderer.profiler().latest().counters.shadowBatchInstances;
 
 In a scene: the effect names are `"occlusion culling"` and `"shadow culling"` (effect list, HUD, MCP).
 
+## Crowds: `scene::ItemBatcher`
+
+An `InstanceBatch` suits things that stand still. Figures that walk, change their animation mesh every few frames and come and go are
+ordinary nodes, each one a draw call per pass. `scene::ItemBatcher` (`scene/item_batcher.hpp`) merges them per frame:
+
+```cpp
+scene.fillFrame(frame, &camera, width, height);
+frame.view.lodEnabled = true;             // decides which mesh an item uses
+batcher.merge(frame, camera.eye());       // before the renderer
+renderer.render(frame.view, &frame.materialIds, &frame.castShadow);
+```
+
+Items with the same mesh (after the LOD choice) and the same look become one item with instances, for the picture and all shadow passes.
+It works from GL 3.3 on. Items with GPU skinning, an own shader or instances of their own stay alone, and so does a mesh that appears with
+two different looks in one frame, because a mesh holds only one set of instances. Call `clear()` to draw the meshes without merging again.
+
 ## Performance considerations
 
 The Hi-Z build is one small compute dispatch per mip level at internal resolution. It is only
@@ -88,8 +104,10 @@ the GPU; use them only in tests and tools.
   reference, a wall hides 1196 of 1431 instances with the same frame, shadow culling submits fewer
   casters with the same frame.
 
+- `fuhglgraphics_gl_smoke_item_batcher`: 61 items become 7, no pixel differs.
+
 ## Source / Implementation
 
 `include/fuhglgraphics/render/gpu_culling.hpp`, `src/render/gpu_culling.cpp`,
 `shaders/deferred/cull_instances.comp`, `shaders/deferred/hiz_build.comp`,
-`src/render/instance_batch.cpp`, `src/render/deferred_renderer.cpp`.
+`src/render/instance_batch.cpp`, `src/scene/item_batcher.cpp`, `src/render/deferred_renderer.cpp`.
