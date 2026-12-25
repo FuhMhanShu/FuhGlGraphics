@@ -69,6 +69,9 @@
     "gl_smoke_instancing": {
       "outcome": "pass"
     },
+    "gl_smoke_item_batcher": {
+      "outcome": "pass"
+    },
     "gl_smoke_lighting": {
       "outcome": "pass"
     },
