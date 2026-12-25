@@ -7,6 +7,14 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (macOS and other drivers with 16 samplers)
+
+- The lighting pass declared 31 samplers, more than macOS allows (16), so `DeferredRenderer::create()` failed there.
+  Drivers with fewer than 31 now get a variant with `FEW_SAMPLERS`: the three cluster tables share one texture, SSAO
+  and HBAO share a unit; light probes, voxel GI, VSM shadows and the single point-light cube are off. All other drivers
+  keep the full shader. `FUHGLGRAPHICS_MAX_SAMPLERS=16` tests the variant anywhere.
+- A program with more samplers than allowed is reported with its name and count.
+
 ### Added (readable figures)
 
 - Comic look: `comicFigureFirst/Last`, `comicFigureInk`, `comicFigureLift`, `comicFigureRim`. Items with these material

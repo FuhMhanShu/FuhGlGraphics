@@ -1,4 +1,5 @@
 
+#ifndef FEW_SAMPLERS
 uniform sampler3D uProbe0; // unit 17 (kFirstTextureUnit)
 uniform sampler3D uProbe1; // 18
 uniform sampler3D uProbe2; // 19
@@ -6,12 +7,16 @@ uniform sampler3D uProbe3; // 20
 uniform sampler3D uProbe4; // 21
 uniform sampler3D uProbe5; // 22
 uniform sampler3D uProbe6; // 23
+#endif
 uniform int uProbesEnabled;
 uniform vec3 uProbeMin;      // grid min corner (world)
 uniform vec3 uProbeCellInv;  // 1 / cell size (world per probe step)
 uniform vec3 uProbeMaxCoord; // dims - 1 (for clamping the grid coords)
 uniform float uProbeStrength;
 // irradiance E(n) = sum_l A_l c_lm Y_lm(n) from the packed SH L2 coefficients
+#ifdef FEW_SAMPLERS
+vec3 probeIrradiance(vec3 worldPos, vec3 N) { return vec3(0.0); } // uProbesEnabled stays 0
+#else
 vec3 probeIrradiance(vec3 worldPos, vec3 N) {
     vec3 g = clamp((worldPos - uProbeMin) * uProbeCellInv, vec3(0.0), uProbeMaxCoord);
     vec3 uvw = (g + 0.5) / (uProbeMaxCoord + 1.0);
@@ -42,3 +47,4 @@ vec3 probeIrradiance(vec3 worldPos, vec3 N) {
          + c7 * (A2 * 1.09254843 * N.x * N.z)
          + c8 * (A2 * 0.54627422 * (N.x * N.x - N.y * N.y));
 }
+#endif

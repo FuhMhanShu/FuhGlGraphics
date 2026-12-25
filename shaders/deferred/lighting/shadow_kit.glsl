@@ -1,9 +1,13 @@
 
+uniform sampler2DArray uShadowMomentsArray; // unit 12 (VSM array, matches the CSM; or the lamp shadows)
+#ifndef FEW_SAMPLERS
 uniform sampler2D uShadowMoments;           // unit 11 (kTextureUnitShadowMoments, VSM 2D)
-uniform sampler2DArray uShadowMomentsArray; // unit 12 (VSM array, matches the CSM)
 uniform samplerCube uShadowCube;            // unit 13 (point-light cube depth)
 uniform samplerCube uShadowCubeMoments;     // unit 14 (point-light cube VSM moments)
 uniform sampler2D uSceneDepth;              // unit 5 = uGDepth (contact shadows)
+#else
+#define uSceneDepth uGDepth
+#endif
 uniform vec3 uLightPos;                     // point-shadow light position
 uniform float uShadowFar;                   // point-shadow far plane
 uniform float uShadowNear;                  // point-shadow near plane (linearizes the cube depth)

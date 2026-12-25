@@ -50,6 +50,11 @@ jobs:
       - name: Unit tests (label "unit" — no GL context required)
         run: ctest --test-dir build -C Release --output-on-failure -L unit
 
+      # The real macOS driver: exit code 77 (skipped) when the runner offers no OpenGL context
+      - name: Renderer on macOS OpenGL
+        if: runner.os == 'macOS'
+        run: FUHGL_BACKEND=cocoa ctest --test-dir build -C Release --output-on-failure -V -R "fuhglgraphics_gl_smoke_(render|scene|hbao|atmosphere|comic)$"
+
       # PI-6: world generation benchmark on Linux x86-64 AND ARM64. Fails when the world hash of the preset
       # world differs from the pinned value (x86 = ARM determinism) or the median exceeds the limit.
       # 15 s is the Pi 4 target of docs/project (PI-5) and a loose upper bound for the CI runners, not a tuned value.
@@ -109,6 +114,12 @@ jobs:
           mkdir -p "${GITHUB_WORKSPACE}/forward-particle-review"
           FUHGL_FORWARD_PARTICLE_SCREENSHOT="${GITHUB_WORKSPACE}/forward-particle-review/forward_particles.png" \
             FUHGL_BACKEND=surfaceless ctest --test-dir build --output-on-failure -L gl_context
+
+      # macOS allows 16 samplers per fragment shader; the lighting pass has a variant for that
+      - name: Renderer with 16 samplers (macOS limit)
+        run: |
+          FUHGLGRAPHICS_MAX_SAMPLERS=16 FUHGL_BACKEND=surfaceless ctest --test-dir build --output-on-failure \
+            -R "fuhglgraphics_gl_smoke_(render|scene|ssao|hbao|wetness|hair_cloth|lighting|atmosphere|comic|water)$"
 
       - name: Forward particles on GL 3.3 CPU fallback
         run: |

@@ -1,7 +1,9 @@
 // P7 voxel cone tracing (render/voxel_gi.hpp has the CPU twins): shared by the lighting pass
 // and the light injection compute pass (which traces last frame's volume for the bounce).
 uniform int uVxEnabled;
+#ifndef FEW_SAMPLERS
 uniform sampler3D uVxRadiance; // premultiplied outgoing radiance + coverage, mipmapped
+#endif
 uniform vec4 uVxGrid;          // origin xyz, extent w [m]
 uniform vec4 uVxParams;        // voxel size, diffuse tan(half angle), cone length [m], normal offset [voxels]
 uniform float uVxLevels;       // mip count
@@ -19,7 +21,11 @@ vec4 vxCone(vec3 p, vec3 d, float tanHalf, float maxDist) {
         vec3 uvw = (p + d * t - uVxGrid.xyz) / uVxGrid.w;
         if (any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0)))) break;
         float lod = min(log2(diam / vs), uVxLevels - 1.0);
+#ifdef FEW_SAMPLERS
+        vec4 s = vec4(0.0); // uVxEnabled stays 0
+#else
         vec4 s = textureLod(uVxRadiance, uvw, lod);
+#endif
         float step = max(0.5 * diam, 0.5 * vs);
         if (s.a > 1e-4) {
             float a = 1.0 - pow(max(1.0 - s.a, 0.0), step / diam);

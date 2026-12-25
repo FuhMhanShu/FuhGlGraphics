@@ -1,5 +1,7 @@
 #version 330 core
 in vec2 vUV;
+// FEW_SAMPLERS: drivers with 16 samplers per fragment shader (macOS). Light probes, voxel GI, VSM
+// moments and the point-light cube are left out; the cluster data shares one texture.
 uniform sampler2D uGAlbedo;    // unit 0
 uniform sampler2D uGNormal;    // unit 1
 uniform sampler2D uGPbr;       // unit 2
@@ -19,9 +21,22 @@ uniform int uLightCount;
 // P4 clustered lighting: per-cluster light lists (render/light_clusters.hpp); off = UBO loop
 uniform int uClustered;          // 1 = iterate the cluster's light list instead of the UBO
 uniform sampler2D uClLights;     // 5 RGBA32F texels per light (LightBlock layout), row = light
+#ifdef FEW_SAMPLERS
+uniform int uClTableAt;          // uClLights is 1024 texels wide: lights, the table and the index list from these texels on
+uniform int uClIndexAt;
+vec4 clFetch(int i) { return texelFetch(uClLights, ivec2(i & 1023, i >> 10), 0); }
+vec4 clTable(int cell, int slice, int cells) { return clFetch(uClTableAt + cell + slice * cells); }
+vec4 clIndex(int i) { return clFetch(uClIndexAt + i); }
+vec4 clLight(int i, int field) { return clFetch(i * 5 + field); }
+#else
 uniform sampler2D uClTable;      // (offset, count) per cluster; x = tile x + tile y * nx, y = slice
 uniform sampler2D uClIndex;      // 4 light indices per texel, 1024 texels per row
+vec4 clTable(int cell, int slice, int cells) { return texelFetch(uClTable, ivec2(cell, slice), 0); }
+vec4 clIndex(int i) { return texelFetch(uClIndex, ivec2(i & 1023, i >> 10), 0); }
+vec4 clLight(int i, int field) { return texelFetch(uClLights, ivec2(field, i), 0); }
+#endif
 uniform int uClNx;
+uniform int uClCells;            // tiles per slice
 uniform int uClTilePx;
 uniform int uClSlices;
 uniform int uClGlobalCount;
