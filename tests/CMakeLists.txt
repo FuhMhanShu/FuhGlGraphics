@@ -98,6 +98,13 @@ target_link_libraries(fuhglgraphics_gl_smoke_render PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_render COMMAND fuhglgraphics_gl_smoke_render)
 set_tests_properties(fuhglgraphics_gl_smoke_render PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 
+# Every program of the deferred renderer builds and stays within the driver's sampler limit, plus one small
+# picture with lamp shadows. Quick enough for the software OpenGL of the macOS runners.
+add_executable(fuhglgraphics_gl_smoke_programs gl_smoke_programs.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_programs PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_programs COMMAND fuhglgraphics_gl_smoke_programs)
+set_tests_properties(fuhglgraphics_gl_smoke_programs PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
 # Headless WG1 smoke test (label "gl_context"): G-buffer fallback for fewer than six draw
 # buffers (two geometry passes) against the one-pass path. Skips (exit code 77) without GL >= 3.3.
 add_executable(fuhglgraphics_gl_smoke_gbuffer_split gl_smoke_gbuffer_split.cpp)

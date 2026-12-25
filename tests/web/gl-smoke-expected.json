@@ -96,6 +96,9 @@
     "gl_smoke_profiler": {
       "outcome": "pass"
     },
+    "gl_smoke_programs": {
+      "outcome": "pass"
+    },
     "gl_smoke_render": {
       "outcome": "pass"
     },

@@ -114,7 +114,9 @@ float filterArray(vec3 p, float bias, int layer) {
     return pcfArray(p.xy, p.z, bias, layer);
 }
 float filter2D(vec3 p, float bias) {
+#ifndef FEW_SAMPLERS
     if (uShadowFilterMode == 3) return vsm2D(uShadowMoments, p.xy, p.z, uMinVariance);
+#endif
     if (uShadowFilterMode == 2)
         return pcss2D(uShadowMap, p.xy, p.z, bias, uLightSize, uShadowWorldWidth, 8, 12, uShadowRotation);
     if (uShadowFilterMode == 1)
@@ -146,6 +148,9 @@ float shadowFactor(vec3 worldPos, vec3 N, vec3 L) {
     if (!shadowInBounds(p)) return 1.0;
     return filter2D(p, bias);
 }
+#ifdef FEW_SAMPLERS
+float pointShadowFactor(vec3 worldPos, vec3 N, vec3 L) { return 1.0; } // lamp shadows cover point lights
+#else
 // point-light cube shadow, PCF. The cube holds the hardware (perspective) depth of each 90-degree
 // face, so the comparison is done in linear view depth along the face axis: the stored value is
 // linearized with the face's near/far, the fragment's depth is its distance along the same axis.
@@ -178,6 +183,7 @@ float pointShadowFactor(vec3 worldPos, vec3 N, vec3 L) {
         return cubeShadowMoments(uShadowCubeMoments, wp, uLightPos, uShadowFar, uMinVariance);
     return pointCubeShadow(wp, bias);
 }
+#endif
 // Shadow of one of several lamps: picks the layer of the cube face the point lies in (same axes as a
 // cube map) and compares linear depth along that axis.
 float lampShadow(int k, vec3 wp, vec3 N, vec3 L) {
@@ -188,8 +194,8 @@ float lampShadow(int k, vec3 wp, vec3 N, vec3 L) {
     if (major >= at.w || major < uLampShadowNear) return 1.0;
     float face;
     vec2 uv;
-    if (major == ad.x) { face = dir.x > 0.0 ? 0.0 : 1.0; uv = vec2(dir.x > 0.0 ? -dir.z : dir.z, -dir.y); }
-    else if (major == ad.y) { face = dir.y > 0.0 ? 2.0 : 3.0; uv = vec2(dir.x, dir.y > 0.0 ? dir.z : -dir.z); }
+    if (ad.x >= ad.y && ad.x >= ad.z) { face = dir.x > 0.0 ? 0.0 : 1.0; uv = vec2(dir.x > 0.0 ? -dir.z : dir.z, -dir.y); }
+    else if (ad.y >= ad.z) { face = dir.y > 0.0 ? 2.0 : 3.0; uv = vec2(dir.x, dir.y > 0.0 ? dir.z : -dir.z); }
     else { face = dir.z > 0.0 ? 4.0 : 5.0; uv = vec2(dir.z > 0.0 ? dir.x : -dir.x, -dir.y); }
     uv = uv / major * 0.5 + 0.5;
     float n = uLampShadowNear, f = at.w;
@@ -367,19 +373,19 @@ vec3 shade(vec3 albedo, float metallic, float roughness, float ao, float sss, ve
         int slice = 0;
         if (depth > uClZNear) slice = min(uClSlices - 1, int(log(depth / uClZNear) / uClLogRatio * float(uClSlices)));
         ivec2 tile = ivec2(gl_FragCoord.xy) / uClTilePx;
-        vec4 tb = texelFetch(uClTable, ivec2(tile.x + tile.y * uClNx, slice), 0);
+        vec4 tb = clTable(tile.x + tile.y * uClNx, slice, uClCells);
         int offset = int(tb.x + 0.5);
         int total = uClGlobalCount + int(tb.y + 0.5);
         for (int k = 0; k < total; ++k) {
             int e = k < uClGlobalCount ? k : offset + (k - uClGlobalCount);
             int tx = e >> 2;
-            vec4 ent = texelFetch(uClIndex, ivec2(tx & 1023, tx >> 10), 0);
+            vec4 ent = clIndex(tx);
             int i = int(ent[e & 3] + 0.5);
-            vec4 pI = texelFetch(uClLights, ivec2(0, i), 0);
-            vec4 col = texelFetch(uClLights, ivec2(1, i), 0);
-            vec4 dT = texelFetch(uClLights, ivec2(2, i), 0);
-            vec4 p0 = texelFetch(uClLights, ivec2(3, i), 0);
-            vec4 p1 = texelFetch(uClLights, ivec2(4, i), 0);
+            vec4 pI = clLight(i, 0);
+            vec4 col = clLight(i, 1);
+            vec4 dT = clLight(i, 2);
+            vec4 p0 = clLight(i, 3);
+            vec4 p1 = clLight(i, 4);
             vec3 L;
             float atten;
             lightVectorData(pI, dT, p0, p1, worldPos, L, atten);

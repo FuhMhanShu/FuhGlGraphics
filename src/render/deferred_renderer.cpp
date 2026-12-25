@@ -102,6 +102,36 @@ void makeTarget(fuhgl::Texture& tex, fuhgl::gl::GLenum internal, int w, int h, i
 // FuhGLCore's shadow kit; ShaderLibrary::exportSources() writes them as files,
 // setSourceDirectory() makes edited files override them (hot reload via
 // DeferredRenderer::reloadShadersIfChanged).
+/// Samplers one fragment shader may use. FUHGLGRAPHICS_MAX_SAMPLERS lowers the driver's value, to test the
+/// macOS path (16) elsewhere.
+int fragmentSamplers() {
+    fuhgl::gl::GLint units = 16;
+    fuhgl::gl::functions().glGetIntegerv(fuhgl::gl::GL_MAX_TEXTURE_IMAGE_UNITS, &units);
+    if (const char* text = std::getenv("FUHGLGRAPHICS_MAX_SAMPLERS")) units = std::min(int(units), std::max(16, std::atoi(text)));
+    return int(units);
+}
+/// The full lighting shader needs 31; below that it is built with FEW_SAMPLERS (16).
+bool fewSamplers() { return fragmentSamplers() < 31; }
+
+/// Samplers a linked program uses, all stages together.
+int activeSamplers(unsigned program) {
+    auto& f = fuhgl::gl::functions();
+    constexpr fuhgl::gl::GLenum activeUniforms = 0x8B86;
+    fuhgl::gl::GLint count = 0;
+    f.glGetProgramiv(program, activeUniforms, &count);
+    int samplers = 0;
+    for (fuhgl::gl::GLint i = 0; i < count; ++i) {
+        char name[128];
+        fuhgl::gl::GLint size = 0;
+        fuhgl::gl::GLenum type = 0;
+        f.glGetActiveUniform(program, fuhgl::gl::GLuint(i), sizeof name, nullptr, &size, &type, name);
+        const bool sampler = (type >= 0x8B5D && type <= 0x8B64) || type == 0x8DC1 || type == 0x8DC4 || type == 0x8DC5 ||
+                             (type >= 0x8DC9 && type <= 0x8DD7) || (type >= 0x9108 && type <= 0x910D);
+        if (sampler) samplers += size;
+    }
+    return samplers;
+}
+
 void registerDeferredShaderSources(fuhglgraphics::shader::ShaderLibrary& lib) {
     std::size_t count = 0;
     const fuhglgraphics::shader::EmbeddedShader* embedded = fuhglgraphics::shader::embeddedShaders(&count);
@@ -203,6 +233,7 @@ struct DeferredRenderer::Impl {
     fuhgl::Texture clLights{fuhgl::Texture::Target::Tex2D}, clTable{fuhgl::Texture::Target::Tex2D},
         clIndex{fuhgl::Texture::Target::Tex2D};
     bool clCreated = false;
+    std::vector<float> clShared; ///< all three in one, see FEW_SAMPLERS
     // A4: registrations of every GPU resource owned here (removed with the Impl) + the
     // size-tracked aggregates whose memory lives in FuhGLCore objects / the graph pool
     std::vector<fuhglgraphics::gpu::TrackedResource> tracked;
@@ -463,7 +494,12 @@ bool DeferredRenderer::createInternal() {
         d.stages.push_back({fuhglgraphics::shader::Stage::Vertex, shaderLib_->source(vs), vs});
         d.stages.push_back({fuhglgraphics::shader::Stage::Fragment, shaderLib_->source(fs), fs});
         if (split && gbufferOut) d.defines.push_back({"GBUFFER_SPLIT", ""}); // WG1
-        const bool ok = shaderLib_->build(mat.program(), d);
+        if (fewSamplers()) d.defines.push_back({"FEW_SAMPLERS", ""});
+        bool ok = shaderLib_->build(mat.program(), d);
+        if (const int used = ok ? activeSamplers(mat.program().id()) : 0; used > fragmentSamplers()) {
+            std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: shader '%s' uses %d samplers, %d allowed\n", name, used, fragmentSamplers());
+            ok = false;
+        }
         if (!ok && required) std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: shader '%s' failed\n", name);
         return ok;
     };
@@ -2358,7 +2394,7 @@ void DeferredRenderer::drawGlass(fuhgl::render::RenderGraph::PassContext& ctx) {
     p.setUniform(p.uniformLocation("uLightCount"), lc);
     // P4: with clustered lighting active the glass sees every point/spot light of its cluster
     // (not just the first 8); the cluster textures of this frame are still bound on units 26..28
-    const bool glassClustered = clusterStats_.active;
+    const bool glassClustered = clusterStats_.active && !fewSamplers(); // it reads three separate tables
     p.setUniform(p.uniformLocation("uClustered"), glassClustered ? 1 : 0);
     p.setUniform(p.uniformLocation("uClLights"), 26);
     p.setUniform(p.uniformLocation("uClTable"), 27);
@@ -2575,7 +2611,8 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
     ctx.bindInput(2, "gPbr");
     ctx.bindInput(3, "gEmissive");
     ctx.bindInput(5, "gDepth");
-    ctx.bindInput(6, "ssao"); // G15
+    const bool few = fewSamplers();
+    ctx.bindInput(6, few && effectEnabled(Effect::Hbao) ? "hbao" : "ssao"); // G15
     ctx.bindInput(24, "hbao"); // G31 (unit 24: sky cube = 16, probes = 17..23)
     ctx.bindInput(25, "gMatId"); // G31 weathering: material-ID gate (unit 25 is free here)
     // shadow samplers (units 4 / 10; dummies when off)
@@ -2614,7 +2651,7 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
     f.glBindTexture(fuhgl::gl::GL_TEXTURE_CUBE_MAP, skyCube_ ? skyCube_->id() : im.dummyCube.id());
     // G7 light probes: seven RGBA16F 3D textures on units 17..23 (lazy upload, needs
     // the current GL context — render() guarantees one); a dummy when off
-    bool probesOn = effectEnabled(Effect::LightProbes) && curProbes_ && curProbes_->valid();
+    bool probesOn = !few && effectEnabled(Effect::LightProbes) && curProbes_ && curProbes_->valid();
     if (probesOn) probesOn = curProbes_->ensureUploaded();
     for (int i = 0; i < probes::LightProbeGrid::kTextureCount; ++i) {
         fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + probes::LightProbeGrid::kFirstTextureUnit + i);
@@ -2624,9 +2661,7 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
     // P7 voxel GI radiance volume: unit 30 when the fragment stage has it, else it shares a
     // probe unit (both sampler3D) and the effect stays dark in the lighting pass
     {
-        fuhgl::gl::GLint maxUnits = 0;
-        f.glGetIntegerv(fuhgl::gl::GL_MAX_TEXTURE_IMAGE_UNITS, &maxUnits);
-        const bool unitOk = maxUnits > kVoxelGiUnit;
+        const bool unitOk = fragmentSamplers() > kVoxelGiUnit;
         vxUnit_ = unitOk ? kVoxelGiUnit : probes::LightProbeGrid::kFirstTextureUnit;
         vxLightingOn_ = unitOk && voxelGiEnabled_ && im.vxgi.ready() && im.vxgi.hasRadiance();
         if (unitOk) {
@@ -2638,12 +2673,10 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
     // P4 clustered lighting: bin the lights, upload three RGBA32F data textures (units 26..28)
     constexpr int kClUnitLights = 26, kClUnitTable = 27, kClUnitIndex = 28;
     bool clusterOn = false;
+    int clBase[2] = {0, 0};
     clusterStats_ = ClusterStats{};
     if (lighting.clusteredLights && !s.lights.empty()) {
-        fuhgl::gl::GLint maxUnits = 0;
-        f.glGetIntegerv(fuhgl::gl::GL_MAX_TEXTURE_IMAGE_UNITS, &maxUnits);
-        clusterOn = maxUnits >= kClUnitIndex + 1;
-        if (!clusterOn) std::fprintf(stderr, "DeferredRenderer: clustered lighting needs %d texture units (have %d), using the UBO path\n", kClUnitIndex + 1, static_cast<int>(maxUnits));
+        clusterOn = true; // with few samplers all three tables share one texture
     }
     if (clusterOn) {
         const auto t0 = std::chrono::steady_clock::now();
@@ -2664,9 +2697,22 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
             }
         };
         const LightClusters& cl = im.clusters;
+        if (few) {
+            constexpr std::size_t row = 1024 * 4;
+            auto& all = im.clShared;
+            all = cl.lightTexels();
+            const auto table = all.size() / 4;
+            all.insert(all.end(), cl.tableTexels().begin(), cl.tableTexels().end());
+            const auto index = all.size() / 4;
+            all.insert(all.end(), cl.indexTexels().begin(), cl.indexTexels().end());
+            all.resize((all.size() + row - 1) / row * row);
+            clBase[0] = int(table), clBase[1] = int(index);
+            upload(im.clLights, kClUnitLights, all, 1024, int(all.size() / row));
+        } else {
         upload(im.clLights, kClUnitLights, cl.lightTexels(), LightClusters::kTexelsPerLight, std::max(1, cl.lightCount()));
         upload(im.clTable, kClUnitTable, cl.tableTexels(), cl.nx() * cl.ny(), cl.nz());
         upload(im.clIndex, kClUnitIndex, cl.indexTexels(), LightClusters::kIndexTexelsPerRow, cl.indexRows());
+        }
         im.clCreated = true;
         const LightClusters::Stats& st = cl.stats();
         clusterStats_ = {true, st.lights, st.globalLights, st.clusters, st.entries, st.maxPerCluster, st.avgPerCluster,
@@ -2844,6 +2890,9 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
             const LightClusters& cl = im.clusters;
             const fuhgl::math::Mat4 vw = s.camera->view();
             p.setUniform(p.uniformLocation("uClNx"), cl.nx());
+            p.setUniform(p.uniformLocation("uClCells"), cl.nx() * cl.ny());
+            p.setUniform(p.uniformLocation("uClTableAt"), clBase[0]);
+            p.setUniform(p.uniformLocation("uClIndexAt"), clBase[1]);
             p.setUniform(p.uniformLocation("uClTilePx"), cl.tilePx());
             p.setUniform(p.uniformLocation("uClSlices"), cl.nz());
             p.setUniform(p.uniformLocation("uClGlobalCount"), cl.globalCount());
