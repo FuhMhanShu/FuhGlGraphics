@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (crowds)
+
+- `scene::ItemBatcher` merges equal draw items of a frame into instanced calls after `Scene::fillFrame()`: figures that share the meshes of
+  their animation frames, rows of props. Nodes, culling and LOD stay as they are, the picture is the same. In a crowd of 400 figures it
+  removes about three quarters of the draw calls. See [GPU culling](docs/rendering/gpu-culling.md#crowds-sceneitembatcher).
+
 ### Fixed (macOS and other drivers with 16 samplers)
 
 - The lighting pass declared 31 samplers, more than macOS allows (16), so `DeferredRenderer::create()` failed there.
