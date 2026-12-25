@@ -194,8 +194,8 @@ float lampShadow(int k, vec3 wp, vec3 N, vec3 L) {
     if (major >= at.w || major < uLampShadowNear) return 1.0;
     float face;
     vec2 uv;
-    if (major == ad.x) { face = dir.x > 0.0 ? 0.0 : 1.0; uv = vec2(dir.x > 0.0 ? -dir.z : dir.z, -dir.y); }
-    else if (major == ad.y) { face = dir.y > 0.0 ? 2.0 : 3.0; uv = vec2(dir.x, dir.y > 0.0 ? dir.z : -dir.z); }
+    if (ad.x >= ad.y && ad.x >= ad.z) { face = dir.x > 0.0 ? 0.0 : 1.0; uv = vec2(dir.x > 0.0 ? -dir.z : dir.z, -dir.y); }
+    else if (ad.y >= ad.z) { face = dir.y > 0.0 ? 2.0 : 3.0; uv = vec2(dir.x, dir.y > 0.0 ? dir.z : -dir.z); }
     else { face = dir.z > 0.0 ? 4.0 : 5.0; uv = vec2(dir.z > 0.0 ? dir.x : -dir.x, -dir.y); }
     uv = uv / major * 0.5 + 0.5;
     float n = uLampShadowNear, f = at.w;
