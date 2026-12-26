@@ -210,7 +210,18 @@ and same-age full, reduced and zero alpha in six shading/blending modes.
 It also checks cleared curves and deterministic reset/replay. The deferred
 smoke checks hidden/visible/restore frames with the alpha curve. The unit
 tests check independent curves, validation and unchanged CPU simulation.
-The CI comparison images will be added after the initial successful PR run.
+
+The following original framebuffer captures are from the successful
+`gl-smoke` job in [CI run 52015202833](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52015202833)
+(code commit `4611934`, artifact `forward-particle-review`).
+Each pair shows the same live particle at the same age with a factor of
+0.5 and with full opacity. The opaque scene is unchanged. The two paths
+produce pixel-identical captures in this test.
+
+| Backend | Half opacity | Full opacity |
+| --- | --- | --- |
+| GL 4.5 / GPU | ![GPU: half opacity](../../images/g5_alpha_curve_gpu.png) | ![GPU: full opacity](../../images/g5_alpha_full_gpu.png) |
+| GL 3.3 / CPU | ![CPU: half opacity](../../images/g5_alpha_curve_cpu.png) | ![CPU: full opacity](../../images/g5_alpha_full_cpu.png) |
 
 ## Demo + result
 
