@@ -171,7 +171,53 @@ void testCpuSimResetAndCapacity() {
     CHECK(!uncreated.isReady());
 }
 
+void testParticleLifetimeCurve() {
+    ParticleLifetimeCurve curve;
+    CHECK(curve.size() == 0 && curve.sample(0.5f) == 1.f);
+    CHECK(curve.setKeys({{0.f, 0.f}, {0.25f, 0.f}, {0.5f, 1.f}, {1.f, 0.f}}));
+    CHECK(curve.size() == 4);
+    CHECK_NEAR(curve.sample(0.375f), 0.5f, 1e-6f);
+    CHECK_NEAR(curve.sample(0.75f), 0.5f, 1e-6f);
+    CHECK(curve.sample(-1.f) == 0.f && curve.sample(2.f) == 0.f);
+    CHECK(curve.sample(0.25f) == 0.f && curve.sample(0.5f) == 1.f);
+    CHECK(curve.sample(std::numeric_limits<float>::quiet_NaN()) == 1.f);
+    CHECK(!curve.setKeys({{0.f, 0.f}}));
+    CHECK(!curve.setKeys({{0.1f, 0.f}, {1.f, 1.f}}));
+    CHECK(!curve.setKeys({{0.f, 0.f}, {0.9f, 1.f}}));
+    CHECK(!curve.setKeys({{0.f, 0.f}, {0.5f, 1.f}, {0.5f, 0.f}, {1.f, 1.f}}));
+    CHECK(!curve.setKeys({{0.f, 0.f}, {0.75f, 1.f}, {0.5f, 0.f}, {1.f, 1.f}}));
+    CHECK(!curve.setKeys({{0.f, -0.01f}, {1.f, 1.f}}));
+    CHECK(!curve.setKeys({{0.f, 0.f}, {1.f, 1.01f}}));
+    CHECK(!curve.setKeys({{0.f, std::numeric_limits<float>::infinity()}, {1.f, 1.f}}));
+    CHECK(!curve.setKeys({{0.f, 0.f}, {std::numeric_limits<float>::quiet_NaN(), 1.f}, {1.f, 1.f}}));
+    CHECK(!curve.setKeys(nullptr, 2));
+    CHECK(curve.size() == 4 && curve.sample(0.5f) == 1.f); // invalid writes are atomic
+    std::array<ParticleCurveKey, ParticleLifetimeCurve::maxKeys + 1> keys{};
+    for (std::size_t i = 0; i < keys.size() - 1; ++i)
+        keys[i] = {float(i) / float(keys.size() - 2), 0.5f};
+    CHECK(curve.setKeys(keys.data(), keys.size() - 1));
+    CHECK(curve.size() == ParticleLifetimeCurve::maxKeys && curve.sample(0.8f) == 0.5f);
+    CHECK(!curve.setKeys(keys.data(), keys.size()));
+    const auto copied = curve;
+    CHECK(curve.setKeys({}));
+    CHECK(curve.size() == 0 && curve.sample(0.8f) == 1.f && copied.sample(0.8f) == 0.5f);
+    // Size-over-life is a visual factor, not part of the simulated state.
+    EmitterConfig cfg, visual = cfg;
+    CHECK(visual.sizeOverLife.setKeys({{0.f, 0.f}, {1.f, 1.f}}));
+    CpuSim plain(42), curved(42);
+    plain.emit(cfg, 0.2f);
+    curved.emit(visual, 0.2f);
+    plain.integrate(cfg, 0.3f);
+    curved.integrate(visual, 0.3f);
+    CHECK(plain.alive() > 0 && plain.alive() == curved.alive() && plain.rng == curved.rng);
+    for (int i = 0; i < plain.alive(); ++i) {
+        CHECK(plain.particles[i].size == curved.particles[i].size);
+        CHECK(plain.particles[i].life == curved.particles[i].life);
+    }
+}
+
 void runParticlesTests() {
+    testParticleLifetimeCurve();
     testForwardEmptyPass();
     testCpuSimEmit();
     testCpuSimSpawnBox();

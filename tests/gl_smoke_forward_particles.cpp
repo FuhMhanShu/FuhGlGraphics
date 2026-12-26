@@ -235,6 +235,74 @@ int main() {
         CHECK(fuhglgraphics::screenshot::writePng(screenshot, replay.data(), W, H));
     }
 
+    // A single, stationary particle has a randomized 2..6 s lifetime.
+    // At 0.3 s it must be below the 0.16 age key; at 1.6 s it is above
+    // 0.25 but still alive. Compare actual draw pixels with the very same
+    // simulation state both with and without the curve.
+    particles::EmitterConfig aged;
+    aged.position = {0.f, 1.4f, 0.f};
+    aged.rate = 10.f;
+    aged.lifetime = 4.f;
+    aged.size = 0.6f;
+    aged.grow = 0.f;
+    aged.speed = aged.gravity = 0.f;
+    aged.alpha = 1.f;
+    aged.color = {1.f, 0.6f, 0.15f};
+    particles::ParticleSystem ageSystem;
+    CHECK(ageSystem.create(16, aged));
+    ageSystem.update(0.1f);
+    aged.rate = 0.f;
+    ageSystem.setEmitter(aged);
+    ageSystem.update(0.2f);
+    CHECK(ageSystem.aliveCount() == 1);
+    auto drawAge = [&] {
+        drawOpaque();
+        CHECK(particles::drawForwardParticles(camera, aspect, {&ageSystem}) == 1);
+        CHECK(lastError() == Error::NoError);
+        return readColor();
+    };
+    const auto earlyFull = drawAge();
+    CHECK(changedPixels(background, earlyFull) > 0);
+    CHECK(aged.sizeOverLife.setKeys({{0.f, 0.f}, {0.16f, 0.f}, {0.25f, 1.f}, {1.f, 1.f}}));
+    ageSystem.setEmitter(aged);
+    CHECK(changedPixels(background, drawAge()) == 0);
+    ageSystem.update(1.3f);
+    CHECK(ageSystem.aliveCount() == 1);
+    const auto lateCurve = drawAge();
+    CHECK(aged.sizeOverLife.setKeys({}));
+    ageSystem.setEmitter(aged);
+    auto lateFull = drawAge();
+    CHECK(changedPixels(background, lateFull) > 100);
+    CHECK(changedPixels(lateCurve, lateFull) == 0);
+    CHECK(aged.sizeOverLife.setKeys({{0.f, 0.f}, {1.f, 1.f}}));
+    const auto ageTime = ageSystem.time();
+    ageSystem.setEmitter(aged);
+    auto intermediate = drawAge();
+    const auto smallerPixels = changedPixels(background, intermediate);
+    CHECK(smallerPixels > 0 && smallerPixels < changedPixels(background, lateFull));
+    CHECK(ageSystem.time() == ageTime && ageSystem.aliveCount() == 1);
+    if (const char* screenshot = std::getenv("FUHGL_PARTICLE_SIZE_SCREENSHOT")) {
+        for (std::size_t i = 3; i < intermediate.size(); i += 4) intermediate[i] = 255;
+        CHECK(fuhglgraphics::screenshot::writePng(screenshot, intermediate.data(), W, H));
+    }
+    if (const char* screenshot = std::getenv("FUHGL_PARTICLE_SIZE_FULL_SCREENSHOT")) {
+        for (std::size_t i = 3; i < lateFull.size(); i += 4) lateFull[i] = 255;
+        CHECK(fuhglgraphics::screenshot::writePng(screenshot, lateFull.data(), W, H));
+    }
+    CHECK(aged.sizeOverLife.setKeys({{0.f, 0.f}, {1.f, 0.f}}));
+    aged.streak = 0.25f;
+    ageSystem.setEmitter(aged);
+    CHECK(changedPixels(background, drawAge()) == 0); // zero also clips streaks
+    CHECK(aged.sizeOverLife.setKeys({}));
+    aged.streak = 0.f;
+    ageSystem.setEmitter(aged);
+    CHECK(changedPixels(lateCurve, drawAge()) == 0); // no stale uniforms
+    CHECK(ageSystem.reset(fire)); // pooled systems do not retain the old curve
+    CHECK(ageSystem.emitter().sizeOverLife.size() == 0 && ageSystem.aliveCount() == 0);
+    CHECK(changedPixels(background, drawAge()) == 0);
+    std::fprintf(stderr, "forward size over life: %zu / %zu pixels (curve / full)\n",
+                 smallerPixels, changedPixels(background, lateCurve));
+
     // Fill, partially wrap, then overwhelm a tiny capacity. The compute
     // backend reuses slots; the CPU backend drops births at its capacity.
     // Both must retain a correct alive count and draw only valid data.

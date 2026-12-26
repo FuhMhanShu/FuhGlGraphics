@@ -149,6 +149,25 @@ int main() {
     std::fprintf(stderr, "gl_smoke_particles: center sum without=%ld with=%ld\n", sumWithout, sumWith);
     CHECK(sumWith > sumWithout + 400);
 
+    // The deferred billboard uses the same optional lifetime curve. Hide
+    // every live particle (without changing its count or time), then restore
+    // the default factor. A nonconstant curve must change the actual frame.
+    const int liveBefore = emitter.system.aliveCount();
+    const float timeBefore = emitter.system.time();
+    auto visual = cfg;
+    CHECK(visual.sizeOverLife.setKeys({{0.f, 0.f}, {1.f, 0.f}}));
+    emitter.system.setEmitter(visual);
+    const auto hidden = renderFrame(true);
+    CHECK(hidden == without);
+    CHECK(visual.sizeOverLife.setKeys({{0.f, 0.f}, {1.f, 1.f}}));
+    emitter.system.setEmitter(visual);
+    const auto scaled = renderFrame(true);
+    CHECK(scaled != with && scaled != hidden);
+    emitter.system.setEmitter(cfg);
+    CHECK(renderFrame(true) == with);
+    CHECK(emitter.system.aliveCount() == liveBefore && emitter.system.time() == timeBefore);
+    CHECK(fuhgl::gl::lastError() == fuhgl::gl::Error::NoError);
+
     // phase 17: the particle field is reproducible — a fresh system with the same emitter and
     // the same steps renders the identical frame (the GPU emit used to mix the invocation index
     // into the seed, and invocation -> slot assignment via atomicAdd varies run to run)

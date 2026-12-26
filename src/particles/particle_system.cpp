@@ -415,6 +415,17 @@ void ParticleSystem::setBillboardUniforms(const fuhgl::Camera& camera, float asp
     }
     p.setUniform("uStreak", emitter_.flame ? 0.f : emitter_.streak); // G38 rain streaks
     p.setUniform("uTime", time_);
+    // Both CPU-uploaded and compute particles carry remaining/max lifetime in
+    // their existing attributes. Share the age curve in the billboard shader;
+    // no SSBO/VBO layout change, allocation or per-particle CPU curve sampling.
+    const auto& curve = emitter_.sizeOverLife;
+    p.setUniform("uSizeOverLifeCount", static_cast<int>(curve.size()));
+    for (std::size_t i = 0; i < curve.size(); ++i) {
+        char name[32];
+        std::snprintf(name, sizeof(name), "uSizeOverLife[%u]", static_cast<unsigned>(i));
+        const auto& key = curve.keys()[i];
+        p.setUniform(p.uniformLocation(name), fuhgl::math::Vec2(key.progress, key.factor));
+    }
     // G44 blackbody coloring (LUT computed once per process from the Planck integral)
     p.setUniform("uTemperature", emitter_.temperature);
     if (emitter_.temperature > 0.f) {
