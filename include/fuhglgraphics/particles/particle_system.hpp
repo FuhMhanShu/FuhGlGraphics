@@ -135,6 +135,10 @@ struct EmitterConfig {
                                           ///< Evaluated at each particle's normalized age in the
                                           ///< shared vertex shader. 0 hides it, not kills it.
                                           ///< Streak exposure length still follows velocity.
+    ParticleLifetimeCurve alphaOverLife{}; ///< optional factor on each particle's stored birth alpha.
+                                           ///< Applies on top of existing life/depth/distance fades
+                                           ///< in additive and alpha passes, including flames and clouds.
+                                           ///< Empty is 1; zero hides without changing simulation.
 };
 
 /// Maximum supported slots per system (64 MiB of particle attributes).

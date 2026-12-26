@@ -53,7 +53,9 @@ with bounded emission and framebuffer replay tests. Pool ownership and aggregate
 budgets belong to the Engine consumer, not a process-wide graphics cache.
 For M7/VFX-C, the G5 particle billboard now supports an optional bounded
 [size-over-lifetime curve](../en/tutorials/g5_particles.md#size-over-particle-lifetime);
-recipe storage and authoring are Engine responsibilities.
+an independent [opacity curve](../en/tutorials/g5_particles.md#opacity-over-particle-lifetime)
+uses the same sampler and leaves the existing blends/fades intact.
+Recipe storage and authoring are Engine responsibilities.
 
 ## Complementary web-platform track (planned, 2026-12-15)
 

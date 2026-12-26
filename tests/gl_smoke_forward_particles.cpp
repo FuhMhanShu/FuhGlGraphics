@@ -9,6 +9,7 @@
 #include "../examples/screenshot/png_writer.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <limits>
 #include <utility>
@@ -263,13 +264,23 @@ int main() {
     };
     const auto earlyFull = drawAge();
     CHECK(changedPixels(background, earlyFull) > 0);
+    // Same early age window: a curve can suppress alpha without changing any slot.
+    CHECK(aged.alphaOverLife.setKeys({{0.f, 0.f}, {0.16f, 0.f}, {0.25f, 1.f}, {1.f, 1.f}}));
+    ageSystem.setEmitter(aged);
+    CHECK(changedPixels(background, drawAge()) == 0 && ageSystem.aliveCount() == 1);
+    CHECK(aged.alphaOverLife.setKeys({}));
+    ageSystem.setEmitter(aged);
     CHECK(aged.sizeOverLife.setKeys({{0.f, 0.f}, {0.16f, 0.f}, {0.25f, 1.f}, {1.f, 1.f}}));
     ageSystem.setEmitter(aged);
     CHECK(changedPixels(background, drawAge()) == 0);
     ageSystem.update(1.3f);
     CHECK(ageSystem.aliveCount() == 1);
     const auto lateCurve = drawAge();
+    CHECK(aged.alphaOverLife.setKeys({{0.f, 0.f}, {0.16f, 0.f}, {0.25f, 1.f}, {1.f, 1.f}}));
+    ageSystem.setEmitter(aged);
+    CHECK(changedPixels(lateCurve, drawAge()) == 0); // now in the fully visible age window
     CHECK(aged.sizeOverLife.setKeys({}));
+    CHECK(aged.alphaOverLife.setKeys({}));
     ageSystem.setEmitter(aged);
     auto lateFull = drawAge();
     CHECK(changedPixels(background, lateFull) > 100);
@@ -297,11 +308,83 @@ int main() {
     aged.streak = 0.f;
     ageSystem.setEmitter(aged);
     CHECK(changedPixels(lateCurve, drawAge()) == 0); // no stale uniforms
-    CHECK(ageSystem.reset(fire)); // pooled systems do not retain the old curve
-    CHECK(ageSystem.emitter().sizeOverLife.size() == 0 && ageSystem.aliveCount() == 0);
+    // Compare RGB distance from the opaque background, not the incidental
+    // attachment alpha. A constant half-alpha must dim (not resize) the
+    // same live particle in both blend modes and each billboard shading path.
+    auto rgbDistance = [&](const std::vector<unsigned char>& picture) {
+        std::uint64_t distance = 0;
+        for (std::size_t i = 0; i < picture.size(); i += 4)
+            for (std::size_t channel = 0; channel < 3; ++channel)
+                distance += std::abs(int(picture[i + channel]) - int(background[i + channel]));
+        return distance;
+    };
+    auto capture = [&](const char* variable, std::vector<unsigned char> picture) {
+        if (const char* screenshot = std::getenv(variable)) {
+            for (std::size_t i = 3; i < picture.size(); i += 4) picture[i] = 255;
+            CHECK(fuhglgraphics::screenshot::writePng(screenshot, picture.data(), W, H));
+        }
+    };
+    for (int mode = 0; mode < 6; ++mode) {
+        // 0 additive, 1 alpha smoke, 2 streak, 3 flame, 4 heated cloud,
+        // 5 blackbody-coloured ember. All share the same live particle.
+        aged.blend = (mode == 1 || mode == 4) ? particles::BlendMode::Alpha : particles::BlendMode::Additive;
+        aged.streak = mode == 2 ? 0.25f : 0.f;
+        aged.flame = mode == 3;
+        aged.volume = mode == 4 ? 5.f : 0.f;
+        aged.heat = mode == 4 ? 1.f : 0.f;
+        aged.temperature = mode == 5 ? 2600.f : 0.f;
+        CHECK(aged.alphaOverLife.setKeys({}));
+        ageSystem.setEmitter(aged);
+        auto fullAlpha = drawAge();
+        CHECK(rgbDistance(fullAlpha) > 100);
+        CHECK(aged.alphaOverLife.setKeys({{0.f, 0.5f}, {1.f, 0.5f}}));
+        ageSystem.setEmitter(aged);
+        auto halfAlpha = drawAge();
+        CHECK(rgbDistance(halfAlpha) > 0 && rgbDistance(halfAlpha) < rgbDistance(fullAlpha));
+        CHECK(changedPixels(background, halfAlpha) > changedPixels(background, fullAlpha) / 2);
+        // Zero hides all modes, including a cloud's independent heat glow.
+        CHECK(aged.alphaOverLife.setKeys({{0.f, 0.f}, {1.f, 0.f}}));
+        ageSystem.setEmitter(aged);
+        CHECK(changedPixels(background, drawAge()) == 0);
+        CHECK(aged.alphaOverLife.setKeys({}));
+        ageSystem.setEmitter(aged);
+        CHECK(changedPixels(fullAlpha, drawAge()) == 0);
+        CHECK(ageSystem.time() == ageTime && ageSystem.aliveCount() == 1);
+        if (mode == 0) {
+            capture("FUHGL_PARTICLE_ALPHA_FULL_SCREENSHOT", fullAlpha);
+            capture("FUHGL_PARTICLE_ALPHA_SCREENSHOT", halfAlpha);
+        }
+    }
+    // Leave a non-default alpha curve installed before returning this system
+    // to the pool. Reset must discard that curve without changing resources.
+    CHECK(aged.alphaOverLife.setKeys({{0.f, 0.f}, {1.f, 0.f}}));
+    ageSystem.setEmitter(aged);
+    CHECK(ageSystem.reset(fire)); // pooled systems do not retain the old curves
+    CHECK(ageSystem.emitter().sizeOverLife.size() == 0 && ageSystem.emitter().alphaOverLife.size() == 0 &&
+          ageSystem.aliveCount() == 0);
     CHECK(changedPixels(background, drawAge()) == 0);
     std::fprintf(stderr, "forward size over life: %zu / %zu pixels (curve / full)\n",
                  smallerPixels, changedPixels(background, lateCurve));
+
+    // Replaying the same authored alpha curve on reset retains simulation
+    // determinism, including the first partially faded frame.
+    auto replayAlpha = aged;
+    replayAlpha.rate = 10.f;
+    replayAlpha.temperature = 0.f;
+    CHECK(replayAlpha.alphaOverLife.setKeys({{0.f, 0.f}, {0.5f, 1.f}, {1.f, 0.f}}));
+    const auto replaySingle = [&] {
+        CHECK(ageSystem.reset(replayAlpha));
+        ageSystem.update(0.1f);
+        auto noBirths = replayAlpha;
+        noBirths.rate = 0.f;
+        ageSystem.setEmitter(noBirths);
+        ageSystem.update(1.f);
+        CHECK(ageSystem.aliveCount() == 1);
+        return drawAge();
+    };
+    const auto alphaReplay = replaySingle();
+    CHECK(changedPixels(background, alphaReplay) > 0);
+    CHECK(changedPixels(alphaReplay, replaySingle()) == 0);
 
     // Fill, partially wrap, then overwhelm a tiny capacity. The compute
     // backend reuses slots; the CPU backend drops births at its capacity.
