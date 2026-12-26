@@ -169,8 +169,16 @@ ages and the same simulation with and without size scaling; it captures
 `FUHGL_PARTICLE_SIZE_SCREENSHOT` and
 `FUHGL_PARTICLE_SIZE_FULL_SCREENSHOT`. The deferred smoke also checks hiding
 and restoring the original image, and the unit tests check bounds, invalid
-updates, interpolation and unchanged simulation. CI-generated comparison
-images will be added after the initial successful PR run.
+updates, interpolation and unchanged simulation. The following original framebuffer captures are from the successful
+`gl-smoke` job in [CI run 51932304306](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/51932304306)
+(code commit `589a1ba`, artifact `forward-particle-review`). Each pair shows
+the same single particle at the same age with a linear 0-to-1 size curve
+and with the default full size. The opaque scene is unchanged.
+
+| Backend | Size curve | Full size |
+| --- | --- | --- |
+| GL 4.5 / GPU | ![GPU: size curve](../../images/g5_size_curve_gpu.png) | ![GPU: full size](../../images/g5_size_full_gpu.png) |
+| GL 3.3 / CPU | ![CPU: size curve](../../images/g5_size_curve_cpu.png) | ![CPU: full size](../../images/g5_size_full_cpu.png) |
 
 ## Demo + result
 

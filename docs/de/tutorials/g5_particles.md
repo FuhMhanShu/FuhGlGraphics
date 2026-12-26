@@ -174,8 +174,17 @@ Altersphasen sowie dieselbe Simulation mit und ohne Größenfaktor. Er erzeugt
 Aufnahmen über `FUHGL_PARTICLE_SIZE_SCREENSHOT` und
 `FUHGL_PARTICLE_SIZE_FULL_SCREENSHOT`. Deferred-Smoke und Unit-Tests prüfen
 Ausblenden, Wiederherstellen, Grenzen, Interpolation, Fehler und unveränderte
-Simulation. Die CI-Vergleichsbilder werden nach dem ersten erfolgreichen
-PR-Lauf ergänzt.
+Simulation. Die folgenden Original-Framebuffer-Aufnahmen stammen aus dem erfolgreichen
+`gl-smoke`-Job des [CI-Laufs 51932304306](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/51932304306)
+(Code-Commit `589a1ba`, Artefakt `forward-particle-review`). Jedes Paar
+zeigt dasselbe einzelne Partikel im selben Alter mit linearer Größenkurve
+von 0 bis 1 und mit voller Standardgröße. Die undurchsichtige Szene bleibt
+unverändert.
+
+| Backend | Größenkurve | Volle Größe |
+| --- | --- | --- |
+| GL 4.5 / GPU | ![GPU: Größenkurve](../../images/g5_size_curve_gpu.png) | ![GPU: volle Größe](../../images/g5_size_full_gpu.png) |
+| GL 3.3 / CPU | ![CPU: Größenkurve](../../images/g5_size_curve_cpu.png) | ![CPU: volle Größe](../../images/g5_size_full_cpu.png) |
 
 ## Demo + Ergebnis
 
