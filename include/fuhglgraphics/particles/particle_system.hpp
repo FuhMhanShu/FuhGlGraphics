@@ -66,6 +66,10 @@ struct EmitterConfig {
     float streak = 0.f;       ///< G38: > 0 renders velocity-aligned streaks of length
                               ///< |velocity| * streak (a camera exposure time in seconds,
                               ///< e.g. 0.02 for rain); `size` is then the streak width.
+    float volume = 0.f;       ///< > 0 = every billboard is a small cloud instead of a flat sprite: noise is
+                              ///< marched through a sphere of this density (about 3 thin .. 9 thick), lit by
+                              ///< setCloudLight() and shaded by itself. For explosions, smoke, dust; blend Alpha.
+    float heat = 0.f;         ///< with `volume`: glows like fire at birth (1 = nearly white) and cools to smoke
 };
 
 /// Maximum supported slots per system (64 MiB of particle attributes).
@@ -126,6 +130,11 @@ public:
     bool gpu() const { return isReady() && gpu_; } ///< true: compute path (GL >= 4.3)
     int maxParticles() const { return isReady() ? maxParticles_ : 0; }
 
+    /// @brief Light on clouds (EmitterConfig::volume): direction toward it, its colour, and what comes from all sides.
+    /// `glow` scales the fire of EmitterConfig::heat, e.g. down when the picture is exposed for the night.
+    void setCloudLight(const fuhgl::math::Vec3& toLight, const fuhgl::math::Vec3& color, const fuhgl::math::Vec3& ambient, float glow = 1.f) {
+        cloudToLight_ = toLight; cloudLight_ = color; cloudAmbient_ = ambient; cloudGlow_ = glow;
+    }
     void setEmitter(const EmitterConfig& cfg);
     const EmitterConfig& emitter() const { return emitter_; }
 
@@ -158,6 +167,8 @@ private:
     int maxParticles_ = 0;
     bool ready_ = false;
     bool gpu_ = false;
+    fuhgl::math::Vec3 cloudToLight_{0.35f, 0.85f, 0.4f}, cloudLight_{0.75f, 0.72f, 0.66f}, cloudAmbient_{0.34f, 0.36f, 0.42f};
+    float cloudGlow_ = 1.f;
     float time_ = 0.f; ///< G35: total simulated seconds, forwarded as uTime to the billboard FS
 };
 
