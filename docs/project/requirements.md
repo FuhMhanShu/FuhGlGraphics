@@ -167,6 +167,11 @@ Linux X11 + EGL / macOS Cocoa. The editor runs on all three.
   CPU uploads are bounded and the GPU counts recycled slots correctly. The real
   forward framebuffer smoke verifies reset, replay, and saturation. A caller-owned
   pool controls aggregate resource lifetime and budget.
+  Optional validated `ParticleLifetimeCurve` size multiplier (2–16 normalized
+  keys, empty = 1): the shared forward/deferred billboard shader samples each
+  particle's actual age, without changing simulation or instance-buffer layout.
+  Unit and real framebuffer smokes cover interpolation, hidden/visible size,
+  default restoration and CPU/GPU paths.
   G9 integration: `scene::ParticleEmitterComponent` → `FrameData::particleSystems` →
   `DeferredRenderer::render(..., &particleSystems)`. See `tests/test_particles.cpp`,
   `tests/gl_smoke_particles.cpp`, `examples/particles_screenshot`,

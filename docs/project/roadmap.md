@@ -51,6 +51,9 @@ For M7/VFX-A, context-local particle resource reuse is available via
 [`ParticleSystem::reset`](../en/tutorials/g5_particles.md#reusing-an-emitters-resources)
 with bounded emission and framebuffer replay tests. Pool ownership and aggregate
 budgets belong to the Engine consumer, not a process-wide graphics cache.
+For M7/VFX-C, the G5 particle billboard now supports an optional bounded
+[size-over-lifetime curve](../en/tutorials/g5_particles.md#size-over-particle-lifetime);
+recipe storage and authoring are Engine responsibilities.
 
 ## Complementary web-platform track (planned, 2026-12-15)
 

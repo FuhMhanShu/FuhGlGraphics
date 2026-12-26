@@ -8,10 +8,31 @@ uniform mat4 uViewProj;
 uniform mat4 uInvView; // camera view inverse: rotation part gives the billboard axes
 uniform int uFlame;    // G35: 1 = stretch the billboard vertically (flame teardrop in the FS)
 uniform float uStreak; // G38: > 0 = velocity-aligned streak, length = |vel| * uStreak (rain)
+// Shared by forward/deferred and CPU/compute instance data. Keep the legacy
+// size/age integration unchanged, and apply an optional factor at draw time.
+// 16 keys matches ParticleLifetimeCurve::maxKeys.
+uniform int uSizeOverLifeCount;
+uniform vec2 uSizeOverLife[16]; // x = normalized age, y = size factor
 out vec2 vUV;
 out vec4 vColor;
 out float vLifeFrac;
 out float vSeed;
+float sizeFactor(float age) {
+    if (uSizeOverLifeCount == 0) return 1.0;
+    vec2 previous = uSizeOverLife[0];
+    for (int i = 1; i < 16; ++i) {
+        if (i >= uSizeOverLifeCount) break;
+        vec2 next = uSizeOverLife[i];
+        if (age <= next.x) {
+            float span = next.x - previous.x;
+            // Guard against a driver flushing a very tiny interval to zero.
+            if (span <= 0.0) return next.y;
+            return mix(previous.y, next.y, clamp((age - previous.x) / span, 0.0, 1.0));
+        }
+        previous = next;
+    }
+    return previous.y;
+}
 void main() {
     vLifeFrac = clamp(aVelLife.w / max(aMaxLife.x, 1e-4), 0.0, 1.0);
     vSeed = aMaxLife.y;
@@ -19,6 +40,19 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         vUV = aCorner; vColor = vec4(0.0);
         return;
+    }
+    float size = aPosSize.w;
+    if (uSizeOverLifeCount > 0) {
+        // Use the particle's actual max lifetime, not the legacy fade floor.
+        float age = clamp(1.0 - aVelLife.w / aMaxLife.x, 0.0, 1.0);
+        float factor = sizeFactor(age);
+        if (factor <= 0.0) {
+            // Explicitly clip even a streak whose velocity gives it length.
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            vUV = aCorner; vColor = vec4(0.0);
+            return;
+        }
+        size *= factor;
     }
     vec3 right = vec3(uInvView[0].xyz);
     vec3 up = vec3(uInvView[1].xyz);
@@ -33,8 +67,8 @@ void main() {
         vec3 side = cross(axis, toCam);
         float sl = length(side);
         side = sl > 1e-4 ? side / sl : right;
-        float halfLen = max(speed * uStreak * 0.5, aPosSize.w);
-        vec3 worldS = aPosSize.xyz + side * (aCorner.x * aPosSize.w * 0.5) + axis * (aCorner.y * halfLen);
+        float halfLen = max(speed * uStreak * 0.5, size);
+        vec3 worldS = aPosSize.xyz + side * (aCorner.x * size * 0.5) + axis * (aCorner.y * halfLen);
         gl_Position = uViewProj * vec4(worldS, 1.0);
         vUV = aCorner;
         vColor = aColorAlpha;
@@ -43,7 +77,7 @@ void main() {
         return;
     }
     float stretch = (uFlame == 1) ? 1.55 : 1.0; // flames are taller than wide
-    vec3 world = aPosSize.xyz + (right * aCorner.x + up * (aCorner.y * stretch)) * aPosSize.w;
+    vec3 world = aPosSize.xyz + (right * aCorner.x + up * (aCorner.y * stretch)) * size;
     gl_Position = uViewProj * vec4(world, 1.0);
     vUV = aCorner;
     vColor = aColorAlpha;

@@ -113,6 +113,8 @@ jobs:
         run: |
           mkdir -p "${GITHUB_WORKSPACE}/forward-particle-review"
           FUHGL_FORWARD_PARTICLE_SCREENSHOT="${GITHUB_WORKSPACE}/forward-particle-review/forward_particles.png" \
+          FUHGL_PARTICLE_SIZE_SCREENSHOT="${GITHUB_WORKSPACE}/forward-particle-review/size_curve_gpu.png" \
+          FUHGL_PARTICLE_SIZE_FULL_SCREENSHOT="${GITHUB_WORKSPACE}/forward-particle-review/size_full_gpu.png" \
             FUHGL_BACKEND=surfaceless ctest --test-dir build --output-on-failure -L gl_context
 
       # macOS allows 16 samplers per fragment shader; the lighting pass has a variant for that
@@ -123,6 +125,8 @@ jobs:
 
       - name: Forward particles on GL 3.3 CPU fallback
         run: |
+          FUHGL_PARTICLE_SIZE_SCREENSHOT="${GITHUB_WORKSPACE}/forward-particle-review/size_curve_cpu.png" \
+          FUHGL_PARTICLE_SIZE_FULL_SCREENSHOT="${GITHUB_WORKSPACE}/forward-particle-review/size_full_cpu.png" \
           MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330 FUHGL_BACKEND=surfaceless \
             ctest --test-dir build --output-on-failure -R "^fuhglgraphics_gl_smoke_forward_particles$"
 

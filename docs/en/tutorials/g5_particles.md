@@ -138,6 +138,40 @@ system, and verifies bounded emission and expiration. Capture via
 
 ![Reused system, CPU path GL 3.3](../../images/g5_particle_reuse_cpu.png)
 
+## Size over particle lifetime
+
+`sizeOverLife` is a validated, optional visual multiplier on the current
+billboard size (including the existing `grow` term). The time is the
+individual particle's age divided by its actual randomized lifetime, not the
+emitter's clock. For example, start small, reach full size halfway through
+life, then shrink:
+
+```cpp
+// EmitterConfig cfg; ParticleSystem system; (created in the owning context)
+if (cfg.sizeOverLife.setKeys({{0.f, 0.1f}, {0.5f, 1.f}, {1.f, 0.f}})) {
+    system.setEmitter(cfg);
+}
+```
+
+The optional curve accepts 2–16 finite pairs in [0,1], with strictly
+increasing progress and endpoints at 0 and 1. Invalid replacements leave the
+old curve intact; `setKeys({})` restores the default multiplier 1. A zero
+factor hides a particle without killing it. The streak width is scaled, not its
+velocity-derived exposure length (zero hides the entire streak). Color,
+lifetime, emission, seeds and integration are unchanged. `setEmitter`
+changes current and future particles without restarting; `reset` installs
+the supplied curve without retaining the previous one. The shared billboard
+vertex shader evaluates it in both forward and deferred rendering from the
+existing CPU/GPU instance attributes, without increasing the particle buffer.
+
+The real forward framebuffer smoke compares a single particle at different
+ages and the same simulation with and without size scaling; it captures
+`FUHGL_PARTICLE_SIZE_SCREENSHOT` and
+`FUHGL_PARTICLE_SIZE_FULL_SCREENSHOT`. The deferred smoke also checks hiding
+and restoring the original image, and the unit tests check bounds, invalid
+updates, interpolation and unchanged simulation. CI-generated comparison
+images will be added after the initial successful PR run.
+
 ## Demo + result
 
 `examples/particles_screenshot` builds a campfire scene (log pile, sun, sky cubemap, CSM
