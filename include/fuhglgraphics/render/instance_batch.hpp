@@ -120,8 +120,21 @@ public:
     /// `lightDir`, can reach the frustum of `viewProj` in the mesh's instance data (re-uploaded
     /// only when the set changes).
     void cullShadowCasters(const fuhgl::math::Mat4& viewProj, const fuhgl::math::Vec3& lightDir);
-    /// @brief Keeps only the instances whose sphere touches the one around `center` (lamp shadows).
-    void selectShadowCastersNear(const fuhgl::math::Vec3& center, float radius);
+    /// @brief Keeps only the instances whose sphere touches the one around `center` (lamp shadows), as
+    /// instances of the mesh with LOD level `level`.
+    /// @return the mesh to draw, nullptr when none is near.
+    fuhgl::render::Mesh* selectShadowCastersNear(const fuhgl::math::Vec3& center, float radius, int level = 0);
+    /// @brief Casters for the next selectShadowCastersIn() calls: every instance, or with `lightDir` only
+    /// those whose shadow reaches the frustum of `viewProj` (see cullShadowCasters()). Uploads nothing.
+    /// @return how many are left.
+    int prepareShadowCasters(const fuhgl::math::Mat4& viewProj, const fuhgl::math::Vec3* lightDir);
+    /// @brief Of the prepared casters those inside the light view `lightViewProj` (one shadow cascade),
+    /// as instances of the mesh with LOD level `level`, uploaded only when they change. Casters with a
+    /// world radius below `minRadius` are left out.
+    /// @return the mesh to draw, nullptr when none is inside.
+    fuhgl::render::Mesh* selectShadowCastersIn(const fuhgl::math::Mat4& lightViewProj, int level, float minRadius = 0.f);
+    /// @brief LOD level the batch shows at `distance` (the shadow of a tree needs no more leaves than the tree).
+    int levelAt(float distance) const;
     /// @brief All instances cast again (point/spot shadows, effect off).
     void resetShadowCasters();
     /// @brief Instances in the shadow pass (0 = do not draw the mesh in the shadow pass).
@@ -142,6 +155,7 @@ public:
 
 private:
     void applyShadowCasters();
+    fuhgl::render::Mesh* applyShadowCasters(int level); ///< shadowTmp to the mesh of that level
     struct Impl;
     std::unique_ptr<Impl> impl_;
     fuhgl::render::Mesh* mesh_ = nullptr;

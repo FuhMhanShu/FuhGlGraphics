@@ -29,6 +29,7 @@ struct InstanceBatch::Impl {
         fuhgl::VertexArray vao;                      // CPU path: mesh attribs 0..3 + instances 4..7
         fuhgl::Buffer instances{fuhgl::Buffer::Target::Array};
         std::vector<fuhgl::math::Mat4> visible;      // CPU path, compacted
+        std::vector<int> casters;                    // instances in the mesh's instance data (levels > 0)
     };
     std::vector<Level> levels;
     std::vector<float> distances;                    // LOD switch distances (levels-1)
@@ -44,6 +45,7 @@ struct InstanceBatch::Impl {
     std::vector<int> shadowIdx, shadowTmp;
     std::vector<fuhgl::math::Mat4> shadowMats;
     bool shadowAll = true;
+    std::vector<int> prepared;                       // casters that can reach the view
 };
 
 namespace {
@@ -162,6 +164,8 @@ void InstanceBatch::setTransforms(const fuhgl::math::Mat4* world, int count) {
     else mesh_->clearInstanceData();
     impl_->shadowAll = true;
     impl_->shadowIdx.clear();
+    impl_->prepared.clear();
+    for (Impl::Level& l : impl_->levels) l.casters.clear();
     // batch bounds: union of the instance spheres (centre = mean, radius = max distance)
     fuhgl::math::Vec3 c{0.f, 0.f, 0.f};
     std::vector<fuhgl::math::Vec4> spheres(static_cast<std::size_t>(count_));
@@ -367,15 +371,62 @@ void InstanceBatch::cullShadowCasters(const fuhgl::math::Mat4& viewProj, const f
     applyShadowCasters();
 }
 
-void InstanceBatch::selectShadowCastersNear(const fuhgl::math::Vec3& center, float radius) {
-    if (count_ <= 0) return;
+fuhgl::render::Mesh* InstanceBatch::selectShadowCastersNear(const fuhgl::math::Vec3& center, float radius, int level) {
+    if (count_ <= 0) return nullptr;
     impl_->shadowTmp.clear();
     if (fuhgl::math::length(fuhgl::math::Vec3{bounds_.x, bounds_.y, bounds_.z} - center) <= bounds_.w + radius)
         for (int i = 0; i < count_; ++i) {
             const fuhgl::math::Vec4 s = fuhgl::math::transformSphere(impl_->world[static_cast<std::size_t>(i)], impl_->sphere);
             if (fuhgl::math::length(fuhgl::math::Vec3{s.x, s.y, s.z} - center) <= s.w + radius) impl_->shadowTmp.push_back(i);
         }
-    applyShadowCasters();
+    return applyShadowCasters(level);
+}
+
+int InstanceBatch::prepareShadowCasters(const fuhgl::math::Mat4& viewProj, const fuhgl::math::Vec3* lightDir) {
+    if (lightDir) {
+        cullShadowSpheres(viewProj, *lightDir, impl_->world.data(), count_, impl_->sphere, impl_->prepared);
+    } else {
+        impl_->prepared.resize(static_cast<std::size_t>(count_));
+        for (int i = 0; i < count_; ++i) impl_->prepared[static_cast<std::size_t>(i)] = i;
+    }
+    return static_cast<int>(impl_->prepared.size());
+}
+
+fuhgl::render::Mesh* InstanceBatch::selectShadowCastersIn(const fuhgl::math::Mat4& lightViewProj, int level, float minRadius) {
+    impl_->shadowTmp.clear();
+    const fuhgl::math::Frustum box = fuhgl::math::Frustum::fromViewProj(lightViewProj);
+    for (int i : impl_->prepared) {
+        const fuhgl::math::Vec4 s = fuhgl::math::transformSphere(impl_->world[static_cast<std::size_t>(i)], impl_->sphere);
+        if (s.w >= minRadius && box.containsSphere({s.x, s.y, s.z}, s.w)) impl_->shadowTmp.push_back(i);
+    }
+    return applyShadowCasters(level);
+}
+
+fuhgl::render::Mesh* InstanceBatch::applyShadowCasters(int level) {
+    if (impl_->shadowTmp.empty()) {
+        if (level <= 0) applyShadowCasters(); // shadowCasterCount() becomes 0
+        return nullptr;
+    }
+    level = std::clamp(level, 0, levelCount() - 1);
+    if (level == 0) { // shares the mesh with the lamp shadows
+        applyShadowCasters();
+        return mesh_;
+    }
+    Impl::Level& l = impl_->levels[static_cast<std::size_t>(level)];
+    if (impl_->shadowTmp != l.casters) {
+        l.casters = impl_->shadowTmp;
+        impl_->shadowMats.clear();
+        for (int i : l.casters) impl_->shadowMats.push_back(impl_->world[static_cast<std::size_t>(i)]);
+        l.mesh->setInstanceData(impl_->shadowMats.data(), static_cast<int>(impl_->shadowMats.size()));
+    }
+    return l.mesh;
+}
+
+int InstanceBatch::levelAt(float distance) const {
+    int level = 0;
+    for (std::size_t i = 0; i < impl_->distances.size(); ++i)
+        if (distance >= impl_->distances[i]) level = static_cast<int>(i) + 1;
+    return level;
 }
 
 void InstanceBatch::applyShadowCasters() {

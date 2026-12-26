@@ -174,6 +174,35 @@ int main() {
     renderer.setEffectEnabled(Effect::ShadowCulling, false);
     frame();
     expect(renderer.profiler().latest().counters.shadowBatchInstances == world.size(), "all casters again when off");
+
+    // --- (5) cascades: each draws only what lies in its light view; items beside the picture are left out ---
+    renderer.enableCsmShadows(1024, 4);
+    renderer.setShadowZRange(0.5f, 90.f);
+    fuhgl::render::Mesh crowd;
+    fuhgl::render::shapes::box(crowd, {0.3f, 0.6f, 0.3f}, {1.f, 1.f, 1.f});
+    std::vector<fuhgl::math::Mat4> places;
+    for (int i = 0; i < 60; ++i) places.push_back(fuhgl::math::translate({-6.f + 0.2f * i, 0.6f, 2.f - 3.f * i}));
+    crowd.setInstanceData(places.data(), static_cast<int>(places.size()));
+    base.items.push_back({&crowd, &boxMat, fuhgl::math::Mat4{}});
+    const DeferredRenderer::ItemPlaces known{{&crowd, places}};
+    renderer.setItemPlaces(&known);
+    for (int i = 0; i < 200; ++i) // a row far behind the camera
+        base.items.push_back({&wall, &wallMat, fuhgl::math::translate({static_cast<float>(i - 100) * 9.f, 1.5f, 160.f})});
+    renderer.cullItems = false;
+    const auto everything = frame();
+    const unsigned drawsAll = renderer.profiler().latest().counters.drawCalls;
+    renderer.cullItems = true;
+    renderer.setEffectEnabled(Effect::ShadowCulling, true);
+    const auto chosen = frame();
+    const auto counters = renderer.profiler().latest().counters;
+    const int dCascades = diffPixels(everything, chosen);
+    std::fprintf(stderr, "gl_smoke_culling: cascades: %u shadow draws of %u, draw calls %u -> %u, differing pixels %d\n",
+                 counters.shadowItems, 4u * static_cast<unsigned>(base.items.size() + 1), drawsAll, counters.drawCalls, dCascades);
+    expect(counters.shadowItems > 0 && counters.shadowItems < 40, "few shadow draws per cascade");
+    expect(counters.drawCalls + 200 <= drawsAll, "items behind the camera are not drawn");
+    expect(dCascades <= W * H / 1000, "same frame with casters per cascade");
+    expect(crowd.instanceCount() == static_cast<int>(places.size()), "the crowd has all its places again");
+    renderer.setItemPlaces(nullptr);
     renderer.setInstanceBatches(nullptr);
 
     expect(fuhgl::gl::functions().glGetError() == 0, "no GL error");

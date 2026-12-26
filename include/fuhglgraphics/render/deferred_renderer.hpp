@@ -418,6 +418,16 @@ public:
     fuhgl::math::Vec3 lampShadowFocus{0.f, 0.f, 0.f};
     int lampShadowUpdates = 2;
     float lampShadowStrength = 1.f;
+    /// Places of the items with instances (scene::ItemBatcher::places()): cascades and lamp shadows then draw
+    /// only the instances within their reach. nullptr = all of them. Must outlive render().
+    using ItemPlaces = std::unordered_map<const fuhgl::render::Mesh*, std::vector<fuhgl::math::Mat4>>;
+    void setItemPlaces(const ItemPlaces* places) { itemPlaces_ = places; }
+    /// @name Effect::ShadowCulling with cascades: finer choice of what casts a sun shadow
+    /// @{
+    float shadowMinTexels = 0.f;     ///< casters smaller than this on the map of a cascade are left out (0 = none)
+    int shadowLodBias = 0;           ///< instance batches cast with a level this much coarser than they are shown
+    /// @}
+    bool cullItems = true;           ///< leaves items outside the view out of the G-buffer (same picture, fewer calls)
     float lampShadowNear = 0.3f;     ///< nearer casters, e.g. the lantern around the flame, throw no shadow
     float lampShadowSoftness = 1.6f; ///< width of the soft edge in texels
 
@@ -879,6 +889,10 @@ private:
     bool vegetationWindEnabled_ = false; ///< Effect::VegetationWind (off by default)
     bool impostorsEnabled_ = false;      ///< Effect::Impostors (off by default)
     bool occlusionCullingEnabled_ = false; ///< Effect::OcclusionCulling (off by default)
+    const ItemPlaces* itemPlaces_ = nullptr;
+    std::unordered_map<const fuhgl::render::Mesh*, std::vector<int>> placesShown_; ///< chosen by placesWithin()
+    std::vector<int> placesFound_;
+    std::vector<fuhgl::math::Mat4> placesUpload_;
     bool shadowCullingEnabled_ = false;  ///< Effect::ShadowCulling (off by default)
     bool hairShadingEnabled_ = false;    ///< Effect::HairShading (off by default)
     bool voxelGiEnabled_ = false;        ///< Effect::VoxelGi (off by default)
@@ -922,6 +936,7 @@ private:
     struct FrameData {
         fuhgl::render::SceneView* scene = nullptr;            ///< frame copy (the shadow pass publishes on it)
         const fuhgl::render::SceneView* shadowView = nullptr; ///< shadow casters only
+        bool casterChoice = false;                            ///< renderCascades() instead of all casters in each cascade
         fuhgl::math::Mat4 reflViewProj{};
         fuhgl::math::Vec3 reflEye{};
         const std::vector<std::uint32_t>* materialIds = nullptr;
@@ -968,6 +983,10 @@ private:
         std::uint64_t drawn = 0;///< frame of the last update, 0 = never
         float shown = 0.f;      ///< 0..1 fade
     };
+    const fuhgl::render::Mesh* placesWithin(const fuhgl::render::Mesh* mesh, const std::function<bool(const fuhgl::math::Vec4&)>& reaches,
+                                            fuhgl::math::Vec4* around = nullptr); ///< nullptr = none
+    void showAllPlaces(); ///< undoes placesWithin()
+    void renderCascades(const fuhgl::render::SceneView& all, const fuhgl::render::Light& sun); ///< casters per cascade
     void renderLampShadows();   ///< chooses the lamps and redraws the oldest maps
     int lampShadows_ = 0, lampShadowSize_ = 256, lampCount_ = 0;
     std::uint64_t lampFrame_ = 0;

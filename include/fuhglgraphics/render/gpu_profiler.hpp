@@ -34,6 +34,7 @@ struct FrameCounters {
     std::uint32_t materialSlots = 0;  ///< B2: distinct material blocks uploaded (incl. default)
     std::uint32_t instanceBatches = 0; ///< C1: culled instance batches drawn
     std::uint32_t shadowBatchInstances = 0; ///< P5: batch instances submitted to the shadow pass
+    std::uint32_t shadowItems = 0; ///< draws of all cascades together (Effect::ShadowCulling)
 };
 
 /// @brief One resolved scope of a frame (pre-order: parents before their children).

@@ -55,6 +55,22 @@ toward it (`dot(n, lightDir) <= 0`). The set is re-uploaded only when it changes
 It is used for the directional shadow (CSM or single map). Point and spot shadows and the planar
 water reflection keep all casters. Runs on the CPU and works for both batch paths.
 
+With cascades (`enableCsmShadows()`) the choice is made again for each cascade: items, batch instances and the places of merged crowds
+are tested against its light view. What fails would have been clipped anyway. Batches cast with the LOD level shown at the near end of the
+cascade. These settings go further and may change the picture a little; both are 0 by default:
+
+| Setting | Effect |
+|---|---|
+| `shadowMinTexels` | casters smaller than this on the map are left out |
+| `shadowLodBias` | batches cast with a level this much coarser, also in lamp shadows |
+
+A single point-light cube shadow (`enablePointShadows()`) needs all casters and switches the choice per cascade off.
+
+### Items outside the view (`cullItems`)
+
+`Scene::fillFrame()` hands over everything, because objects outside the picture can throw shadows into it. The G-buffer pass skips items
+whose bounding sphere misses the view. Items with a skin, instances or an own shader are always drawn.
+
 ## Usage
 
 ```cpp
@@ -77,6 +93,7 @@ ordinary nodes, each one a draw call per pass. `scene::ItemBatcher` (`scene/item
 scene.fillFrame(frame, &camera, width, height);
 frame.view.lodEnabled = true;             // decides which mesh an item uses
 batcher.merge(frame, camera.eye());       // before the renderer
+renderer.setItemPlaces(&batcher.places()); // optional: shadow maps draw only the figures within reach
 renderer.render(frame.view, &frame.materialIds, &frame.castShadow);
 ```
 
