@@ -21,6 +21,9 @@
 #include <fuhgl/cam/camera.hpp>
 #include <fuhgl/math.hpp>
 
+#include <array>
+#include <cmath>
+#include <initializer_list>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -32,6 +35,64 @@ namespace fuhglgraphics::particles {
 enum class BlendMode {
     Additive = 0, ///< glBlendFunc(ONE, ONE) — sparks, fire, glow
     Alpha = 1,    ///< glBlendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA) — smoke, fog
+};
+
+/// One normalized particle-age key, from birth (0) to death (1).
+struct ParticleCurveKey {
+    float progress = 0.f;
+    float factor = 1.f;
+};
+
+/// @brief Bounded, validated piecewise-linear multiplier over individual particle age.
+/// Empty means a constant factor of 1. No allocations or per-particle storage.
+/// Invalid replacements leave the previous curve unchanged.
+class ParticleLifetimeCurve {
+public:
+    static constexpr std::size_t maxKeys = 16;
+
+    bool setKeys(const ParticleCurveKey* keys, std::size_t count) noexcept {
+        if (count == 0) { count_ = 0; return true; }
+        if (!keys || count < 2 || count > maxKeys ||
+            keys[0].progress != 0.f || keys[count - 1].progress != 1.f) return false;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& key = keys[i];
+            if (!std::isfinite(key.progress) || !std::isfinite(key.factor) ||
+                key.progress < 0.f || key.progress > 1.f ||
+                key.factor < 0.f || key.factor > 1.f ||
+                (i > 0 && key.progress <= keys[i - 1].progress)) return false;
+        }
+        // Copy only after validating every key, including when input aliases this curve.
+        for (std::size_t i = 0; i < count; ++i) keys_[i] = keys[i];
+        count_ = count;
+        return true;
+    }
+    bool setKeys(std::initializer_list<ParticleCurveKey> keys) noexcept {
+        return setKeys(keys.begin(), keys.size());
+    }
+
+    std::size_t size() const noexcept { return count_; }
+    const std::array<ParticleCurveKey, maxKeys>& keys() const noexcept { return keys_; }
+
+    /// CPU reference for the shared billboard shader. Clamp finite age to [0,1];
+    /// non-finite age (not a valid live particle) returns the neutral factor.
+    float sample(float progress) const noexcept {
+        if (count_ == 0 || !std::isfinite(progress)) return 1.f;
+        if (progress <= 0.f) return keys_[0].factor;
+        if (progress >= 1.f) return keys_[count_ - 1].factor;
+        for (std::size_t i = 1; i < count_; ++i) {
+            const auto& next = keys_[i];
+            if (progress <= next.progress) {
+                const auto& previous = keys_[i - 1];
+                const float weight = (progress - previous.progress) / (next.progress - previous.progress);
+                return previous.factor + (next.factor - previous.factor) * weight;
+            }
+        }
+        return keys_[count_ - 1].factor;
+    }
+
+private:
+    std::array<ParticleCurveKey, maxKeys> keys_{};
+    std::size_t count_ = 0;
 };
 
 /// @brief Emitter parameters (all in world units / seconds).
@@ -66,6 +127,10 @@ struct EmitterConfig {
     float streak = 0.f;       ///< G38: > 0 renders velocity-aligned streaks of length
                               ///< |velocity| * streak (a camera exposure time in seconds,
                               ///< e.g. 0.02 for rain); `size` is then the streak width.
+    ParticleLifetimeCurve sizeOverLife{}; ///< optional factor on current billboard size (including grow).
+                                          ///< Evaluated at each particle's normalized age in the
+                                          ///< shared vertex shader. 0 hides it, not kills it.
+                                          ///< Streak exposure length still follows velocity.
 };
 
 /// Maximum supported slots per system (64 MiB of particle attributes).
@@ -126,6 +191,8 @@ public:
     bool gpu() const { return isReady() && gpu_; } ///< true: compute path (GL >= 4.3)
     int maxParticles() const { return isReady() ? maxParticles_ : 0; }
 
+    /// Updates the emitter without restarting its live simulation. Visual lifetime
+    /// curves apply to all its current particles, as well as future births.
     void setEmitter(const EmitterConfig& cfg);
     const EmitterConfig& emitter() const { return emitter_; }
 

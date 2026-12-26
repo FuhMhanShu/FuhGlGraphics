@@ -143,6 +143,49 @@ Aufnahme über `FUHGL_PARTICLE_REUSE_SCREENSHOT=reuse.png`.
 
 ![Wiederverwendetes System, CPU GL 3.3](../../images/g5_particle_reuse_cpu.png)
 
+## Größe über das Partikelalter
+
+`sizeOverLife` ist ein optionaler, validierter visueller Faktor auf die
+aktuelle Billboard-Größe (einschließlich `grow`). Die Zeit entspricht dem
+Alter bezogen auf die tatsächliche, zufällig variierte Lebensdauer jedes
+Partikels, nicht der Uhr des Emitters. Beispiel: klein starten, nach halber
+Lebensdauer volle Größe, danach schrumpfen:
+
+```cpp
+// EmitterConfig cfg; ParticleSystem system; (im eigenen GL-Kontext erstellt)
+if (cfg.sizeOverLife.setKeys({{0.f, 0.1f}, {0.5f, 1.f}, {1.f, 0.f}})) {
+    system.setEmitter(cfg);
+}
+```
+
+Erlaubt sind 2–16 endliche Paare in [0,1], strikt steigende Zeiten und die
+Endpunkte 0 und 1. Fehler lassen die bisherige Kurve unverändert;
+`setKeys({})` setzt den Standardfaktor 1 wieder ein. Faktor 0 blendet das
+Partikel aus, ohne es zu töten. Bei Bewegungsstreifen wird die Breite
+skaliert, nicht die geschwindigkeitsabhängige Belichtungslänge (0 blendet den
+ganzen Streifen aus). Farbe, Lebensdauer, Emission, Seeds und Integration
+bleiben unverändert. `setEmitter` wirkt ohne Neustart auf vorhandene und
+zukünftige Partikel; `reset` übernimmt die neue Kurve. Der gemeinsame
+Billboard-Vertex-Shader wertet sie in Forward und Deferred aus vorhandenen
+CPU-/GPU-Instanzattributen aus, ohne größere Partikelpuffer.
+
+Der echte Forward-Framebuffer-Smoke vergleicht ein Partikel in verschiedenen
+Altersphasen sowie dieselbe Simulation mit und ohne Größenfaktor. Er erzeugt
+Aufnahmen über `FUHGL_PARTICLE_SIZE_SCREENSHOT` und
+`FUHGL_PARTICLE_SIZE_FULL_SCREENSHOT`. Deferred-Smoke und Unit-Tests prüfen
+Ausblenden, Wiederherstellen, Grenzen, Interpolation, Fehler und unveränderte
+Simulation. Die folgenden Original-Framebuffer-Aufnahmen stammen aus dem erfolgreichen
+`gl-smoke`-Job des [CI-Laufs 51932304306](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/51932304306)
+(Code-Commit `589a1ba`, Artefakt `forward-particle-review`). Jedes Paar
+zeigt dasselbe einzelne Partikel im selben Alter mit linearer Größenkurve
+von 0 bis 1 und mit voller Standardgröße. Die undurchsichtige Szene bleibt
+unverändert.
+
+| Backend | Größenkurve | Volle Größe |
+| --- | --- | --- |
+| GL 4.5 / GPU | ![GPU: Größenkurve](../../images/g5_size_curve_gpu.png) | ![GPU: volle Größe](../../images/g5_size_full_gpu.png) |
+| GL 3.3 / CPU | ![CPU: Größenkurve](../../images/g5_size_curve_cpu.png) | ![CPU: volle Größe](../../images/g5_size_full_cpu.png) |
+
 ## Demo + Ergebnis
 
 `examples/particles_screenshot` baut eine Campfire-Szene (Holzscheite, Sonne, Sky-Cubemap,

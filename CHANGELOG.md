@@ -643,6 +643,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   out-of-range instance data, and the compute path counts recycled slots correctly.
   Unit tests and the forward framebuffer smoke cover reset, replay and saturation.
 
+### Added (G5 particle age curves)
+
+- Optional `EmitterConfig::sizeOverLife` with 2–16 validated normalized keys.
+  Shared forward/deferred billboard shader scales the integrated size using
+  the individual particle's age; simulation, existing resources and default
+  sizing remain unchanged. Unit and real framebuffer tests cover the feature.
+
 ### Changed (shader library: particles and character GLSL as files)
 
 - The remaining GLSL literals (particle billboard/emit/integrate, character morph, pose driver, skinning, skin/eye pixel, SSSS) moved to `shaders/particles/` and `shaders/character/`, looked up with `shader::embeddedSource(name)`; the build embeds `.comp` files as well. Shader text is byte-identical except two ASCII-only comment fixes.
