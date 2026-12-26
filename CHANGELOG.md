@@ -7,6 +7,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (particles as small clouds)
+
+- `particles::EmitterConfig::volume` and `heat`: every billboard is marched as a small lit cloud of noise instead of a flat sprite. One short burst
+  makes a fireball that cools to smoke. `ParticleSystem::setCloudLight()` sets the light and the strength of the glow. Works in the deferred and
+  in the forward pass, there with fewer steps ([volumetrics](docs/rendering/volumetrics.md)).
+
 ### Changed (less to draw)
 
 - `Effect::ShadowCulling` with cascades: each cascade draws only the casters inside its own light view, and instance batches cast with the

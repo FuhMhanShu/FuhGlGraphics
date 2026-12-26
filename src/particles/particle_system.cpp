@@ -399,6 +399,20 @@ void ParticleSystem::setBillboardUniforms(const fuhgl::Camera& camera, float asp
     p.setUniform("uInvView", view.inverse());
     p.setUniform("uBlendMode", emitter_.blend == BlendMode::Additive ? 0 : 1);
     p.setUniform("uFlame", emitter_.flame ? 1 : 0); // G35 flame mode
+    const bool clouds = !emitter_.flame && emitter_.volume > 0.f;
+    p.setUniform("uVolume", clouds ? emitter_.volume : 0.f);
+    if (clouds) {
+        const auto view = camera.view();
+        const auto to = normalize(cloudToLight_);
+        // The rows of the view matrix are the billboard axes: right, up, toward the camera.
+        p.setUniform("uCloudToLight", fuhgl::math::Vec3{view(0, 0) * to.x + view(0, 1) * to.y + view(0, 2) * to.z,
+                                                       view(1, 0) * to.x + view(1, 1) * to.y + view(1, 2) * to.z,
+                                                       view(2, 0) * to.x + view(2, 1) * to.y + view(2, 2) * to.z});
+        p.setUniform("uCloudLight", cloudLight_);
+        p.setUniform("uCloudAmbient", cloudAmbient_);
+        p.setUniform("uCloudGlow", cloudGlow_);
+        p.setUniform("uHeat", emitter_.heat);
+    }
     p.setUniform("uStreak", emitter_.flame ? 0.f : emitter_.streak); // G38 rain streaks
     p.setUniform("uTime", time_);
     // Both CPU-uploaded and compute particles carry remaining/max lifetime in

@@ -15,6 +15,12 @@ uniform float uStreak;         // G38: > 0 = rain streak shading (thin, fading e
 uniform float uTemperature;    // G44: > 0 = blackbody coloring (K)
 uniform vec3 uBBColor[16];     // G44: blackbody LUT 500 K .. 2600 K (luminance-normalized)
 uniform float uBBLum[16];      // G44: relative luminance (1 at 1500 K)
+uniform float uVolume;         // > 0 = every billboard is a small cloud: its density
+uniform float uHeat;           // glow of that cloud at birth, cools to smoke over its life
+uniform vec3 uCloudToLight;    // toward the light, in billboard space (right, up, to the camera)
+uniform vec3 uCloudLight;      // colour of that light
+uniform float uCloudGlow;      // strength of the glow, against the exposure of the picture
+uniform vec3 uCloudAmbient;    // light from everywhere else
 out vec4 FragColor;
 vec3 blackbody(float T) {
     float x = clamp((T - 500.0) / 2100.0, 0.0, 1.0) * 15.0;
@@ -52,6 +58,64 @@ float fbm2(vec2 p) {
     }
     return v;
 }
+// --- small clouds: 3D value noise, marched front to back through a sphere -----------------
+#ifdef FUH_PARTICLE_FORWARD
+const int kCloudSteps = 4;     // the standard picture also runs on a Raspberry Pi
+const int kCloudOctaves = 2;
+#else
+const int kCloudSteps = 8;
+const int kCloudOctaves = 3;
+#endif
+float vnoise3(vec3 p) { // two slices of the 2D noise, blended
+    float z = floor(p.z), f = fract(p.z);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(vnoise(p.xy + z * vec2(37.1, 17.7)), vnoise(p.xy + (z + 1.0) * vec2(37.1, 17.7)), f);
+}
+vec2 cloudDensity(vec3 p, vec3 drift) { // x = density, y = the noise itself, about -1 .. 1
+    float n = 0.0, a = 0.55, all = 0.0;
+    vec3 q = p * 1.6 + drift;
+    for (int i = 0; i < kCloudOctaves; ++i) {
+        n += a * vnoise3(q);
+        all += a;
+        q = q * 2.07 + vec3(11.3, 5.7, 3.1);
+        a *= 0.5;
+    }
+    n = clamp((n / all - 0.5) * 3.2, -1.0, 1.0);
+    return vec2(clamp((1.0 - length(p)) * 2.6 - 0.75 + n * 1.5, 0.0, 1.0), n); // billows eat into the sphere
+}
+vec3 fireColour(float t) { // 0 = dark red .. 1 = nearly white
+    vec3 c = mix(vec3(0.0), vec3(0.9, 0.10, 0.01), smoothstep(0.05, 0.30, t));
+    c = mix(c, vec3(2.2, 0.72, 0.09), smoothstep(0.25, 0.60, t));
+    return mix(c, vec3(3.4, 2.5, 1.2), smoothstep(0.60, 1.0, t));
+}
+vec4 smallCloud(float age) {
+    float r2 = dot(vUV, vUV);
+    if (r2 >= 1.0) return vec4(0.0);
+    float half_ = sqrt(1.0 - r2), stepLen = 2.0 * half_ / float(kCloudSteps);
+    vec3 own = fract(vec3(vSeed) * vec3(0.6180, 0.7548, 0.5698)) * 23.0; // small numbers: the hash loses its digits in large ones
+    vec3 drift = own + vec3(0.0, -uTime * 0.35, age * 0.9);
+    float heat = uHeat * exp(-4.2 * age), seen = 1.0;
+    vec3 light = vec3(0.0);
+    for (int i = 0; i < kCloudSteps; ++i) {
+        vec3 p = vec3(vUV, half_ - (float(i) + 0.5) * stepLen);
+        vec2 cloud = cloudDensity(p, drift);
+        float d = cloud.x;
+        if (d <= 0.01) continue;
+#ifdef FUH_PARTICLE_FORWARD
+        float shade = clamp(0.55 + 0.75 * dot(p, uCloudToLight), 0.0, 1.0) * (1.0 - 0.45 * d);
+#else
+        float shade = exp(-2.6 * cloudDensity(p + uCloudToLight * 0.34, drift).x) * clamp(0.65 + 0.6 * dot(p, uCloudToLight), 0.0, 1.2);
+#endif
+        float part = 1.0 - exp(-uVolume * d * stepLen);
+        // Hottest where it is dense and deep; the smoke in front of it hides the glow bit by bit.
+        float t = heat * (1.0 - 0.45 * length(p)) * (0.72 + 0.62 * cloud.y);
+        vec3 c = vColor.rgb * (uCloudAmbient + uCloudLight * shade) + fireColour(clamp(t, 0.0, 1.0)) * uCloudGlow;
+        light += seen * part * c;
+        seen *= 1.0 - part;
+    }
+    float a = 1.0 - seen;
+    return a <= 0.001 ? vec4(0.0) : vec4(light / a, a);
+}
 void main() {
     float lifeFade = smoothstep(0.0, 0.1, vLifeFrac) * smoothstep(1.0, 0.6, vLifeFrac);
 #ifdef FUH_PARTICLE_FORWARD
@@ -62,7 +126,7 @@ void main() {
     // soft particles: fade when geometry is close in front of the billboard
     float sceneD = linearize(texture(uSceneDepth, gl_FragCoord.xy / uViewport).r);
     float partD = linearize(gl_FragCoord.z);
-    float depthFade = clamp((sceneD - partD) / 0.3, 0.0, 1.0);
+    float depthFade = clamp((sceneD - partD) / (uVolume > 0.0 ? 0.9 : 0.3), 0.0, 1.0);
 #endif
     if (uFlame == 1) {
         // G35 flame: teardrop mask in billboard space, vUV.y = -1 base .. +1 tip
@@ -91,6 +155,15 @@ void main() {
         if (a <= 0.001) discard;
         if (uBlendMode == 0) FragColor = vec4(col * a, a); // premultiplied additive
         else FragColor = vec4(col * (0.8 + 0.2 * n), a);
+        return;
+    }
+    if (uVolume > 0.0) {
+        lifeFade = smoothstep(0.0, 0.35, vLifeFrac) * smoothstep(1.0, 0.95, vLifeFrac); // there at once, dissolves slowly
+        vec4 cloud = smallCloud(1.0 - vLifeFrac);
+        float a = cloud.a * vColor.a * lifeFade * depthFade;
+        if (a <= 0.001) discard;
+        if (uBlendMode == 0) FragColor = vec4(cloud.rgb * a, a);
+        else FragColor = vec4(cloud.rgb, a);
         return;
     }
     // G44: glowing embers cool down over their life (Planck color + brightness)

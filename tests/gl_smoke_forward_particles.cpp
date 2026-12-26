@@ -339,6 +339,60 @@ int main() {
     CHECK(capped.create(16, fire)); // moved-from object may be recreated
     CHECK(lastError() == Error::NoError);
 
+    // Small clouds: an explosion glows at first and turns to smoke, the side toward the light is brighter.
+    particles::EmitterConfig cloud;
+    cloud.position = {0.1f, 1.1f, 0.f};
+    cloud.spawnBox = {0.3f, 0.2f, 0.3f};
+    cloud.speed = 1.6f;
+    cloud.spread = 1.3f;
+    cloud.rate = 240.f;
+    cloud.lifetime = 2.f;
+    cloud.size = 0.75f;
+    cloud.grow = 0.3f;
+    cloud.color = {0.42f, 0.38f, 0.36f};
+    cloud.alpha = 0.95f;
+    cloud.gravity = 0.4f;
+    cloud.drag = 2.f;
+    cloud.blend = particles::BlendMode::Alpha;
+    cloud.volume = 7.f;
+    cloud.heat = 1.15f;
+    particles::ParticleSystem burst;
+    CHECK(burst.create(256, cloud));
+    burst.update(0.1f);
+    cloud.rate = 0.f;
+    burst.setEmitter(cloud);
+    const auto look = [&](float seconds) {
+        for (; seconds > 0.f; seconds -= 1.f / 30.f) burst.update(1.f / 30.f);
+        drawOpaque();
+        CHECK(particles::drawForwardParticles(camera, aspect, {&burst}) == 1);
+        return readColor();
+    };
+    const auto fiery = [&](const std::vector<unsigned char>& picture) { // pixels that glow orange
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < picture.size(); i += 4) count += picture[i] > 190 && picture[i] > picture[i + 2] + 90;
+        return count;
+    };
+    const auto ball = look(0.1f), smoke2 = look(1.0f);
+    CHECK(changedPixels(background, ball) > 2000 && changedPixels(background, smoke2) > 2000);
+    CHECK(fiery(ball) > fiery(background) + 1500 && fiery(smoke2) < fiery(background) + 100);
+    const auto brightness = [&](const Vec3& toLight, bool left) {
+        burst.setCloudLight(toLight, {1.f, 1.f, 1.f}, {0.05f, 0.05f, 0.05f});
+        const auto picture = look(0.f);
+        double sum = 0.;
+        for (std::size_t i = 0; i < picture.size(); i += 4)
+            if (((i / 4) % W < std::size_t(W / 2)) == left && picture[i] != background[i]) sum += picture[i + 1];
+        return sum;
+    };
+    CHECK(brightness({-1.f, 0.2f, 0.f}, true) > brightness({1.f, 0.2f, 0.f}, true) * 1.05);
+    CHECK(brightness({1.f, 0.2f, 0.f}, false) > brightness({-1.f, 0.2f, 0.f}, false) * 1.05);
+    CHECK(lastError() == Error::NoError);
+    if (const char* screenshot = std::getenv("FUHGL_PARTICLE_CLOUD_SCREENSHOT")) { // the ball, then the smoke, above each other
+        auto both = smoke2; // rows from below
+        both.insert(both.end(), ball.begin(), ball.end());
+        for (std::size_t i = 3; i < both.size(); i += 4) both[i] = 255;
+        CHECK(fuhglgraphics::screenshot::writePng(screenshot, both.data(), W, 2 * H));
+    }
+
     // Solid wall spans the whole viewport in front of both emitters. It must
     // be completely unchanged by either particle blend mode.
     opaque.push_back({&wall, nullptr, translate({0.f, 2.f, 3.f})});
@@ -348,7 +402,7 @@ int main() {
     CHECK(changedPixels(background, wallOnly) > std::size_t(W * H / 2));
     // The attachment is intentionally bound again only for the sampler-free pass.
     depth.bind(GL_TEXTURE0);
-    CHECK(particles::drawForwardParticles(camera, aspect, {&fireSystem, &smokeSystem}) == 2);
+    CHECK(particles::drawForwardParticles(camera, aspect, {&fireSystem, &smokeSystem, &burst}) == 3);
     CHECK(changedPixels(wallOnly, readColor()) == 0);
     CHECK(lastError() == Error::NoError);
     std::fprintf(stderr, "forward particles: %s (%d checks)\n",

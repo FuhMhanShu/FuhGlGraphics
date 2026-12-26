@@ -24,6 +24,10 @@ a campfire's glow.
 - **God rays**: occlusion-tested rays toward the sun in the tonemap pass (`renderer.godRays`), using
   the G-buffer depth as occluder; **lens flare** and **anamorphic streaks** are bloom-stage post
   passes (`Effect::LensFlare`, `Effect::Anamorphic`).
+- **Small clouds** (`particles::EmitterConfig::volume`): every billboard of a particle system is marched as a
+  sphere of 3D noise, lit from one side and shaded by itself: explosions, smoke, dust. With `heat` it glows
+  like fire at birth and cools to smoke, so one emitter makes a whole fireball. The deferred pass takes
+  eight steps with a shadow sample; the forward pass takes four without, for OpenGL 3.1 and small GPUs.
 - **Sky** (`Effect::Sky`): a procedural sky (Rayleigh-ish gradient by sun elevation, HDR sun disc and
   halo, wind-scrolled fBm clouds) replaces the cubemap for background pixels. The weather system
   supplies sun, coverage, density and fog; CPU twins live in `render/sky.hpp` and
@@ -36,6 +40,19 @@ scene.root().effects.enable(render::Effect::VolumetricFog);
 scene.root().effects.params.volumetricDensity = 0.03f;
 // weather-driven: attach scene::WeatherComponent and call weather.setTarget(Rain, 20.f)
 ```
+
+An explosion is a short burst of 20–40 particles in one system:
+
+```cpp
+particles::EmitterConfig ball;
+ball.blend = particles::BlendMode::Alpha;      // clouds cover what is behind them
+ball.volume = 7.f; ball.heat = 1.15f;          // density; glow at birth
+ball.size = 1.5f; ball.grow = 1.f; ball.lifetime = 1.4f; ball.speed = 8.f; ball.spread = 1.2f; ball.drag = 3.f;
+ball.rate = 250.f;                             // set to 0 after about 0.1 s
+system.setCloudLight(toSun, sunColor, skyColor, glow); // glow < 1 when the picture is exposed for the night
+```
+
+![A burst as a fireball and, a second later, as smoke](../images/particle_clouds.png)
 
 ## Example
 
