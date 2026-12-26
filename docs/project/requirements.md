@@ -171,7 +171,11 @@ Linux X11 + EGL / macOS Cocoa. The editor runs on all three.
   keys, empty = 1): the shared forward/deferred billboard shader samples each
   particle's actual age, without changing simulation or instance-buffer layout.
   Unit and real framebuffer smokes cover interpolation, hidden/visible size,
-  default restoration and CPU/GPU paths.
+  default restoration and CPU/GPU paths. An independent optional
+  `alphaOverLife` curve uses those same bounds and per-particle age, multiplying
+  stored alpha in all billboard shading/blending modes while retaining existing
+  fades and simulation. Unit, forward and deferred framebuffer smokes verify
+  the independent curves, zero/partial/full alpha, reset/replay and restoration.
   G9 integration: `scene::ParticleEmitterComponent` → `FrameData::particleSystems` →
   `DeferredRenderer::render(..., &particleSystems)`. See `tests/test_particles.cpp`,
   `tests/gl_smoke_particles.cpp`, `examples/particles_screenshot`,

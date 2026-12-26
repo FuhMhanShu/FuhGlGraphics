@@ -168,6 +168,21 @@ int main() {
     CHECK(emitter.system.aliveCount() == liveBefore && emitter.system.time() == timeBefore);
     CHECK(fuhgl::gl::lastError() == fuhgl::gl::Error::NoError);
 
+    // Alpha over age is independent of size and uses the same deferred
+    // billboard, including soft depth fade. Restore empty curves after each.
+    visual = cfg;
+    CHECK(visual.alphaOverLife.setKeys({{0.f, 0.f}, {1.f, 0.f}}));
+    emitter.system.setEmitter(visual);
+    CHECK(renderFrame(true) == without);
+    CHECK(visual.alphaOverLife.setKeys({{0.f, 0.f}, {1.f, 1.f}}));
+    emitter.system.setEmitter(visual);
+    const auto faded = renderFrame(true);
+    CHECK(faded != with && faded != without);
+    emitter.system.setEmitter(cfg);
+    CHECK(renderFrame(true) == with);
+    CHECK(emitter.system.aliveCount() == liveBefore && emitter.system.time() == timeBefore);
+    CHECK(fuhgl::gl::lastError() == fuhgl::gl::Error::NoError);
+
     // phase 17: the particle field is reproducible — a fresh system with the same emitter and
     // the same steps renders the identical frame (the GPU emit used to mix the invocation index
     // into the seed, and invocation -> slot assignment via atomicAdd varies run to run)

@@ -216,8 +216,37 @@ void testParticleLifetimeCurve() {
     }
 }
 
+void testParticleAlphaOverLife() {
+    EmitterConfig cfg, visual = cfg;
+    CHECK(cfg.alphaOverLife.size() == 0 && cfg.alphaOverLife.sample(0.6f) == 1.f);
+    CHECK(visual.sizeOverLife.setKeys({{0.f, 1.f}, {1.f, 0.f}}));
+    CHECK(visual.alphaOverLife.setKeys({{0.f, 0.f}, {0.25f, 1.f}, {1.f, 0.f}}));
+    CHECK_NEAR(visual.alphaOverLife.sample(0.125f), 0.5f, 1e-6f);
+    CHECK(!visual.alphaOverLife.setKeys({{0.f, 0.f}, {0.25f, 1.1f}, {1.f, 0.f}}));
+    CHECK(visual.alphaOverLife.size() == 3 && visual.alphaOverLife.sample(0.25f) == 1.f);
+    CHECK_NEAR(visual.sizeOverLife.sample(0.25f), 0.75f, 1e-6f);
+    const auto copied = visual;
+    CHECK(visual.alphaOverLife.setKeys({}));
+    CHECK(visual.alphaOverLife.sample(0.25f) == 1.f && visual.sizeOverLife.size() == 2);
+    CHECK(copied.alphaOverLife.sample(0.f) == 0.f && copied.alphaOverLife.sample(1.f) == 0.f);
+    // Alpha factors are evaluated only for drawing, not stored in CPU/compute slots.
+    CpuSim plain(42), curved(42);
+    plain.emit(cfg, 0.2f);
+    curved.emit(copied, 0.2f);
+    plain.integrate(cfg, 0.3f);
+    curved.integrate(copied, 0.3f);
+    CHECK(plain.alive() > 0 && plain.alive() == curved.alive() && plain.rng == curved.rng);
+    for (int i = 0; i < plain.alive(); ++i) {
+        CHECK(plain.particles[i].alpha == curved.particles[i].alpha);
+        CHECK(plain.particles[i].life == curved.particles[i].life);
+        CHECK(plain.particles[i].size == curved.particles[i].size);
+        CHECK(plain.particles[i].pos.x == curved.particles[i].pos.x);
+    }
+}
+
 void runParticlesTests() {
     testParticleLifetimeCurve();
+    testParticleAlphaOverLife();
     testForwardEmptyPass();
     testCpuSimEmit();
     testCpuSimSpawnBox();

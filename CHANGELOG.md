@@ -656,6 +656,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   the individual particle's age; simulation, existing resources and default
   sizing remain unchanged. Unit and real framebuffer tests cover the feature.
 
+- Optional independent `EmitterConfig::alphaOverLife` multiplies birth alpha
+  by the normalized age curve in the shared vertex shader. Existing fades,
+  blends, simulation and default output remain unchanged, including clouds,
+  thermal sparks, flames and streaks. Zero hides but does not kill a particle;
+  unit and real framebuffer tests cover the feature.
+
 ### Changed (shader library: particles and character GLSL as files)
 
 - The remaining GLSL literals (particle billboard/emit/integrate, character morph, pose driver, skinning, skin/eye pixel, SSSS) moved to `shaders/particles/` and `shaders/character/`, looked up with `shader::embeddedSource(name)`; the build embeds `.comp` files as well. Shader text is byte-identical except two ASCII-only comment fixes.

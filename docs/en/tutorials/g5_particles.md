@@ -180,6 +180,49 @@ and with the default full size. The opaque scene is unchanged.
 | GL 4.5 / GPU | ![GPU: size curve](../../images/g5_size_curve_gpu.png) | ![GPU: full size](../../images/g5_size_full_gpu.png) |
 | GL 3.3 / CPU | ![CPU: size curve](../../images/g5_size_curve_cpu.png) | ![CPU: full size](../../images/g5_size_full_cpu.png) |
 
+## Opacity over particle lifetime
+
+`alphaOverLife` uses the same bounded `ParticleLifetimeCurve` as size, but
+multiplies the alpha stored at birth rather than the billboard dimensions.
+For example, fade in and then out:
+
+```cpp
+// EmitterConfig cfg; ParticleSystem system; (created in the owning context)
+if (cfg.alphaOverLife.setKeys({{0.f, 0.f}, {0.25f, 1.f}, {1.f, 0.f}})) {
+    system.setEmitter(cfg);
+}
+```
+
+The two curves are independent. Alpha accepts 2–16 normalized, finite keys
+with strictly increasing ages and endpoints 0 and 1; an empty curve
+restores the factor 1. Invalid replacements preserve the previous curve.
+A zero alpha factor hides a particle without killing it. This applies to
+both additive and alpha blending, including streaks, flames, thermal embers
+and the heated cloud mode. Existing life, depth and distance fades still
+apply; cloud density, heat, tint and all simulation state are unchanged.
+`setEmitter` updates the visual factor of existing particles without a
+restart, and `reset` installs the supplied curve for the new simulation.
+The forward and deferred billboard share the same age sampler for both
+CPU- and GPU-generated particle data, with no additional particle buffer.
+
+The real forward smoke compares the same live particle at different ages
+and same-age full, reduced and zero alpha in six shading/blending modes.
+It also checks cleared curves and deterministic reset/replay. The deferred
+smoke checks hidden/visible/restore frames with the alpha curve. The unit
+tests check independent curves, validation and unchanged CPU simulation.
+
+The following original framebuffer captures are from the successful
+`gl-smoke` job in [CI run 52015202833](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52015202833)
+(code commit `4611934`, artifact `forward-particle-review`).
+Each pair shows the same live particle at the same age with a factor of
+0.5 and with full opacity. The opaque scene is unchanged. The two paths
+produce pixel-identical captures in this test.
+
+| Backend | Half opacity | Full opacity |
+| --- | --- | --- |
+| GL 4.5 / GPU | ![GPU: half opacity](../../images/g5_alpha_curve_gpu.png) | ![GPU: full opacity](../../images/g5_alpha_full_gpu.png) |
+| GL 3.3 / CPU | ![CPU: half opacity](../../images/g5_alpha_curve_cpu.png) | ![CPU: full opacity](../../images/g5_alpha_full_cpu.png) |
+
 ## Demo + result
 
 `examples/particles_screenshot` builds a campfire scene (log pile, sun, sky cubemap, CSM

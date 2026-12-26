@@ -9,20 +9,22 @@ uniform mat4 uInvView; // camera view inverse: rotation part gives the billboard
 uniform int uFlame;    // G35: 1 = stretch the billboard vertically (flame teardrop in the FS)
 uniform float uStreak; // G38: > 0 = velocity-aligned streak, length = |vel| * uStreak (rain)
 // Shared by forward/deferred and CPU/compute instance data. Keep the legacy
-// size/age integration unchanged, and apply an optional factor at draw time.
+// simulation unchanged, and apply optional size/alpha factors at draw time.
 // 16 keys matches ParticleLifetimeCurve::maxKeys.
 uniform int uSizeOverLifeCount;
 uniform vec2 uSizeOverLife[16]; // x = normalized age, y = size factor
+uniform int uAlphaOverLifeCount;
+uniform vec2 uAlphaOverLife[16]; // x = normalized age, y = alpha factor
 out vec2 vUV;
 out vec4 vColor;
 out float vLifeFrac;
 out float vSeed;
-float sizeFactor(float age) {
-    if (uSizeOverLifeCount == 0) return 1.0;
-    vec2 previous = uSizeOverLife[0];
+float sampleLifetimeCurve(float age, int count, vec2 keys[16]) {
+    if (count == 0) return 1.0;
+    vec2 previous = keys[0];
     for (int i = 1; i < 16; ++i) {
-        if (i >= uSizeOverLifeCount) break;
-        vec2 next = uSizeOverLife[i];
+        if (i >= count) break;
+        vec2 next = keys[i];
         if (age <= next.x) {
             float span = next.x - previous.x;
             // Guard against a driver flushing a very tiny interval to zero.
@@ -42,17 +44,23 @@ void main() {
         return;
     }
     float size = aPosSize.w;
-    if (uSizeOverLifeCount > 0) {
+    vColor = aColorAlpha;
+    if (uSizeOverLifeCount > 0 || uAlphaOverLifeCount > 0) {
         // Use the particle's actual max lifetime, not the legacy fade floor.
         float age = clamp(1.0 - aVelLife.w / aMaxLife.x, 0.0, 1.0);
-        float factor = sizeFactor(age);
-        if (factor <= 0.0) {
-            // Explicitly clip even a streak whose velocity gives it length.
+        float sizeFactor = sampleLifetimeCurve(age, uSizeOverLifeCount, uSizeOverLife);
+        float alphaFactor = sampleLifetimeCurve(age, uAlphaOverLifeCount, uAlphaOverLife);
+        if (sizeFactor <= 0.0 || alphaFactor <= 0.0) {
+            // Clip the whole billboard, including streaks and costly clouds.
+            // This changes no live slot, counter, lifetime or integration.
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             vUV = aCorner; vColor = vec4(0.0);
             return;
         }
-        size *= factor;
+        size *= sizeFactor;
+        // The shared fragment paths retain their existing life/depth fades,
+        // shading, thermal colour and blend functions.
+        vColor.a *= alphaFactor;
     }
     vec3 right = vec3(uInvView[0].xyz);
     vec3 up = vec3(uInvView[1].xyz);
@@ -71,7 +79,6 @@ void main() {
         vec3 worldS = aPosSize.xyz + side * (aCorner.x * size * 0.5) + axis * (aCorner.y * halfLen);
         gl_Position = uViewProj * vec4(worldS, 1.0);
         vUV = aCorner;
-        vColor = aColorAlpha;
         // drops right in front of the lens are out of focus: fade them out
         vColor.a *= smoothstep(1.5, 4.5, length(camPos - aPosSize.xyz));
         return;
@@ -80,5 +87,4 @@ void main() {
     vec3 world = aPosSize.xyz + (right * aCorner.x + up * (aCorner.y * stretch)) * size;
     gl_Position = uViewProj * vec4(world, 1.0);
     vUV = aCorner;
-    vColor = aColorAlpha;
 }

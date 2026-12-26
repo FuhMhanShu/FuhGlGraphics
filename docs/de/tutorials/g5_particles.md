@@ -186,6 +186,50 @@ unverändert.
 | GL 4.5 / GPU | ![GPU: Größenkurve](../../images/g5_size_curve_gpu.png) | ![GPU: volle Größe](../../images/g5_size_full_gpu.png) |
 | GL 3.3 / CPU | ![CPU: Größenkurve](../../images/g5_size_curve_cpu.png) | ![CPU: volle Größe](../../images/g5_size_full_cpu.png) |
 
+## Deckkraft über das Partikelalter
+
+`alphaOverLife` nutzt dieselbe begrenzte `ParticleLifetimeCurve` wie die
+Größe, multipliziert aber den beim Erzeugen gespeicherten Alphawert statt
+der Billboard-Abmessungen. Beispiel: einblenden und dann ausblenden:
+
+```cpp
+// EmitterConfig cfg; ParticleSystem system; (im eigenen GL-Kontext erstellt)
+if (cfg.alphaOverLife.setKeys({{0.f, 0.f}, {0.25f, 1.f}, {1.f, 0.f}})) {
+    system.setEmitter(cfg);
+}
+```
+
+Beide Kurven sind unabhängig. Erlaubt sind 2–16 normierte, endliche Punkte
+mit streng steigendem Alter und den Endpunkten 0 und 1. Leer bedeutet
+Faktor 1; fehlerhafte Ersetzungen lassen die bisherige Kurve unverändert.
+Faktor 0 blendet das Partikel aus, ohne es zu töten. Dies gilt für additive
+und Alpha-Mischung, auch bei Streifen, Flammen, thermisch gefärbten Funken
+und glühenden Wolken. Bestehende Lebensdauer-, Tiefen- und Abstandsblenden
+wirken weiterhin; Dichte, Hitze, Farbe und Simulation bleiben unverändert.
+`setEmitter` aktualisiert den visuellen Faktor auch für vorhandene
+Partikel ohne Neustart, `reset` übernimmt die neue Kurve. Forward und
+Deferred verwenden den gemeinsamen Alters-Sampler für CPU- und GPU-Daten
+ohne zusätzliche Partikelpuffer.
+
+Der echte Forward-Smoke prüft dasselbe lebende Partikel in verschiedenen
+Altersphasen, volle, reduzierte und null Deckkraft bei gleichem Alter in
+sechs Darstellungs-/Mischvarianten, leere Kurven und deterministisches
+Reset/Replay. Der Deferred-Smoke prüft ausgeblendete, sichtbare und
+wiederhergestellte Frames. Unit-Tests prüfen unabhängige Kurven, Validierung
+und unveränderte CPU-Simulation.
+
+Die folgenden Original-Framebuffer-Aufnahmen stammen aus dem erfolgreichen
+`gl-smoke`-Job des [CI-Laufs 52015202833](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52015202833)
+(Code-Commit `4611934`, Artefakt `forward-particle-review`).
+Jedes Bildpaar zeigt dasselbe lebende Partikel bei gleichem Alter, einmal
+mit Faktor 0,5 und einmal mit voller Deckkraft. Die undurchsichtige Szene
+bleibt unverändert. Beide Pfade ergeben hier pixelidentische Aufnahmen.
+
+| Backend | Halbe Deckkraft | Volle Deckkraft |
+| --- | --- | --- |
+| GL 4.5 / GPU | ![GPU: halbe Deckkraft](../../images/g5_alpha_curve_gpu.png) | ![GPU: volle Deckkraft](../../images/g5_alpha_full_gpu.png) |
+| GL 3.3 / CPU | ![CPU: halbe Deckkraft](../../images/g5_alpha_curve_cpu.png) | ![CPU: volle Deckkraft](../../images/g5_alpha_full_cpu.png) |
+
 ## Demo + Ergebnis
 
 `examples/particles_screenshot` baut eine Campfire-Szene (Holzscheite, Sonne, Sky-Cubemap,
