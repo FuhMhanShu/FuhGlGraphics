@@ -28,7 +28,7 @@ for them too.
 | Part | How |
 |------|-----|
 | Terrain | Patch of the global heightmap, LOD = grid step 1/2/4/8. Normals and colors come from the full-res heightmap, so there are no lighting seams. **Skirts** hide the cracks between neighbours on different LOD levels. |
-| Trees, bushes, rocks, road props | **Static batching**: all objects of a kind in the chunk become ONE world-space mesh, so you get one draw call per kind and chunk. LOD chain via FuhGLCore F47 `simplifyMesh` (incremental, `objectLodRatio`). The coarsest level is faceted low poly (`lowPolyFarObjects`). |
+| Trees, bushes, rocks, road props | **Static batching**: all objects of a kind in the chunk become ONE world-space mesh, so you get one draw call per kind and chunk. LOD chain via FuhGLCore F47 `simplifyMesh` (incremental, `objectLodRatio`, never coarser than `objectLodError` allows, so far walls and towers keep all their sides). The coarsest level is faceted low poly (`lowPolyFarObjects`). |
 | Clutter | Batched, no LOD, only drawn close by (`drawDistance`). |
 | Roads, bridges | World-space ribbons cut per chunk by triangle centroid, full detail. |
 | Buildings | Individual (facade/roof textures per house), parts walls/roof/detail/glass each with an LOD chain. |
