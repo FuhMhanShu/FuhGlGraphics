@@ -8,8 +8,10 @@ layout(location = 6) in vec4 aWeights;
 layout(std430, binding = 0) buffer Palette { mat4 uPalette[]; };
 uniform mat4 uModel;
 uniform mat4 uViewProj;
+uniform mat4 uPrevModel; // movers: uModel of the last frame
+uniform int uMover;
 out vec3 vWorldPos;
-out vec3 vWindDelta; // P4: no wind on skinned meshes
+out vec3 vWindDelta; // movers: place now minus last frame (the bones count as still)
 out vec3 vNormal;
 out vec3 vColor;
 out vec2 vUV;
@@ -18,9 +20,10 @@ void main() {
               + aWeights.y * uPalette[int(aJoints.y)]
               + aWeights.z * uPalette[int(aJoints.z)]
               + aWeights.w * uPalette[int(aJoints.w)];
-    vec4 wp = uModel * (skin * vec4(aPos, 1.0));
+    vec4 local = skin * vec4(aPos, 1.0);
+    vec4 wp = uModel * local;
     vWorldPos = wp.xyz;
-    vWindDelta = vec3(0.0);
+    vWindDelta = uMover == 1 ? wp.xyz - (uPrevModel * local).xyz : vec3(0.0);
     vNormal = mat3(uModel) * mat3(skin) * aNormal;
     vColor = aColor;
     vUV = aUV;

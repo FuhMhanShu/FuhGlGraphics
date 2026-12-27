@@ -66,11 +66,23 @@ struct FrameData {
     std::vector<const anim::GpuSkinner*> skins;                    ///< G14 GPU skinning, parallel to view.items (MeshEntry::gpuSkin)
     std::vector<float> subsurface;                                 ///< G33 SSS factors, parallel to view.items (MeshEntry::subsurface)
     std::vector<bool> simTint;                                     ///< 12d sim-field tint opt-in, parallel to view.items (MeshEntry::simTint)
+    std::vector<const void*> movers;                               ///< parallel to view.items: who moves (MeshEntry::moves, a key that lasts), null = scenery -> DeferredRenderer::setMovers
     const weather::WeatherSystem* weather = nullptr;               ///< G38 weather state (first WeatherComponent in the graph wins)
     std::vector<render::FireSource> fires;                         ///< G44 fires (FireComponent) -> DeferredRenderer::setFires
     std::vector<render::GlassItem> glass;                          ///< G45 glass items (GlassComponent) -> DeferredRenderer::setGlass
     std::vector<water::FlowWaterItem> flowWater;                   ///< Water 2.0 rivers/waterfalls (FlowWaterComponent) -> DeferredRenderer::setFlowWater
     std::vector<render::InstanceBatch*> instanceBatches;           ///< C2 culled instancing (Instancing::culled) -> DeferredRenderer::setInstanceBatches
+};
+
+/// @brief What fillFrame() takes along from outside the picture because its shadow falls into it. Without it a
+/// shadow jumps into view together with its house. The renderer draws such items into the shadow maps only.
+struct ShadowReach {
+    fuhgl::math::Vec3 direction{0.f, -1.f, 0.f}; ///< the way of the light, normalized
+    float length = 0.f;                          ///< longest shadow along it (height / -direction.y)
+    float around = 0.f;                          ///< further margin to all sides, for shadows of lamps
+
+    /// @brief `frustum` with its planes moved outwards: what touches it may cast a shadow into the picture.
+    fuhgl::math::Frustum widened(fuhgl::math::Frustum frustum) const;
 };
 
 /// @brief The G9 scene graph (root node + frame filling with frustum culling).
@@ -93,8 +105,9 @@ public:
     /// DeferredRenderer::render(..., frame.weather).
     /// @param camera explicit camera; when nullptr, the first CameraComponent in the graph
     /// is used (frame.view.camera stays nullptr when there is none).
+    /// @param shadows with `cull`: also takes nodes outside the picture whose shadow reaches it.
     void fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, int height,
-                   bool cull = true);
+                   bool cull = true, const ShadowReach* shadows = nullptr);
 
     /// @brief B3b: the flat runtime view this scene fills frames from (records in pre-order,
     /// world matrices + node AABBs valid after updateWorldTransforms()/fillFrame()). Tests

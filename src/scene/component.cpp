@@ -92,6 +92,7 @@ void MeshComponent::fill(const Node& node, FrameData& frame) const {
         frame.castShadow.push_back(e.castShadow);
         frame.skins.push_back(e.gpuSkin);       // G14: parallel to view.items
         frame.subsurface.push_back(e.subsurface); // G33: parallel to view.items
+        frame.movers.push_back(e.moves ? &e : nullptr);
         frame.simTint.push_back(e.simTint);       // 12d: parallel to view.items
     }
 }
@@ -148,6 +149,7 @@ void FlowWaterComponent::fill(const Node& node, FrameData& frame) const {
 void WaterComponent::fill(const Node& node, FrameData& frame) const {
     frame.view.items.push_back(fuhgl::render::DrawItem{&surface.mesh(), nullptr, node.worldMatrix()});
     frame.materialIds.push_back(0);
+    frame.movers.push_back(nullptr);
     frame.castShadow.push_back(false); // the water surface never casts a shadow
     if (!frame.water) frame.water = &surface; // the first water component in the graph wins
 }
@@ -206,6 +208,7 @@ void TerrainComponent::fill(const Node& node, FrameData& frame) const {
     frame.view.items.push_back(
         fuhgl::render::DrawItem{&lodMesh.level(0), &ownedPreset_, node.worldMatrix(), &lodMesh});
     frame.materialIds.push_back(materialId);
+    frame.movers.push_back(nullptr);
     frame.castShadow.push_back(castShadow);
     frame.skins.push_back(nullptr); // G14: parallel to view.items
 }

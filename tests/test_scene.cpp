@@ -307,6 +307,15 @@ void runSceneTests() {
         FrameData culled;
         scene.fillFrame(culled, &cam, 100, 100, true);
         CHECK(culled.view.items.size() == 1);
+        // Beside the picture, but with its shadow in it: taken along when the light comes from there.
+        farNode.translation = cam.eye() + cam.forward() * 10.f + fuhgl::math::Vec3{30.f, 0.f, 0.f};
+        const auto count = [&](const ShadowReach* reach) { FrameData f; scene.fillFrame(f, &cam, 100, 100, true, reach); return f.view.items.size(); };
+        const ShadowReach towards{{-1.f, 0.f, 0.f}, 40.f}, away{{1.f, 0.f, 0.f}, 40.f}, tooShort{{-1.f, 0.f, 0.f}, 5.f}, lamps{{0.f, -1.f, 0.f}, 0.f, 35.f};
+        CHECK(count(nullptr) == 1);
+        CHECK(count(&towards) == 2);
+        CHECK(count(&away) == 1);
+        CHECK(count(&tooShort) == 1);
+        CHECK(count(&lamps) == 2);
         FrameData all;
         scene.fillFrame(all, &cam, 100, 100, false);
         CHECK(all.view.items.size() == 2);
