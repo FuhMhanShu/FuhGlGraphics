@@ -298,7 +298,15 @@ during that same step. No new shaders, buffers, or second renderer.
 
 The forward smoke tests the same zero-rate emitter before a burst and after
 32 births, deterministic replay, capacity and expiry on both paths.
-Original CI framebuffer captures will be added after the code checks pass.
+Original 480 × 320 framebuffers from the
+[successful CI run](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52098215646)
+show the same scene with a quiet emitter and the visible particle cloud after
+one burst (CPU: 2558, GPU: 2520 changed pixels).
+
+| Path | Before the burst (rate 0) | After 32 births |
+| --- | --- | --- |
+| CPU | ![Quiet CPU emitter](../../images/g5_burst_quiet_cpu.png) | ![CPU burst](../../images/g5_burst_cpu.png) |
+| GPU | ![Quiet GPU emitter](../../images/g5_burst_quiet_gpu.png) | ![GPU burst](../../images/g5_burst_gpu.png) |
 
 ## Demo + result
 
