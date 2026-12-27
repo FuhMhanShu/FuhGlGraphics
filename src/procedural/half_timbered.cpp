@@ -88,8 +88,10 @@ void beam(MeshData& md, const Side& s, float u0, float v0, float u1, float v1, f
     const auto corner = [&](bool end, bool leftSide, float out) {
         return s.at((end ? u1 : u0) + (leftSide ? pu : -pu), (end ? v1 : v0) + (leftSide ? pv : -pv), out);
     };
+    // Texture axes lie in the face: an axis along the normal gives no texture direction, and relief turns to noise.
     const auto face = [&](const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, const Vec3& n, float shade) {
-        patch(md, a, b, c, d, n, color * shade, along, left, kPlainTile, 2.6f);
+        const bool end = std::fabs(dot3(n, along)) > 0.5f, topOrBottom = std::fabs(dot3(n, left)) > 0.5f;
+        patch(md, a, b, c, d, n, color * shade, end ? s.n : along, topOrBottom ? s.n : left, kPlainTile, 2.6f);
     };
     if (flat) {
         // u in repeats along the beam, v 0..1 across it; the start differs so that no two beams look alike

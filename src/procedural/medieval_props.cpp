@@ -1643,7 +1643,7 @@ void shield(Builder& b, Frame f, float h, unsigned salt) {
         f.o = f.o + f.z * .01f;
         b.dye = heraldic(b.hashUnit(salt, 72));
         b.obox(M::Leather, f, {w * .84f, h * .06f, .003f}, salt + 2);
-        if (b.hashUnit(salt, 73) < .5f) b.obox(M::Leather, f, {w * .14f, h * .34f, .003f}, salt + 3);
+        if (b.choice(salt, 73) < .5f) b.obox(M::Leather, f, {w * .14f, h * .34f, .003f}, salt + 3);
         b.dye = {1, 1, 1};
         b.lathe(M::Iron, {f.o, f.x, f.z, f.y * -1.f}, {{h * .07f, 0}, {h * .05f, .02f}, {0, .03f}}, b.rs(), salt + 4);
     }
@@ -1673,8 +1673,8 @@ void weaponRack(Builder& b) {
         const float x = (static_cast<float>(i) + .5f) / static_cast<float>(count) * (W - .2f) - (W - .2f) * .5f;
         const unsigned salt = 20u + static_cast<unsigned>(i) * 8u;
         const Vec3 foot{x, .09f, D * .2f}, up = fuhgl::math::normalize(Vec3{0, 1.f, -.3f});
-        const float pick = b.hashUnit(salt, 5);
-        if (pick < .45f) sword(b, foot, up, {1, 0, 0}, 1.05f + .2f * b.hashUnit(salt, 6), salt);
+        const float pick = b.choice(salt, 5);
+        if (pick < .45f) sword(b, foot, up, {1, 0, 0}, 1.05f + .2f * b.choice(salt, 6), salt);
         else {
             const float len = pick < .8f ? 1.95f : 1.25f;
             b.cyl(M::Wood, foot, foot + up * len, .018f, .016f, b.rs(3), salt);
@@ -1683,6 +1683,7 @@ void weaponRack(Builder& b) {
         }
     }
     b.collider({0, H * .5f, 0}, {W * .5f + .04f, H * .5f, D * .5f});
+    b.socket("weapon", {0, H * .62f, D * .1f}, {0, 0, 1});
 }
 
 /// Plate armour on a wooden cross (faces +Z).
@@ -1711,6 +1712,7 @@ void armorStand(Builder& b) {
         b.dye = {1, 1, 1};
     }
     b.collider({0, H * .5f, 0}, {.3f, H * .5f, .26f});
+    b.socket("helmet", {0, 1.44f * k, 0}, {0, 1, 0});
 }
 
 /// Shield over two crossed swords for a wall; the back is at z = 0, the middle at half its height.
@@ -1718,7 +1720,7 @@ void shieldTrophy(Builder& b) {
     const float H = b.v(1.1f, .1f);
     for (const float s : {-1.f, 1.f}) {
         const Vec3 up = fuhgl::math::normalize(Vec3{s * .75f, 1.f, 0}), side{up.y, -up.x, 0};
-        sword(b, Vec3{-s * H * .36f, .03f, .025f + .012f * s}, up, side, H * 1.18f, s > 0 ? 1u : 6u);
+        sword(b, Vec3{-s * H * .36f, .0135f, .025f + .012f * s}, up, side, H * 1.18f, s > 0 ? 1u : 6u);
     }
     shield(b, at({0, H * .52f, .06f}), H * .66f, 12);
     b.collider({0, H * .5f, .05f}, {H * .42f, H * .5f, .05f});
@@ -1738,6 +1740,7 @@ void trainingDummy(Builder& b) {
     if (b.mid()) for (const float y : {H - .78f, H - .6f}) b.torus(M::Rope, at({0, y, 0}), .2f, .014f, b.rs(), 5, 7);
     if (b.fine()) shield(b, at({.42f, H - .62f, .07f}), .5f, 20);
     b.collider({0, H * .5f, 0}, {.36f, H * .5f, .34f});
+    b.socket("hit", {0, H - .65f, .2f}, {0, 0, 1});
 }
 
 /// Tall case of books and scrolls against a wall (faces +Z).
@@ -1760,8 +1763,8 @@ void bookcase(Builder& b) {
         float x = -W * .5f + .1f;
         for (unsigned i = 0; x < W * .5f - .12f && i < 40; ++i) {
             const unsigned salt = 100u + static_cast<unsigned>(row) * 50u + i;
-            if (b.hashUnit(salt, 1) < .12f) { x += .1f + .16f * b.hashUnit(salt, 2); continue; } // somebody took one
-            const float thick = (b.fine() ? .022f : .045f) + .02f * b.hashUnit(salt, 3), tall = gap * (.55f + .3f * b.hashUnit(salt, 4));
+            if (b.choice(salt, 1) < .12f) { x += .1f + .16f * b.choice(salt, 2); continue; } // somebody took one
+            const float thick = (b.fine() ? .022f : .045f) + .02f * b.choice(salt, 3), tall = gap * (.55f + .3f * b.hashUnit(salt, 4));
             const Vec3 colour = heraldic(b.hashUnit(salt, 5));
             b.dye = colour * .55f + Vec3{.2f, .13f, .08f};
             b.box(M::Leather, {x + thick, y + .018f + tall * .5f, .01f + .03f * b.hashUnit(salt, 6)}, {thick * .94f, tall * .5f, D * .32f}, salt);
@@ -1770,6 +1773,7 @@ void bookcase(Builder& b) {
         b.dye = {1, 1, 1};
     }
     b.collider({0, H * .5f, 0}, {W * .5f + .04f, H * .5f, D * .5f + .03f});
+    b.socket("book", {0, H * .5f, D * .4f}, {0, 0, 1});
 }
 
 /// Stone coffin with a lid that somebody has pushed aside a little; a cross on it.
@@ -1796,6 +1800,7 @@ void sarcophagus(Builder& b) {
         b.dye = {1, 1, 1};
     }
     b.collider({0, H * .5f, 0}, {L * .5f + .08f, H * .5f, W * .5f + .08f});
+    b.socket("lid", {0, H, 0}, {0, 1, 0});
 }
 
 /// Stone figure in a long robe on a plinth, leaning on a sword (faces +Z).
@@ -1816,6 +1821,7 @@ void statue(Builder& b) {
     b.box(M::Stone, {0, base + .94f * k, .31f * k}, {.13f, .02f, .02f}, 9);
     b.dye = {1, 1, 1};
     b.collider({0, H * .5f, 0}, {.46f, H * .5f, .46f});
+    b.socket("hands", {0, base + 1.02f * k, .3f * k}, {0, 0, 1});
 }
 
 void build(Builder& b, K kind) {
