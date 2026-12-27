@@ -189,7 +189,7 @@ io::Json tAssetGenerate(const io::Json& a, ToolHost& host, std::string* err) {
         r.obj["walls"] = meshStats(lvl.walls);
         if (attach)
             attachGroup(host, a, base,
-                        {{"floors", &lvl.floors}, {"walls", &lvl.walls}, {"trim", &lvl.trim}, {"ceilings", &lvl.ceilings}}, r);
+                        {{"floors", &lvl.floors}, {"walls", &lvl.walls}, {"trim", &lvl.trim}, {"decor", &lvl.decor}, {"ceilings", &lvl.ceilings}}, r);
         break;
     }
     case pg::AssetOutput::CaveLevel: {

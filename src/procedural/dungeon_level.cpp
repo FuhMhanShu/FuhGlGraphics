@@ -95,6 +95,7 @@ struct EraCatalog {
     std::vector<int> table, seat, lounge, bed, store, chest, bulk, small, tools, work, surfaceLight, floorLight,
         wallLight, hangLight, doors, floorDoor, throne,
         altar, pulpit, hearth, chopBlock, shackles, cellGrille, pot; ///< chapel, prison and kitchen specials (may be empty)
+    std::vector<int> rack, armor, trophy, dummy, books, tomb, statue; ///< armory, library and crypt specials (may be empty)
 };
 const EraCatalog& catalog(Era era) {
     using MK = MedievalPropKind;
@@ -109,7 +110,9 @@ const EraCatalog& catalog(Era era) {
         L({I(MK::Anvil), I(MK::Grindstone)}), L({I(MK::Candlestick), I(MK::Lantern)}), L({I(MK::Brazier), I(MK::PricketStand)}), L({I(MK::WallTorch)}), L({I(MK::Chandelier)}),
         L({I(MK::PlankDoor), I(MK::ArchedDoor), I(MK::Portcullis)}), L({I(MK::Trapdoor)}), L({}),
         L({I(MK::Altar)}), L({I(MK::Lectern)}), L({I(MK::Hearth)}), L({I(MK::ChoppingBlock)}), L({I(MK::Shackles)}),
-        L({I(MK::CellGrille)}), L({I(MK::Cauldron)})};
+        L({I(MK::CellGrille)}), L({I(MK::Cauldron)}),
+        L({I(MK::WeaponRack)}), L({I(MK::ArmorStand)}), L({I(MK::ShieldTrophy)}), L({I(MK::TrainingDummy)}), L({I(MK::Bookcase)}),
+        L({I(MK::Sarcophagus)}), L({I(MK::Statue)})};
     static const EraCatalog antique{
         L({I(AK::TripodTable), I(AK::Cartibulum)}), L({I(AK::Klismos), I(AK::SellaCurulis)}), L({I(AK::Kline)}), L({I(AK::Kline)}),
         L({I(AK::Armarium)}), L({I(AK::Arca)}), L({I(AK::Pithos), I(AK::Amphora), I(AK::Basket), I(AK::Krater)}),
@@ -117,7 +120,8 @@ const EraCatalog& catalog(Era era) {
         L({I(AK::OilLamp), I(AK::Laterna)}), L({I(AK::Candelabrum), I(AK::TripodBrazier)}), L({I(AK::LampBracket)}),
         L({I(AK::Polycandelon)}), L({I(AK::PanelDoor), I(AK::LatticeGate), I(AK::TempleDoor)}), L({I(AK::Hatch)}),
         L({I(AK::Throne)}),
-        L({I(AK::Ara)}), L({}), L({}), L({}), L({}), L({}), L({I(AK::Krater)})};
+        L({I(AK::Ara)}), L({}), L({}), L({}), L({}), L({}), L({I(AK::Krater)}),
+        L({}), L({}), L({}), L({}), L({}), L({}), L({})};
     static const EraCatalog modern{
         L({I(OK::Desk)}), L({I(OK::OfficeChair), I(OK::BarStool)}), L({I(OK::Sofa)}), L({I(OK::Bed)}),
         L({I(OK::Bookcase), I(OK::FilingCabinet)}), L({I(OK::Toolbox)}),
@@ -127,7 +131,8 @@ const EraCatalog& catalog(Era era) {
         L({I(OK::DeskLamp)}), L({I(OK::FloorLamp), I(OK::WorkLight)}), L({I(OK::WallSconce)}),
         L({I(OK::PendantLamp)}), L({I(OK::FlushDoor), I(OK::GlassDoor), I(OK::SlidingDoor)}), L({I(OK::FloorHatch)}),
         L({}),
-        L({}), L({}), L({}), L({}), L({}), L({}), L({})};
+        L({}), L({}), L({}), L({}), L({}), L({}), L({}),
+        L({}), L({}), L({}), L({}), L({I(OK::Bookcase)}), L({}), L({})};
 #undef I
     return era == Era::Antique ? antique : era == Era::Modern ? modern : medieval;
 }
@@ -168,6 +173,7 @@ struct RoomPlan {
     bool railLeft = false, railRight = false; ///< left = cross(Y, dir) side
     Box3 stairBox{};
     std::vector<Vec3> columns;
+    bool grand() const { return room.cellsX * room.cellsZ >= 6; }
 };
 constexpr std::array<std::pair<int, int>, 4> kDirs{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
 constexpr int kWellSteps = 13;        ///< exit stairwell: 13 steps of 0.19 m
@@ -193,7 +199,9 @@ bool validParams(const DungeonLevelParams& p) {
         !inRange(p.portalHeight, 2, p.wallHeight - .3f) || !inRange(p.doorChance, 0, 1))
         return false;
     if (!inRange(p.roomMix.chapel, 0, 1) || !inRange(p.roomMix.prison, 0, 1) || !inRange(p.roomMix.kitchen, 0, 1) ||
-        p.maxPerType < 1 || p.maxPerType > 16)
+        !inRange(p.roomMix.armory, 0, 1) || !inRange(p.roomMix.library, 0, 1) || !inRange(p.roomMix.crypt, 0, 1) ||
+        p.maxPerType < 1 || p.maxPerType > 16 || p.grandRooms < 0 || p.grandRooms > 8 || !inRange(p.decay, 0, 1) ||
+        !inRange(p.crooked, 0, 1))
         return false;
     // Interior of a single-cell room must keep room for stairs and furniture.
     return p.cellSize - p.corridorLength - 2 * p.wallThickness >= 4.f &&
@@ -224,6 +232,7 @@ bool buildGraph(Ctx& c, std::vector<PortalPlan>& portals, std::string* error) {
     addRoom(p.gridWidth / 2, p.gridDepth / 2, 1, 1);
     int entranceLinks = 0;
     int freeCells = p.gridWidth * p.gridDepth - 1;
+    int grandLeft = p.grandRooms;
     while (static_cast<int>(c.rooms.size()) < p.roomCount) {
         struct Front { unsigned parent; int px, pz, x, z; };
         std::vector<Front> frontier;
@@ -243,7 +252,22 @@ bool buildGraph(Ctx& c, std::vector<PortalPlan>& portals, std::string* error) {
         int bx = f.x, bz = f.z, sx = 1, sz = 1;
         // Larger rooms only while enough free cells remain for the room budget.
         const int needed = p.roomCount - static_cast<int>(c.rooms.size()) - 1;
-        if (c.rng.unit() < p.largeRoomChance && freeCells - 4 >= needed) {
+        struct Hall { int x, z, sx, sz; };
+        std::vector<Hall> halls; // great halls come first, not right behind the entrance
+        if (grandLeft > 0 && c.rooms.size() >= 2)
+            for (const auto& size : {std::pair<int, int>{3, 2}, {2, 3}, {3, 3}})
+                for (int ox = 0; ox < size.first; ++ox) for (int oz = 0; oz < size.second; ++oz) {
+                    const int x0 = f.x - ox, z0 = f.z - oz;
+                    bool ok = freeCells - size.first * size.second >= needed;
+                    for (int i = 0; i < size.first && ok; ++i) for (int k = 0; k < size.second && ok; ++k)
+                        ok = inside(x0 + i, z0 + k) && at(x0 + i, z0 + k) < 0;
+                    if (ok) halls.push_back({x0, z0, size.first, size.second});
+                }
+        if (!halls.empty()) {
+            const Hall h = halls[c.rng.index(halls.size())];
+            bx = h.x; bz = h.z; sx = h.sx; sz = h.sz;
+            --grandLeft;
+        } else if (c.rng.unit() < p.largeRoomChance && freeCells - 4 >= needed) {
             struct Shape { int x, z, sx, sz; };
             std::vector<Shape> shapes;
             for (int w = 1; w <= 2; ++w) for (int d = 1; d <= 2; ++d) {
@@ -467,7 +491,8 @@ public:
     Architect(Ctx& ctx)
         : c(ctx), p(ctx.p), th(ctx.p.wallThickness),
           floors(bp(1), p.ornate ? 0 : 1), walls(bp(2), p.ornate ? 0 : 1), trim(bp(3), p.ornate ? 0 : 1),
-          ceil(bp(4), 1) {
+          ceil(bp(4), 1), decor(bp(5), 1) {
+        decor.bevel = 0;
         floors.bevel = 0; walls.bevel = 0;
     }
     PropBuildParams bp(unsigned salt) const {
@@ -480,18 +505,150 @@ public:
 
     void build() {
         for (auto& room : c.rooms) buildRoom(room);
+        for (const auto& room : c.rooms) if (room.grand() && room.room.type == DungeonRoomType::Chapel) runner(room);
         for (const auto& portal : c.out.portals) buildCorridor(portal);
         appendMeshes(floors, c.out.floors);
         appendMeshes(walls, c.out.walls);
         appendMeshes(trim, c.out.trim);
         appendMeshes(ceil, c.out.ceilings);
+        if (p.decay > 0) for (const auto& room : c.rooms) decayRoom(room);
+        appendMeshes(decor, c.out.decor);
     }
 
 private:
     Ctx& c;
     const DungeonLevelParams& p;
     float th;
-    Builder floors, walls, trim, ceil;
+    Builder floors, walls, trim, ceil, decor;
+
+    float chance(unsigned salt, unsigned at) const { return hashf(p.seed, 2000u + salt, at); }
+    /// Flat patch of irregular outline just above the floor.
+    void patch(Vec3 at, float radius, Vec3 color, unsigned salt, float y) {
+        std::vector<Vec3> rim;
+        for (int i = 0; i < 17; ++i) {
+            const float a = kTwoPi * static_cast<float>(i) / 17.f, r = radius * (.62f + .38f * chance(1, salt * 31u + static_cast<unsigned>(i)));
+            rim.push_back(at + Vec3{dm::sin(a) * r, y, dm::cos(a) * r});
+        }
+        for (std::size_t i = 0; i < rim.size(); ++i) decor.face(M::Cloth, {at + Vec3{0, y, 0}, rim[i], rim[(i + 1) % rim.size()]}, {0, 1, 0}, color);
+    }
+    /// Worn red cloth along the aisle of a great sanctuary.
+    void runner(const RoomPlan& room) {
+        const Rect& in = room.inner;
+        const bool alongX = in.x1 - in.x0 >= in.z1 - in.z0;
+        const float half = (alongX ? in.x1 - in.x0 : in.z1 - in.z0) * .5f - 1.f;
+        for (int border = 0; border < 2; ++border) {
+            floors.dye = dyeFor(M::Cloth, border ? Vec3{.38f, .06f, .05f} : Vec3{.5f, .36f, .12f});
+            const float w = border ? .62f : .75f, y = border ? .016f : .01f;
+            const Vec3 h = alongX ? Vec3{half, y, w} : Vec3{w, y, half};
+            for (const Rect& q : subtract({room.room.center.x - h.x, room.room.center.z - h.z, room.room.center.x + h.x, room.room.center.z + h.z},
+                                          room.hasHole ? &room.hole : nullptr))
+                floors.box(M::Cloth, {(q.x0 + q.x1) * .5f, y * .5f, (q.z0 + q.z1) * .5f}, {(q.x1 - q.x0) * .5f, y * .5f, (q.z1 - q.z0) * .5f}, 77u + static_cast<unsigned>(border));
+        }
+        floors.dye = {1, 1, 1};
+    }
+    /// Cobwebs, rubble, bones, moss and timber. Heaps stay close to the walls and clear of openings; all of it is for the eye.
+    void decayRoom(const RoomPlan& room) {
+        const Rect& in = room.inner;
+        const float H = p.wallHeight, area = (in.x1 - in.x0) * (in.z1 - in.z0);
+        const unsigned id = room.room.id * 4099u;
+        const auto open = [&](Vec3 q, float margin) { // free floor
+            const Box3 box{{q.x - margin, 0, q.z - margin}, {q.x + margin, .5f, q.z + margin}};
+            for (const auto& o : room.occupied) if (box.overlaps(o, 0)) return false;
+            return true;
+        };
+        // Cobwebs: threads from an upper corner along both walls, joined by three rungs.
+        decor.dye = dyeFor(M::Cloth, {.72f, .72f, .7f});
+        for (int corner = 0; corner < 4; ++corner) {
+            if (chance(2, id + static_cast<unsigned>(corner)) > .25f + .75f * p.decay) continue;
+            const float sx = (corner & 1) ? -1.f : 1.f, sz = (corner & 2) ? -1.f : 1.f, size = .9f + .9f * chance(3, id + static_cast<unsigned>(corner));
+            const Vec3 root{(corner & 1) ? in.x1 : in.x0, H - .04f, (corner & 2) ? in.z1 : in.z0};
+            const Vec3 ends[] = {{sx * size, 0, sz * .03f}, {sx * size * .75f, -size * .12f, sz * size * .4f}, {sx * size * .55f, -size * .16f, sz * size * .55f},
+                                 {sx * size * .4f, -size * .12f, sz * size * .75f}, {sx * .03f, 0, sz * size}, {sx * .05f, -size * .9f, sz * .05f}};
+            for (const Vec3& e : ends) decor.cyl(M::Cloth, root, root + e, .008f, .006f, 4, id);
+            for (const float rung : {.35f, .6f, .85f})
+                for (int i = 0; i < 4; ++i) decor.cyl(M::Cloth, root + ends[i] * rung, root + ends[i + 1] * rung, .006f, .006f, 4, id);
+        }
+        decor.dye = {1, 1, 1};
+        // Moss and dark stains.
+        const int spots = static_cast<int>(area / 22.f * p.decay);
+        for (int i = 0; i < spots; ++i) {
+            const unsigned k = id + 100u + static_cast<unsigned>(i) * 7u;
+            const Vec3 q{in.x0 + (in.x1 - in.x0) * chance(4, k), 0, in.z0 + (in.z1 - in.z0) * chance(5, k)};
+            if (room.hasHole && q.x > room.hole.x0 - 1.f && q.x < room.hole.x1 + 1.f && q.z > room.hole.z0 - 1.f && q.z < room.hole.z1 + 1.f) continue;
+            const float shade = .7f + .5f * chance(6, k), inset = 1.1f;
+            const Vec3 inside{std::clamp(q.x, in.x0 + inset, in.x1 - inset), 0, std::clamp(q.z, in.z0 + inset, in.z1 - inset)};
+            patch(inside, .25f + .45f * chance(7, k), chance(8, k) < .65f ? Vec3{.2f, .22f, .13f} * shade : Vec3{.17f, .145f, .12f} * shade, k, .006f + .001f * static_cast<float>(i % 5));
+        }
+        // Heaps of rubble at the walls, bones a little farther out.
+        const int heaps = 1 + static_cast<int>(area / 45.f * p.decay);
+        for (int i = 0; i < heaps * 2; ++i) {
+            const unsigned k = id + 900u + static_cast<unsigned>(i) * 13u;
+            const auto& side = room.sides[static_cast<std::size_t>(chance(9, k) * 3.99f)];
+            const bool xSide = std::fabs(side.normal.x) > .5f, bones = i >= heaps;
+            const float half = (xSide ? in.z1 - in.z0 : in.x1 - in.x0) * .5f, face = (xSide ? in.x1 - in.x0 : in.z1 - in.z0) * .5f;
+            const float u = (chance(10, k) * 2.f - 1.f) * (half - 1.f);
+            bool clear = true;
+            for (const auto& o : side.openings) clear = clear && std::fabs(u - o.u) > o.halfWidth + 1.f;
+            const Vec3 q = room.room.center + side.tangent * u + side.normal * (face - (bones ? 1.1f + 1.6f * chance(11, k) : .55f));
+            if (!clear || !open(q, .45f)) continue;
+            if (!bones) {
+                decor.dye = dyeFor(M::Stone, {.42f, .39f, .35f});
+                for (unsigned s = 0; s < 9; ++s) {
+                    const float r = .5f * chance(12, k + s), a = kTwoPi * chance(13, k + s), h = .06f + .13f * chance(14, k + s);
+                    decor.obox(M::Stone, rotY(q + Vec3{dm::sin(a) * r, h * (s < 3 ? 1.9f : .8f), dm::cos(a) * r}, a * 3.f), {h * 1.3f, h, h * (.8f + .5f * chance(15, k + s))}, k + s);
+                }
+                decor.dye = {1, 1, 1};
+                continue;
+            }
+            decor.dye = dyeFor(M::Horn, {.78f, .73f, .6f});
+            const float a = kTwoPi * chance(16, k);
+            const Vec3 spine{dm::sin(a), 0, dm::cos(a)}, right{spine.z, 0, -spine.x};
+            decor.turned(M::Horn, q + spine * .55f + Vec3{0, .01f, 0}, q + spine * .55f + Vec3{0, .23f, 0}, {{0, .05f}, {.3f, .1f}, {.65f, .11f}, {.9f, .07f}, {1, .01f}}, 8, k);
+            decor.cyl(M::Horn, q + spine * .42f + Vec3{0, .05f, 0}, q - spine * .25f + Vec3{0, .05f, 0}, .025f, .025f, 5, k);
+            for (int rib = 0; rib < 4; ++rib)
+                for (const float s : {-1.f, 1.f}) {
+                    const Vec3 at = q + spine * (.32f - .12f * static_cast<float>(rib)) + Vec3{0, .05f, 0};
+                    decor.cyl(M::Horn, at, at + right * (s * .16f) + Vec3{0, .08f, 0}, .014f, .014f, 4, k);
+                    decor.cyl(M::Horn, at + right * (s * .16f) + Vec3{0, .08f, 0}, at + right * (s * .2f) + Vec3{0, -.03f, 0}, .014f, .01f, 4, k);
+                }
+            for (const float s : {-1.f, 1.f}) {
+                const Vec3 hip = q - spine * .28f + right * (s * .08f) + Vec3{0, .03f, 0};
+                decor.cyl(M::Horn, hip, hip - spine * .38f + right * (s * (.05f + .3f * chance(17, k))), .024f, .02f, 5, k);
+            }
+            decor.dye = {1, 1, 1};
+        }
+        // Timber: posts at two facing walls with a tie beam between them; some have cracked and hang down.
+        const bool alongX = in.x1 - in.x0 >= in.z1 - in.z0;
+        const float half = (alongX ? in.x1 - in.x0 : in.z1 - in.z0) * .5f, width = (alongX ? in.z1 - in.z0 : in.x1 - in.x0) * .5f;
+        if (p.era == Era::Modern || room.grand() || width > 7.f) return;
+        const Vec3 axis = alongX ? Vec3{1, 0, 0} : Vec3{0, 0, 1}, across = alongX ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+        const int frames = std::max(1, static_cast<int>(half * 2.f / 5.f * p.decay));
+        decor.dye = dyeFor(M::Wood, {.3f, .2f, .12f});
+        for (int i = 0; i < frames; ++i) {
+            const unsigned k = id + 3000u + static_cast<unsigned>(i) * 17u;
+            const float at = ((static_cast<float>(i) + .5f) / static_cast<float>(frames) * 2.f - 1.f) * half + (chance(18, k) - .5f) * .8f;
+            const Vec3 mid = room.room.center + axis * at;
+            bool clear = true;
+            for (const float s : {-1.f, 1.f}) {
+                const auto& side = room.sides[static_cast<std::size_t>(sideOf(across * s))];
+                for (const auto& o : side.openings) clear = clear && std::fabs(at - o.u) > o.halfWidth + .3f;
+                clear = clear && open(mid + across * (s * (width - .16f)), .1f);
+            }
+            if (!clear) continue;
+            const float lean = (chance(19, k) - .5f) * .5f;
+            for (const float s : {-1.f, 1.f}) {
+                const Vec3 foot = mid + across * (s * (width - .16f)), head = foot + Vec3{0, H - .1f, 0} + axis * lean;
+                decor.beam(M::Wood, foot, head, .11f, .11f, k, axis);
+                decor.beam(M::Wood, foot + (head - foot) * .72f, head - across * (s * .8f) + Vec3{0, -.05f, 0}, .06f, .06f, k + 1, axis);
+            }
+            const Vec3 left = mid - across * width + axis * lean + Vec3{0, H, 0}, right = mid + across * width + axis * lean + Vec3{0, H, 0};
+            if (chance(20, k) < .35f * p.decay) { // broken in the middle
+                decor.beam(M::Wood, left, left + across * (width * .8f) - Vec3{0, .5f, 0}, .12f, .12f, k + 2, axis);
+                decor.beam(M::Wood, right, right - across * (width * .9f) - Vec3{0, .8f, 0}, .12f, .12f, k + 3, axis);
+            } else decor.beam(M::Wood, left, right, .12f, .12f, k + 2, axis);
+        }
+        decor.dye = {1, 1, 1};
+    }
 
     // ---------------- materials per era / room
     bool concrete(const RoomPlan& r) const {
@@ -1054,6 +1211,10 @@ public:
             case DungeonRoomType::Chapel: chapel(r); break;
             case DungeonRoomType::Prison: prison(r); break;
             case DungeonRoomType::Kitchen: kitchen(r); break;
+            case DungeonRoomType::Refectory: refectory(r); break;
+            case DungeonRoomType::Armory: armory(r); break;
+            case DungeonRoomType::Library: library(r); break;
+            case DungeonRoomType::Crypt: crypt(r); break;
             }
             fill(r);
             ensureLight(r);
@@ -1266,7 +1427,7 @@ private:
         for (int i = 0; i < extra; ++i) {
             const unsigned k = static_cast<unsigned>(i) * 8u;
             const int corner = static_cast<int>(hashf(p.seed, 810u + k, r.room.id) * 4.f) & 3;
-            if (t == DungeonRoomType::Chapel || t == DungeonRoomType::Prison) {
+            if (t == DungeonRoomType::Chapel || t == DungeonRoomType::Prison || t >= DungeonRoomType::Refectory) {
                 // Bigger chapels and prisons get light, not clutter (pews and cells scale in their own routines).
                 lightNearWall(r);
                 continue;
@@ -1422,7 +1583,138 @@ private:
         return -1;
     }
 
+    /// Long axis of a room (unit), its half length and the half width across.
+    struct Nave { Vec3 axis, across; float half, side; };
+    Nave naveOf(const RoomPlan& r) const {
+        const float hx = (r.inner.x1 - r.inner.x0) * .5f, hz = (r.inner.z1 - r.inner.z0) * .5f;
+        return hx >= hz ? Nave{{1, 0, 0}, {0, 0, 1}, hx, hz} : Nave{{0, 0, 1}, {1, 0, 0}, hz, hx};
+    }
+    /// The end of the nave (+1/-1) whose wall has no opening near its middle; 0 = none.
+    float quietEnd(const RoomPlan& r, const Nave& n) const {
+        const float first = hashf(p.seed, 830, r.room.id) < .5f ? 1.f : -1.f;
+        for (const float e : {first, -first}) {
+            bool free = true;
+            for (const auto& o : r.sides[static_cast<std::size_t>(sideOf(n.axis * e))].openings) free = free && std::fabs(o.u) > o.halfWidth + 2.f;
+            if (free) return e;
+        }
+        return 0.f;
+    }
+    /// A great sanctuary: altar at the quiet end, candles, pews on both sides of the aisle. False: no place for the altar.
+    bool sanctuary(RoomPlan& r) {
+        const Nave n = naveOf(r);
+        const float end = quietEnd(r, n);
+        if (end == 0.f) return false;
+        const Vec3 toAltar = n.axis * end, back = toAltar * -1.f;
+        const Vec3 altarAt = r.room.center + toAltar * (n.half - 1.5f);
+        const int altar = placeAt(r, pickOr(cat.altar, cat.table, r, 100u), altarAt, yawFacing(back));
+        onSurface(r, pick(cat.surfaceLight, r, 101u), altar, -.6f);
+        onSurface(r, pick(cat.surfaceLight, r, 102u), altar, .6f);
+        for (const float s : {-1.f, 1.f})
+            for (const float d : {1.2f, 4.f})
+                placeAt(r, pick(cat.floorLight, r, 103u), altarAt + back * (d - 1.2f) + n.across * (s * 2.4f), yawFacing(back));
+        placeAt(r, pickOr(cat.pulpit, cat.throne, r, 104u), altarAt + back * 1.6f + n.across * 3.4f, yawFacing(back), .1f);
+        const float lanes[] = {-7.4f, -5.5f, -3.6f, -1.75f, 1.75f, 3.6f, 5.5f, 7.4f};
+        for (const float s : {-1.f, 1.f}) // stone guardians look at the altar and down the nave
+            if (!cat.statue.empty()) {
+                placeAt(r, cat.statue.front(), altarAt + n.across * (s * 4.6f), yawFacing(back));
+                placeAt(r, cat.statue.front(), r.room.center + back * (n.half - 1.2f) + n.across * (s * 3.f), yawFacing(toAltar));
+            }
+        for (float at = -n.half + 2.f; at < n.half - 5.5f; at += 1.45f) {
+            const Vec3 row = r.room.center + toAltar * at;
+            for (const float lane : lanes)
+                if (std::fabs(lane) < n.side - 1.6f && std::hypot(at, lane) > 3.f && hashf(p.seed, 831, r.room.id * 977u + counter) > .55f * p.decay)
+                    placeAt(r, pick(cat.lounge, r, 105u), row + n.across * lane, yawFacing(toAltar));
+                else ++counter; // rows with gaps: some pews are gone
+        }
+        for (int i = 0; i < 2; ++i) lightNearWall(r);
+        return true;
+    }
+    /// Racks and armour along the walls, trophies above, straw men to train on in the middle.
+    void armory(RoomPlan& r) {
+        const int cells = r.room.cellsX * r.room.cellsZ;
+        const bool special = !cat.rack.empty();
+        for (int i = 0; i < 2 + 2 * cells; ++i) againstWall(r, special ? cat.rack.front() : pick(cat.store, r, 120u));
+        for (int i = 0; i < 2 + cells; ++i) againstWall(r, special ? cat.armor.front() : pick(cat.tools, r, 121u));
+        if (special) for (int i = 0; i < 2 + cells; ++i) againstWall(r, cat.trophy.front(), 1.75f, .02f, true);
+        const Nave n = naveOf(r);
+        for (int i = 0; i < 1 + cells && special; ++i)
+            centered(r, cat.dummy.front(), r.room.center + n.axis * ((hashf(p.seed, 840, r.room.id * 7u + static_cast<unsigned>(i)) - .5f) * n.half) + n.across * ((i % 2 ? .3f : -.3f) * n.side),
+                     kTwoPi * hashf(p.seed, 841, r.room.id * 7u + static_cast<unsigned>(i)), .7f);
+        againstWall(r, pick(cat.chest, r, 122u));
+        centered(r, pick(cat.work, r, 123u), r.room.center, longYaw(r), .5f);
+        for (int corner = 0; corner < 4; corner += 3) nearCorner(r, pick(cat.bulk, r, 124u), corner);
+        for (int i = 0; i < 2; ++i) lightNearWall(r);
+    }
+    /// Bookcases at the walls and, in larger rooms, back to back in rows; desks with light to read by.
+    void library(RoomPlan& r) {
+        const int cells = r.room.cellsX * r.room.cellsZ, kind = cat.books.empty() ? pick(cat.store, r, 130u) : cat.books.front();
+        const Nave n = naveOf(r);
+        for (int i = 0; i < 4 + 2 * cells; ++i) againstWall(r, kind);
+        if (cells >= 2)
+            for (float at = -n.half + 3.f; at < n.half - 2.f; at += 3.4f)
+                for (const float s : {-1.f, 1.f})
+                    for (const float back : {-1.f, 1.f})
+                        for (const float beside : {-.86f, .86f})
+                            placeAt(r, kind, r.room.center + n.axis * (at + back * .21f) + n.across * (s * n.side * .48f + beside), yawFacing(n.axis * back), 0.f);
+        const int table = centered(r, pick(cat.table, r, 131u), r.room.center, longYaw(r), .8f);
+        seatsAround(r, table, 2, false);
+        onSurface(r, pick(cat.surfaceLight, r, 132u), table, -.4f);
+        for (int i = 0; i < cells; ++i) centered(r, pickOr(cat.pulpit, cat.seat, r, 133u), r.room.center + n.axis * ((i % 2 ? .5f : -.5f) * n.half), yawFacing(n.across), .5f);
+        for (int i = 0; i < 2; ++i) lightNearWall(r);
+    }
+    /// Sarcophagi in two rows along the room with an aisle between them, statues at the walls.
+    void crypt(RoomPlan& r) {
+        const Nave n = naveOf(r);
+        const int tomb = cat.tomb.empty() ? pick(cat.chest, r, 140u) : cat.tomb.front();
+        const int lanes = n.side > 3.2f ? 2 : 1;
+        for (float at = -n.half + 2.2f; at <= n.half - 2.2f; at += 2.6f)
+            for (int lane = 0; lane < lanes; ++lane) {
+                const float s = lanes == 1 ? 0.f : lane ? 1.f : -1.f;
+                if (lanes == 1 && std::fabs(at) < 1.f) continue;
+                placeAt(r, tomb, r.room.center + n.axis * at + n.across * (s * std::min(n.side * .5f, 3.4f)), yawFacing(n.axis), .25f);
+            }
+        for (int i = 0; i < 2 + r.room.cellsX * r.room.cellsZ; ++i) againstWall(r, cat.statue.empty() ? pick(cat.floorLight, r, 141u) : cat.statue.front(), 0, .12f);
+        for (int corner = 0; corner < 4; corner += 3) nearCorner(r, pick(cat.floorLight, r, 142u), corner, 0);
+        lightNearWall(r);
+    }
+    /// A dining hall: rows of long tables with benches, a high table across the quiet end, a hearth.
+    void refectory(RoomPlan& r) {
+        const Nave n = naveOf(r);
+        if (!cat.hearth.empty()) againstWall(r, cat.hearth.front());
+        const float end = quietEnd(r, n);
+        const float along = yawFacing(n.across), across = yawFacing(n.axis);
+        float from = -n.half + 1.6f, to = n.half - 1.6f;
+        if (end != 0.f) { // whoever sits here sees the whole hall
+            const Vec3 seat = r.room.center + n.axis * (end * (n.half - 1.2f));
+            const int high = placeAt(r, pick(cat.table, r, 110u), seat - n.axis * (end * 1.1f), across);
+            placeAt(r, cat.throne.empty() ? pick(cat.seat, r, 111u) : cat.throne.front(), seat, yawFacing(n.axis * -end));
+            onSurface(r, pick(cat.surfaceLight, r, 112u), high, .5f);
+            (end > 0 ? to : from) -= end * 3.f;
+        }
+        auto probe = makePlacement(p.era, pick(cat.table, r, 113u), nextSeed(r));
+        const PropInfo info = propInfo(probe);
+        const float length = info.ok ? info.bounds.maximum.x - info.bounds.minimum.x : 2.f, depth = info.ok ? (info.bounds.maximum.z - info.bounds.minimum.z) * .5f : .5f;
+        const int lanes = std::max(1, static_cast<int>((2.f * n.side - 2.f) / 4.2f));
+        for (int lane = 0; lane < lanes; ++lane) {
+            const float side = (static_cast<float>(lane) - .5f * static_cast<float>(lanes - 1)) * 4.2f;
+            int number = 0;
+            for (float at = from + length * .5f; at < to - length * .5f; at += length + .25f, ++number) {
+                if (std::hypot(at, side) < 2.4f + length * .5f) continue; // the middle stays free
+                const Vec3 spot = r.room.center + n.axis * at + n.across * side;
+                const int table = placeAt(r, pick(cat.table, r, 114u), spot, along, .02f);
+                if (table < 0) continue;
+                if (number % 2 == 0) onSurface(r, pick(cat.surfaceLight, r, 115u), table, hashf(p.seed, 832, counter) - .5f);
+                else onSurface(r, pick(cat.small, r, 116u), table, hashf(p.seed, 833, counter) - .5f);
+                for (const float s : {-1.f, 1.f})
+                    if (hashf(p.seed, 834, r.room.id * 613u + counter) > .4f * p.decay)
+                        placeAt(r, pick(p.era == Era::Medieval ? cat.lounge : cat.seat, r, 117u), spot + n.across * (s * (depth + .45f)), yawFacing(n.across * -s), .0f);
+            }
+        }
+        for (int i = 0; i < 3; ++i) lightNearWall(r);
+        for (int corner = 0; corner < 4; ++corner) nearCorner(r, pick(corner % 2 ? cat.bulk : cat.floorLight, r, 118u), corner);
+    }
     void chapel(RoomPlan& r) {
+        if (r.grand() && sanctuary(r)) return;
         const int altar = againstWall(r, pickOr(cat.altar, cat.store, r, 70u));
         if (altar >= 0) {
             const DungeonPropPlacement a = c.out.props[static_cast<std::size_t>(altar)];
@@ -1553,6 +1845,10 @@ const char* dungeonRoomTypeName(DungeonRoomType type) {
     case DungeonRoomType::Chapel: return "chapel";
     case DungeonRoomType::Prison: return "prison";
     case DungeonRoomType::Kitchen: return "kitchen";
+    case DungeonRoomType::Refectory: return "refectory";
+    case DungeonRoomType::Armory: return "armory";
+    case DungeonRoomType::Library: return "library";
+    case DungeonRoomType::Crypt: return "crypt";
     }
     return nullptr;
 }
@@ -1585,6 +1881,76 @@ bool generatePlacedProp(const DungeonPropPlacement& pl, PropAsset& out, int lodC
     }
     return fail(error, "Invalid era");
 }
+
+namespace {
+/// Splits triangles until no edge is longer than `most`: a long wall can only bend where it has vertices.
+MeshData tessellated(const MeshData& in, float most) {
+    constexpr std::size_t n = MeshData::kFloatsPerVertex;
+    using Vertex = std::array<float, n>;
+    MeshData out;
+    std::vector<std::array<Vertex, 3>> todo;
+    for (std::size_t i = 0; i + 2 < in.indices.size(); i += 3) {
+        std::array<Vertex, 3> triangle;
+        for (std::size_t k = 0; k < 3; ++k) std::copy_n(in.vertices.begin() + static_cast<std::ptrdiff_t>(in.indices[i + k] * n), n, triangle[k].begin());
+        todo.assign(1, triangle);
+        while (!todo.empty()) {
+            const auto t = todo.back();
+            todo.pop_back();
+            const auto length = [&](std::size_t a, std::size_t b) { return std::hypot(t[a][0] - t[b][0], t[a][2] - t[b][2]); };
+            std::size_t longest = 0;
+            for (std::size_t k = 1; k < 3; ++k) if (length(k, (k + 1) % 3) > length(longest, (longest + 1) % 3)) longest = k;
+            const std::size_t a = longest, b = (longest + 1) % 3, c = (longest + 2) % 3;
+            if (length(a, b) <= most) {
+                for (const auto& v : t) {
+                    out.indices.push_back(static_cast<unsigned>(out.vertexCount()));
+                    out.vertices.insert(out.vertices.end(), v.begin(), v.end());
+                }
+                continue;
+            }
+            Vertex middle;
+            for (std::size_t k = 0; k < n; ++k) middle[k] = (t[a][k] + t[b][k]) * .5f;
+            todo.push_back({t[a], middle, t[c]});
+            todo.push_back({middle, t[b], t[c]});
+        }
+    }
+    return out;
+}
+
+/// DungeonLevelParams::crooked: one slow wave over the whole level.
+void bend(DungeonLevel& d, const DungeonLevelParams& p) {
+    const float strength = p.crooked, f1 = kTwoPi * hashf(p.seed, 950), f2 = kTwoPi * hashf(p.seed, 951), f3 = kTwoPi * hashf(p.seed, 952), f4 = kTwoPi * hashf(p.seed, 953);
+    const auto shift = [&](Vec3 q) {
+        const float up = std::max(q.y, 0.f) * .05f; // walls lean a little as well
+        return Vec3{strength * (.62f * dm::sin(q.z * .33f + f1) + .3f * dm::sin(q.x * .21f + q.z * .47f + f2) + up * dm::sin(q.x * .4f + f3)), 0,
+                    strength * (.62f * dm::sin(q.x * .31f + f3) + .3f * dm::sin(q.z * .23f + q.x * .44f + f4) + up * dm::sin(q.z * .37f + f1))};
+    };
+    const auto turn = [&](Vec3 q) { // of what stands there
+        const float e = .2f;
+        return .5f * ((shift(q + Vec3{0, 0, e}).x - shift(q - Vec3{0, 0, e}).x) - (shift(q + Vec3{e, 0, 0}).z - shift(q - Vec3{e, 0, 0}).z)) / (2.f * e);
+    };
+    for (MeshData* m : {&d.floors, &d.walls, &d.trim, &d.ceilings, &d.decor}) {
+        if (m != &d.decor) *m = tessellated(*m, 1.3f); // timber stays straight between its ends
+        for (std::size_t i = 0; i < m->vertices.size(); i += MeshData::kFloatsPerVertex) {
+            float* v = &m->vertices[i];
+            const Vec3 q{v[0], v[1], v[2]}, to = q + shift(q), normal = rotateYaw({v[3], v[4], v[5]}, turn(q));
+            v[0] = to.x; v[2] = to.z;
+            v[3] = normal.x; v[4] = normal.y; v[5] = normal.z;
+        }
+    }
+    for (auto& prop : d.props) {
+        const Vec3 by = shift(prop.position);
+        prop.yaw += turn(prop.position);
+        prop.position = prop.position + by;
+        prop.footprint.minimum = prop.footprint.minimum + by;
+        prop.footprint.maximum = prop.footprint.maximum + by;
+    }
+    for (auto& light : d.lights) light.position = light.position + shift(light.position);
+    for (auto& socket : d.sockets) {
+        socket.forward = rotateYaw(socket.forward, turn(socket.position));
+        socket.position = socket.position + shift(socket.position);
+    }
+}
+} // namespace
 
 bool generateDungeonLevel(const DungeonLevelParams& params, DungeonLevel& result, std::string* error) {
     if (!validParams(params)) return fail(error, "Invalid dungeon level parameters (era, grid, rooms or dimensions)");
@@ -1623,7 +1989,10 @@ bool generateDungeonLevel(const DungeonLevelParams& params, DungeonLevel& result
             for (unsigned nb : adj[id]) if (depth[nb] < 0) { depth[nb] = depth[id] + 1; queue.push(nb); }
         }
         c.out.entrance = 0; c.out.exit = far;
-        int vaults = 0;
+        int vaults = 0, grand = static_cast<int>(hashf(p.seed, 905) * 2.f);
+        if (p.grandRooms > 0) // better leave the exit to an ordinary room as far away
+            for (std::size_t i = 1; i < n; ++i)
+                if (c.rooms[far].grand() && !c.rooms[i].grand() && depth[i] == depth[far]) { far = static_cast<unsigned>(i); c.out.exit = far; }
         for (std::size_t i = 0; i < n; ++i) {
             auto& room = c.rooms[i].room;
             room.depth = depth[i];
@@ -1631,6 +2000,7 @@ bool generateDungeonLevel(const DungeonLevelParams& params, DungeonLevel& result
             const float roll = hashf(p.seed, 900, static_cast<unsigned>(i));
             if (i == 0) room.type = DungeonRoomType::Entrance;
             else if (i == far) room.type = DungeonRoomType::Exit;
+            else if (area >= 6) room.type = grand++ % 2 ? DungeonRoomType::Refectory : DungeonRoomType::Chapel;
             else if (area >= 4) room.type = DungeonRoomType::Hall;
             else if (area == 1 && adj[i].size() == 1 && room.depth >= 2 && vaults < 2) { room.type = DungeonRoomType::Vault; ++vaults; }
             else if (area == 2) room.type = roll < .55f ? DungeonRoomType::Hall : DungeonRoomType::Workshop;
@@ -1646,7 +2016,10 @@ bool generateDungeonLevel(const DungeonLevelParams& params, DungeonLevel& result
             struct Role { DungeonRoomType type; float share; unsigned salt; };
             for (const Role role : {Role{DungeonRoomType::Chapel, p.roomMix.chapel, 910u},
                                     Role{DungeonRoomType::Prison, p.roomMix.prison, 920u},
-                                    Role{DungeonRoomType::Kitchen, p.roomMix.kitchen, 930u}}) {
+                                    Role{DungeonRoomType::Kitchen, p.roomMix.kitchen, 930u},
+                                    Role{DungeonRoomType::Armory, p.roomMix.armory, 940u},
+                                    Role{DungeonRoomType::Library, p.roomMix.library, 941u},
+                                    Role{DungeonRoomType::Crypt, p.roomMix.crypt, 942u}}) {
                 const int count = std::min(p.maxPerType,
                                            static_cast<int>(std::lround(role.share * static_cast<float>(eligible.size()))));
                 if (count <= 0 || eligible.empty()) continue;
@@ -1655,7 +2028,7 @@ bool generateDungeonLevel(const DungeonLevelParams& params, DungeonLevel& result
                     const auto& room = c.rooms[id].room;
                     float score = hashf(p.seed, role.salt, id);
                     if (role.type == DungeonRoomType::Chapel && room.cellsX * room.cellsZ >= 2) score += .6f;
-                    if (role.type == DungeonRoomType::Prison)
+                    if (role.type == DungeonRoomType::Prison || role.type == DungeonRoomType::Crypt)
                         score += .5f * static_cast<float>(depth[id]) / static_cast<float>(maxDepth) + (adj[id].size() == 1 ? .3f : 0.f);
                     if (role.type == DungeonRoomType::Kitchen)
                         for (const unsigned nb : adj[id]) if (c.rooms[nb].room.type == DungeonRoomType::Hall) { score += .5f; break; }
@@ -1775,7 +2148,8 @@ bool generateDungeonLevel(const DungeonLevelParams& params, DungeonLevel& result
     }
     // Hall columns: 2x2 rooms get four, 2x1 halls two along the long axis.
     for (auto& r : c.rooms) {
-        if (r.room.type != DungeonRoomType::Hall) continue;
+        const bool nave = r.grand() && (r.room.type == DungeonRoomType::Chapel || r.room.type == DungeonRoomType::Refectory);
+        if (r.room.type != DungeonRoomType::Hall && !nave) continue;
         const float hx = (r.inner.x1 - r.inner.x0) * .5f, hz = (r.inner.z1 - r.inner.z0) * .5f;
         std::vector<Vec3> cand;
         if (r.room.cellsX == 2 && r.room.cellsZ == 2) {
@@ -1783,6 +2157,15 @@ bool generateDungeonLevel(const DungeonLevelParams& params, DungeonLevel& result
         } else if (r.room.cellsX * r.room.cellsZ == 2) {
             const bool alongX = hx > hz;
             for (float s : {-1.f, 1.f}) cand.push_back(r.room.center + (alongX ? Vec3{s * hx * .33f, 0, 0} : Vec3{0, 0, s * hz * .33f}));
+        }
+        if (nave) { // two rows along the hall
+            const bool alongX = hx >= hz;
+            const float half = alongX ? hx : hz, side = (alongX ? hz : hx) * .7f;
+            const int count = std::max(2, static_cast<int>(half * 2.f / 5.5f));
+            for (int i = 0; i < count; ++i) {
+                const float at = (static_cast<float>(i) + .5f) / static_cast<float>(count) * 2.f * half - half;
+                for (const float s : {-side, side}) cand.push_back(r.room.center + (alongX ? Vec3{at, 0, s} : Vec3{s, 0, at}));
+            }
         }
         for (const Vec3& q : cand) {
             const Box3 box{{q.x - .55f, 0, q.z - .55f}, {q.x + .55f, p.wallHeight, q.z + .55f}};
@@ -1859,9 +2242,11 @@ bool generateDungeonLevel(const DungeonLevelParams& params, DungeonLevel& result
         }
     }
 
+    if (p.crooked > 0) bend(d, p);
+
     // Bounds and hashes.
     bool first = true;
-    for (const MeshData* m : {&d.floors, &d.walls, &d.trim, &d.ceilings})
+    for (const MeshData* m : {&d.floors, &d.walls, &d.trim, &d.ceilings, &d.decor})
         for (std::size_t i = 0; i < m->vertices.size(); i += MeshData::kFloatsPerVertex) {
             const Vec3 v{m->vertices[i], m->vertices[i + 1], m->vertices[i + 2]};
             if (first) { d.bounds = {v, v}; first = false; }
@@ -1879,7 +2264,7 @@ bool generateDungeonLevel(const DungeonLevelParams& params, DungeonLevel& result
     d.topologyHash = h;
     for (const auto& r : d.rooms) // overrides change the content hash
         if (r.type != r.generatedType) { h = fnvU(h, r.id); h = fnvU(h, static_cast<std::uint32_t>(r.type)); }
-    for (const MeshData* m : {&d.floors, &d.walls, &d.trim, &d.ceilings}) {
+    for (const MeshData* m : {&d.floors, &d.walls, &d.trim, &d.ceilings, &d.decor}) {
         h = fnv(h, m->vertices.data(), m->vertices.size() * sizeof(float));
         h = fnv(h, m->indices.data(), m->indices.size() * sizeof(unsigned));
     }

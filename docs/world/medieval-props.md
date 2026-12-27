@@ -34,9 +34,9 @@ if (pg::generateMedievalProp(params, prop, &error)) {
 
 | Family | Kinds (stable keys) | Moving part |
 | --- | --- | --- |
-| Furniture | `trestle_table`, `bench`, `stool`, `chair`, `bed`, `shelf`, `lectern`, `altar`, `cell_grille`, `chopping_block` | — |
+| Furniture | `trestle_table`, `bench`, `stool`, `chair`, `bed`, `shelf`, `lectern`, `altar`, `cell_grille`, `chopping_block`, `bookcase`, `sarcophagus`, `statue` | — |
 | Door | `plank_door`, `arched_door`, `trapdoor`, `portcullis` | `leaf` / `lid` (hinge), `grille` (slide) |
-| Tool | `hammer`, `axe`, `pitchfork`, `shovel`, `anvil`, `grindstone`, `scythe`, `shackles` | — |
+| Tool | `hammer`, `axe`, `pitchfork`, `shovel`, `anvil`, `grindstone`, `scythe`, `shackles`, `weapon_rack`, `armor_stand`, `shield_trophy`, `training_dummy` | — |
 | Container | `barrel`, `chest`, `crate`, `bucket`, `sack`, `cauldron` | chest `lid` (hinge) |
 | Lighting | `candlestick`, `lantern`, `wall_torch`, `brazier`, `chandelier`, `pricket_stand`, `hearth` | — |
 
@@ -48,6 +48,7 @@ The `altar` (stone block with cloth front; sockets `surface`, `candle_left`, `ca
 (free-standing iron bar partition with a gate frame, socket `opening`), the `hearth` (wall fireplace with a log fire,
 a lighting prop with a `light` socket; back at the wall) and the `chopping_block` (socket `surface`) stand on the floor
 and face +Z. The `shackles` are wall-mounted (wall plane z = 0, hang them about 0.45 m above the floor).
+The `shield_trophy` (shield over crossed swords) is wall-mounted as well, about 1.75 m above the floor.
 Hand tools (and the scythe) lie on the ground along +X; the grindstone stands on its trestle. The wall torch is wall-mounted: the
 wall plane is z = 0. The chandelier hangs from its `hang` socket.
 

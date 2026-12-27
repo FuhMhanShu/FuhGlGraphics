@@ -28,9 +28,11 @@ namespace fuhglgraphics::procedural {
 inline constexpr unsigned kDungeonLevelGeneratorVersion = 2;
 
 /// Role of a room in the level graph. Stable order; append only.
-enum class DungeonRoomType { Entrance = 0, Exit, Hall, Chamber, Storage, Vault, Workshop, Chapel, Prison, Kitchen };
-inline constexpr int kDungeonRoomTypeCount = 10;
-/// "entrance", "exit", "hall", "chamber", "storage", "vault", "workshop", "chapel", "prison", "kitchen".
+enum class DungeonRoomType { Entrance = 0, Exit, Hall, Chamber, Storage, Vault, Workshop, Chapel, Prison, Kitchen,
+                             Refectory, Armory, Library, Crypt };
+inline constexpr int kDungeonRoomTypeCount = 14;
+/// "entrance", "exit", "hall", "chamber", "storage", "vault", "workshop", "chapel", "prison", "kitchen", "refectory",
+/// "armory", "library", "crypt".
 const char* dungeonRoomTypeName(DungeonRoomType type);
 
 /// Replaces the generated role of one room (furnishing, lights, trim and door
@@ -44,11 +46,14 @@ struct DungeonRoomTypeOverride {
 /// How many of the ordinary rooms become the special roles. Each value is the share (0..1)
 /// of the eligible rooms (everything but entrance and exit) that gets the role; 0 = none.
 /// The count per role is capped by DungeonLevelParams::maxPerType. Chapels prefer large rooms,
-/// prisons deep dead ends, kitchens rooms next to a hall.
+/// prisons and crypts deep dead ends, kitchens rooms next to a hall.
 struct DungeonRoomMix {
     float chapel = 0;
     float prison = 0;
     float kitchen = 0;
+    float armory = 0;   ///< racks, armour, shields on the walls, straw men
+    float library = 0;  ///< bookcases, reading desks
+    float crypt = 0;    ///< sarcophagi in rows, statues
 };
 
 struct DungeonLevelParams {
@@ -69,6 +74,14 @@ struct DungeonLevelParams {
     bool furnish = true;                ///< place furniture, containers, tools and lights
     bool ceilings = false;              ///< omit for isometric previews
     DungeonRoomMix roomMix;             ///< shares 0..1 of chapels, prisons and kitchens (default: none)
+    /// Great halls of 3x2, 2x3 or 3x3 cells, by turns a sanctuary (columns along the nave, pews, altar with candles, a
+    /// runner) and a refectory (rows of long tables with benches, a high table, a hearth). As many of 0..8 as fit; the
+    /// middle of such a hall stays free. One that ends up as the exit keeps its size only.
+    int grandRooms = 0;
+    float decay = 0;                    ///< 0..1: cobwebs, rubble, bones, moss and timber props, see DungeonLevel::decor
+    /// 0..1: nothing is quite straight. Everything (meshes, props, lights, sockets) is bent by the same slow wave, so
+    /// walls lean and rooms lose their right angles while passages stay open. Room and portal records stay on the grid.
+    float crooked = 0;
     int maxPerType = 2;                 ///< 1..16, most rooms per mixed-in role
     /// Room role overrides by room id (unique, at most one per room). They keep
     /// the room/portal graph and topologyHash; an id beyond the generated rooms
@@ -128,6 +141,7 @@ struct DungeonLevel {
     std::vector<DungeonLevelLight> lights;
     unsigned entrance = 0, exit = 0;
     fuhgl::render::MeshData floors, walls, trim, ceilings; ///< world-space semantic parts
+    fuhgl::render::MeshData decor;      ///< cobwebs, rubble, bones, timber (DungeonLevelParams::decay); nothing to collide with
     std::vector<AssetSocket> sockets;   ///< entrance, exit, room/<id>/center, room/<id>/spawn_<n>, portal/<id>
     AssetBounds bounds;                 ///< architecture (floors, walls, trim, ceilings)
     std::uint64_t topologyHash = 0;     ///< version + room/portal graph (generated room types, before overrides)

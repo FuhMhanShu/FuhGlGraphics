@@ -7,6 +7,18 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (dungeon halls, armories, libraries, crypts)
+
+- `DungeonLevelParams::grandRooms` (great sanctuaries and refectories), `decay` (cobwebs, rubble, bones, timber in the new mesh
+  `DungeonLevel::decor`) and `crooked` (nothing quite straight). Room roles `refectory`, `armory`, `library`, `crypt`, the last three also in
+  `roomMix`. Seven medieval props: `weapon_rack`, `armor_stand`, `shield_trophy`, `training_dummy`, `bookcase`, `sarcophagus`, `statue`.
+  All defaults keep earlier levels as they were.
+
+### Fixed (black speckles on roof ridges)
+
+- Half-timbered houses: tops and ends of beams had a texture axis along their normal, so relief had no direction and the normals were noise.
+  Outlines drew that as black speckles on ridge tiles.
+
 ### Fixed (far buildings keep all sides)
 
 - `world::StreamParams::objectLodError` (0.002 of the switch distance): the far levels of streamed objects and buildings may not move a surface by

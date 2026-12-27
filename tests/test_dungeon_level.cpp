@@ -366,6 +366,63 @@ std::size_t propsIn(const DungeonLevel& d, unsigned room, const std::string& id)
                                                   [&](const DungeonPropPlacement& pl) { return pl.room == room && pl.assetId == id; }));
 }
 
+/// Great halls, the roles of version 2+, decay and bent levels.
+void hallsAndDecay() {
+    int sanctuaries = 0, refectories = 0, altars = 0, tables = 0, racks = 0, books = 0, tombs = 0;
+    for (Era era : kEras)
+        for (unsigned seed = 1; seed <= 8; ++seed) {
+            DungeonLevelParams p;
+            p.era = era; p.seed = seed; p.roomCount = 11; p.cellSize = 11; p.grandRooms = 2;
+            p.roomMix.armory = p.roomMix.library = p.roomMix.crypt = .2f;
+            DungeonLevel d;
+            CHECK(generateDungeonLevel(p, d));
+            CHECK(d.rooms.size() == 11u);
+            CHECK(countOf(d, DungeonRoomType::Armory) >= 1 && countOf(d, DungeonRoomType::Library) >= 1 && countOf(d, DungeonRoomType::Crypt) >= 1);
+            CHECK(std::count_if(d.rooms.begin(), d.rooms.end(), [](const DungeonLevelRoom& r) { return r.cellsX * r.cellsZ >= 6; }) >= 1);
+            for (const auto& r : d.rooms) {
+                const bool great = r.cellsX * r.cellsZ >= 6;
+                if (great && r.type == DungeonRoomType::Chapel) { ++sanctuaries; altars += propsIn(d, r.id, "medieval/furniture/altar") > 0; }
+                if (great && r.type == DungeonRoomType::Refectory) { ++refectories; tables += static_cast<int>(propsIn(d, r.id, "medieval/furniture/trestle_table")); }
+                racks += static_cast<int>(propsIn(d, r.id, "medieval/tool/weapon_rack"));
+                books += static_cast<int>(propsIn(d, r.id, "medieval/furniture/bookcase"));
+                tombs += static_cast<int>(propsIn(d, r.id, "medieval/furniture/sarcophagus"));
+            }
+            for (std::size_t i = 0; i < d.props.size(); ++i) // solid things do not stand in each other
+                for (std::size_t j = i + 1; j < d.props.size(); ++j)
+                    if (d.props[i].support < 0 && d.props[j].support < 0) CHECK(!overlap(d.props[i].footprint, d.props[j].footprint, .02f));
+            // Decay is for the eye only: the solid parts and the furniture count stay as they are.
+            auto old = p; old.decay = 1; old.furnish = false;
+            auto bare = p; bare.furnish = false;
+            DungeonLevel dusty, clean;
+            CHECK(generateDungeonLevel(old, dusty) && generateDungeonLevel(bare, clean));
+            CHECK(!dusty.decor.indices.empty() && validMesh(dusty.decor, dusty.bounds));
+            CHECK(dusty.walls.vertices == clean.walls.vertices && dusty.trim.vertices == clean.trim.vertices && dusty.topologyHash == clean.topologyHash);
+            // Bent: the same graph, passages still open along the bent line between the portal's ends.
+            auto bent = bare; bent.crooked = 1;
+            DungeonLevel askew;
+            CHECK(generateDungeonLevel(bent, askew) && validMesh(askew.walls, askew.bounds));
+            CHECK(askew.topologyHash == clean.topologyHash && askew.contentHash != clean.contentHash);
+            float most = 0;
+            for (std::size_t i = 0; i < askew.sockets.size(); ++i) {
+                const Vec3 by = askew.sockets[i].position - clean.sockets[i].position;
+                most = std::max(most, fuhgl::math::length(by));
+                CHECK(by.y == 0.f && fuhgl::math::length(by) < 1.6f);
+            }
+            CHECK(most > .2f);
+            for (const auto& s : askew.sockets) {
+                if (s.name.rfind("portal/", 0) != 0) continue;
+                for (float y : {.4f, 1.6f}) for (float way : {-1.f, 1.f})
+                    CHECK(!hits(askew.walls, s.position + Vec3{0, y, 0}, s.forward * way, p.corridorLength * .5f + p.wallThickness));
+            }
+        }
+    CHECK(sanctuaries >= 6 && refectories >= 6 && altars >= 2 && tables >= 8 && racks >= 8 && books >= 16 && tombs >= 8);
+    DungeonLevelParams p;
+    DungeonLevel d;
+    p.grandRooms = 9; CHECK(!generateDungeonLevel(p, d));
+    p.grandRooms = 0; p.decay = 1.1f; CHECK(!generateDungeonLevel(p, d));
+    p.decay = 0; p.crooked = -.1f; CHECK(!generateDungeonLevel(p, d));
+}
+
 void roomMixes() {
     // Default: no chapels, prisons or kitchens, and the level does not depend on the mix fields.
     for (unsigned seed = 1; seed <= 6; ++seed) {
@@ -508,6 +565,7 @@ int main() {
     eraIsASkin();
     options();
     roomTypeOverrides();
+    hallsAndDecay();
     roomMixes();
     invalid();
     std::printf("dungeon_level: %d checks, %d failures\n", fuhglgraphicstest::checks(), fuhglgraphicstest::failures());

@@ -85,6 +85,13 @@ int main(int argc, char** argv) {
         else if (arg == "--chapels") { if (!number(params.roomMix.chapel)) return 2; }
         else if (arg == "--prisons") { if (!number(params.roomMix.prison)) return 2; }
         else if (arg == "--kitchens") { if (!number(params.roomMix.kitchen)) return 2; }
+        else if (arg == "--armories") { if (!number(params.roomMix.armory)) return 2; }
+        else if (arg == "--libraries") { if (!number(params.roomMix.library)) return 2; }
+        else if (arg == "--crypts") { if (!number(params.roomMix.crypt)) return 2; }
+        else if (arg == "--grand") { if (!number(params.grandRooms)) return 2; }
+        else if (arg == "--decay") { if (!number(params.decay)) return 2; }
+        else if (arg == "--crooked") { if (!number(params.crooked)) return 2; }
+        else if (arg == "--cell") { if (!number(params.cellSize)) return 2; }
         else if (arg == "--max-per-type") { if (!number(params.maxPerType)) return 2; }
         else if (arg == "--role" && i + 1 < argc) role = argv[++i];
         else if (arg == "--ceilings") params.ceilings = true;
@@ -94,7 +101,8 @@ int main(int argc, char** argv) {
         else if (arg == "--height") { if (!number(height) || height < 64 || height > 4096) return 2; }
         else {
             std::fprintf(stderr, "Usage: dungeon_level_screenshot [--mode level|room] [--era medieval|antique|modern] [--seed N] "
-                                 "[--rooms N] [--room N] [--chapels F] [--prisons F] [--kitchens F] [--max-per-type N] [--role NAME] "
+                                 "[--rooms N] [--room N] [--chapels F] [--prisons F] [--kitchens F] [--armories F] [--libraries F] [--crypts F] "
+                                 "[--grand N] [--decay F] [--crooked F] [--cell M] [--max-per-type N] [--role NAME] "
                                  "[--ceilings] [--plain] [--empty] [--width W] [--height H] [--out file.png]\n");
             return 2;
         }
@@ -149,6 +157,7 @@ int main(int argc, char** argv) {
     scene.mesh(level.floors, id);
     scene.mesh(level.walls, id);
     scene.mesh(level.trim, id);
+    scene.mesh(level.decor, id);
     // level.ceilings is not drawn: it would hide the interior from this view.
     std::size_t lit = 0;
     std::vector<fuhgl::render::Light> lights;

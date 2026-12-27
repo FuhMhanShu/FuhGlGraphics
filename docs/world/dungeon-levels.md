@@ -116,7 +116,10 @@ if (pg::generateDungeonLevel(params, level, &error)) {
 | `ornate` | bool | Tiles, masonry, trims (false: plain slabs, about half the triangles) |
 | `furnish` | bool | Props and lights (false: architecture only) |
 | `ceilings` | bool | Ceiling slabs and hanging lights |
-| `roomMix` | `chapel`, `prison`, `kitchen`: 0–1 each | Share of the ordinary rooms that get the role (default 0 = none) |
+| `grandRooms` | 0–8 | Great halls of 3×2, 2×3 or 3×3 cells, by turns a sanctuary and a refectory (default 0) |
+| `decay` | 0–1 | Cobwebs, rubble, bones, moss and timber props in `DungeonLevel::decor`; nothing of it collides (default 0) |
+| `crooked` | 0–1 | Bends meshes, props, lights and sockets by one slow wave: leaning walls, no right angles, passages stay open. `rooms` and `portals` stay on the grid (default 0) |
+| `roomMix` | `chapel`, `prison`, `kitchen`, `armory`, `library`, `crypt`: 0–1 each | Share of the ordinary rooms that get the role (default 0 = none) |
 | `maxPerType` | 1–16 | Most rooms per mixed-in role (default 2) |
 | `roomTypes` | ≤ 1 per room | Role overrides `{room, type}` |
 
@@ -133,6 +136,14 @@ prison, kitchen, and a room has one role only.
 | `chapel` | rooms of 2 cells or more | `altar` against a wall with two candles on it, pews (`bench`) in two columns facing the altar (more rows in larger rooms), a `lectern`, pricket stands, wall lights |
 | `prison` | deep dead ends | cell block along a wall without openings: `shackles` on the wall, bunks, a bucket, and `cell_grille` bar panels in front with a doorway of at least 1.15 m at the end; a guard table opposite. Passages into prisons always get a door |
 | `kitchen` | rooms next to a hall | `hearth` against a wall with a cauldron in front, a work table with small items and tools, a `chopping_block`, shelves, barrels and crates in the corners |
+
+| `armory` | – | `weapon_rack` and `armor_stand` along the walls, `shield_trophy` above them, `training_dummy` in the middle, anvil, chest |
+| `library` | – | `bookcase` at the walls, in larger rooms also back to back in rows, a table with seats and light, lecterns |
+| `crypt` | deep dead ends | `sarcophagus` in one or two rows with an aisle, `statue` at the walls |
+| `refectory` | only great halls (`grandRooms`) or overrides | rows of long tables with benches, a high table at the quiet end, `hearth`, barrels |
+
+A great sanctuary (`chapel` of 6 or more cells) has columns along the nave, an altar between candles at the end without
+a passage, a pulpit, pews with an aisle and a red runner. The middle of a great hall stays free for whatever a game puts there.
 
 The antique and modern eras use the same layouts with their own props (antique:
 `ara` as the altar, `krater` as the pot); only the medieval era has the bar

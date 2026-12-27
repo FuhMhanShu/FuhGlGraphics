@@ -225,6 +225,10 @@ public:
     float hashUnit(unsigned salt, unsigned channel = 0) const {
         return unit(hash32(p.seed * 0x9E3779B1U ^ hash32(salt * 0x85EBCA6BU + channel)));
     }
+    /// Like `hashUnit`, for picks that change the shape: without variation every seed picks the same.
+    float choice(unsigned salt, unsigned channel = 0) const {
+        return p.variation > 0.f ? hashUnit(salt, channel) : unit(hash32(hash32(salt * 0x85EBCA6BU + channel)));
+    }
     /// Signed jitter in [-1,1] scaled by variation (LOD-independent, hashed).
     float jit(unsigned salt, unsigned channel = 0) const { return (2.f * hashUnit(salt, channel) - 1.f) * p.variation; }
 

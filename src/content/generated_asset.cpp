@@ -91,6 +91,7 @@ bool buildGeneratedAssetGlb(const pg::AssetDefinition& def, std::vector<unsigned
         addPart(parts, "floors", lvl.floors);
         addPart(parts, "walls", lvl.walls);
         addPart(parts, "trim", lvl.trim);
+        if (!lvl.decor.indices.empty()) addPart(parts, "decor", lvl.decor);
         addPart(parts, "ceilings", lvl.ceilings);
         hash = lvl.contentHash;
         break;
