@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (loose crumbs around rugged caves)
+
+- `CaveLevelParams::rugged`: pieces that the clefts cut off the outer rock are left out instead of floating beside the cave.
+
 ### Added (vast cave halls)
 
 - `CaveLevelParams::greatHalls` and `greatRadius`: up to four halls of 14 to 24 m radius with rock pillars, every other one with a lake of up

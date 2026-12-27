@@ -362,6 +362,24 @@ bool validParams(const CaveLevelParams& p) {
            inRange(p.voxelSize, .15f, 1) && inRange(p.shellThickness, .8f, 4) &&
            p.spacing >= 2.f * p.maxRadius * .8f;
 }
+/// Removes connected pieces with fewer triangles than `least`; the vertices stay where they are.
+void dropSplinters(MeshData& mesh, std::size_t least) {
+    std::vector<unsigned> parent(mesh.vertexCount());
+    for (unsigned i = 0; i < parent.size(); ++i) parent[i] = i;
+    const auto root = [&](unsigned i) {
+        while (parent[i] != i) i = parent[i] = parent[parent[i]];
+        return i;
+    };
+    for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3)
+        for (int k = 1; k < 3; ++k) parent[root(mesh.indices[t + static_cast<std::size_t>(k)])] = root(mesh.indices[t]);
+    std::vector<std::size_t> count(parent.size(), 0);
+    for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) ++count[root(mesh.indices[t])];
+    std::vector<std::uint32_t> kept;
+    kept.reserve(mesh.indices.size());
+    for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3)
+        if (count[root(mesh.indices[t])] >= least) kept.insert(kept.end(), {mesh.indices[t], mesh.indices[t + 1], mesh.indices[t + 2]});
+    mesh.indices = std::move(kept);
+}
 } // namespace
 
 const char* caveChamberTypeName(CaveChamberType type) {
@@ -902,7 +920,8 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
     if (static_cast<double>(nx) * ny * nz > 16e6) return fail(error, "Cave volume too large for the voxel size");
     hi = {lo.x + (nx - 1) * p.voxelSize, lo.y + (ny - 1) * p.voxelSize, lo.z + (nz - 1) * p.voxelSize};
     const VolumeGrid grid = sampleFieldAdaptive([&](const Vec3& q) { return field.solid(q); }, lo, hi, nx, ny, nz, 4, 2.5f);
-    const MeshData raw = marchingCubes(grid, 0.f);
+    MeshData raw = marchingCubes(grid, 0.f);
+    if (p.rugged > 0) dropSplinters(raw, 600); // clefts cut loose crumbs off the outer shell
 
     CaveLevel d;
     // ---- puddles (need the measured floor)
