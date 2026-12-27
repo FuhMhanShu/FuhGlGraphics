@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (figures bend the grass)
+
+- `VegetationWindSettings::pushes`: up to eight figures (feet, radius) bend grass and bushes aside in `Effect::VegetationWind`, also without
+  wind. CPU twin `vegetationPushOffset()`. Trees stand firm.
+
 ### Added (dungeon halls, armories, libraries, crypts)
 
 - `DungeonLevelParams::grandRooms` (great sanctuaries and refectories), `decay` (cobwebs, rubble, bones, timber in the new mesh

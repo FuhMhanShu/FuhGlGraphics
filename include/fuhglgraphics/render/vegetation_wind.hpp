@@ -17,6 +17,7 @@
 ///
 /// What sways: InstanceBatch::wind > 0 (per batch, e.g. grass 1.5, trees 0.05) and draw items
 /// whose material id has its bit set in `materialMask` (bend `itemBend`).
+/// `VegetationWindSettings::pushes` also bends grass and bushes away from figures, with or without wind.
 /// `vegetationWindOffset()` is the CPU twin of the shader (deferred/vegetation_wind.glsl).
 
 #include <fuhgl/math.hpp>
@@ -24,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace fuhglgraphics::render {
 
@@ -39,7 +41,20 @@ struct VegetationWindSettings {
     float flutter = 0.3f;           ///< fast per-vertex flutter across the wind (share of the bend)
     std::uint32_t materialMask = 0; ///< draw items (not batches) with these material ids sway
     float itemBend = 0.5f;          ///< bend of those items
+    /// Figures that bend grass and bushes aside while they walk through: position of the feet and radius. The first
+    /// `kMaxVegetationPushes` count. Plants with a bend below `kPushedBend` (trees) stand firm.
+    std::vector<fuhgl::math::Vec4> pushes;
 };
+inline constexpr int kMaxVegetationPushes = 8;
+inline constexpr float kPushedBend = 0.2f;
+
+/// @brief Horizontal offset (x, z) of a vertex `h` above the plant's base, pushed away by one figure (CPU twin of the shader).
+inline fuhgl::math::Vec2 vegetationPushOffset(fuhgl::math::Vec3 worldPos, float h, fuhgl::math::Vec4 push) {
+    const float dx = worldPos.x - push.x, dz = worldPos.z - push.z, away = std::sqrt(dx * dx + dz * dz);
+    if (h <= 0.f || away >= push.w || std::fabs(worldPos.y - push.y) >= 4.f) return {0.f, 0.f};
+    const float k = (push.w - away) * std::min(h, 1.f) * 0.8f / std::max(away, 0.05f);
+    return {dx * k, dz * k};
+}
 
 /// @brief Wind amount (unitless bend driver) from speed and strength.
 inline float vegetationWindAmount(float speed, float strength) { return std::max(speed, 0.f) * std::max(strength, 0.f) / 8.f; }

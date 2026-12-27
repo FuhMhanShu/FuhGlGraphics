@@ -176,6 +176,14 @@ int main() {
             std::fprintf(stderr, "gl_smoke_vegetation: wind active although off\n");
             return 1;
         }
+        const auto trodden = [](scene::Effects& e) { e.enable(render::Effect::VegetationWind); e.params.vegetationWindSpeed = 0.f; };
+        renderer.vegetationWind.pushes = {{0.f, 0.f, -2.5f, 1.5f}};
+        const Frame pushed = renderFrame(scene, cam, renderer, trodden);
+        renderer.vegetationWind.pushes.clear();
+        if (diffSum(still, pushed) < 2000) {
+            std::fprintf(stderr, "gl_smoke_vegetation: a figure does not bend the grass\n");
+            return 1;
+        }
         te.wind = 0.f;
         const Frame rigid = renderFrame(scene, cam, renderer, windFx);
         if (diffSum(still, rigid) != 0) {

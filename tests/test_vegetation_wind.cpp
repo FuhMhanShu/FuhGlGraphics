@@ -110,6 +110,15 @@ void runVegetationWindTests() {
         }
     }
 
+    { // a figure bends what stands inside its radius away from itself, more in the middle and at the top
+        const fuhgl::math::Vec4 figure{0.f, 0.f, 0.f, 1.5f};
+        const auto near = vegetationPushOffset({0.4f, 0.6f, 0.f}, 0.6f, figure), edge = vegetationPushOffset({1.3f, 0.6f, 0.f}, 0.6f, figure);
+        CHECK(near.x > edge.x && edge.x > 0.f && near.y == 0.f);
+        CHECK(vegetationPushOffset({-0.4f, 0.6f, 0.f}, 0.6f, figure).x < 0.f);
+        CHECK(vegetationPushOffset({0.4f, 0.2f, 0.f}, 0.2f, figure).x < near.x);
+        CHECK(vegetationPushOffset({1.6f, 0.6f, 0.f}, 0.6f, figure).x == 0.f && vegetationPushOffset({0.4f, 6.f, 0.f}, 0.6f, figure).x == 0.f);
+    }
+
     // registry
     CHECK(std::string(effectName(Effect::VegetationWind)) == "vegetation wind");
     CHECK(std::string(effectName(Effect::Impostors)) == "impostors");

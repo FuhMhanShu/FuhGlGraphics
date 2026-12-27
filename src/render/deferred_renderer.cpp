@@ -1147,6 +1147,10 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         p.setUniform("uVegWindShape", fuhgl::math::Vec4(vegetationWind.gustScale, vegetationWind.gustSpeed,
                                                         vegetationWind.gustAmount, vegetationWind.flutter));
         p.setUniform("uVegWindBend", 0.f);
+        const int pushes = windOn ? std::min(static_cast<int>(vegetationWind.pushes.size()), kMaxVegetationPushes) : 0;
+        p.setUniform("uVegPushCount", pushes);
+        for (int i = 0; i < pushes; ++i)
+            p.setUniform(("uVegPush[" + std::to_string(i) + "]").c_str(), vegetationWind.pushes[static_cast<std::size_t>(i)]);
         p.setUniform(p.uniformLocation("uHairStrands"), hairOn ? 1 : 0);
         p.setUniform(p.uniformLocation("uHairFibers"), std::clamp(hairShading.fibers, 0, 32));
         p.setUniform(p.uniformLocation("uClothOn"), clothOn ? 1 : 0);
