@@ -115,6 +115,41 @@ int main() {
     expect(ghost.temporal().resetCount(TemporalReset::CameraCut) == 0, "no cut counted with detection off");
     expect(dg > d + 0.05, "without cut detection the previous image bleeds into the new frame");
 
+    // a striped figure in front of a following camera: the ground runs through below, the figure keeps its place in
+    // the picture. As a mover it looks as if everything stood still, else its own stripes and the ground mix in.
+    {
+        const int bars = 9;
+        std::vector<const void*> keys;
+        int who[bars] = {};
+        for (int& w : who) keys.push_back(&w);
+        keys.resize(bars + 37, nullptr);
+        const auto centre = [&](bool told, float step) {
+            DeferredRenderer d;
+            std::vector<unsigned char> cut;
+            if (!d.create(W, H, 0)) return cut;
+            if (told) d.setMovers(&keys);
+            for (int n = 0; n <= 24; ++n) {
+                const float x = 1.f + static_cast<float>(n - 24) * step;
+                cam.position = {x, 0.f, 6.f};
+                scene.items.clear();
+                for (int i = 0; i < bars; ++i)
+                    scene.items.push_back({&box, i % 2 ? &green : &red, fuhgl::math::translate({x + static_cast<float>(i - bars / 2) * 0.24f, 0.f, 0.f}) * fuhgl::math::scale({0.24f, 2.f, 0.2f})});
+                for (int i = -12; i <= 24; ++i)
+                    scene.items.push_back({&box, i % 2 ? &green : &red, fuhgl::math::translate({static_cast<float>(i) * 0.5f, 0.f, -3.f}) * fuhgl::math::scale({0.5f, 4.f, 0.1f})});
+                d.render(scene);
+            }
+            const auto px = grab(d);
+            for (int y = H / 2 - 8; y < H / 2 + 8; ++y)
+                for (int x = W / 2 - 8; x < W / 2 + 8; ++x)
+                    for (int c = 0; c < 3; ++c) cut.push_back(px[static_cast<std::size_t>((y * W + x) * 4 + c)]);
+            return cut;
+        };
+        const auto still = centre(false, 0.f);
+        const double blind = meanDiff(centre(false, 0.07f), still), told = meanDiff(centre(true, 0.07f), still);
+        std::fprintf(stderr, "gl_smoke_temporal: walking figure, off by %.3f as scenery, %.3f as a mover\n", blind, told);
+        expect(told < blind * 0.6, "a mover keeps its own picture");
+    }
+
     // manual reset + resize are counted
     r.resetTemporalHistory();
     expect(r.temporal().resetCount(TemporalReset::Manual) == 1 && !r.temporal().valid(), "manual reset");

@@ -4,6 +4,8 @@
 #include "fuhglgraphics/scene/node.hpp"
 #include "fuhglgraphics/weather/weather.hpp"
 
+#include <algorithm>
+
 namespace fuhglgraphics::scene {
 
 Scene::Scene() = default;
@@ -14,7 +16,13 @@ void Scene::updateWorldTransforms() {
     runtime_.update(changeTracking_);
 }
 
-void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, int height, bool cull) {
+fuhgl::math::Frustum ShadowReach::widened(fuhgl::math::Frustum frustum) const {
+    for (fuhgl::math::Plane& plane : frustum.planes)
+        plane.d += std::max(around, 0.f) + std::max(length, 0.f) * std::max(fuhgl::math::dot(plane.n, direction), 0.f);
+    return frustum;
+}
+
+void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, int height, bool cull, const ShadowReach* shadows) {
     runtime_.sync(root_); // B3b: flatten first, so the camera search walks the flat records
     if (!camera) camera = findCameraFlat();
     updateWorldTransforms();
@@ -27,6 +35,7 @@ void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, 
     auto skins = std::move(frame.skins);
     auto subsurface = std::move(frame.subsurface);
     auto simTint = std::move(frame.simTint);
+    auto movers = std::move(frame.movers);
     auto batches = std::move(frame.instanceBatches);
     frame = FrameData{};
     batches.clear();
@@ -38,6 +47,7 @@ void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, 
     skins.clear();
     subsurface.clear();
     simTint.clear();
+    movers.clear();
     frame.view.items = std::move(items);
     frame.view.lights = std::move(lights);
     frame.materialIds = std::move(materialIds);
@@ -45,6 +55,7 @@ void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, 
     frame.skins = std::move(skins);
     frame.subsurface = std::move(subsurface);
     frame.simTint = std::move(simTint);
+    frame.movers = std::move(movers);
     frame.view.camera = camera;
     frame.view.width = width;
     frame.view.height = height;
@@ -54,6 +65,7 @@ void Scene::fillFrame(FrameData& frame, const fuhgl::Camera* camera, int width, 
     const fuhgl::math::Frustum* frustumPtr = nullptr;
     if (cull && camera) {
         frustum = fuhgl::math::Frustum::fromViewProj(camera->viewProj(frame.view.aspect));
+        if (shadows) frustum = shadows->widened(frustum);
         frustumPtr = &frustum;
     }
     fillFlat(frame, frustumPtr);

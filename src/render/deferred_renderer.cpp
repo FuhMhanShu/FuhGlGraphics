@@ -907,7 +907,7 @@ bool DeferredRenderer::buildPostGraph() {
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawBloom(ctx); });
     rg.pass("flare", {"hdrB"}, {"hdrF"}, // G30 lens flare + anamorphic, after bloom, before TAA
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawFlare(ctx); });
-    rg.pass("taa", {"hdrF", "gMotion", "taa"}, {"taa"},
+    rg.pass("taa", {"hdrF", "gMotion", "taa", "gAlbedo"}, {"taa"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawTaa(ctx); }, /*feedback=*/true);
     rg.pass("upscale", {"taa"}, {"up"},
                     [this](fuhgl::render::RenderGraph::PassContext& ctx) { drawUpscale(ctx); });
@@ -1099,6 +1099,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
     struct ItemLocs {
         fuhgl::gl::GLint model, instanced, materialId, sss, simTint, wind, cloth;
         fuhgl::gl::GLint scanItem, scanDetail, scanOrm, atlas;
+        fuhgl::gl::GLint prevModel = -1, mover = -1, moved = -1;
     };
     // P6 hair / cloth (G-buffer side: fibres, strand tangent, weave)
     const bool hairOn = effectEnabled(Effect::HairShading);
@@ -1165,7 +1166,8 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         return ItemLocs{p.uniformLocation("uModel"), p.uniformLocation("uInstanced"), p.uniformLocation("uMaterialId"),
                         p.uniformLocation("uSss"), p.uniformLocation("uSimTint"), p.uniformLocation("uVegWindBend"),
                         p.uniformLocation("uClothItem"), p.uniformLocation("uScanItem"),
-                        p.uniformLocation("uScanDetail"), p.uniformLocation("uScanOrm"), p.uniformLocation("uDetailAtlas")};
+                        p.uniformLocation("uScanDetail"), p.uniformLocation("uScanOrm"), p.uniformLocation("uDetailAtlas"),
+                        p.uniformLocation("uPrevModel"), p.uniformLocation("uMover"), p.uniformLocation("uMoved")};
     };
     const bool skinAvailable = im.skinProgramReady && effectEnabled(Effect::GpuSkinning);
     const ItemLocs skinLocs = skinAvailable ? locsOf(im.gbufferSkinMat.program()) : ItemLocs{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
@@ -1248,10 +1250,34 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         bindTex(4, kTextureUnitScanDetailNormal, sm->detailNormal);
         bindTex(5, kTextureUnitScanDetailAlbedo, sm->detailAlbedo);
     };
+    // Movers: where each stood in the last frame, looked up once (a split G-buffer draws the items twice).
+    struct Moved { fuhgl::math::Mat4 before{}; bool known = false, moved = false; };
+    std::vector<Moved> moved;
+    if (movers_ && movers_->size() == scene.items.size() && effectEnabled(Effect::Taa)) {
+        moved.resize(scene.items.size());
+        ++moverFrame_;
+        for (std::size_t i = 0; i < scene.items.size(); ++i) {
+            const void* who = (*movers_)[i];
+            const auto& item = scene.items[i];
+            if (!who || !item.mesh) continue;
+            if (item.mesh->instanceCount() > 0) { moved[i].moved = true; continue; } // merged: many places in one item
+            MoverState& state = moverStates_[who];
+            moved[i].known = state.mesh && state.frame + 1u == moverFrame_;
+            moved[i].before = state.model;
+            moved[i].moved = moved[i].known && (state.mesh != item.mesh || !std::equal(state.model.m, state.model.m + 16, item.model.m));
+            state = {item.model, item.mesh, moverFrame_};
+        }
+        for (auto it = moverStates_.begin(); it != moverStates_.end();)
+            it = it->second.frame == moverFrame_ ? std::next(it) : moverStates_.erase(it);
+    } else moverStates_.clear();
     auto setItemUniforms = [&](fuhgl::Program& p, const ItemLocs& l, const fuhgl::render::DrawItem& item,
                                std::size_t i, int instanced) {
         p.setUniform(l.model, item.model);
         p.setUniform(l.instanced, instanced);
+        const Moved* way = i < moved.size() ? &moved[i] : nullptr;
+        p.setUniform(l.mover, way && way->known ? 1 : 0);
+        p.setUniform(l.moved, way && way->moved ? 1 : 0);
+        if (way && way->known) p.setUniform(l.prevModel, way->before);
         const std::uint32_t mid = materialIds && i < materialIds->size() ? (*materialIds)[i] : 0u;
         p.setUniform(l.materialId, mid);
         p.setUniform(l.wind, itemWind(mid)); // P4
@@ -1364,6 +1390,8 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             }
             bp.setUniform(bl->model, identity);
             bp.setUniform(bl->instanced, 1);
+            bp.setUniform(bl->mover, 0);
+            bp.setUniform(bl->moved, 0);
             bp.setUniform(bl->materialId, batch->materialId);
             const bool preset = batch->material && batch->material->builtinShader;
             bp.setUniform(bl->sss, preset ? batch->subsurface : 0.f);
@@ -3043,9 +3071,7 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         const bool csm = s.cascades && s.cascades->cascadeCount() > 0;
         if (s.shadowMap || csm) {
             p.setUniform(p.uniformLocation("uShadowEnabled"), 1);
-            p.setUniform(p.uniformLocation("uShadowLightIndex"), s.shadowLightIndex);
             p.setUniform("uShadowStrength", s.shadowStrength);
-            p.setUniform("uView", s.camera->view());
             if (csm) {
                 p.setUniform(p.uniformLocation("uShadowMode"), 1);
                 p.setUniform(p.uniformLocation("uCascadeCount"), s.cascades->cascadeCount());
@@ -3097,6 +3123,9 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
             p.setUniform("uLampShadowSoft", lampShadowSoftness / static_cast<float>(std::max(1, lampShadowMap_.size())));
         }
         // contact shadows (F46): raymarch against the G-buffer depth in the lighting pass
+        // (also without any shadow map: the view and the light must be known then too)
+        p.setUniform("uView", s.camera->view());
+        p.setUniform(p.uniformLocation("uShadowLightIndex"), s.shadowLightIndex);
         p.setUniform(p.uniformLocation("uContactShadows"), contactShadowsEnabled ? 1 : 0);
         p.setUniform("uContactShadowStrength", contactShadowStrength);
         p.setUniform("uContactShadowMaxDist", contactShadowMaxDist);
@@ -3328,12 +3357,15 @@ void DeferredRenderer::drawTaa(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(0, chainSource("hdrF")); // lighting + water + particles + G17 bloom + G30 flare/anamorphic
     ctx.bindInput(1, "gMotion");
     ctx.bindInput(2, "taa");
+    ctx.bindInput(3, "gAlbedo");
     const bool taaOn = effectEnabled(Effect::Taa);
     const float alpha = (temporal_.frameIndex() == 0 || !taaOn) ? 1.f : taaBlend;
     drawFs(impl_->taaMat, [&](fuhgl::Program& p) {
         p.setUniform(p.uniformLocation("uCur"), 0);
         p.setUniform(p.uniformLocation("uMotion"), 1);
         p.setUniform(p.uniformLocation("uHist"), 2);
+        p.setUniform(p.uniformLocation("uStill"), 3);
+        p.setUniform("uMovingAlpha", taaMovingBlend);
         p.setUniform("uAlpha", alpha);
         p.setUniform("uTexel", fuhgl::math::Vec2(1.f / static_cast<float>(internalWidth_),
                                                   1.f / static_cast<float>(internalHeight_)));

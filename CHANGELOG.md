@@ -7,6 +7,19 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (contact shadows without a shadow map)
+
+- The lighting pass got the view matrix only together with a shadow map. With cascades off, contact shadows darkened the picture at random.
+
+### Fixed (shadows that jump into view)
+
+- `scene::ShadowReach`: `Scene::fillFrame()` takes nodes from outside the picture along when their shadow falls into it.
+
+### Fixed (walking figures blurred and shone through)
+
+- TAA knew only the way of the camera. `MeshEntry::moves` (`FrameData::movers`, `DeferredRenderer::setMovers()`) gives figures motion vectors
+  of their own way, and `taaMovingBlend` mixes less of the earlier picture into whatever moved or changed its mesh.
+
 ### Fixed (loose crumbs around rugged caves)
 
 - `CaveLevelParams::rugged`: pieces that the clefts cut off the outer rock are left out instead of floating beside the cave.

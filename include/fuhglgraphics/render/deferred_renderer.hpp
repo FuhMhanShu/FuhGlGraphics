@@ -307,6 +307,7 @@ public:
     /// pure CPU twins in render/tonemap.hpp. Default ACES (previous behavior).
     TonemapOperator tonemapOperator = TonemapOperator::Aces;
     float taaBlend = 0.1f;            ///< weight of the current frame in the TAA blend (1 on the first frame)
+    float taaMovingBlend = 0.4f;      ///< least weight where a mover moved or changed its mesh (setMovers): old pictures of it do not shine through
     float upscaleSharpness = 0.6f;    ///< RCAS sharpening amount of the FSR1-style upscale (0..1)
     fuhgl::math::Vec3 skyTop{0.25f, 0.45f, 0.9f};    ///< sky gradient, used for background pixels
     fuhgl::math::Vec3 skyBottom{0.85f, 0.88f, 0.95f}; ///< (replaced by the sky cubemap when set)
@@ -422,6 +423,10 @@ public:
     /// only the instances within their reach. nullptr = all of them. Must outlive render().
     using ItemPlaces = std::unordered_map<const fuhgl::render::Mesh*, std::vector<fuhgl::math::Mat4>>;
     void setItemPlaces(const ItemPlaces* places) { itemPlaces_ = places; }
+    /// Which items move, parallel to scene.items (scene::FrameData::movers): a key that stays the same from frame to
+    /// frame, or null for scenery. Movers get motion vectors from their last model matrix, and TAA mixes less of the
+    /// earlier picture into them. Merged items (scene::ItemBatcher) only get the latter. Must outlive render().
+    void setMovers(const std::vector<const void*>* movers) { movers_ = movers; }
     /// @name Effect::ShadowCulling with cascades: finer choice of what casts a sun shadow
     /// @{
     float shadowMinTexels = 0.f;     ///< casters smaller than this on the map of a cascade are left out (0 = none)
@@ -901,6 +906,10 @@ private:
     bool vxLightingOn_ = false;          ///< P7: this frame's lighting pass samples the voxel volume
     int vxUnit_ = 30;                    ///< P7: texture unit of uVxRadiance in the lighting pass
     bool clothShadingEnabled_ = false;   ///< Effect::ClothShading (off by default)
+    const std::vector<const void*>* movers_ = nullptr;
+    struct MoverState { fuhgl::math::Mat4 model{}; const fuhgl::render::Mesh* mesh = nullptr; unsigned frame = 0; };
+    std::unordered_map<const void*, MoverState> moverStates_; ///< of the last frame
+    unsigned moverFrame_ = 0;
     float windPrevTime_ = 0.f;           ///< P4: wind clock of the previous frame (motion vectors)
     fuhgl::math::Vec3 atmCloudLit_{1.f, 1.f, 1.f};   ///< P3: per-frame cloud colours (CPU, render())
     fuhgl::math::Vec3 atmCloudShade_{0.3f, 0.33f, 0.4f};

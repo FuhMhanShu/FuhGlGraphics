@@ -70,6 +70,7 @@ ItemBatcher::Result ItemBatcher::merge(FrameData& frame, const Vec3& eye) {
         keep(frame.skins, i);
         keep(frame.subsurface, i);
         keep(frame.simTint, i);
+        keep(frame.movers, i);
         ++kept;
     }
     items.resize(kept);
@@ -79,6 +80,7 @@ ItemBatcher::Result ItemBatcher::merge(FrameData& frame, const Vec3& eye) {
     cut(frame.skins);
     cut(frame.subsurface);
     cut(frame.simTint);
+    cut(frame.movers);
     for (auto it = places_.begin(); it != places_.end();) {
         if (it->second.empty()) { it = places_.erase(it); continue; }
         auto* mesh = const_cast<Mesh*>(it->first);
