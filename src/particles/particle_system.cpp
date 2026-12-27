@@ -38,6 +38,13 @@ int boundedEmission(float& accumulator, float rate, float dt, int capacity) {
     return whole >= static_cast<float>(capacity) ? capacity : static_cast<int>(whole);
 }
 
+// Reserve space for the rate's integral births first; clamp the additional
+// integer request before adding it, even for INT_MAX or an exhausted pool.
+int boundedBirths(float& accumulator, float rate, float dt, int capacity, int burstCount) {
+    const int rateCount = boundedEmission(accumulator, rate, dt, capacity);
+    return rateCount + std::clamp(burstCount, 0, capacity - rateCount);
+}
+
 bool validLifetime(float lifetime) {
     return std::isfinite(lifetime) && lifetime > 0.f &&
            lifetime <= std::numeric_limits<float>::max() / 2.f;
@@ -74,9 +81,13 @@ void CpuSim::reset(unsigned seed) {
 }
 
 void CpuSim::emit(const EmitterConfig& cfg, float dt, int capacity) {
-    if (!validLifetime(cfg.lifetime)) return;
+    emit(cfg, dt, capacity, 0);
+}
+
+void CpuSim::emit(const EmitterConfig& cfg, float dt, int capacity, int burstCount) {
+    if (!validLifetime(cfg.lifetime) || !std::isfinite(dt) || dt <= 0.f) return;
     const int available = std::max(0, std::clamp(capacity, 0, maxParticleCapacity) - alive());
-    const int n = boundedEmission(emitAcc, cfg.rate, dt, available);
+    const int n = boundedBirths(emitAcc, cfg.rate, dt, available, burstCount);
     const fuhgl::math::Vec3 dir = fuhgl::math::normalize(cfg.direction);
     for (int i = 0; i < n; ++i) {
         const float r1 = nextRand(), r2 = nextRand(), r3 = nextRand(), r4 = nextRand();
@@ -299,12 +310,16 @@ bool ParticleSystem::reset(const EmitterConfig& cfg) {
 void ParticleSystem::setEmitter(const EmitterConfig& cfg) { emitter_ = cfg; }
 
 void ParticleSystem::update(float dt) {
+    update(dt, 0);
+}
+
+void ParticleSystem::update(float dt, int burstCount) {
     if (!isReady() || !std::isfinite(dt) || dt <= 0.f) return;
     time_ += dt; // G35: drives the uTime flame-flicker uniform in beginPass
     Impl& im = *impl_;
     if (gpu_) {
         const int n = validLifetime(emitter_.lifetime)
-            ? boundedEmission(im.emitAcc, emitter_.rate, dt, maxParticles_) : 0;
+            ? boundedBirths(im.emitAcc, emitter_.rate, dt, maxParticles_, burstCount) : 0;
         im.ssbo.bindBase(0);
         im.counter.bindBase(1);
         if (n > 0) {
@@ -344,7 +359,7 @@ void ParticleSystem::update(float dt) {
         fuhgl::gl::memoryBarrier(fuhgl::gl::GL_SHADER_STORAGE_BARRIER_BIT | fuhgl::gl::GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | bufferUpdateBarrier);
         ++im.frameSeed;
     } else {
-        im.sim.emit(emitter_, dt, maxParticles_);
+        im.sim.emit(emitter_, dt, maxParticles_, burstCount);
         im.sim.integrate(emitter_, dt);
         // upload alive particles into the instance VBO (4x vec4 per particle)
         auto& data = im.cpuUpload;

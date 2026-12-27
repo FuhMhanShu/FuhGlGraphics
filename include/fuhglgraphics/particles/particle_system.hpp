@@ -227,6 +227,10 @@ struct CpuSim {
     /// @brief Emits rate*dt (fractionally accumulated), dropping requests above the
     /// available capacity. Excess whole particles never become a future backlog.
     void emit(const EmitterConfig& cfg, float dt, int capacity = maxParticleCapacity);
+    /// @brief Adds a one-shot integer birth request to the normal rate for this
+    /// step. Nonpositive counts are ignored; capacity clamps the combined
+    /// births. No burst is queued, including on an invalid time or lifetime.
+    void emit(const EmitterConfig& cfg, float dt, int capacity, int burstCount);
     /// @brief Advances all particles by dt (gravity, wind, drag, aging) and compacts dead ones.
     void integrate(const EmitterConfig& cfg, float dt);
     int alive() const;
@@ -274,6 +278,13 @@ public:
 
     /// @brief Emits + integrates one step (GPU: compute dispatch; CPU: CpuSim).
     void update(float dt);
+    /// @brief Emits the rate plus burstCount births, then integrates the step.
+    /// The count applies only to this call with finite positive dt and a valid
+    /// emitter lifetime. Negative counts are treated as zero. The normal rate
+    /// accumulator is unchanged by the burst itself. The combined count is
+    /// bounded: CPU drops births above free slots; GPU may recycle live slots.
+    /// No deferred burst, resource reset or emitter configuration change.
+    void update(float dt, int burstCount);
     /// @brief Accumulated simulation time in seconds (drives the flame flicker uniform).
     float time() const { return isReady() ? time_ : 0.f; }
     /// @brief Alive particle count (exact on CPU; GPU reads the atomic counter back).

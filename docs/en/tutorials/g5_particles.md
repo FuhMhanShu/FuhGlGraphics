@@ -271,6 +271,35 @@ CPU and GPU captures are byte-identical for each comparison.
 | CPU | ![Neutral](../../images/g5_color_full_cpu.png) | ![Reduced red](../../images/g5_color_curve_cpu.png) |
 | GPU | ![Neutral](../../images/g5_color_full_gpu.png) | ![Reduced red](../../images/g5_color_curve_gpu.png) |
 
+## One-shot spawn bursts
+
+Use an explicit integer count instead of briefly increasing the emitter's
+rate. A burst is an additional birth request for exactly one simulation tick:
+
+```cpp
+EmitterConfig config;
+config.rate = 0.f; // no continuous births
+ParticleSystem system;
+// In the owning current GL context:
+if (system.create(256, config)) {
+    system.update(1.f / 60.f, 24); // 24 births, then integrate
+    system.update(1.f / 60.f);     // only aging/motion, no new births
+}
+```
+
+A positive burst can accompany the normal rate, whose fractional accumulator
+is preserved. A zero or negative count adds no births. An invalid/nonpositive
+time step adds none and is not queued. An invalid lifetime prevents births,
+but a valid positive step still ages existing particles. Rate and burst
+together are capped by capacity; on CPU excess births are dropped when
+slots are occupied, on GPU existing slots may be recycled. There is no
+backlog; living counts can be smaller than requested when particles expire
+during that same step. No new shaders, buffers, or second renderer.
+
+The forward smoke tests the same zero-rate emitter before a burst and after
+32 births, deterministic replay, capacity and expiry on both paths.
+Original CI framebuffer captures will be added after the code checks pass.
+
 ## Demo + result
 
 `examples/particles_screenshot` builds a campfire scene (log pile, sun, sky cubemap, CSM

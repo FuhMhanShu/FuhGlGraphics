@@ -171,6 +171,65 @@ void testCpuSimResetAndCapacity() {
     CHECK(!uncreated.isReady());
 }
 
+void testCpuSimBursts() {
+    EmitterConfig cfg;
+    cfg.rate = 0.f;
+    cfg.lifetime = 5.f;
+    CpuSim sim(42u), fresh(42u);
+    sim.emit(cfg, 0.01f, 16, 5);
+    fresh.emit(cfg, 0.25f, 16, 5);
+    CHECK(sim.alive() == 5 && fresh.alive() == 5);
+    CHECK(sim.rng == fresh.rng && sim.emitAcc == 0.f && fresh.emitAcc == 0.f);
+    for (int i = 0; i < sim.alive(); ++i)
+        CHECK(sim.particles[i].seed == fresh.particles[i].seed);
+    sim.emit(cfg, 0.1f, 16);
+    sim.emit(cfg, 0.1f, 16, -100);
+    CHECK(sim.alive() == 5);
+    const auto rng = sim.rng;
+    sim.emit(cfg, 0.f, 16, 8);
+    sim.emit(cfg, -1.f, 16, 8);
+    sim.emit(cfg, std::numeric_limits<float>::quiet_NaN(), 16, 8);
+    sim.emit(cfg, std::numeric_limits<float>::infinity(), 16, 8);
+    cfg.lifetime = 0.f;
+    sim.emit(cfg, 1.f, 16, 8);
+    CHECK(sim.alive() == 5 && sim.rng == rng && sim.emitAcc == 0.f);
+
+    // The fractional rate survives the burst, including at a full capacity.
+    sim.reset(42u);
+    cfg.lifetime = 5.f;
+    cfg.rate = 2.f;
+    sim.emit(cfg, 0.25f, 16);
+    CHECK(sim.alive() == 0 && sim.emitAcc == 0.5f);
+    sim.emit(cfg, 0.25f, 16, 5);
+    CHECK(sim.alive() == 6 && sim.emitAcc == 0.f);
+    sim.emit(cfg, 0.125f, 16, std::numeric_limits<int>::max());
+    CHECK(sim.alive() == 16 && sim.emitAcc == 0.25f);
+    sim.emit(cfg, 0.125f, 16, std::numeric_limits<int>::max());
+    CHECK(sim.alive() == 16 && sim.emitAcc == 0.5f);
+    sim.integrate(cfg, 8.f);
+    CHECK(sim.alive() == 0);
+    sim.emit(cfg, 0.25f, 16);
+    CHECK(sim.alive() == 1 && sim.emitAcc == 0.f); // only the normal rate
+    sim.reset(42u);
+    cfg.rate = std::numeric_limits<float>::max();
+    sim.emit(cfg, 2.f, 16, std::numeric_limits<int>::max());
+    CHECK(sim.alive() == 16 && sim.emitAcc == 0.f);
+    sim.reset(42u);
+    cfg.rate = std::numeric_limits<float>::infinity();
+    sim.emit(cfg, 0.1f, 16, 4); // independent of an invalid rate
+    CHECK(sim.alive() == 4 && sim.emitAcc == 0.f);
+    sim.reset(42u);
+    cfg.rate = 0.f;
+    sim.emit(cfg, 0.1f, 0, std::numeric_limits<int>::max());
+    CHECK(sim.alive() == 0);
+    sim.emit(cfg, 0.01f, 16, 5);
+    CHECK(sim.alive() == fresh.alive() && sim.rng == fresh.rng);
+    for (int i = 0; i < sim.alive(); ++i) {
+        CHECK(sim.particles[i].seed == fresh.particles[i].seed);
+        CHECK(sim.particles[i].life == fresh.particles[i].life);
+    }
+}
+
 void testParticleLifetimeCurve() {
     ParticleLifetimeCurve curve;
     CHECK(curve.size() == 0 && curve.sample(0.5f) == 1.f);
@@ -307,6 +366,7 @@ void runParticlesTests() {
     testParticleColorOverLife();
     testForwardEmptyPass();
     testCpuSimEmit();
+    testCpuSimBursts();
     testCpuSimSpawnBox();
     testCpuSimIntegrate();
     testCpuSimResetAndCapacity();

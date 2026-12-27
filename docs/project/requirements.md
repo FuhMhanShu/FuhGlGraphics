@@ -180,6 +180,11 @@ Linux X11 + EGL / macOS Cocoa. The editor runs on all three.
   (empty = white), applying a channel-wise multiplier after legacy shading
   without changing stored color, alpha or simulation. Unit, forward and
   deferred framebuffer tests cover age, shading modes, reset and restoration.
+  Explicit one-shot integer births via `update(dt, burstCount)` supplement
+  the continuous rate without modifying its fractional accumulator or restarting
+  the emitter. CPU free-slot limits and GPU recycling bound the combined births;
+  dropped counts are never queued. CPU tests and actual forward framebuffer
+  smokes cover rate-zero bursts, combined rate, replay and expiration.
   G9 integration: `scene::ParticleEmitterComponent` → `FrameData::particleSystems` →
   `DeferredRenderer::render(..., &particleSystems)`. See `tests/test_particles.cpp`,
   `tests/gl_smoke_particles.cpp`, `examples/particles_screenshot`,
