@@ -269,7 +269,17 @@ Unit-Tests prüfen die Validierung, Interpolation und unveränderte
 Simulation. Die Forward- und Deferred-Smokes vergleichen echte
 Framebuffer bei gleichem Alter, unter anderem sieben
 Darstellungsvarianten, unabhängige RGB-/Alpha-Wirkung und Replay.
-Die Originalaufnahmen werden nach erfolgreichem CI-Lauf ergänzt.
+Die folgenden Originalaufnahmen (480 × 320) stammen aus dem erfolgreichen
+[CI-Lauf 52053916142](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52053916142)
+(Code-Commit `73d5434`, Artefakt `forward-particle-review`).
+Bei identischem Partikelalter reduzieren die Faktoren ausschließlich
+den Rotkanal in 2780 Pixeln; Grün und Blau bleiben bytegleich.
+Die CPU- und GPU-Aufnahmen sind pro Vergleich byteidentisch.
+
+| Pfad | Neutral | RGB-Kurve |
+| --- | --- | --- |
+| CPU | ![Neutral](../../images/g5_color_full_cpu.png) | ![Rot reduziert](../../images/g5_color_curve_cpu.png) |
+| GPU | ![Neutral](../../images/g5_color_full_gpu.png) | ![Rot reduziert](../../images/g5_color_curve_gpu.png) |
 
 ## Demo + Ergebnis
 

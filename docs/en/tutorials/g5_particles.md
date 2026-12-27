@@ -259,7 +259,17 @@ additional instance buffers.
 Unit tests exercise validation, interpolation and unchanged simulation.
 Forward and deferred smokes compare actual framebuffers, including
 seven shading modes, independent RGB/alpha behavior and replay.
-Original captures will be added after successful CI.
+The following original captures (480 × 320) are from successful
+[CI run 52053916142](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52053916142)
+(code commit `73d5434`, artifact `forward-particle-review`).
+At identical particle ages the factors reduce only the red channel
+in 2780 pixels; green and blue remain byte-identical.
+CPU and GPU captures are byte-identical for each comparison.
+
+| Path | Neutral | RGB curve |
+| --- | --- | --- |
+| CPU | ![Neutral](../../images/g5_color_full_cpu.png) | ![Reduced red](../../images/g5_color_curve_cpu.png) |
+| GPU | ![Neutral](../../images/g5_color_full_gpu.png) | ![Reduced red](../../images/g5_color_curve_gpu.png) |
 
 ## Demo + result
 
