@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (contact shadows without a shadow map)
+
+- The lighting pass got the view matrix only together with a shadow map. With cascades off, contact shadows darkened the picture at random.
+
 ### Fixed (shadows that jump into view)
 
 - `scene::ShadowReach`: `Scene::fillFrame()` takes nodes from outside the picture along when their shadow falls into it.

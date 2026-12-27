@@ -3071,9 +3071,7 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
         const bool csm = s.cascades && s.cascades->cascadeCount() > 0;
         if (s.shadowMap || csm) {
             p.setUniform(p.uniformLocation("uShadowEnabled"), 1);
-            p.setUniform(p.uniformLocation("uShadowLightIndex"), s.shadowLightIndex);
             p.setUniform("uShadowStrength", s.shadowStrength);
-            p.setUniform("uView", s.camera->view());
             if (csm) {
                 p.setUniform(p.uniformLocation("uShadowMode"), 1);
                 p.setUniform(p.uniformLocation("uCascadeCount"), s.cascades->cascadeCount());
@@ -3125,6 +3123,9 @@ void DeferredRenderer::drawLighting(fuhgl::render::RenderGraph::PassContext& ctx
             p.setUniform("uLampShadowSoft", lampShadowSoftness / static_cast<float>(std::max(1, lampShadowMap_.size())));
         }
         // contact shadows (F46): raymarch against the G-buffer depth in the lighting pass
+        // (also without any shadow map: the view and the light must be known then too)
+        p.setUniform("uView", s.camera->view());
+        p.setUniform(p.uniformLocation("uShadowLightIndex"), s.shadowLightIndex);
         p.setUniform(p.uniformLocation("uContactShadows"), contactShadowsEnabled ? 1 : 0);
         p.setUniform("uContactShadowStrength", contactShadowStrength);
         p.setUniform("uContactShadowMaxDist", contactShadowMaxDist);
