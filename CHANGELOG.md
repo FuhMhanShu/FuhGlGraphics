@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (far buildings keep all sides)
+
+- `world::StreamParams::objectLodError` (0.002 of the switch distance): the far levels of streamed objects and buildings may not move a surface by
+  more than about 1.5 pixels. Before, only the triangle count decided, and towers of a few large faces lost whole sides.
+
 ### Added (particles as small clouds)
 
 - `particles::EmitterConfig::volume` and `heat`: every billboard is marched as a small lit cloud of noise instead of a flat sprite. One short burst

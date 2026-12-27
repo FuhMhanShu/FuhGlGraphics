@@ -352,6 +352,36 @@ void runWorldStreamingTests() {
         CHECK(buildingWalls == wallsExpected);
     }
 
+    // far levels keep the shape: walls do not lose whole sides (the area stays), see objectLodError
+    {
+        const auto area = [](const MeshData& m) {
+            float sum = 0.f;
+            for (std::size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+                const auto at = [&](std::size_t k) {
+                    const float* f = &m.vertices[m.indices[i + k] * kF];
+                    return fuhgl::math::Vec3{f[0], f[1], f[2]};
+                };
+                sum += 0.5f * fuhgl::math::length(fuhgl::math::cross(at(1) - at(0), at(2) - at(0)));
+            }
+            return sum;
+        };
+        world::StreamParams p;
+        p.chunksPerSide = N;
+        p.lowPolyFarObjects = false; // keeps the index list
+        float worst = 1.f, worstWithout = 1.f;
+        for (float* result : {&worst, &worstWithout}) {
+            for (int z = 0; z < N; ++z)
+                for (int x = 0; x < N; ++x)
+                    for (const auto& m : world::buildChunk(w, p, {x, z}).meshes)
+                        if (m.kind == ChunkMeshKind::BuildingWalls)
+                            for (const auto& lod : m.lods) *result = std::min(*result, area(lod) / area(m.lods.front()));
+            p.objectLodError = 0.f; // second round: only the triangle count decides
+        }
+        std::printf("walls keep %.2f of their area, %.2f without a limit\n", worst, worstWithout);
+        CHECK(worst > 0.9f);
+        CHECK(worstWithout < worst);
+    }
+
     // chunksInRadius: nearest first, chunk under the camera at distance 0
     {
         const fuhgl::math::Vec3 cam{-70.f, 5.f, -70.f};

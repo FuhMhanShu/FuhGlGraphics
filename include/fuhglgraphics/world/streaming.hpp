@@ -96,6 +96,10 @@ struct StreamParams {
 
     int objectLods = 3;             ///< LOD levels for batched objects and buildings
     float objectLodRatio = 0.35f;   ///< triangle ratio per object LOD level
+    /// How far a level may move a surface, per unit of the distance where it takes over; 0 = no limit. Wins over
+    /// objectLodRatio: walls and roofs of a few large faces stay whole instead of losing sides. 0.002 is about
+    /// 1.5 pixels of a picture 720 pixels high.
+    float objectLodError = 0.002f;
     std::vector<float> objectLodSteps{0.75f, 1.75f}; ///< like terrainLodSteps, for objects
     bool lowPolyFarObjects = true;  ///< coarsest object level faceted (flatShaded, face colors)
 

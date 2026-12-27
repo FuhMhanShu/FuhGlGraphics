@@ -78,10 +78,12 @@ ChunkMeshData objectLods(MeshData&& base, ChunkMeshKind kind, int building, cons
         // incremental chain: each level is simplified from the previous one (much cheaper on
         // big batched chunk meshes than buildLodChain's always-from-level-0 strategy)
         const float ratio = std::clamp(p.objectLodRatio, 0.01f, 0.95f);
+        const auto from = distancesFrom(p.objectLodSteps, static_cast<std::size_t>(std::min(p.objectLods, 8) - 1), unit);
         for (int l = 1; l < std::min(p.objectLods, 8); ++l) {
             const std::size_t prev = fuhgl::render::triangleCount(out.lods.back());
             fuhgl::render::SimplifyOptions so;
             so.targetTriangles = std::max<std::size_t>(4, static_cast<std::size_t>(prev * ratio));
+            so.maxError = std::max(0.f, p.objectLodError) * from[static_cast<std::size_t>(l - 1)];
             MeshData m = fuhgl::render::simplifyMesh(out.lods.back(), so);
             const std::size_t got = fuhgl::render::triangleCount(m);
             if (got == 0 || got * 100 >= prev * 95) break; // no real gain
