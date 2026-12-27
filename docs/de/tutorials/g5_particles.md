@@ -281,6 +281,45 @@ Die CPU- und GPU-Aufnahmen sind pro Vergleich byteidentisch.
 | CPU | ![Neutral](../../images/g5_color_full_cpu.png) | ![Rot reduziert](../../images/g5_color_curve_cpu.png) |
 | GPU | ![Neutral](../../images/g5_color_full_gpu.png) | ![Rot reduziert](../../images/g5_color_curve_gpu.png) |
 
+## Einmalige Spawn-Bursts
+
+Statt die Rate kurz hochzusetzen, wird eine ganzzahlige Anzahl direkt
+für genau einen Simulationsschritt angegeben:
+
+```cpp
+EmitterConfig config;
+config.rate = 0.f; // keine kontinuierlichen Geburten
+ParticleSystem system;
+// Im eigenen aktuellen GL-Kontext:
+if (system.create(256, config)) {
+    system.update(1.f / 60.f, 24); // 24 Geburten, dann integrieren
+    system.update(1.f / 60.f);     // nur Alterung/Bewegung
+}
+```
+
+Ein Burst kann zusätzlich zur normalen Rate stattfinden; deren
+Bruchteilakkumulator bleibt erhalten. Null und negative Anzahlen erzeugen
+keine zusätzlichen Geburten. Ungültige/nichtpositive Zeitschritte werden
+nicht nachgeholt. Bei ungültiger Lebensdauer entstehen keine neuen Partikel;
+ein gültiger positiver Schritt lässt bestehende Partikel weiter altern.
+Die Summe aus Rate und Burst bleibt im Kapazitätslimit. Auf der CPU werden
+Geburten bei belegten Plätzen verworfen, die GPU darf lebende Plätze
+wiederverwenden. Keine Warteschlange: bereits im selben Schritt abgelaufene
+Partikel können den Lebendzähler verkleinern. Keine neuen Shader, Puffer
+oder zweite Render-Pipeline.
+
+Der Forward-Smoke prüft denselben Emitter bei Rate null vor dem Burst
+und nach 32 Geburten, deterministisches Replay, Kapazität und Ablauf
+für beide Pfade. Originale 480 × 320 Framebuffer aus dem
+[erfolgreichen CI-Lauf](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52098215646)
+zeigen bei gleicher Szene den ruhigen Emitter und die sichtbare Partikelwolke
+nach dem einmaligen Burst (CPU: 2558, GPU: 2520 veränderte Pixel).
+
+| Pfad | Vor dem Burst (Rate 0) | Nach 32 Geburten |
+| --- | --- | --- |
+| CPU | ![Ruhiger CPU-Emitter](../../images/g5_burst_quiet_cpu.png) | ![CPU-Burst](../../images/g5_burst_cpu.png) |
+| GPU | ![Ruhiger GPU-Emitter](../../images/g5_burst_quiet_gpu.png) | ![GPU-Burst](../../images/g5_burst_gpu.png) |
+
 ## Demo + Ergebnis
 
 `examples/particles_screenshot` baut eine Campfire-Szene (Holzscheite, Sonne, Sky-Cubemap,

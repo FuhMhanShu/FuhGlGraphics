@@ -271,6 +271,43 @@ CPU and GPU captures are byte-identical for each comparison.
 | CPU | ![Neutral](../../images/g5_color_full_cpu.png) | ![Reduced red](../../images/g5_color_curve_cpu.png) |
 | GPU | ![Neutral](../../images/g5_color_full_gpu.png) | ![Reduced red](../../images/g5_color_curve_gpu.png) |
 
+## One-shot spawn bursts
+
+Use an explicit integer count instead of briefly increasing the emitter's
+rate. A burst is an additional birth request for exactly one simulation tick:
+
+```cpp
+EmitterConfig config;
+config.rate = 0.f; // no continuous births
+ParticleSystem system;
+// In the owning current GL context:
+if (system.create(256, config)) {
+    system.update(1.f / 60.f, 24); // 24 births, then integrate
+    system.update(1.f / 60.f);     // only aging/motion, no new births
+}
+```
+
+A positive burst can accompany the normal rate, whose fractional accumulator
+is preserved. A zero or negative count adds no births. An invalid/nonpositive
+time step adds none and is not queued. An invalid lifetime prevents births,
+but a valid positive step still ages existing particles. Rate and burst
+together are capped by capacity; on CPU excess births are dropped when
+slots are occupied, on GPU existing slots may be recycled. There is no
+backlog; living counts can be smaller than requested when particles expire
+during that same step. No new shaders, buffers, or second renderer.
+
+The forward smoke tests the same zero-rate emitter before a burst and after
+32 births, deterministic replay, capacity and expiry on both paths.
+Original 480 × 320 framebuffers from the
+[successful CI run](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52098215646)
+show the same scene with a quiet emitter and the visible particle cloud after
+one burst (CPU: 2558, GPU: 2520 changed pixels).
+
+| Path | Before the burst (rate 0) | After 32 births |
+| --- | --- | --- |
+| CPU | ![Quiet CPU emitter](../../images/g5_burst_quiet_cpu.png) | ![CPU burst](../../images/g5_burst_cpu.png) |
+| GPU | ![Quiet GPU emitter](../../images/g5_burst_quiet_gpu.png) | ![GPU burst](../../images/g5_burst_gpu.png) |
+
 ## Demo + result
 
 `examples/particles_screenshot` builds a campfire scene (log pile, sun, sky cubemap, CSM

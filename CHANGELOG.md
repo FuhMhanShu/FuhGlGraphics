@@ -668,6 +668,15 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   and instance layout remain unchanged. Unit and framebuffer smokes cover
   individual channels, neutral restoration, and resource reuse.
 
+### Added (G5 particle spawn bursts)
+
+- `ParticleSystem::update(dt, burstCount)` and the matching `CpuSim::emit`
+  overload emit a bounded number of additional particles on the current
+  positive tick. The continuous-rate accumulator, existing shaders and
+  buffers are reused; CPU drops excess births, GPU recycles slots, and
+  neither path queues dropped counts. Unit and forward framebuffer smokes
+  exercise exact births, combined rate, reset/replay and saturation.
+
 ### Changed (shader library: particles and character GLSL as files)
 
 - The remaining GLSL literals (particle billboard/emit/integrate, character morph, pose driver, skinning, skin/eye pixel, SSSS) moved to `shaders/particles/` and `shaders/character/`, looked up with `shader::embeddedSource(name)`; the build embeds `.comp` files as well. Shader text is byte-identical except two ASCII-only comment fixes.

@@ -57,7 +57,9 @@ an independent [opacity curve](../en/tutorials/g5_particles.md#opacity-over-part
 uses the same sampler and leaves the existing blends/fades intact.
 An independent [RGB color curve](../en/tutorials/g5_particles.md#rgb-color-over-particle-lifetime)
 multiplies the shaded color per channel, with the same bounded age keys.
-Recipe storage and authoring are Engine responsibilities.
+A bounded [one-shot birth count](../en/tutorials/g5_particles.md#one-shot-spawn-bursts)
+can be added to a normal simulation step without changing the configured rate.
+Recipe storage, scheduling and authoring are Engine responsibilities.
 
 ## Complementary web-platform track (planned, 2026-12-15)
 

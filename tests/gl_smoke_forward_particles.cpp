@@ -476,13 +476,83 @@ int main() {
     CHECK(capped.create(16, fire)); // moved-from object may be recreated
     CHECK(lastError() == Error::NoError);
 
+    // One-shot births at zero continuous rate, on both simulation paths.
+    // Reuse an existing system to check no hidden queue or stale slots.
+    auto pulseConfig = fire;
+    pulseConfig.position = {0.f, 1.3f, 0.f};
+    pulseConfig.spawnBox = {0.4f, 0.3f, 0.3f};
+    pulseConfig.rate = 0.f;
+    pulseConfig.lifetime = 4.f;
+    pulseConfig.flame = false;
+    pulseConfig.alpha = 0.6f;
+    pulseConfig.size = 0.22f;
+    CHECK(reused.reset(pulseConfig));
+    auto drawPulse = [&] {
+        drawOpaque();
+        CHECK(particles::drawForwardParticles(camera, aspect, {&reused}) == 1);
+        CHECK(lastError() == Error::NoError);
+        return readColor();
+    };
+    reused.update(0.f, 32);
+    reused.update(-0.1f, 32);
+    reused.update(std::numeric_limits<float>::quiet_NaN(), 32);
+    reused.update(0.1f, -32);
+    CHECK(reused.aliveCount() == 0 && reused.time() == 0.1f);
+    auto quietPulse = drawPulse();
+    CHECK(quietPulse == background);
+    reused.update(0.1f, 32);
+    reused.update(0.1f);
+    CHECK(reused.aliveCount() == 32 && reused.emitter().rate == 0.f);
+    auto visiblePulse = drawPulse();
+    CHECK(changedPixels(quietPulse, visiblePulse) > 100);
+    CHECK(reused.reset(pulseConfig));
+    reused.update(0.1f);
+    reused.update(0.1f, 32);
+    reused.update(0.1f);
+    CHECK(reused.aliveCount() == 32 && drawPulse() == visiblePulse);
+    auto invalidLifetime = pulseConfig;
+    invalidLifetime.lifetime = 0.f;
+    reused.setEmitter(invalidLifetime);
+    reused.update(0.1f, 50);
+    CHECK(reused.aliveCount() == 32); // invalid birth lifetime, existing slots survive
+    reused.setEmitter(pulseConfig);
+    reused.update(0.1f);
+    CHECK(reused.aliveCount() == 32); // invalid request did not create a queue
+    reused.update(0.1f, std::numeric_limits<int>::max());
+    CHECK(reused.aliveCount() == reused.maxParticles()); // bounded CPU/GPU
+    reused.update(8.f);
+    CHECK(reused.aliveCount() == 0 && drawPulse() == background);
+    reused.update(0.1f);
+    CHECK(reused.aliveCount() == 0); // no backlog after expiration
+    CHECK(reused.reset(pulseConfig));
+    auto combinedRate = pulseConfig;
+    combinedRate.rate = 2.f;
+    reused.setEmitter(combinedRate);
+    reused.update(0.25f);
+    CHECK(reused.aliveCount() == 0);
+    reused.update(0.25f, 5);
+    CHECK(reused.aliveCount() == 6);
+    reused.update(0.25f);
+    CHECK(reused.aliveCount() == 6);
+    reused.update(0.25f);
+    CHECK(reused.aliveCount() == 7);
+    CHECK(lastError() == Error::NoError);
+    auto capturePulse = [&](const char* variable, std::vector<unsigned char>& picture) {
+        if (const char* path = std::getenv(variable)) {
+            for (std::size_t i = 3; i < picture.size(); i += 4) picture[i] = 255;
+            CHECK(fuhglgraphics::screenshot::writePng(path, picture.data(), W, H));
+        }
+    };
+    capturePulse("FUHGL_PARTICLE_BURST_QUIET_SCREENSHOT", quietPulse);
+    capturePulse("FUHGL_PARTICLE_BURST_SCREENSHOT", visiblePulse);
+
     // Small clouds: an explosion glows at first and turns to smoke, the side toward the light is brighter.
     particles::EmitterConfig cloud;
     cloud.position = {0.1f, 1.1f, 0.f};
     cloud.spawnBox = {0.3f, 0.2f, 0.3f};
     cloud.speed = 1.6f;
     cloud.spread = 1.3f;
-    cloud.rate = 240.f;
+    cloud.rate = 0.f;
     cloud.lifetime = 2.f;
     cloud.size = 0.75f;
     cloud.grow = 0.3f;
@@ -495,9 +565,8 @@ int main() {
     cloud.heat = 1.15f;
     particles::ParticleSystem burst;
     CHECK(burst.create(256, cloud));
-    burst.update(0.1f);
-    cloud.rate = 0.f;
-    burst.setEmitter(cloud);
+    burst.update(0.1f, 24); // same births as the former rate pulse
+    CHECK(burst.aliveCount() == 24);
     const auto look = [&](float seconds) {
         for (; seconds > 0.f; seconds -= 1.f / 30.f) burst.update(1.f / 30.f);
         drawOpaque();
