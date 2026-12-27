@@ -88,6 +88,15 @@ struct CaveLevelParams {
     float lakeSize = 1.f;              ///< .5..2 lake radius factor (radius = lakeSize * .5 * chamber radius, 2.2..6 m, never more than the chamber leaves free next to its lanes)
     float flooded = 0;                 ///< 0..1 share of the mine galleries with a flooded stretch (needs mineShare)
     float bridges = 0;                 ///< 0..1 footbridges over streams, jetties into lakes and boardwalks over flooded galleries
+    // Great halls (off by default)
+    /// 0..4 vast halls among the chambers, `greatRadius` * .85..1.1 wide, with groups of rock pillars. With `lakes` > 0 every
+    /// other one, starting with the first, holds a lake of up to 12 m radius. They count towards
+    /// chamberCount; the tunnels to them are longer than `spacing`.
+    int greatHalls = 0;
+    float greatRadius = 17.f;          ///< 14..24 m
+    /// 0..1 rugged rock: walls break into blocks, ledges and clefts of one to two metres instead of flowing softly. They
+    /// mostly cut into the rock, so passages stay as wide as before. Mine galleries keep their straight walls.
+    float rugged = 0;
 };
 
 struct CaveChamber {

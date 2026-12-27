@@ -43,6 +43,7 @@ struct Chamber {
     std::vector<unsigned> tunnels;
     CaveChamberType type = CaveChamberType::Grotto;
     int depth = 0;
+    bool great = false; ///< CaveLevelParams::greatHalls
 };
 struct Tunnel {
     unsigned a = 0, b = 0;
@@ -172,10 +173,43 @@ public:
         return .55f * noise.fbm3(q.x * .27f, q.y * .27f, q.z * .27f, 3) +
                .2f * noise.fbm3(q.x * 1.1f + 3.f, q.y * 1.1f, q.z * 1.1f, 2);
     }
+    /// Broken rock (CaveLevelParams::rugged): below 0 the wall steps back, above 0 it sticks out a little.
+    float ruggedness(Vec3 q) const {
+        if (p.rugged <= 0) return 0;
+        // The layers dip and wander, otherwise the ledges look like shelves.
+        const float bed = q.y + .22f * q.x - .13f * q.z + 1.1f * noise.perlin2(q.x * .16f + 21.f, q.z * .16f);
+        const float layer = std::floor(bed / .95f), in = bed / .95f - layer;
+        // Every layer is a row of blocks of its own depth; the block borders are clefts.
+        const auto blocks = [&](float size, float salt, float& edge) {
+            const float gx = q.x / size + layer * .37f + salt, gz = q.z / size - layer * .61f;
+            const int ix = static_cast<int>(std::floor(gx)), iz = static_cast<int>(std::floor(gz));
+            float best = 9.f, second = 9.f, value = 0;
+            for (int i = -1; i <= 1; ++i) for (int k = -1; k <= 1; ++k) {
+                const unsigned h = cell(ix + i, iz + k, static_cast<int>(layer) + static_cast<int>(salt) * 31);
+                const float px = static_cast<float>(ix + i) + static_cast<float>(h & 255u) / 255.f, pz = static_cast<float>(iz + k) + static_cast<float>((h >> 8) & 255u) / 255.f;
+                const float d = std::hypot(px - gx, pz - gz);
+                if (d < best) { second = best; best = d; value = static_cast<float>((h >> 16) & 255u) / 255.f; }
+                else second = std::min(second, d);
+            }
+            edge = second - best;
+            return value;
+        };
+        float edge = 1.f, fine = 1.f;
+        const float big = blocks(2.1f, 3.f, edge), small = blocks(.95f, 9.f, fine);
+        const float cleft = 1.f - smooth01(0.f, .22f, edge), joint = 1.f - smooth01(0.f, .16f, std::min(in, 1.f - in) * 1.4f);
+        const float faults = std::fabs(noise.perlin3(q.x * .21f + 5.f, q.y * .07f, q.z * .21f)); // few, tall fissures
+        const float fissure = 1.f - smooth01(0.f, .05f, faults);
+        return p.rugged * (.3f - 1.25f * big - .4f * small - .45f * cleft - .3f * joint - .9f * fissure);
+    }
+    unsigned cell(int x, int z, int y) const {
+        unsigned h = p.seed * 97u + static_cast<unsigned>(x) * 374761393u + static_cast<unsigned>(z) * 668265263u + static_cast<unsigned>(y) * 2246822519u;
+        h = (h ^ (h >> 13)) * 1274126177u;
+        return h ^ (h >> 16);
+    }
     /// Signed distance-like field of the cave void (negative inside the cave).
     /// `floorBlend` receives a smooth local floor height (for the cutaway).
     float cave(Vec3 q, float* floorBlend = nullptr) const {
-        const float n3 = wallNoise(q);
+        const float n3 = wallNoise(q), broken = ruggedness(q);
         float f = 1e9f, wsum = 0, fsum = 0;
         for (const Chamber& c : ch) {
             const float dx = q.x - c.x, dz = q.z - c.z, dh = std::sqrt(dx * dx + dz * dz);
@@ -190,7 +224,7 @@ public:
                 const float rr = c.R * (1.f + .24f * noise.perlin2(dm::cos(ang) * 1.4f + c.phase, dm::sin(ang) * 1.4f - c.phase));
                 fl = chamberFloor(c, q.x, q.z);
                 const float top = c.base + c.H * (1.f - .45f * std::min(1.f, (r / rr) * (r / rr)));
-                d = std::max(std::max(r - rr + n3 * .8f, fl - q.y), q.y - top + n3 * .6f);
+                d = std::max(std::max(r - rr + n3 * .8f + broken, fl - q.y), q.y - top + n3 * .6f);
             }
             const float w = std::exp(-std::max(0.f, dh - c.R) * .6f) + 1e-6f;
             wsum += w; fsum += w * fl;
@@ -212,7 +246,7 @@ public:
                 } else {
                     const float wid = t.w * (1.f + .2f * noise.perlin2(s * .35f + t.phase, 3.3f));
                     fl += bumps(q.x, q.z);
-                    d = std::max(std::max(dist - wid + n3 * .5f, fl - q.y), q.y - (fl + t.H) + n3 * .45f);
+                    d = std::max(std::max(dist - wid + n3 * .5f + broken * .6f, fl - q.y), q.y - (fl + t.H) + n3 * .45f);
                 }
             }
             const float w = std::exp(-std::max(0.f, dist - t.w) * .6f) + 1e-6f;
@@ -232,7 +266,7 @@ public:
                 const float dx = q.x - pl.x, dz = q.z - pl.z;
                 const float t = clampf((q.y - c.base) / std::max(1.f, c.H * .8f), 0.f, 1.f), u = std::fabs(2.f * t - 1.f);
                 const float r = pl.waist + (pl.foot - pl.waist) * u * u;
-                const float pd = std::sqrt(dx * dx + dz * dz) - r + n3 * .25f;
+                const float pd = std::sqrt(dx * dx + dz * dz) - r + n3 * .25f + broken * .3f;
                 f = smax(f, -pd, .8f);
             }
         for (const River* river : rivers) {
@@ -319,6 +353,7 @@ bool validParams(const CaveLevelParams& p) {
     if (!inRange(p.atmosphere, 0, 1) || !inRange(p.lightShafts, 0, 1) || !inRange(p.dust, 0, 1) || !inRange(p.caustics, 0, 1) || !inRange(p.detail, 0, 1)) return false;
     if (!inRange(p.mineShare, 0, 1) || !inRange(p.timberSpacing, 1.5f, 4.f) || !inRange(p.carts, 0, 1) || !inRange(p.mineStorage, 0, 1) || !inRange(p.collapse, 0, 1)) return false;
     if (p.streamCount < 0 || p.streamCount > 4 || !inRange(p.lakes, 0, 1) || !inRange(p.lakeSize, .5f, 2.f) || !inRange(p.flooded, 0, 1) || !inRange(p.bridges, 0, 1)) return false;
+    if (p.greatHalls < 0 || p.greatHalls > 4 || p.greatHalls >= p.chamberCount || !inRange(p.greatRadius, 14.f, 24.f) || !inRange(p.rugged, 0, 1)) return false;
     const bool era = p.era == Era::Medieval || p.era == Era::Antique || p.era == Era::Modern;
     return era && p.chamberCount >= 2 && p.chamberCount <= 32 && p.loops >= 0 && p.loops <= 16 &&
            inRange(p.spacing, 10, 40) && inRange(p.minRadius, 2.5f, 12) && inRange(p.maxRadius, p.minRadius, 14) &&
@@ -377,13 +412,23 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
         c0.R = rng.range(p.minRadius, p.maxRadius);
         ch.push_back(c0);
     }
+    // Great halls are spread over the order of growth, so that small chambers branch off them.
+    const auto greatAt = [&](int i) {
+        for (int k = 0; k < p.greatHalls; ++k) if (i == 1 + k * (p.chamberCount - 1) / p.greatHalls) return true;
+        return false;
+    };
     for (int i = 1; i < p.chamberCount; ++i) {
         bool placed = false;
-        for (int attempt = 0; attempt < 120 && !placed; ++attempt) {
+        const bool great = greatAt(i);
+        for (int attempt = 0; attempt < (p.greatHalls ? 600 : 120) && !placed; ++attempt) {
             const unsigned parent = static_cast<unsigned>(rng.index(ch.size()));
-            const float ang = rng.range(0, kTwoPi), dist = p.spacing * rng.range(.85f, 1.3f);
+            const float ang = rng.range(0, kTwoPi);
+            float dist = p.spacing * rng.range(.85f, 1.3f);
             Chamber c;
             c.R = rng.range(p.minRadius, p.maxRadius);
+            c.great = great;
+            if (great) c.R = p.greatRadius * rng.range(.85f, 1.1f);
+            if (great || ch[parent].great) dist = std::max(dist, (ch[parent].R + c.R) * 1.05f + rng.range(5.f, 10.f));
             c.x = ch[parent].x + dm::cos(ang) * dist; c.z = ch[parent].z + dm::sin(ang) * dist;
             bool ok = true;
             for (const Chamber& o : ch) ok = ok && std::hypot(o.x - c.x, o.z - c.z) >= o.R + c.R + 3.f;
@@ -451,7 +496,7 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
             c.depth = depth[i];
             if (i == 0) c.type = CaveChamberType::Entrance;
             else if (i == exitId) c.type = CaveChamberType::Exit;
-            else if (c.R >= p.minRadius + (p.maxRadius - p.minRadius) * .65f) c.type = CaveChamberType::Hall;
+            else if (c.great || c.R >= p.minRadius + (p.maxRadius - p.minRadius) * .65f) c.type = CaveChamberType::Hall;
             else if (p.wetness > 0 && pools < 1 + static_cast<int>(p.wetness * 1.5f) && rng.unit() < .35f + .4f * p.wetness) { c.type = CaveChamberType::Pool; ++pools; }
             else c.type = CaveChamberType::Grotto;
         }
@@ -503,7 +548,7 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
             if (!c.terrace || (d.x - c.x) * c.tdx + (d.z - c.z) * c.tdz < c.toff - d.r - .5f) c.dips.push_back(d);
             else c.dips.push_back({c.x - c.tdx * c.R * .3f, c.z - c.tdz * c.R * .3f, c.R * .5f, .8f});
         }
-        const int dips = static_cast<int>(p.wetness * c.R * c.R / 9.f + .5f);
+        const int dips = c.great ? static_cast<int>(p.wetness * 6.f) : static_cast<int>(p.wetness * c.R * c.R / 9.f + .5f);
         for (int k = 0; k < dips; ++k) {
             const float a = rng.range(0, kTwoPi), r = c.R * std::sqrt(rng.unit()) * .65f;
             Dip d{c.x + dm::cos(a) * r, c.z + dm::sin(a) * r, rng.range(.8f, 1.7f), rng.range(.3f, .5f)};
@@ -514,10 +559,10 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
         }
         // Grown rock pillars (stalagmite + stalactite fused).
         if (p.formations) {
-            const int n = c.type == CaveChamberType::Hall ? 1 + static_cast<int>(rng.unit() * 2.5f) : (rng.unit() < .3f ? 1 : 0);
+            const int n = c.great ? 5 + static_cast<int>(rng.unit() * 5.f) : c.type == CaveChamberType::Hall ? 1 + static_cast<int>(rng.unit() * 2.5f) : (rng.unit() < .3f ? 1 : 0);
             for (int k = 0; k < n; ++k) {
-                const float a = rng.range(0, kTwoPi), r = c.R * rng.range(.3f, .55f);
-                const Pillar pl{c.x + dm::cos(a) * r, c.z + dm::sin(a) * r, rng.range(.35f, .6f), rng.range(.9f, 1.4f)};
+                const float a = rng.range(0, kTwoPi), r = c.R * rng.range(.3f, c.great ? .8f : .55f), thick = c.great ? 1.7f : 1.f;
+                const Pillar pl{c.x + dm::cos(a) * r, c.z + dm::sin(a) * r, rng.range(.35f, .6f) * thick, rng.range(.9f, 1.4f) * thick};
                 bool ok = offLane(pl.x, pl.z, 2.4f);
                 for (const Dip& d : c.dips) ok = ok && std::hypot(d.x - pl.x, d.z - pl.z) > d.r + pl.foot;
                 for (const Pillar& o : c.pillars) ok = ok && std::hypot(o.x - pl.x, o.z - pl.z) > o.foot + pl.foot + 1.f;
@@ -529,13 +574,18 @@ bool generateCaveLevel(const CaveLevelParams& pIn, CaveLevel& result, std::strin
     // ---- Lakes: a wide, deep hollow with a shallow shore in some of the bigger chambers (own random stream).
     if (p.lakes > 0) {
         Rng lr(p.seed * 7211u + 43u);
+        int great = 0;
         for (Chamber& c : ch) {
-            if (c.R < 4.5f || lr.unit() >= p.lakes) continue;
+            const bool chosen = c.R >= 4.5f && lr.unit() < p.lakes;
+            if (c.R < 4.5f || (c.great ? great++ % 2 != 0 : !chosen)) continue;
             // The lake must fit into the chamber and leave the lanes through the center walkable.
-            const float r = std::min(clampf(p.lakeSize * c.R * .5f, 2.2f, 6.f), (c.R * .95f - .3f) / 1.6f - .05f);
-            const float offMin = r * .6f + .3f, offMax = c.R * .95f - r;
-            if (r < 1.8f || offMin > offMax) continue;
-            for (int attempt = 0; attempt < 40; ++attempt) {
+            const float widest = std::min(clampf(p.lakeSize * c.R * .5f, 2.2f, c.great ? 12.f : 6.f), (c.R * .95f - .3f) / 1.6f - .05f);
+            if (widest < 1.8f || widest * .6f + .3f > c.R * .95f - widest) continue;
+            const int attempts = c.great ? 240 : 40;
+            for (int attempt = 0; attempt < attempts; ++attempt) {
+                // In a vast hall with many tunnels the lake shrinks until it finds room.
+                const float r = c.great ? widest * (1.f - .6f * static_cast<float>(attempt) / static_cast<float>(attempts)) : widest;
+                const float offMin = r * .6f + .3f, offMax = c.R * .95f - r;
                 const float a = lr.range(0, kTwoPi), off = lr.range(offMin, offMax);
                 const float x = c.x + dm::cos(a) * off, z = c.z + dm::sin(a) * off;
                 if (c.terrace && std::fabs((x - c.x) * c.tdx + (z - c.z) * c.tdz - c.toff) < r + 1.4f) continue;
