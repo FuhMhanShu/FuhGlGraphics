@@ -244,9 +244,67 @@ void testParticleAlphaOverLife() {
     }
 }
 
+void testParticleColorOverLife() {
+    ParticleColorCurve curve;
+    using fuhgl::math::Vec3;
+    const auto same = [](Vec3 a, Vec3 b) {
+        return a.x == b.x && a.y == b.y && a.z == b.z;
+    };
+    CHECK(curve.size() == 0 && same(curve.sample(0.5f), Vec3(1.f)));
+    CHECK(curve.setKeys({{0.f, {1.f, 0.f, 0.5f}}, {0.5f, {0.f, 1.f, 0.5f}}, {1.f, {0.f, 0.f, 1.f}}}));
+    CHECK(same(curve.sample(-1.f), Vec3(1.f, 0.f, 0.5f)));
+    CHECK(same(curve.sample(0.25f), Vec3(0.5f, 0.5f, 0.5f)));
+    CHECK(same(curve.sample(0.75f), Vec3(0.f, 0.5f, 0.75f)));
+    CHECK(same(curve.sample(2.f), Vec3(0.f, 0.f, 1.f)));
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(same(curve.sample(nan), Vec3(1.f)));
+    CHECK(!curve.setKeys({{0.f, Vec3(1.f)}}));
+    CHECK(!curve.setKeys(nullptr, 2));
+    CHECK(!curve.setKeys({{0.1f, Vec3(1.f)}, {1.f, Vec3(1.f)}}));
+    CHECK(!curve.setKeys({{0.f, Vec3(1.f)}, {0.9f, Vec3(1.f)}}));
+    CHECK(!curve.setKeys({{0.f, Vec3(1.f)}, {0.f, Vec3(0.f)}, {1.f, Vec3(1.f)}}));
+    CHECK(!curve.setKeys({{0.f, Vec3(1.f)}, {0.8f, Vec3(0.f)}, {0.7f, Vec3(1.f)}, {1.f, Vec3(1.f)}}));
+    CHECK(!curve.setKeys({{0.f, Vec3(1.f)}, {nan, Vec3(1.f)}, {1.f, Vec3(1.f)}}));
+    CHECK(!curve.setKeys({{0.f, {nan, 1.f, 1.f}}, {1.f, Vec3(1.f)}}));
+    CHECK(!curve.setKeys({{0.f, Vec3(1.f)}, {1.f, {1.f, -0.1f, 1.f}}}));
+    CHECK(!curve.setKeys({{0.f, Vec3(1.f)}, {1.f, {1.f, 1.f, 1.1f}}}));
+    CHECK(!curve.setKeys({{0.f, Vec3(1.f)}, {1.f, {1.f, 1.f, std::numeric_limits<float>::infinity()}}}));
+    CHECK(curve.size() == 3 && same(curve.sample(0.25f), Vec3(0.5f)));
+    std::array<ParticleColorCurveKey, ParticleColorCurve::maxKeys + 1> keys{};
+    for (std::size_t i = 0; i + 1 < keys.size(); ++i)
+        keys[i] = {float(i) / float(keys.size() - 2), Vec3(0.5f)};
+    CHECK(curve.setKeys(keys.data(), keys.size() - 1));
+    CHECK(!curve.setKeys(keys.data(), keys.size()));
+    CHECK(curve.size() == ParticleColorCurve::maxKeys && same(curve.sample(0.7f), Vec3(0.5f)));
+    CHECK(curve.setKeys(curve.keys().data(), curve.size()));
+    EmitterConfig cfg, visual = cfg;
+    visual.colorOverLife = curve;
+    CHECK(visual.sizeOverLife.setKeys({{0.f, 1.f}, {1.f, 0.f}}));
+    CHECK(visual.alphaOverLife.setKeys({{0.f, 0.f}, {1.f, 1.f}}));
+    auto copied = visual;
+    CHECK(visual.colorOverLife.setKeys({}));
+    CHECK(same(visual.colorOverLife.sample(0.5f), Vec3(1.f)) &&
+          visual.sizeOverLife.size() == 2 && visual.alphaOverLife.size() == 2);
+    CHECK(same(copied.colorOverLife.sample(0.5f), Vec3(0.5f)));
+    // No RGB change in the particle's stored attributes or simulation.
+    CpuSim plain(42), curved(42);
+    plain.emit(cfg, 0.2f); curved.emit(copied, 0.2f);
+    plain.integrate(cfg, 0.3f); curved.integrate(copied, 0.3f);
+    CHECK(plain.alive() > 0 && plain.alive() == curved.alive() && plain.rng == curved.rng);
+    for (int i = 0; i < plain.alive(); ++i) {
+        CHECK(same(plain.particles[i].color, curved.particles[i].color));
+        CHECK(same(plain.particles[i].pos, curved.particles[i].pos));
+        CHECK(same(plain.particles[i].vel, curved.particles[i].vel));
+        CHECK(plain.particles[i].life == curved.particles[i].life &&
+              plain.particles[i].alpha == curved.particles[i].alpha &&
+              plain.particles[i].size == curved.particles[i].size);
+    }
+}
+
 void runParticlesTests() {
     testParticleLifetimeCurve();
     testParticleAlphaOverLife();
+    testParticleColorOverLife();
     testForwardEmptyPass();
     testCpuSimEmit();
     testCpuSimSpawnBox();

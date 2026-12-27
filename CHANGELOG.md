@@ -662,6 +662,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   thermal sparks, flames and streaks. Zero hides but does not kill a particle;
   unit and real framebuffer tests cover the feature.
 
+- Optional independent `EmitterConfig::colorOverLife` with bounded, validated
+  RGB factors over individual age. Multiplies the result of legacy shading
+  before blending, including thermal flames and clouds; opacity, simulation,
+  and instance layout remain unchanged. Unit and framebuffer smokes cover
+  individual channels, neutral restoration, and resource reuse.
+
 ### Changed (shader library: particles and character GLSL as files)
 
 - The remaining GLSL literals (particle billboard/emit/integrate, character morph, pose driver, skinning, skin/eye pixel, SSSS) moved to `shaders/particles/` and `shaders/character/`, looked up with `shader::embeddedSource(name)`; the build embeds `.comp` files as well. Shader text is byte-identical except two ASCII-only comment fixes.
