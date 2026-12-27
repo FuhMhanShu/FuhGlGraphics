@@ -841,6 +841,20 @@ void invalid() {
     p = {}; p.collapse = -1.f; rejects(p);
     p = {}; p.streamCount = 5; rejects(p);
     p = {}; p.streamCount = -1; rejects(p);
+    p = {}; p.rugged = 2.f; rejects(p);
+    p = {}; p.greatHalls = 5; rejects(p);
+    p = {}; p.greatHalls = 1; p.greatRadius = 30.f; rejects(p);
+    { // vast halls: as many as asked for, one with a big lake
+        CaveLevelParams wide;
+        wide.greatHalls = 2; wide.chamberCount = 6; wide.lakes = 1.f; wide.voxelSize = .5f; wide.rugged = 1.f;
+        CaveLevel hall;
+        CHECK(generateCaveLevel(wide, hall));
+        int vast = 0;
+        float lake = 0;
+        for (const auto& c : hall.chambers) vast += c.radius >= wide.greatRadius * .85f - .01f;
+        for (const auto& w : hall.puddles) if (w.lake) lake = std::max(lake, w.radius);
+        CHECK(vast == 2 && lake > 6.f);
+    }
     p = {}; p.lakes = 1.5f; rejects(p);
     p = {}; p.lakeSize = .2f; rejects(p);
     p = {}; p.lakeSize = 3.f; rejects(p);

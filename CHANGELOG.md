@@ -7,6 +7,11 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (vast cave halls)
+
+- `CaveLevelParams::greatHalls` and `greatRadius`: up to four halls of 14 to 24 m radius with rock pillars, every other one with a lake of up
+  to 12 m radius when `lakes` is on. `rugged` breaks the walls into blocks, ledges and clefts. Defaults keep earlier caves as they were.
+
 ### Added (figures bend the grass)
 
 - `VegetationWindSettings::pushes`: up to eight figures (feet, radius) bend grass and bushes aside in `Effect::VegetationWind`, also without

@@ -211,6 +211,9 @@ std::vector<AssetParamSpec> caveParams() {
         fParam("lakeSize", 0.5, 2, 1, "lake radius factor"),
         fParam("flooded", 0, 1, 0, "share of the mine galleries with a flooded stretch (only with mineShare)"),
         fParam("bridges", 0, 1, 0, "footbridges over streams, jetties into lakes, boardwalks over flooded galleries"),
+        iParam("greatHalls", 0, 4, 0, "vast halls among the chambers, less than chamberCount; with lakes every other one holds a big lake"),
+        fParam("greatRadius", 14, 24, 17, "radius of the vast halls in metres"),
+        fParam("rugged", 0, 1, 0, "walls broken into blocks, ledges and clefts"),
     };
 }
 
@@ -670,6 +673,9 @@ bool generateAsset(const AssetDefinition& def, CaveLevel& out, std::string* err)
     p.lakeSize = fv(r, "lakeSize");
     p.flooded = fv(r, "flooded");
     p.bridges = fv(r, "bridges");
+    p.greatHalls = r.at("greatHalls").asInt();
+    p.greatRadius = fv(r, "greatRadius");
+    p.rugged = fv(r, "rugged");
     return generateCaveLevel(p, out, err);
 }
 

@@ -107,6 +107,9 @@ int main(int argc, char** argv) {
         else if (arg == "--streams") { float v = 0; if (!number(v)) return 2; params.streamCount = static_cast<int>(v); }
         else if (arg == "--lakes") { if (!number(params.lakes)) return 2; }
         else if (arg == "--lake-size") { if (!number(params.lakeSize)) return 2; }
+        else if (arg == "--great-halls") { float v = 0; if (!number(v)) return 2; params.greatHalls = static_cast<int>(v); }
+        else if (arg == "--rugged") { if (!number(params.rugged)) return 2; }
+        else if (arg == "--great-radius") { if (!number(params.greatRadius)) return 2; }
         else if (arg == "--flooded") { if (!number(params.flooded)) return 2; }
         else if (arg == "--bridges") { if (!number(params.bridges)) return 2; }
         else if (arg == "--width") { if (!number(width) || width < 64 || width > 4096) return 2; }
