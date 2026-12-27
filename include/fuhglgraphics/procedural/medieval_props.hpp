@@ -42,8 +42,10 @@ enum class MedievalPropKind {
     Lectern, Grindstone, Scythe, Cauldron, PricketStand,
     // PA-2e additions for chapels, cells and kitchens (families: furniture, furniture, lighting, furniture, tool)
     Altar, CellGrille, Hearth, ChoppingBlock, Shackles,
+    // Armories, libraries and burial chambers (families: tool, tool, tool, tool, furniture, furniture, furniture)
+    WeaponRack, ArmorStand, ShieldTrophy, TrainingDummy, Bookcase, Sarcophagus, Statue,
 };
-inline constexpr int kMedievalPropKindCount = 35;
+inline constexpr int kMedievalPropKindCount = 42;
 
 /// "trestle_table", "plank_door", ... (stable keys; nullptr for invalid values).
 const char* medievalPropKindName(MedievalPropKind kind);

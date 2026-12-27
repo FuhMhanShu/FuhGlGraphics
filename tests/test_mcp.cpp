@@ -9,6 +9,7 @@
 #include "test_framework.hpp"
 #include "tests.hpp"
 
+#include <fuhglgraphics/procedural/dungeon_level.hpp>
 #include <fuhglgraphics/command/scene_commands.hpp>
 #include <fuhglgraphics/scene/looks.hpp>
 #include <fuhglgraphics/assets/asset_database.hpp>
@@ -1484,7 +1485,7 @@ void testCatalogTools() {
         for (const io::Json& g : cat.at("generators").arr)
             for (const io::Json& p : g.at("params").arr)
                 if (p.at("key").asString() == "roomTypes")
-                    listed = p.at("type").asString() == "room_roles" && p.at("default").arr.empty() && p.at("values").arr.size() == 8; // every role but entrance and exit
+                    listed = p.at("type").asString() == "room_roles" && p.at("default").arr.empty() && p.at("values").arr.size() == static_cast<std::size_t>(procedural::kDungeonRoomTypeCount) - 2; // every role but entrance and exit
         CHECK(listed);
         io::Json role = obj({{"room", jsonNumber(2)}, {"type", jsonString("vault")}});
         r = mcp::callTool("asset_generate",
