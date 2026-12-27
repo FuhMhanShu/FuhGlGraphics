@@ -176,6 +176,10 @@ Linux X11 + EGL / macOS Cocoa. The editor runs on all three.
   stored alpha in all billboard shading/blending modes while retaining existing
   fades and simulation. Unit, forward and deferred framebuffer smokes verify
   the independent curves, zero/partial/full alpha, reset/replay and restoration.
+  Optional independent `colorOverLife` uses 2–16 normalized age/RGB keys
+  (empty = white), applying a channel-wise multiplier after legacy shading
+  without changing stored color, alpha or simulation. Unit, forward and
+  deferred framebuffer tests cover age, shading modes, reset and restoration.
   G9 integration: `scene::ParticleEmitterComponent` → `FrameData::particleSystems` →
   `DeferredRenderer::render(..., &particleSystems)`. See `tests/test_particles.cpp`,
   `tests/gl_smoke_particles.cpp`, `examples/particles_screenshot`,

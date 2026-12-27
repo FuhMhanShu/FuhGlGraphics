@@ -223,6 +223,44 @@ produce pixel-identical captures in this test.
 | GL 4.5 / GPU | ![GPU: half opacity](../../images/g5_alpha_curve_gpu.png) | ![GPU: full opacity](../../images/g5_alpha_full_gpu.png) |
 | GL 3.3 / CPU | ![CPU: half opacity](../../images/g5_alpha_curve_cpu.png) | ![CPU: full opacity](../../images/g5_alpha_full_cpu.png) |
 
+## RGB color over particle lifetime
+
+The optional `EmitterConfig::colorOverLife` curve multiplies the
+shaded particle color per channel by [red, green, blue]. It interpolates
+linearly over each individual particle's normalized age (0 at birth,
+1 at expiry), independently of the size and opacity curves.
+
+```cpp
+// White birth tint: the multipliers tint it over time.
+cfg.color = {1.f, 1.f, 1.f};
+const bool valid = cfg.colorOverLife.setKeys({
+    {0.f,  {1.f, 0.25f, 0.f}},
+    {0.5f, {0.2f, 0.7f, 1.f}},
+    {1.f,  {0.2f, 0.2f, 0.2f}}
+});
+if (valid) system.setEmitter(cfg);
+```
+
+Use 2 to 16 keys with strictly increasing times, endpoints 0 and 1,
+and finite RGB factors between 0 and 1. An empty curve is neutral
+(1, 1, 1); invalid replacement preserves the previous curve.
+Factors can attenuate the calculated color, not amplify it.
+Black adds no RGB light in additive blending; in alpha blending,
+black can darken the background. Use the independent opacity
+curve for fading out.
+
+The multiplier is applied after legacy shading (including flames,
+heated clouds and thermal embers), before blending with the scene.
+It does not alter temperature, opacity, size, lifetime or simulation.
+`setEmitter` updates already-live particles; `reset` adopts the new
+curve. Forward/deferred and CPU/GPU use a shared shader without
+additional instance buffers.
+
+Unit tests exercise validation, interpolation and unchanged simulation.
+Forward and deferred smokes compare actual framebuffers, including
+seven shading modes, independent RGB/alpha behavior and replay.
+Original captures will be added after successful CI.
+
 ## Demo + result
 
 `examples/particles_screenshot` builds a campfire scene (log pile, sun, sky cubemap, CSM

@@ -9,14 +9,17 @@ uniform mat4 uInvView; // camera view inverse: rotation part gives the billboard
 uniform int uFlame;    // G35: 1 = stretch the billboard vertically (flame teardrop in the FS)
 uniform float uStreak; // G38: > 0 = velocity-aligned streak, length = |vel| * uStreak (rain)
 // Shared by forward/deferred and CPU/compute instance data. Keep the legacy
-// simulation unchanged, and apply optional size/alpha factors at draw time.
-// 16 keys matches ParticleLifetimeCurve::maxKeys.
+// simulation unchanged, and apply optional size, alpha and RGB factors at draw time.
+// 16 keys matches ParticleLifetimeCurve::maxKeys and ParticleColorCurve::maxKeys.
 uniform int uSizeOverLifeCount;
 uniform vec2 uSizeOverLife[16]; // x = normalized age, y = size factor
 uniform int uAlphaOverLifeCount;
 uniform vec2 uAlphaOverLife[16]; // x = normalized age, y = alpha factor
+uniform int uColorOverLifeCount;
+uniform vec4 uColorOverLife[16]; // x = normalized age, yzw = RGB factors
 out vec2 vUV;
 out vec4 vColor;
+flat out vec3 vColorFactor;
 out float vLifeFrac;
 out float vSeed;
 float sampleLifetimeCurve(float age, int count, vec2 keys[16]) {
@@ -35,9 +38,25 @@ float sampleLifetimeCurve(float age, int count, vec2 keys[16]) {
     }
     return previous.y;
 }
+vec3 sampleColorCurve(float age) {
+    if (uColorOverLifeCount == 0) return vec3(1.0);
+    vec4 previous = uColorOverLife[0];
+    for (int i = 1; i < 16; ++i) {
+        if (i >= uColorOverLifeCount) break;
+        vec4 next = uColorOverLife[i];
+        if (age <= next.x) {
+            float span = next.x - previous.x;
+            if (span <= 0.0) return next.yzw;
+            return mix(previous.yzw, next.yzw, clamp((age - previous.x) / span, 0.0, 1.0));
+        }
+        previous = next;
+    }
+    return previous.yzw;
+}
 void main() {
     vLifeFrac = clamp(aVelLife.w / max(aMaxLife.x, 1e-4), 0.0, 1.0);
     vSeed = aMaxLife.y;
+    vColorFactor = vec3(1.0);
     if (aVelLife.w <= 0.0) { // dead particle -> degenerate, clipped
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         vUV = aCorner; vColor = vec4(0.0);
@@ -45,7 +64,7 @@ void main() {
     }
     float size = aPosSize.w;
     vColor = aColorAlpha;
-    if (uSizeOverLifeCount > 0 || uAlphaOverLifeCount > 0) {
+    if (uSizeOverLifeCount > 0 || uAlphaOverLifeCount > 0 || uColorOverLifeCount > 0) {
         // Use the particle's actual max lifetime, not the legacy fade floor.
         float age = clamp(1.0 - aVelLife.w / aMaxLife.x, 0.0, 1.0);
         float sizeFactor = sampleLifetimeCurve(age, uSizeOverLifeCount, uSizeOverLife);
@@ -61,6 +80,8 @@ void main() {
         // The shared fragment paths retain their existing life/depth fades,
         // shading, thermal colour and blend functions.
         vColor.a *= alphaFactor;
+        // Keep birth tint/thermal inputs unchanged; multiply final shaded RGB in the FS.
+        vColorFactor = sampleColorCurve(age);
     }
     vec3 right = vec3(uInvView[0].xyz);
     vec3 up = vec3(uInvView[1].xyz);

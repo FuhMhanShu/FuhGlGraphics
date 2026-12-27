@@ -183,6 +183,26 @@ int main() {
     CHECK(emitter.system.aliveCount() == liveBefore && emitter.system.time() == timeBefore);
     CHECK(fuhgl::gl::lastError() == fuhgl::gl::Error::NoError);
 
+    // Deferred RGB after shading: all particles are additive here. Black
+    // produces the same RGB as no particles, while a nonconstant curve
+    // changes real output. Alpha of the post-processed target is immaterial.
+    visual = cfg;
+    CHECK(visual.colorOverLife.setKeys({{0.f, {0.f, 0.f, 0.f}}, {1.f, {0.f, 0.f, 0.f}}}));
+    emitter.system.setEmitter(visual);
+    const auto black = renderFrame(true);
+    bool sameRgb = true;
+    for (std::size_t i = 0; i < black.size(); i += 4)
+        sameRgb &= black[i] == without[i] && black[i+1] == without[i+1] && black[i+2] == without[i+2];
+    CHECK(sameRgb);
+    CHECK(visual.colorOverLife.setKeys({{0.f, {0.f, 1.f, 1.f}}, {1.f, {1.f, 0.f, 1.f}}}));
+    emitter.system.setEmitter(visual);
+    const auto colored = renderFrame(true);
+    CHECK(colored != with && colored != without);
+    emitter.system.setEmitter(cfg);
+    CHECK(renderFrame(true) == with);
+    CHECK(emitter.system.aliveCount() == liveBefore && emitter.system.time() == timeBefore);
+    CHECK(fuhgl::gl::lastError() == fuhgl::gl::Error::NoError);
+
     // phase 17: the particle field is reproducible — a fresh system with the same emitter and
     // the same steps renders the identical frame (the GPU emit used to mix the invocation index
     // into the seed, and invocation -> slot assignment via atomicAdd varies run to run)

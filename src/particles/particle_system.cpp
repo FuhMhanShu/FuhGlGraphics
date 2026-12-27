@@ -432,6 +432,17 @@ void ParticleSystem::setBillboardUniforms(const fuhgl::Camera& camera, float asp
     };
     uploadCurve(emitter_.sizeOverLife, "uSizeOverLifeCount", "uSizeOverLife");
     uploadCurve(emitter_.alphaOverLife, "uAlphaOverLifeCount", "uAlphaOverLife");
+    // RGB is sampled at the same individual age but applied after shading.
+    // Upload zero count too: recycled systems must never inherit earlier RGB keys.
+    const auto& colorCurve = emitter_.colorOverLife;
+    p.setUniform("uColorOverLifeCount", static_cast<int>(colorCurve.size()));
+    for (std::size_t i = 0; i < colorCurve.size(); ++i) {
+        char name[32];
+        std::snprintf(name, sizeof(name), "uColorOverLife[%u]", static_cast<unsigned>(i));
+        const auto& key = colorCurve.keys()[i];
+        p.setUniform(p.uniformLocation(name),
+                     fuhgl::math::Vec4(key.progress, key.factor.x, key.factor.y, key.factor.z));
+    }
     // G44 blackbody coloring (LUT computed once per process from the Planck integral)
     p.setUniform("uTemperature", emitter_.temperature);
     if (emitter_.temperature > 0.f) {

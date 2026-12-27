@@ -1,6 +1,7 @@
 #version 330 core
 in vec2 vUV;
 in vec4 vColor;
+flat in vec3 vColorFactor;
 in float vLifeFrac;
 in float vSeed;
 #ifndef FUH_PARTICLE_FORWARD
@@ -151,6 +152,7 @@ void main() {
             col = mix(col, vec3(1.0, 0.92, 0.70), smoothstep(0.62, 0.92, heat));
             col *= mix(vec3(1.0), vColor.rgb, 0.4);   // emitter tint
         }
+        col *= vColorFactor;
         float a = shape * vColor.a * lifeFade * depthFade;
         if (a <= 0.001) discard;
         if (uBlendMode == 0) FragColor = vec4(col * a, a); // premultiplied additive
@@ -160,6 +162,7 @@ void main() {
     if (uVolume > 0.0) {
         lifeFade = smoothstep(0.0, 0.35, vLifeFrac) * smoothstep(1.0, 0.95, vLifeFrac); // there at once, dissolves slowly
         vec4 cloud = smallCloud(1.0 - vLifeFrac);
+        cloud.rgb *= vColorFactor;
         float a = cloud.a * vColor.a * lifeFade * depthFade;
         if (a <= 0.001) discard;
         if (uBlendMode == 0) FragColor = vec4(cloud.rgb * a, a);
@@ -173,6 +176,7 @@ void main() {
         float flick = 0.75 + 0.25 * sin(uTime * 23.0 + vSeed * 0.37);
         baseCol = blackbody(T) * max(max(vColor.r, vColor.g), vColor.b) * flick;
     }
+    baseCol *= vColorFactor;
     if (uStreak > 0.0) {
         // streak: soft across, fading toward both ends (motion blur)
         float across = 1.0 - abs(vUV.x);

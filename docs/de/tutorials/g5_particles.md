@@ -230,6 +230,47 @@ bleibt unverändert. Beide Pfade ergeben hier pixelidentische Aufnahmen.
 | GL 4.5 / GPU | ![GPU: halbe Deckkraft](../../images/g5_alpha_curve_gpu.png) | ![GPU: volle Deckkraft](../../images/g5_alpha_full_gpu.png) |
 | GL 3.3 / CPU | ![CPU: halbe Deckkraft](../../images/g5_alpha_curve_cpu.png) | ![CPU: volle Deckkraft](../../images/g5_alpha_full_cpu.png) |
 
+## RGB-Farbkurve über das Partikelalter
+
+Die optionale `EmitterConfig::colorOverLife`-Kurve multipliziert die
+fertig berechnete Partikelfarbe kanalweise mit [Rot, Grün, Blau].
+Die Kurve wird für jedes einzelne Partikel anhand seines normierten
+Alters (0 bei Geburt, 1 am Lebensende) linear interpoliert.
+Sie ist unabhängig von Größen- und Deckkraftkurve.
+
+```cpp
+// Weißer Geburtsfarbton: die Multiplikatoren färben ihn über die Zeit.
+cfg.color = {1.f, 1.f, 1.f};
+const bool valid = cfg.colorOverLife.setKeys({
+    {0.f,  {1.f, 0.25f, 0.f}},
+    {0.5f, {0.2f, 0.7f, 1.f}},
+    {1.f,  {0.2f, 0.2f, 0.2f}}
+});
+if (valid) system.setEmitter(cfg);
+```
+
+Zulässig sind 2 bis 16 Schlüssel mit strikt steigender Zeit, festen
+Endpunkten 0 und 1 und endlichen RGB-Faktoren zwischen 0 und 1.
+Eine leere Kurve bedeutet neutral (1, 1, 1). Eine ungültige Ersetzung
+lässt die bisherige Kurve unverändert. Die Faktoren können die
+berechnete Farbe nur abschwächen, nicht verstärken. Schwarz addiert
+kein RGB-Licht; bei Alpha-Mischung kann Schwarz dagegen den Hintergrund
+abdunkeln. Zum Ausblenden dient die unabhängige Deckkraftkurve.
+
+Die Multiplikation geschieht nach der bisherigen Farbberechnung,
+auch bei Flammen, glühenden Wolken und thermischen Funken, aber vor
+der Mischung mit der Szene. Farbtemperatur, Deckkraft, Größe,
+Lebensdauer und Simulation bleiben unverändert. `setEmitter`
+aktualisiert auch bereits lebende Partikel; `reset` übernimmt die
+neue Kurve. Forward/Deferred und CPU/GPU nutzen denselben Shader
+ohne zusätzliche Instanzpuffer.
+
+Unit-Tests prüfen die Validierung, Interpolation und unveränderte
+Simulation. Die Forward- und Deferred-Smokes vergleichen echte
+Framebuffer bei gleichem Alter, unter anderem sieben
+Darstellungsvarianten, unabhängige RGB-/Alpha-Wirkung und Replay.
+Die Originalaufnahmen werden nach erfolgreichem CI-Lauf ergänzt.
+
 ## Demo + Ergebnis
 
 `examples/particles_screenshot` baut eine Campfire-Szene (Holzscheite, Sonne, Sky-Cubemap,

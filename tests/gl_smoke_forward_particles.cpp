@@ -264,6 +264,22 @@ int main() {
     };
     const auto earlyFull = drawAge();
     CHECK(changedPixels(background, earlyFull) > 0);
+    // A real age-dependent RGB curve suppresses only red in the early
+    // window, then returns to white; it neither changes alpha nor live slots.
+    const auto rgbAgeKeys = {particles::ParticleColorCurveKey{0.f, {0.f, 1.f, 1.f}},
+        particles::ParticleColorCurveKey{0.16f, {0.f, 1.f, 1.f}},
+        particles::ParticleColorCurveKey{0.25f, {1.f, 1.f, 1.f}},
+        particles::ParticleColorCurveKey{1.f, {1.f, 1.f, 1.f}}};
+    CHECK(aged.colorOverLife.setKeys(rgbAgeKeys));
+    ageSystem.setEmitter(aged);
+    const auto earlyTint = drawAge();
+    CHECK(changedPixels(earlyFull, earlyTint) > 0);
+    bool earlyChannelsUnchanged = true;
+    for (std::size_t i = 0; i < earlyTint.size(); i += 4)
+        earlyChannelsUnchanged &= earlyTint[i] <= earlyFull[i] &&
+            earlyTint[i+1] == earlyFull[i+1] && earlyTint[i+2] == earlyFull[i+2] &&
+            earlyTint[i+3] == earlyFull[i+3];
+    CHECK(earlyChannelsUnchanged && ageSystem.aliveCount() == 1);
     // Same early age window: a curve can suppress alpha without changing any slot.
     CHECK(aged.alphaOverLife.setKeys({{0.f, 0.f}, {0.16f, 0.f}, {0.25f, 1.f}, {1.f, 1.f}}));
     ageSystem.setEmitter(aged);
@@ -285,6 +301,9 @@ int main() {
     auto lateFull = drawAge();
     CHECK(changedPixels(background, lateFull) > 100);
     CHECK(changedPixels(lateCurve, lateFull) == 0);
+    CHECK(aged.colorOverLife.setKeys({}));
+    ageSystem.setEmitter(aged);
+    CHECK(drawAge() == lateFull); // the RGB curve has already reached white
     CHECK(aged.sizeOverLife.setKeys({{0.f, 0.f}, {1.f, 1.f}}));
     const auto ageTime = ageSystem.time();
     ageSystem.setEmitter(aged);
@@ -324,15 +343,15 @@ int main() {
             CHECK(fuhglgraphics::screenshot::writePng(screenshot, picture.data(), W, H));
         }
     };
-    for (int mode = 0; mode < 6; ++mode) {
+    for (int mode = 0; mode < 7; ++mode) {
         // 0 additive, 1 alpha smoke, 2 streak, 3 flame, 4 heated cloud,
-        // 5 blackbody-coloured ember. All share the same live particle.
+        // 5 blackbody-coloured ember, 6 thermal flame. All share the same live particle.
         aged.blend = (mode == 1 || mode == 4) ? particles::BlendMode::Alpha : particles::BlendMode::Additive;
         aged.streak = mode == 2 ? 0.25f : 0.f;
-        aged.flame = mode == 3;
+        aged.flame = mode == 3 || mode == 6;
         aged.volume = mode == 4 ? 5.f : 0.f;
         aged.heat = mode == 4 ? 1.f : 0.f;
-        aged.temperature = mode == 5 ? 2600.f : 0.f;
+        aged.temperature = (mode == 5 || mode == 6) ? 2600.f : 0.f;
         CHECK(aged.alphaOverLife.setKeys({}));
         ageSystem.setEmitter(aged);
         auto fullAlpha = drawAge();
@@ -350,6 +369,38 @@ int main() {
         ageSystem.setEmitter(aged);
         CHECK(changedPixels(fullAlpha, drawAge()) == 0);
         CHECK(ageSystem.time() == ageTime && ageSystem.aliveCount() == 1);
+        // Suppress red after legacy shading (including independently heated
+        // clouds and blackbody) and preserve green, blue and attachment alpha.
+        CHECK(aged.colorOverLife.setKeys({{0.f, {0.f, 1.f, 1.f}}, {1.f, {0.f, 1.f, 1.f}}}));
+        ageSystem.setEmitter(aged);
+        const auto tinted = drawAge();
+        bool otherChannelsUnchanged = true;
+        std::size_t reducedRed = 0;
+        for (std::size_t i = 0; i < tinted.size(); i += 4) {
+            otherChannelsUnchanged &= tinted[i] <= fullAlpha[i] &&
+                tinted[i+1] == fullAlpha[i+1] && tinted[i+2] == fullAlpha[i+2] &&
+                tinted[i+3] == fullAlpha[i+3];
+            if (tinted[i] < fullAlpha[i]) ++reducedRed;
+        }
+        CHECK(otherChannelsUnchanged && reducedRed > 0);
+        if (mode == 0) {
+            capture("FUHGL_PARTICLE_COLOR_FULL_SCREENSHOT", fullAlpha);
+            capture("FUHGL_PARTICLE_COLOR_SCREENSHOT", tinted);
+        }
+        // Black is not transparent for alpha blending. Additive black adds no RGB.
+        CHECK(aged.colorOverLife.setKeys({{0.f, {0.f, 0.f, 0.f}}, {1.f, {0.f, 0.f, 0.f}}}));
+        ageSystem.setEmitter(aged);
+        const auto black = drawAge();
+        CHECK(aged.blend == particles::BlendMode::Alpha ?
+              changedPixels(background, black) > 0 : changedPixels(background, black) == 0);
+        CHECK(aged.alphaOverLife.setKeys({{0.f, 0.f}, {1.f, 0.f}}));
+        ageSystem.setEmitter(aged);
+        CHECK(changedPixels(background, drawAge()) == 0);
+        CHECK(aged.alphaOverLife.setKeys({}));
+        CHECK(aged.colorOverLife.setKeys({}));
+        ageSystem.setEmitter(aged);
+        CHECK(drawAge() == fullAlpha);
+        CHECK(ageSystem.time() == ageTime && ageSystem.aliveCount() == 1);
         if (mode == 0) {
             capture("FUHGL_PARTICLE_ALPHA_FULL_SCREENSHOT", fullAlpha);
             capture("FUHGL_PARTICLE_ALPHA_SCREENSHOT", halfAlpha);
@@ -358,10 +409,11 @@ int main() {
     // Leave a non-default alpha curve installed before returning this system
     // to the pool. Reset must discard that curve without changing resources.
     CHECK(aged.alphaOverLife.setKeys({{0.f, 0.f}, {1.f, 0.f}}));
+    CHECK(aged.colorOverLife.setKeys(rgbAgeKeys));
     ageSystem.setEmitter(aged);
     CHECK(ageSystem.reset(fire)); // pooled systems do not retain the old curves
     CHECK(ageSystem.emitter().sizeOverLife.size() == 0 && ageSystem.emitter().alphaOverLife.size() == 0 &&
-          ageSystem.aliveCount() == 0);
+          ageSystem.emitter().colorOverLife.size() == 0 && ageSystem.aliveCount() == 0);
     CHECK(changedPixels(background, drawAge()) == 0);
     std::fprintf(stderr, "forward size over life: %zu / %zu pixels (curve / full)\n",
                  smallerPixels, changedPixels(background, lateCurve));
@@ -371,7 +423,9 @@ int main() {
     auto replayAlpha = aged;
     replayAlpha.rate = 10.f;
     replayAlpha.temperature = 0.f;
+    replayAlpha.flame = false;
     CHECK(replayAlpha.alphaOverLife.setKeys({{0.f, 0.f}, {0.5f, 1.f}, {1.f, 0.f}}));
+    CHECK(replayAlpha.colorOverLife.setKeys({{0.f, {1.f, 0.f, 1.f}}, {1.f, {0.f, 1.f, 1.f}}}));
     const auto replaySingle = [&] {
         CHECK(ageSystem.reset(replayAlpha));
         ageSystem.update(0.1f);

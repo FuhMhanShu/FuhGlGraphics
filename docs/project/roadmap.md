@@ -55,6 +55,8 @@ For M7/VFX-C, the G5 particle billboard now supports an optional bounded
 [size-over-lifetime curve](../en/tutorials/g5_particles.md#size-over-particle-lifetime);
 an independent [opacity curve](../en/tutorials/g5_particles.md#opacity-over-particle-lifetime)
 uses the same sampler and leaves the existing blends/fades intact.
+An independent [RGB color curve](../en/tutorials/g5_particles.md#rgb-color-over-particle-lifetime)
+multiplies the shaded color per channel, with the same bounded age keys.
 Recipe storage and authoring are Engine responsibilities.
 
 ## Complementary web-platform track (planned, 2026-12-15)

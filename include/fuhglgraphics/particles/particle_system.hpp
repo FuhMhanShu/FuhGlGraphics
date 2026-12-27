@@ -95,6 +95,66 @@ private:
     std::size_t count_ = 0;
 };
 
+/// One RGB multiplier at a normalized particle age. Channels are linear factors,
+/// not replacement colors or alpha values.
+struct ParticleColorCurveKey {
+    float progress = 0.f;
+    fuhgl::math::Vec3 factor{1.f};
+};
+
+/// @brief Bounded piecewise-linear RGB envelope, independent of size and opacity.
+/// The neutral empty curve is white (1,1,1). A black factor does not remove alpha.
+/// Like ParticleLifetimeCurve, validation is atomic and storage is allocation-free.
+class ParticleColorCurve {
+public:
+    static constexpr std::size_t maxKeys = ParticleLifetimeCurve::maxKeys;
+
+    bool setKeys(const ParticleColorCurveKey* keys, std::size_t count) noexcept {
+        if (count == 0) { count_ = 0; return true; }
+        if (!keys || count < 2 || count > maxKeys ||
+            keys[0].progress != 0.f || keys[count - 1].progress != 1.f) return false;
+        const auto normalized = [](float value) {
+            return std::isfinite(value) && value >= 0.f && value <= 1.f;
+        };
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& key = keys[i];
+            if (!normalized(key.progress) || !normalized(key.factor.x) ||
+                !normalized(key.factor.y) || !normalized(key.factor.z) ||
+                (i > 0 && key.progress <= keys[i - 1].progress)) return false;
+        }
+        // Validate every key before modifying the previous curve.
+        for (std::size_t i = 0; i < count; ++i) keys_[i] = keys[i];
+        count_ = count;
+        return true;
+    }
+    bool setKeys(std::initializer_list<ParticleColorCurveKey> keys) noexcept {
+        return setKeys(keys.begin(), keys.size());
+    }
+
+    std::size_t size() const noexcept { return count_; }
+    const std::array<ParticleColorCurveKey, maxKeys>& keys() const noexcept { return keys_; }
+
+    /// CPU reference matching the billboard's channel-wise linear interpolation.
+    fuhgl::math::Vec3 sample(float progress) const noexcept {
+        if (count_ == 0 || !std::isfinite(progress)) return fuhgl::math::Vec3(1.f);
+        if (progress <= 0.f) return keys_[0].factor;
+        if (progress >= 1.f) return keys_[count_ - 1].factor;
+        for (std::size_t i = 1; i < count_; ++i) {
+            const auto& next = keys_[i];
+            if (progress <= next.progress) {
+                const auto& previous = keys_[i - 1];
+                const float weight = (progress - previous.progress) / (next.progress - previous.progress);
+                return previous.factor + (next.factor - previous.factor) * weight;
+            }
+        }
+        return keys_[count_ - 1].factor;
+    }
+
+private:
+    std::array<ParticleColorCurveKey, maxKeys> keys_{};
+    std::size_t count_ = 0;
+};
+
 /// @brief Emitter parameters (all in world units / seconds).
 struct EmitterConfig {
     fuhgl::math::Vec3 position{0.f, 1.f, 0.f};   ///< emitter origin
@@ -139,6 +199,9 @@ struct EmitterConfig {
                                            ///< Applies on top of existing life/depth/distance fades
                                            ///< in additive and alpha passes, including flames and clouds.
                                            ///< Empty is 1; zero hides without changing simulation.
+    ParticleColorCurve colorOverLife{}; ///< optional RGB multiplier after legacy billboard shading
+                                        ///< (including thermal and cloud light), before blending.
+                                        ///< Empty is white, independent of birth color and alpha.
 };
 
 /// Maximum supported slots per system (64 MiB of particle attributes).
