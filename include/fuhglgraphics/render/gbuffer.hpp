@@ -37,7 +37,7 @@ inline std::uint32_t unpackMaterialId(const unsigned char rgba[4]) {
 
 /// @brief Clamps a render scale into the supported range [0.25, 1].
 inline float clampedRenderScale(float scale) {
-    return scale < 0.25f ? 0.25f : (scale > 1.f ? 1.f : scale);
+    return scale < 0.25f ? 0.25f : (scale > 2.f ? 2.f : scale); // above 1: more pixels than shown (supersampling)
 }
 
 /// @brief Internal (pre-upscale) render resolution for an output size and render scale.
