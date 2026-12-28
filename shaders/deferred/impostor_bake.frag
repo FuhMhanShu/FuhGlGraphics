@@ -7,6 +7,7 @@ uniform int uUseTex;
 uniform sampler2D uMatTex;
 uniform vec3 uViewDir; // from the object toward the bake camera
 uniform float uDepthRange; // ortho depth range (4 r): gl_FragCoord.z * range = distance from the camera
+#include "leaf_card.glsl"
 layout(location = 0) out vec4 oAlbedo;
 layout(location = 1) out vec4 oNormal;
 void main() {
@@ -16,6 +17,11 @@ void main() {
         vec4 t = texture(uMatTex, vUV);
         albedo *= t.rgb;
         if (t.a < 0.5) discard;
+    }
+    if (uUseTex == 0 && isLeafCard(vUV)) {
+        float leaf;
+        if (!leafCardCovers(vUV, 0.0, leaf)) discard;
+        albedo *= leaf;
     }
     vec3 n = normalize(vNormal);
     oAlbedo = vec4(albedo, a);          // premultiplied by coverage (a = 1 where covered)

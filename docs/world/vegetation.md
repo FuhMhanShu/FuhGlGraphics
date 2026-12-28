@@ -188,3 +188,24 @@ Tests: `fuhglgraphics_tests` (`test_vegetation_wind.cpp`: offset rules, gusts, f
 selection) and `fuhglgraphics_gl_smoke_vegetation` (grass sways / stays still when off or
 without wind, impostor bake, CPU = GPU split, impostors resemble the far trees, near trees
 unchanged, off equals plain, toggles).
+
+## Leaf cards and smooth limbs
+
+A crown of single leaves costs thousands of triangles; a few enlarged ones look like torn paper.
+`procedural/foliage.hpp` fills a crown with **leaf cards** instead: `appendLeafTufts()` puts a few crossed quads
+at each `LeafTuft`, and the shader cuts a dozen leaves (`LeafCardKind::Broad`) or a fir twig (`Needles`) out of
+every quad.
+
+- No texture and no material: the cards are marked by their texture coordinate (`u` in [-20, -19] or [-24, -23]),
+  so they stay in one mesh and one draw call with the wood. Only `gbuffer.frag` and `impostor_bake.frag` know the
+  mark (`shaders/deferred/leaf_card.glsl`). The forward renderer shows plain quads: do not use cards there.
+- Far away a card becomes a closed outline, so nothing flickers. `thinLeafCards()` makes detail levels: fewer, larger cards.
+- The normal of a tuft is that of the crown, not of the quad: the crown is lit as one body.
+- Shadow maps do not cut the cards: shadows of crowns are closed.
+
+`VegetationParams::smoothLimbs` (`WorldGenParams::smoothLimbs`) builds every limb as one bent tube instead of a chain
+of cylinders. Its bark is marked the same way (`u` in [-28, -27]) and gets fissures in the shader.
+`WorldGenParams::coniferShare` mixes groups of spruces into a temperate wood. All three are off by default; then the
+world stays the same bit for bit.
+
+Tests: `test_procedural_vegetation.cpp` (`testLeafCards`, `testSmoothLimbs`).

@@ -526,6 +526,35 @@ int wrongWinding(const fuhgl::render::MeshData& m) {
     return bad;
 }
 
+void testHouseVariety() {
+    procedural::HalfTimberedParams p;
+    p.floors = 2;
+    p.crooked = 0.f;
+    p.seed = 5;
+    const auto plain = procedural::buildHalfTimberedHouse(p);
+    CHECK(plain.boards.vertexCount() == 0u);
+    p.boardsFrom = 1; // the upper storey and the gables
+    const auto boarded = procedural::buildHalfTimberedHouse(p);
+    CHECK(boarded.boards.vertexCount() > 0u);
+    CHECK(boarded.details.indices.size() < plain.details.indices.size()); // hidden beams are not built
+    p.boardsFrom = 1000;
+    p.stoneFloors = 2;
+    CHECK(procedural::buildHalfTimberedHouse(p).stone.vertexCount() > plain.stone.vertexCount());
+    p.stoneFloors = 0;
+    p.halfHip = 0.4f;
+    p.roofMaterial = procedural::RoofMaterial::Thatch;
+    const auto hipped = procedural::buildHalfTimberedHouse(p);
+    CHECK_NEAR(hipped.ridgeHeight, plain.ridgeHeight, 1e-4f);
+    const auto ridgeEnd = [](const procedural::HalfTimberedMesh& house) { // how far the highest line of the roof reaches
+        float top = -1e30f, reach = 0.f;
+        for (std::size_t v = 0; v < house.roof.vertices.size(); v += 11) top = std::max(top, house.roof.vertices[v + 1]);
+        for (std::size_t v = 0; v < house.roof.vertices.size(); v += 11)
+            if (house.roof.vertices[v + 1] > top - 0.02f) reach = std::max(reach, house.roof.vertices[v + 2]);
+        return reach;
+    };
+    CHECK(ridgeEnd(hipped) < ridgeEnd(plain) - 0.5f);
+}
+
 void testHalfTimberedHouse() {
     procedural::HalfTimberedParams p;
     p.width = 8.f;
@@ -598,4 +627,5 @@ void runGeoFeaturesTests() {
     testPavedFixedRoad();
     testFootprintBuilding();
     testHalfTimberedHouse();
+    testHouseVariety();
 }

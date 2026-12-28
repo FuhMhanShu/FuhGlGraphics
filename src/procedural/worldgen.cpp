@@ -1774,10 +1774,9 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                 const float areaM = footprintSignedArea(fp.ring) / (upm * upm);
                 const bool barn = areaM < 38.f || isType(*fp.src, {"garage", "garages", "shed", "carport", "hut", "greenhouse", "kiosk", "toilets", "service"});
                 const float roofRoll = brng.nextf();
-                const RoofMaterial covering = barn ? (roofRoll < 0.6f ? RoofMaterial::WoodShingles : RoofMaterial::Thatch)
-                                              : roofRoll < 0.8f ? RoofMaterial::ClayTiles
-                                              : roofRoll < 0.92f ? RoofMaterial::WoodShingles : RoofMaterial::Thatch;
-                PlacedMesh houses, masonry; // one draw per material and outline, not per house
+                // one draw per material and outline, not per house; [covering] and [facade]
+                std::map<int, fuhgl::render::MeshData> roofs, facades;
+                PlacedMesh houses;
                 for (std::size_t l = firstLot; l < endLot; ++l) {
                     const MedievalPlot& plot = lots[l].plot;
                     const fuhgl::math::Vec2 ax = plot.axis, az{-plot.axis.y, plot.axis.x};
@@ -1788,7 +1787,6 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     hp.seed = fp.seed + static_cast<std::uint32_t>(l - firstLot) * 7919u;
                     hp.barn = barn;
                     hp.crooked = 1.4f;
-                    hp.roofMaterial = covering;
                     const fuhgl::math::Vec2 out[4] = {ax, {-ax.x, -ax.y}, az, {-az.x, -az.y}};
                     float bestFront = -1e30f;
                     for (int side = 0; side < 4; ++side) {
@@ -1824,7 +1822,23 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                     hp.floorHeight = 2.6f + 0.35f * brng.nextf();
                     hp.roofPitchDeg = (barn ? 42.f : 49.f) + 8.f * brng.nextf();
                     hp.jetty = 0.18f + 0.2f * brng.nextf();
+                    // Every house its own: thatch on free-standing houses (a town fears the fire), tiles and shingles
+                    // in the rows; bare frames, boarded storeys or gables, now and then a house of stone.
+                    const bool row = hp.party[0] || hp.party[1] || hp.party[2] || hp.party[3];
+                    const float cover = l == firstLot ? roofRoll : brng.nextf(), skin = brng.nextf();
+                    const float thatch = barn ? 0.5f : row ? 0.06f : large ? 0.3f : 0.6f, shingles = barn ? 1.f : thatch + (row ? 0.3f : 0.22f);
+                    hp.roofMaterial = cover < thatch ? RoofMaterial::Thatch : cover < shingles ? RoofMaterial::WoodShingles : RoofMaterial::ClayTiles;
                     hp.stoneGround = brng.nextf() < 0.3f;
+                    if (!barn) {
+                        if (skin < 0.14f) hp.stoneFloors = hp.floors, hp.jetty = 0.f, hp.boardsFrom = hp.floors;
+                        else if (skin < 0.36f) hp.boardsFrom = hp.floors > 1 ? 1 : 0;
+                        else if (skin < 0.56f) hp.boardsFrom = hp.floors;
+                        if (hp.roofMaterial == RoofMaterial::Thatch) hp.roofPitchDeg = 50.f + 5.f * brng.nextf(), hp.halfHip = 0.35f + 0.2f * brng.nextf();
+                        else if (brng.nextf() < 0.25f) hp.halfHip = 0.25f + 0.15f * brng.nextf();
+                    }
+                    static const fuhgl::math::Vec3 cladding[5] = { // fresh, weathered grey, tarred, ochre, reddish
+                        {0.78f, 0.62f, 0.46f}, {0.66f, 0.64f, 0.60f}, {0.40f, 0.33f, 0.28f}, {0.86f, 0.68f, 0.42f}, {0.72f, 0.44f, 0.34f}};
+                    hp.boardTint = cladding[brng.next() % 5u];
                     // lime-washed panels, mostly white, some ochre, rose or grey
                     static const fuhgl::math::Vec3 lime[8] = {
                         {0.97f, 0.95f, 0.89f}, {0.96f, 0.93f, 0.85f}, {0.98f, 0.96f, 0.92f}, {0.95f, 0.91f, 0.80f},
@@ -1833,7 +1847,10 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                         {0.23f, 0.14f, 0.085f}, {0.18f, 0.11f, 0.07f}, {0.29f, 0.17f, 0.10f}, {0.25f, 0.18f, 0.13f}};
                     hp.wallTint = barn ? fuhgl::math::Vec3{0.62f, 0.50f, 0.40f} : lime[brng.next() % 8u];
                     hp.timberColor = wood[brng.next() % 4u];
-                    hp.roofTint = fuhgl::math::Vec3{0.86f, 0.84f, 0.80f} * (0.82f + 0.3f * brng.nextf());
+                    static const fuhgl::math::Vec3 tiles[4] = { // red, brown, dark with age, mossy
+                        {0.84f, 0.86f, 0.82f}, {0.70f, 0.84f, 0.80f}, {0.58f, 0.72f, 0.74f}, {0.64f, 0.88f, 0.70f}};
+                    hp.roofTint = (hp.roofMaterial == RoofMaterial::ClayTiles ? tiles[brng.next() % 4u] : fuhgl::math::Vec3{0.92f, 0.89f, 0.84f}) *
+                                  (0.82f + 0.3f * brng.nextf());
                     HalfTimberedMesh hm = buildHalfTimberedHouse(hp);
                     const fuhgl::math::Vec2 off = plot.center - c * (1.f / upm);
                     const auto append = [&](fuhgl::render::MeshData& dst, fuhgl::render::MeshData& src) {
@@ -1846,22 +1863,34 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
                             }
                         appendMeshData(dst, src);
                     };
-                    append(houses.mesh, hm.walls);
-                    append(houses.roofMesh, hm.roof);
+                    append(facades[static_cast<int>(barn ? FacadeMaterial::Wood : FacadeMaterial::Plaster)], hm.walls);
+                    if (hm.boards.vertexCount() > 0) append(facades[static_cast<int>(FacadeMaterial::Wood)], hm.boards);
+                    append(roofs[static_cast<int>(hp.roofMaterial)], hm.roof);
                     append(houses.detailMesh, hm.details);
                     append(houses.glassMesh, hm.glass);
-                    append(masonry.mesh, hm.stone);
+                    append(facades[static_cast<int>(FacadeMaterial::Stone)], hm.stone);
                 }
                 firstLot = endLot;
-                if (houses.mesh.vertexCount() == 0) continue;
+                if (facades.empty()) continue;
+                // Each placed mesh holds one facade and one covering; the first also the beams and panes.
                 houses.roofType = static_cast<int>(RoofType::Gable);
-                houses.facade = static_cast<int>(barn ? FacadeMaterial::Wood : FacadeMaterial::Plaster);
-                houses.roofMaterial = static_cast<int>(covering);
-                masonry.facade = static_cast<int>(FacadeMaterial::Stone);
-                for (PlacedMesh* pm : {&houses, &masonry}) {
-                    pm->position = {c.x, y0, c.y};
-                    pm->scale = upm;
-                    w.buildings.push_back(std::move(*pm));
+                for (bool first = true; !facades.empty() || !roofs.empty(); first = false) {
+                    PlacedMesh part = first ? std::move(houses) : PlacedMesh{};
+                    part.roofType = static_cast<int>(RoofType::Gable);
+                    const int main = static_cast<int>(barn ? FacadeMaterial::Wood : FacadeMaterial::Plaster);
+                    if (const auto wall = first && facades.count(main) ? facades.find(main) : facades.begin(); wall != facades.end()) {
+                        part.facade = wall->first;
+                        part.mesh = std::move(wall->second);
+                        facades.erase(wall);
+                    }
+                    if (const auto roof = roofs.begin(); roof != roofs.end()) {
+                        part.roofMaterial = roof->first;
+                        part.roofMesh = std::move(roof->second);
+                        roofs.erase(roof);
+                    }
+                    part.position = {c.x, y0, c.y};
+                    part.scale = upm;
+                    w.buildings.push_back(std::move(part));
                 }
             }
             geoFootprints.clear();
@@ -2160,6 +2189,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
         auto it = protoOf.find(key);
         if (it == protoOf.end()) {
             w.vegetationPrototypes.emplace_back(); // filled by the job
+            w.vegetationNeedles.push_back(deriveGrowthForm(vp.eco, vp.habit).leaf == LeafMorphology::Needle);
             vegJobs.push_back({vp, nullptr, w.vegetationPrototypes.size() - 1});
             it = protoOf.emplace(key, std::make_pair(static_cast<int>(w.vegetationPrototypes.size()) - 1,
                                                      std::max(vp.scale, 1e-3f))).first;
@@ -2183,8 +2213,12 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
             EcoEnvironment eco = ecoAt(s.x, s.y);
             eco.standDensity = std::min(1.f, std::max(0.f, (nb - 1) / 6.f));
             eco.seed = treeSeed;
+            // whole groups of spruces, not single ones between oaks: a slow noise decides with the dice
+            const bool conifer = p.coniferShare > 0.f && 0.65f * noise.value2(s.x * 0.021f + 41.7f, s.y * 0.021f + 8.3f) +
+                                 0.35f * static_cast<float>((treeSeed >> 7) & 1023u) / 1023.f < p.coniferShare * 0.5f + 0.25f;
+            if (conifer) eco.temperature = std::min(eco.temperature, 0.24f);
             VegetationParams vp = VegetationGenerator::randomParams(eco, eco.seed, PlantHabit::Tree);
-            vp.scale = 0.6f + 0.5f * local.nextf();
+            vp.scale = (0.6f + 0.5f * local.nextf()) * (conifer ? 1.8f : 1.f);
             // world-scale trees: fewer attractors/nodes keep the mesh budget sane
             vp.sca.attractors = 600 + static_cast<int>(local.nextf() * 300.f);
             vp.sca.maxNodes = 1200;
@@ -2225,6 +2259,7 @@ void generateLandscape(const WorldGenParams& p, GeneratedWorld& w, StageRunner& 
     {
         // phase 11b: generate the collected vegetation meshes in parallel
         std::vector<fuhgl::render::MeshData> meshes(vegJobs.size());
+        for (auto& job : vegJobs) job.vp.smoothLimbs = p.smoothLimbs;
         std::atomic<std::size_t> next{0};
         auto work = [&]() {
             for (std::size_t j = next++; j < vegJobs.size(); j = next++) {

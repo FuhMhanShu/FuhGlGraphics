@@ -145,6 +145,9 @@ struct WorldGenParams {
     /// memory and generation time, and instanceable. PlacedMesh::prototype indexes
     /// GeneratedWorld::vegetationPrototypes; use GeneratedWorld::meshOf().
     int vegetationVariants = 0;
+    /// @brief Share of the trees that are conifers whatever the climate maps say (0 = the climate decides alone).
+    float coniferShare = 0.f;
+    bool smoothLimbs = false;           ///< see VegetationParams::smoothLimbs
     /// C5: city house pools (0 = every house is a unique mesh, the default; hashes unchanged).
     /// > 0: city houses with the same quantized (style, floors, footprint, climate/wealth bucket)
     /// share one mesh set across up to `cityHouseVariants` seed variants — a fraction of the
@@ -390,6 +393,7 @@ struct GeneratedWorld {
     std::vector<PlacedMesh> trees;         ///< landscape: G37 vegetation trees (branches+leaves merged; species/crown from the site environment)
     std::vector<PlacedMesh> bushes;        ///< G37 multi-stem shrubs (landscape: grassland, forest edges, understory, road rims; city: parks)
     std::vector<fuhgl::render::MeshData> vegetationPrototypes; ///< C3b shared tree/bush meshes (WorldGenParams::vegetationVariants)
+    std::vector<std::uint8_t> vegetationNeedles; ///< per prototype: 1 = bears needles
     /// @brief The local-space mesh of a placed mesh (its own, or its shared prototype).
     const fuhgl::render::MeshData& meshOf(const PlacedMesh& pm) const {
         return pm.prototype >= 0 && pm.prototype < static_cast<int>(vegetationPrototypes.size())

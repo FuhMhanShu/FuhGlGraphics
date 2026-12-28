@@ -6,6 +6,7 @@
 
 #include "test_framework.hpp"
 
+#include <fuhglgraphics/procedural/foliage.hpp>
 #include <fuhglgraphics/procedural/grass.hpp>
 #include <fuhglgraphics/procedural/vegetation.hpp>
 #include <fuhglgraphics/procedural/worldgen.hpp>
@@ -475,9 +476,65 @@ void testGrass() {
     CHECK(!w.bushes.empty());
 }
 
+void testLeafCards() {
+    std::vector<LeafTuft> tufts(10);
+    for (std::size_t i = 0; i < tufts.size(); ++i) {
+        tufts[i].center = {static_cast<float>(i), 2.f, 0.f};
+        tufts[i].seed = static_cast<unsigned>(i) + 1u;
+    }
+    for (const auto kind : {LeafCardKind::Broad, LeafCardKind::Needles}) {
+        fuhgl::render::MeshData md;
+        md.vertices.assign(33, 0.f); // a triangle of wood before the cards
+        md.indices = {0, 1, 2};
+        appendLeafTufts(md, tufts, kind, 3);
+        CHECK(leafCardCount(md) == 30u);
+        CHECK(md.indices.size() == 3u + 30u * kLeafCardTriangles * 3u);
+        const auto far = thinLeafCards(md, 0.4f);
+        CHECK(leafCardCount(far) == 12u);
+        CHECK(far.vertexCount() == 3u + 12u * 8u);
+        for (const auto i : far.indices) CHECK(i < far.vertexCount());
+        // leaves with holes between them, nothing in the corners at the tip
+        const float base = kind == LeafCardKind::Broad ? -20.f : -24.f;
+        int covered = 0;
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x) covered += leafCardCovers(base + (static_cast<float>(x) + 0.5f) / 64.f, (static_cast<float>(y) + 0.5f) / 64.f);
+        CHECK(covered > 64 * 64 / 5);
+        CHECK(covered < 64 * 64 * 4 / 5);
+        CHECK(!leafCardCovers(base + 0.01f, 0.99f));
+        CHECK(!leafCardCovers(base + 0.99f, 0.99f));
+    }
+}
+
+void testSmoothLimbs() {
+    VegetationParams p;
+    p.eco.seed = 77;
+    const VegetationGenerator gen;
+    const auto plain = gen.generate(p);
+    p.smoothLimbs = true;
+    const auto smooth = gen.generate(p);
+    CHECK(!smooth.branches.indices.empty());
+    CHECK(smooth.branches.indices.size() < plain.branches.indices.size());
+    CHECK(smooth.leaves.vertices == plain.leaves.vertices); // only the wood changes
+    // seen from outside: the winding agrees with the normals
+    int inward = 0, faces = 0;
+    const auto& b = smooth.branches;
+    for (std::size_t i = 0; i + 2 < b.indices.size(); i += 3) {
+        const float* q[3] = {&b.vertices[b.indices[i] * 11], &b.vertices[b.indices[i + 1] * 11], &b.vertices[b.indices[i + 2] * 11]};
+        const Vec3 u{q[1][0] - q[0][0], q[1][1] - q[0][1], q[1][2] - q[0][2]}, v{q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]};
+        const Vec3 n = fuhgl::math::cross(u, v);
+        if (fuhgl::math::length(n) < 1e-9f) continue;
+        ++faces;
+        inward += n.x * q[0][3] + n.y * q[0][4] + n.z * q[0][5] < 0.f;
+    }
+    CHECK(faces > 100);
+    CHECK(inward * 50 < faces);
+}
+
 } // namespace
 
 void runProceduralVegetationTests() {
+    testLeafCards();
+    testSmoothLimbs();
     testClimateToGeometry();
     testSpaceColonizationCompetition();
     testPipeModel();

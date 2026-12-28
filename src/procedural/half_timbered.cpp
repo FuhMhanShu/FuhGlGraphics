@@ -117,7 +117,7 @@ struct Builder {
     const HalfTimberedParams& p;
     HalfTimberedMesh out;
     Dice dice;
-    Vec2 plaster, masonry, covering;
+    Vec2 plaster, masonry, covering, planks;
     Vec3 frameColor, shutterColor;
     bool shutters, flowers;
 
@@ -125,6 +125,7 @@ struct Builder {
         plaster = facadeTileMeters(p.barn ? FacadeMaterial::Wood : FacadeMaterial::Plaster);
         masonry = facadeTileMeters(FacadeMaterial::Stone);
         covering = roofTileMeters(p.roofMaterial);
+        planks = facadeTileMeters(FacadeMaterial::Wood);
         frameColor = {0.86f, 0.83f, 0.74f};
         static const Vec3 paint[4] = {{0.20f, 0.33f, 0.20f}, {0.42f, 0.13f, 0.09f}, {0.17f, 0.27f, 0.36f}, {0.34f, 0.21f, 0.11f}};
         shutterColor = paint[dice.next() % 4u];
@@ -321,12 +322,13 @@ HalfTimberedMesh buildHalfTimberedHouse(const HalfTimberedParams& p) {
     // --- storeys ---
     for (int f = 0; f < floors; ++f) {
         const float y0 = g0 + f * fh, y1 = y0 + fh;
-        const bool stone = f == 0 && p.stoneGround && !p.barn;
+        const bool stone = !p.barn && (f < p.stoneFloors || (f == 0 && p.stoneGround));
+        const bool boards = !p.barn && !stone && f >= p.boardsFrom;
         for (int side = 0; side < 4; ++side) {
             const Side s = sideOf(outline(f), side);
             const float L = s.length;
-            patch(stone ? out.stone : out.walls, s.at(0.f, y0), s.at(L, y0), s.at(L, y1), s.at(0.f, y1), s.n,
-                  stone ? stoneTint : p.wallTint, s.d, kUp, stone ? b.masonry : b.plaster);
+            patch(stone ? out.stone : boards ? out.boards : out.walls, s.at(0.f, y0), s.at(L, y0), s.at(L, y1), s.at(0.f, y1), s.n,
+                  stone ? stoneTint : boards ? p.boardTint : p.wallTint, s.d, kUp, stone ? b.masonry : boards ? b.planks : b.plaster);
             if (p.party[side]) continue;
             if (f > 0 && p.jetty > 0.02f && !p.barn) {
                 // underside of the jetty with the ends of the floor joists
@@ -347,7 +349,10 @@ HalfTimberedMesh buildHalfTimberedHouse(const HalfTimberedParams& p) {
                 if (doorBay >= 0) b.door(s, bay * (doorBay + 0.5f), y0);
                 continue;
             }
-            if (!stone) {
+            if (boards) { // the cladding hides the frame but for the corners
+                for (float u : {0.11f, L - 0.11f}) b.post(s, u, y0 + 0.1f, y1 - 0.1f, 0.22f);
+                b.rail(s, 0.f, L, y0 + 0.08f, 0.16f, 0.07f);
+            } else if (!stone) {
                 for (int k = 0; k <= bays; ++k) b.post(s, std::clamp(bay * k, 0.11f, L - 0.11f), y0 + 0.1f, y1 - 0.1f, k == 0 || k == bays ? 0.25f : 0.18f);
                 b.rail(s, 0.f, L, y0 + 0.11f, 0.24f, 0.09f);
             }
@@ -358,7 +363,7 @@ HalfTimberedMesh buildHalfTimberedHouse(const HalfTimberedParams& p) {
                 if (k == doorBay) { b.door(s, mid, y0 + 0.02f); continue; }
                 const bool corner = bays >= 3 && (k == 0 || k == bays - 1);
                 if (!corner && dice.chance(0.85f)) {
-                    if (!stone) {
+                    if (!stone && !boards) {
                         b.rail(s, l, r, sill - 0.14f, 0.13f, 0.05f);
                         if (dice.chance(0.45f)) { // St. Andrew's cross under the window
                             b.brace(s, l, y0 + 0.22f, r, sill - 0.2f);
@@ -368,7 +373,7 @@ HalfTimberedMesh buildHalfTimberedHouse(const HalfTimberedParams& p) {
                     b.window(s, mid, sill, w, h, bay > 1.6f);
                     continue;
                 }
-                if (stone) continue;
+                if (stone || boards) continue;
                 const float top = y1 - 0.2f, bottom = y0 + 0.2f;
                 if (corner) { // long foot brace leaning against the corner post
                     const bool first = k == 0;
@@ -390,52 +395,79 @@ HalfTimberedMesh buildHalfTimberedHouse(const HalfTimberedParams& p) {
     const float cosP = 1.f / dmath::sqrt(1.f + tanP * tanP), sinP = tanP * cosP;
     out.eaveHeight = eave;
     out.ridgeHeight = ridge;
-    const float thick = p.roofMaterial == RoofMaterial::Thatch ? 0.34f : 0.16f;
+    const float thick = p.roofMaterial == RoofMaterial::Thatch ? 0.42f : 0.16f;
+    const float hip = p.barn ? 0.f : std::clamp(p.halfHip, 0.f, 0.6f);
+    const float cut = ridge - rise * hip;                // where the small sloping roof begins
+    const float cutBack = hip * half * 0.8f;             // how far it leans back up to the ridge
     const float zp = o.zp + (p.party[2] ? 0.02f : 0.45f), zn = o.zn - (p.party[3] ? 0.02f : 0.45f);
     for (int side = 0; side < 2; ++side) {
         const float sign = side == 0 ? 1.f : -1.f, over = p.party[side] ? 0.05f : 0.5f;
         const float xe = xm + sign * (half + over), ye = eave - over * tanP;
-        const Vec3 n{sign * sinP, cosP, 0.f}, slope{-sign * cosP, sinP, 0.f}, lift = n * thick, along{0.f, 0.f, -sign};
+        const Vec3 n{sign * sinP, cosP, 0.f}, slope{-sign * cosP, sinP, 0.f}, lift = n * thick, along{0.f, 0.f, -sign}, crest = kUp * (thick / cosP); // both slopes meet above the ridge
         const Vec3 low0{xe, ye, sign > 0.f ? zp : zn}, low1{xe, ye, sign > 0.f ? zn : zp};
         const Vec3 high0{xm, ridge, low0.z}, high1{xm, ridge, low1.z};
-        patch(out.roof, low0 + lift, low1 + lift, high1 + lift, high0 + lift, n, p.roofTint, along, slope, b.covering);
-        patch(out.details, low1, low0, high0, high1, n * -1.f, p.timberColor * 0.8f, along, slope, kPlainTile);
+        if (hip > 0.f) {
+            // up to the cut the full length, above it the ridge ends earlier on the free gables
+            const float xc = xm + sign * half * hip;
+            const auto pull = [&](float z) { return z == zp ? (p.party[2] ? z : z - cutBack) : (p.party[3] ? z : z + cutBack); };
+            const Vec3 mid0{xc, cut, low0.z}, mid1{xc, cut, low1.z}, top0{xm, ridge, pull(low0.z)}, top1{xm, ridge, pull(low1.z)};
+            patch(out.roof, low0 + lift, low1 + lift, mid1 + lift, mid0 + lift, n, p.roofTint, along, slope, b.covering);
+            patch(out.roof, mid0 + lift, mid1 + lift, top1 + crest, top0 + crest, n, p.roofTint, along, slope, b.covering);
+            patch(out.details, low1, low0, mid0, mid1, n * -1.f, p.timberColor * 0.8f, along, slope, kPlainTile);
+        } else {
+            patch(out.roof, low0 + lift, low1 + lift, high1 + crest, high0 + crest, n, p.roofTint, along, slope, b.covering);
+            patch(out.details, low1, low0, high0, high1, n * -1.f, p.timberColor * 0.8f, along, slope, kPlainTile);
+        }
         // edge of the roof at the eaves, barge boards along the gables
         const Vec3 edge = p.roofMaterial == RoofMaterial::Thatch ? Vec3{0.50f, 0.40f, 0.22f} : p.timberColor * 1.1f;
         patch(out.details, low0, low1, low1 + lift, low0 + lift, {sign, 0.f, 0.f}, edge, along, kUp, kPlainTile);
         for (int end = 0; end < 2; ++end) {
             const Vec3 out3{0.f, 0.f, end == 0 ? 1.f : -1.f}, drop = n * -0.12f;
             const Vec3& low = (sign > 0.f) == (end == 0) ? low0 : low1;
-            const Vec3& high = (sign > 0.f) == (end == 0) ? high0 : high1;
+            const Vec3& peak = (sign > 0.f) == (end == 0) ? high0 : high1;
+            const Vec3 high = hip > 0.f && !p.party[2 + end] ? Vec3{xm + sign * half * hip, cut, peak.z} : peak;
             if (sign * out3.z > 0.f) patch(out.details, low + drop, low + lift, high + lift, high + drop, out3, edge, slope, n, kPlainTile);
             else patch(out.details, low + lift, low + drop, high + drop, high + lift, out3, edge, slope, n, kPlainTile);
         }
     }
     { // ridge tiles
-        const Side top{{xm, 0.f, zp + 0.03f}, {0.f, 0.f, -1.f}, {1.f, 0.f, 0.f}, zp - zn + 0.06f};
+        const float front = zp - (hip > 0.f && !p.party[2] ? cutBack : 0.f), rear = zn + (hip > 0.f && !p.party[3] ? cutBack : 0.f);
+        const Side top{{xm, 0.f, front + 0.03f}, {0.f, 0.f, -1.f}, {1.f, 0.f, 0.f}, front - rear + 0.06f};
         const Vec3 color = p.roofMaterial == RoofMaterial::ClayTiles ? Vec3{0.50f, 0.17f, 0.10f} : p.roofMaterial == RoofMaterial::Thatch ? Vec3{0.42f, 0.33f, 0.18f} : Vec3{0.24f, 0.19f, 0.15f};
-        beam(out.details, top, 0.f, ridge + thick * 1.35f, top.length, ridge + thick * 1.35f, 0.2f, 0.17f, color, -0.17f, true);
+        const float y = ridge + thick / cosP, wide = p.roofMaterial == RoofMaterial::Thatch ? 0.3f : 0.17f;
+        beam(out.details, top, 0.f, y, top.length, y, 0.2f, wide, color, -wide, true);
     }
     // gables
     for (int side = 2; side < 4; ++side) {
         const Side s = sideOf(o, side);
         const float L = s.length, m = L * 0.5f;
-        const Vec3 apex = s.at(m, ridge);
-        patch(out.walls, s.at(0.f, eave), s.at(L, eave), apex, apex, s.n, p.wallTint, s.d, kUp, b.plaster);
+        const bool boards = !p.barn && floors >= p.boardsFrom;
+        const float top = p.party[side] ? 0.f : m * hip; // half width of the cut gable
+        patch(boards ? out.boards : out.walls, s.at(0.f, eave), s.at(L, eave), s.at(m + top, ridge - rise * top / m), s.at(m - top, ridge - rise * top / m), s.n,
+              boards ? p.boardTint : p.wallTint, s.d, kUp, boards ? b.planks : b.plaster);
         if (p.party[side]) continue;
+        if (hip > 0.f) { // the small roof over the cut gable, with its edge
+            const float over = 0.45f, lie = rise * hip / cutBack, w = half * hip, foot = cut;
+            const Vec3 n = fuhgl::math::normalize(s.n * lie + kUp), up = fuhgl::math::normalize(s.n * -1.f + kUp * lie), lift = n * thick;
+            const Vec3 a = s.at(m - w, foot, over), c = s.at(m + w, foot, over), peak = s.at(m, ridge, over - cutBack);
+            const Vec3 sideLift = kUp * (thick / cosP), edge = p.roofMaterial == RoofMaterial::Thatch ? Vec3{0.50f, 0.40f, 0.22f} : p.timberColor * 1.1f;
+            patch(out.roof, a + lift, c + lift, peak + sideLift, peak + sideLift, n, p.roofTint, s.d, up, b.covering);
+            patch(out.details, a, c, c + lift, a + lift, s.n, edge, s.d, kUp, kPlainTile);
+            patch(out.details, c, a, s.at(m - w, foot, -0.05f), s.at(m + w, foot, -0.05f), kUp * -1.f, p.timberColor * 0.8f, s.d, s.n, kPlainTile);
+        }
         const auto reach = [&](float h) { return std::max(0.f, m * (1.f - h / rise) - 0.12f); }; // half width at a height
         b.rail(s, 0.05f, L - 0.05f, eave + 0.1f, 0.24f, 0.1f);
-        const float collar = std::min(rise * 0.5f, 2.5f);
+        const float collar = std::min(rise * std::min(0.5f, 1.f - hip), 2.5f);
         b.rail(s, m - reach(collar), m + reach(collar), eave + collar, 0.17f);
-        b.post(s, m, eave + collar, eave + rise - 0.35f, 0.17f);
+        if (rise * (1.f - hip) - collar > 0.5f && !boards) b.post(s, m, eave + collar, eave + rise * (1.f - hip) - 0.35f, 0.17f);
         if (p.barn) continue;
         const bool attic = rise > 3.f;
         if (attic) {
             const float w = 0.8f, h = std::min(1.05f, collar - 0.95f);
             b.window(s, m, eave + 0.72f, w, std::max(0.5f, h), true);
-            for (int k = -1; k <= 1; k += 2) b.post(s, m + k * 0.72f, eave + 0.2f, eave + collar, 0.16f);
-        } else b.post(s, m, eave + 0.2f, eave + collar, 0.16f);
-        for (int k = -1; k <= 1; k += 2) {
+            for (int k = -1; k <= 1 && !boards; k += 2) b.post(s, m + k * 0.72f, eave + 0.2f, eave + collar, 0.16f);
+        } else if (!boards) b.post(s, m, eave + 0.2f, eave + collar, 0.16f);
+        for (int k = -1; k <= 1 && !boards; k += 2) {
             const float outer = reach(0.35f), start = attic ? 0.8f : 0.1f;
             if (outer - start > 0.9f) {
                 b.brace(s, m + k * (outer - 0.1f), eave + 0.22f, m + k * (start + 0.05f), eave + collar - 0.1f);
@@ -443,7 +475,7 @@ HalfTimberedMesh buildHalfTimberedHouse(const HalfTimberedParams& p) {
                 const float topAt = std::min(collar - 0.1f, rise * (1.f - (at + 0.2f) / m));
                 if (topAt > 0.6f) b.post(s, m + k * at, eave + 0.2f, eave + topAt, 0.15f);
             }
-            if (rise - collar > 1.4f) b.brace(s, m + k * (reach(collar) - 0.15f), eave + collar + 0.1f, m + k * 0.08f, eave + collar + (rise - collar) * 0.55f);
+            if (hip <= 0.f && rise - collar > 1.4f) b.brace(s, m + k * (reach(collar) - 0.15f), eave + collar + 0.1f, m + k * 0.08f, eave + collar + (rise - collar) * 0.55f);
         }
     }
     // dormers on the free slopes
@@ -502,7 +534,7 @@ HalfTimberedMesh buildHalfTimberedHouse(const HalfTimberedParams& p) {
         float phase[6];
         for (float& a : phase) a = dice.in(0.f, 2.f * kPi);
         const float upper = p.jetty * floors + 0.6f;
-        for (MeshData* md : {&out.walls, &out.stone, &out.roof, &out.details, &out.glass})
+        for (MeshData* md : {&out.walls, &out.boards, &out.stone, &out.roof, &out.details, &out.glass})
             for (std::size_t v = 0; v + 10 < md->vertices.size(); v += 11) {
                 float *q = &md->vertices[v];
                 const float x = q[0], y = q[1], z = q[2], h = std::max(0.f, y - g0), grow = std::min(1.f, h / 2.5f);

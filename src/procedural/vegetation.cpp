@@ -737,6 +737,73 @@ VegetationMesh generatePalm(const GrowthForm& form0, const VegetationParams& p) 
 }
 } // namespace
 
+namespace {
+/// The wood as one tube per limb: from its fork along the thickest child to the tip, bends rounded off.
+void addLimbs(fuhgl::render::MeshData& md, const ScaTree& tree, const VegetationMaterial& mat, float rootRadius) {
+    const std::size_t count = tree.nodes.size();
+    std::vector<int> next(count, -1);
+    for (std::size_t i = 1; i < count; ++i) {
+        const auto& nd = tree.nodes[i];
+        if (!nd.alive || nd.parent < 0) continue;
+        int& main = next[static_cast<std::size_t>(nd.parent)];
+        if (main < 0 || tree.nodes[static_cast<std::size_t>(main)].radius < nd.radius) main = static_cast<int>(i);
+    }
+    std::vector<Vec3> pos(count);
+    for (std::size_t i = 0; i < count; ++i) pos[i] = tree.nodes[i].pos;
+    for (int round = 0; round < 3; ++round) {
+        const auto old = pos;
+        for (std::size_t i = 1; i < count; ++i)
+            if (tree.nodes[i].parent >= 0 && next[i] >= 0)
+                pos[i] = old[i] * 0.4f + (old[static_cast<std::size_t>(tree.nodes[i].parent)] + old[static_cast<std::size_t>(next[i])]) * 0.3f;
+    }
+    for (std::size_t first = 1; first < count; ++first) {
+        const auto& start = tree.nodes[first];
+        if (!start.alive || start.parent < 0) continue;
+        const auto parent = static_cast<std::size_t>(start.parent);
+        const bool trunk = tree.nodes[parent].parent < 0;
+        if (!trunk && next[parent] == static_cast<int>(first)) continue; // part of its parent's limb
+        std::vector<Vec3> way{pos[parent]};
+        std::vector<float> radius{trunk ? tree.nodes[parent].radius * 1.7f : start.radius};
+        float walked = 0.f;
+        for (int i = static_cast<int>(first); i >= 0; i = next[static_cast<std::size_t>(i)]) {
+            const auto at = static_cast<std::size_t>(i);
+            walked += fuhgl::math::length(pos[at] - pos[static_cast<std::size_t>(tree.nodes[at].parent)]);
+            // Rings only every few radii; the first keeps the root flare, the last the tip.
+            if (next[at] >= 0 && way.size() > 2 && walked < 3.f * radius.back()) continue;
+            walked = 0.f;
+            way.push_back(pos[at]);
+            radius.push_back(next[at] >= 0 ? tree.nodes[at].radius : tree.nodes[at].radius * 0.4f);
+        }
+        const float thick = clamp01(radius[radius.size() > 1 ? 1 : 0] / rootRadius);
+        const int sides = thick > 0.45f ? 9 : thick > 0.2f ? 6 : 4;
+        const auto base = static_cast<std::uint32_t>(md.vertexCount());
+        Vec3 across{1.f, 0.f, 0.f};
+        float along = 0.f; // in girths of the limb, for the fissures of the bark
+        for (std::size_t k = 0; k < way.size(); ++k) {
+            const Vec3 axis = fuhgl::math::normalize(way[std::min(k + 1, way.size() - 1)] - way[k > 0 ? k - 1 : 0]);
+            across = across - axis * fuhgl::math::dot(across, axis); // carried along: the tube does not twist
+            across = fuhgl::math::lengthSq(across) < 1e-6f ? fuhgl::math::normalize(fuhgl::math::cross(axis, {0.31f, 0.2f, 0.93f})) : fuhgl::math::normalize(across);
+            const Vec3 other = fuhgl::math::cross(across, axis);
+            const float factor = clamp01(radius[k] / rootRadius);
+            if (k > 0) along += fuhgl::math::length(way[k] - way[k - 1]) / (6.28f * std::max(radius[1], 1e-3f));
+            for (int i = 0; i <= sides; ++i) {
+                const float angle = 2.f * fuhgl::math::kPi * static_cast<float>(i % sides) / static_cast<float>(sides);
+                const Vec3 n = across * dmath::cos(angle) + other * dmath::sin(angle);
+                const float streak = 0.86f + 0.28f * static_cast<float>((i % sides) * 5 % 9) / 8.f;
+                const Vec3 c = fuhgl::math::lerp(Vec3{0.40f, 0.37f, 0.31f}, Vec3{0.32f, 0.285f, 0.24f}, factor) * streak;
+                pushVertex(md, way[k] + n * radius[k], n, c, -28.f + static_cast<float>(i) / static_cast<float>(sides), along);
+            }
+        }
+        const auto ring = static_cast<std::uint32_t>(sides + 1);
+        for (std::uint32_t k = 0; k + 1 < static_cast<std::uint32_t>(way.size()); ++k)
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(sides); ++i) {
+                const std::uint32_t a = base + k * ring + i, b = a + 1, c = a + ring, d = c + 1;
+                for (const auto v : {a, c, b, b, c, d}) md.indices.push_back(v);
+            }
+    }
+}
+} // namespace
+
 VegetationMesh VegetationGenerator::generate(const VegetationParams& p) const {
     // 1. climate-to-geometry rules (life form + species), scaled into world units
     GrowthForm form = deriveGrowthForm(p.eco, p.habit);
@@ -789,7 +856,8 @@ VegetationMesh VegetationGenerator::generate(const VegetationParams& p) const {
 
     // branches: bark tint = age (radius) + vertically stretched simplex cracks + moss on the
     // wet side; uv.x = radius/rootRadius, uv.y = wet-side factor
-    for (std::size_t i = 1; i < tree.nodes.size(); ++i) {
+    if (p.smoothLimbs) addLimbs(out.branches, tree, mat, rootRadius);
+    for (std::size_t i = 1; i < tree.nodes.size() && !p.smoothLimbs; ++i) {
         const ScaNode& nd = tree.nodes[i];
         if (!nd.alive || nd.parent < 0) continue;
         const ScaNode& par = tree.nodes[nd.parent];

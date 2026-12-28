@@ -67,6 +67,7 @@ float p6Weave(float s, float t) { // CPU twin: weaveHeight()
 #define USE_HEIGHT (uUseHeightMap == 1)
 #define USE_SIMTINT (uSimTint == 1)
 #endif
+#include "leaf_card.glsl"
 #include "gbuffer_out.glsl" // six targets, or two passes with GBUFFER_SPLIT (WG1)
 void main() {
     vec2 uv = vUV;
@@ -141,6 +142,11 @@ void main() {
         uv = curUV;
     }
     vec3 albedo = uAlbedo * vColor;
+    if (!USE_TEX && isLeafCard(vUV)) {
+        float leaf;
+        if (!leafCardCovers(vUV, max(length(duv1), length(duv2)), leaf)) discard;
+        albedo *= leaf;
+    } else if (!USE_TEX && isBark(vUV)) albedo *= barkShade(vUV, max(length(duv1), length(duv2)));
     if (USE_TEX) albedo *= materialTexel(uMatTex, uv).rgb;
     // P8: close-range detail weight (CPU twin scanDetailFade) + triplanar weights of the
     // geometric normal (scanTriplanarWeights); the textures are sampled whenever the item

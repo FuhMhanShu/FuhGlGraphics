@@ -226,6 +226,7 @@ struct VegetationParams {
     PlantHabit habit = PlantHabit::Tree; ///< tree / shrub / palm (palms are also picked for Tree in the wet tropics by the shore)
     float scale = 1.f;      ///< overall size multiplier (local units -> world units)
     ScaParams sca;
+    bool smoothLimbs = false; ///< every limb is one closed, softly bent tube instead of a chain of cylinders (fewer triangles)
 };
 
 /// @brief Generated plant: branch mesh + leaf mesh (both 11 floats/vertex; branches:
