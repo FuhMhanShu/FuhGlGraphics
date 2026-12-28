@@ -60,12 +60,28 @@ void runHbaoTests() {
         int calls = 0;
         const auto steps = [&](Vec2 dir, float r, float& h, float& len) {
             ++calls;
-            if (dir.y > 0.5f) { h = r < 1.f ? 0.5f : 3.f; len = 4.f; } else { h = -1.f; len = 1.f; } // dir.y = world dir.x
+            if (dir.y > 0.5f) { h = r <= 1.f ? 0.5f : 3.f; len = 4.f; } else { h = -1.f; len = 1.f; } // dir.y = world dir.x
         };
         const float ao = hbaoFactor({0, 0, 0}, {0, 1, 0}, 8, 4.f, 4, 0.05f, 1.f, 0.f, steps);
         const float expect = (5.f + 3.f * std::cos(std::asin(0.75f * hbaoFalloff(4.f, 4.f)))) / 8.f; // far step wins
         CHECK_NEAR(ao, expect, 1e-5f);
         CHECK(calls == 8 * 4);
+    }
+    // Only the largest horizon sample per direction contributes. Duplicating lower
+    // samples or moving the maximum to the start of the march must not change visibility.
+    {
+        const auto firstMaximum = [](Vec2, float r, float& heightAbove, float& distance) {
+            heightAbove = r <= 1.f ? 1.5f : 0.2f;
+            distance = 2.f;
+        };
+        const auto lastMaximum = [](Vec2, float r, float& heightAbove, float& distance) {
+            heightAbove = r >= 4.f ? 1.5f : 0.2f;
+            distance = 2.f;
+        };
+        const float first = hbaoFactor({0, 0, 0}, {0, 1, 0}, 8, 4.f, 4, 0.05f, 1.f, 0.f, firstMaximum);
+        const float last = hbaoFactor({0, 0, 0}, {0, 1, 0}, 8, 4.f, 4, 0.05f, 1.f, 0.f, lastMaximum);
+        CHECK_NEAR(first, hbaoDirectionFactor(0.75f), 1e-5f);
+        CHECK_NEAR(last, first, 1e-5f);
     }
     // --- clamping: dirs/steps beyond limits, negative radius; determinism ---
     {
