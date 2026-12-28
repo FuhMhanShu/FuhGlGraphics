@@ -33,6 +33,8 @@ enum class DetailMaterial {
     Soil,
     Masonry,   ///< rubble wall
     Glow,      ///< shines by itself in the vertex colour (DeferredRenderer::detailGlow), e.g. eyes
+    Rags,      ///< worn, dirty clothes: fine weave, creases, stains, small tears
+    Decay,     ///< dead skin: bruises, dark veins, open sores
     Count
 };
 /// @brief "plain", "planks", ... ; nullptr for invalid values.

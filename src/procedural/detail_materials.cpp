@@ -16,7 +16,7 @@ using fuhgl::math::Vec3;
 using fuhgl::render::MeshData;
 
 const char* detailMaterialName(DetailMaterial m) {
-    static const char* names[] = {"plain", "planks", "timber", "bark", "thatch", "hay", "rock", "iron", "cloth", "skin", "leaves", "soil", "masonry", "glow"};
+    static const char* names[] = {"plain", "planks", "timber", "bark", "thatch", "hay", "rock", "iron", "cloth", "skin", "leaves", "soil", "masonry", "glow", "rags", "decay"};
     const int i = static_cast<int>(m);
     return i >= 0 && i < static_cast<int>(DetailMaterial::Count) ? names[i] : nullptr;
 }
@@ -35,6 +35,8 @@ Vec2 detailTileMeters(DetailMaterial m) {
         case DetailMaterial::Leaves: return {1.f, 1.f};
         case DetailMaterial::Soil: return {1.4f, 1.4f};
         case DetailMaterial::Masonry: return {1.8f, 1.8f};
+        case DetailMaterial::Rags: return {.7f, .7f};
+        case DetailMaterial::Decay: return {.6f, .6f};
         default: return {1.f, 1.f};
     }
 }
@@ -165,6 +167,40 @@ Texel skin(float u, float v) {
     return t;
 }
 
+Texel rags(float u, float v) {
+    const float n = 60.f, a = u * n, b = v * n;
+    const bool over = ((static_cast<int>(a) + static_cast<int>(b)) & 1) == 0;
+    const float weave = std::sin(3.14159265f * frac(over ? a : b));
+    // creases: narrow valleys between soft folds that mostly hang down
+    const float hang = pnoise(u + .05f * std::sin(kTau * v), v, 9, 151) * .5f + grain(u + .06f * std::sin(kTau * v + 1.f), v, 8, 2, 152) * .5f;
+    const float crease = 1.f - smooth(0.f, .16f, std::fabs(hang - .5f)), fold = pfbm(u, v, 3, 3, 153);
+    const float stain = smooth(.42f, .74f, pfbm(u, v, 6, 5, 154)), worn = smooth(.50f, .80f, pfbm(u, v, 6, 3, 155));
+    float id = 0.f, dx = 0.f, dy = 0.f;
+    cells(u, v, 5, 5, 156, id, &dx, &dy);
+    const float tear = id > .62f ? 1.f - smooth(.03f, .07f, std::hypot(dx * .32f, dy * 1.6f) + .05f * pnoise(u, v, 40, 157)) : 0.f; // a slit, frayed
+    Texel t;
+    t.h = std::max(0.f, .30f + .10f * weave + .50f * fold - .20f * crease - .35f * tear);
+    t.c = Vec3{1.f, 1.f - .06f * stain, 1.f - .16f * stain} * ((.60f + .07f * weave + .22f * fold + .10f * worn) * (1.f - .15f * crease) * (1.f - .28f * stain) * (1.f - .8f * tear));
+    return t;
+}
+
+Texel decay(float u, float v) {
+    float id = 0.f;
+    const float pores = cells(u, v, 30, 30, 161, id), lump = pfbm(u, v, 5, 4, 162);
+    const float bruise = smooth(.44f, .74f, pfbm(u, v, 4, 5, 163)), rot = smooth(.46f, .72f, pfbm(u, v, 7, 5, 164));
+    const float vein = 1.f - smooth(0.f, .028f, std::fabs(pfbm(u + .03f * pnoise(u, v, 9, 165), v, 4, 3, 166) - .5f));
+    const float sore = smooth(.72f, .77f, pfbm(u, v, 9, 4, 167)), rim = smooth(.65f, .72f, pfbm(u, v, 9, 4, 167)) - sore;
+    Texel t;
+    t.h = std::max(0.f, .45f + .10f * std::min(1.f, pores) + .35f * lump + .12f * vein - .35f * sore + .10f * rim);
+    Vec3 c = Vec3{1.f, 1.f, 1.f} * (.60f + .24f * lump + .05f * id);
+    c = {c.x * (1.f - .10f * bruise), c.y * (1.f - .30f * bruise), c.z * (1.f + .04f * bruise)};             // livid
+    c = {c.x * (1.f - .30f * rot), c.y * (1.f - .22f * rot), c.z * (1.f - .50f * rot)};                      // brown-green
+    c = {c.x * (1.f - .34f * vein), c.y * (1.f - .28f * vein), c.z * (1.f - .10f * vein)};
+    c = {c.x * (1.f + .25f * sore - .1f * rim), c.y * (1.f - .80f * sore - .3f * rim), c.z * (1.f - .72f * sore - .3f * rim)}; // raw flesh
+    t.c = c;
+    return t;
+}
+
 Texel leaves(float u, float v) {
     Texel t;
     t.h = .05f;
@@ -221,6 +257,8 @@ Texel sample(DetailMaterial m, float u, float v) {
         case DetailMaterial::Leaves: return leaves(u, v);
         case DetailMaterial::Soil: return soil(u, v);
         case DetailMaterial::Masonry: return masonry(u, v);
+        case DetailMaterial::Rags: return rags(u, v);
+        case DetailMaterial::Decay: return decay(u, v);
         default: return {grey(kDetailBrightness), 1.f};
     }
 }
@@ -241,6 +279,8 @@ Relief reliefOf(DetailMaterial m) {
         case DetailMaterial::Leaves: return {.05f, 3.f};
         case DetailMaterial::Soil: return {.04f, 3.f};
         case DetailMaterial::Masonry: return {.04f, 4.f};
+        case DetailMaterial::Rags: return {.014f, 2.4f};
+        case DetailMaterial::Decay: return {.014f, 2.4f};
         default: return {0.f, 0.f};
     }
 }
