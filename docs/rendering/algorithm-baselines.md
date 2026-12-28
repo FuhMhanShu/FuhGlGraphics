@@ -8,8 +8,10 @@ graphics revision `c9045f53c4ee466ff6e32e5e88fa5a6e84570dbc` used by FuhGameEngi
 
 ## Voxel global illumination
 
-- [Voxel GI](voxel-gi.md): a regular, camera-centred 3D texture grid, not a sparse
-  scene hierarchy. Geometry is rasterized along three axes. Surface attributes
+- [Voxel GI](voxel-gi.md): a regular 3D texture grid around the camera or a given
+  point (`followCamera`, `center`), not a sparse scene hierarchy. The placement changes
+  only the origin of the grid, not its representation. Items outside are skipped by their
+  bounding sphere, at most 16 lights are injected (`voxelLights`). Geometry is rasterized along three axes. Surface attributes
   (albedo, normals and emission) are stored in the grid.
 - The compute pass injects direct lighting and optionally samples the previous
   radiance volume for another bounce. Mipmaps are built for the radiance texture.

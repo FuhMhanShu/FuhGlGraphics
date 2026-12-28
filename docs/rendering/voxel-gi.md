@@ -36,7 +36,7 @@ Every frame, around the camera:
    - The bounce adds `albedo / π · E`.
    - An optional glossy cone along the reflection vector adds indirect reflections (`specular`).
 
-The grid snaps to whole voxels as the camera moves, so it does not swim. It fades out over
+Only items that touch the volume are voxelized. The grid snaps to whole voxels as the camera moves, so it does not swim. It fades out over
 the outer 20 % of the volume. Outside the volume, the frame shades as without the effect.
 Switching the effect off gives a frame identical to one without it.
 
@@ -54,10 +54,12 @@ Switching the effect off gives a frame identical to one without it.
 | `maxDistance` | 0.5 | cone length as a fraction of `extent` |
 | `normalOffset` | 1.5 | cone start offset along the normal [voxels] |
 | `ambientInject` | 1 | scene ambient that lights the voxels (sky bounce) |
+| `followCamera`, `center` | true | volume around the camera; false = around `center`, for a camera high above the scene (the point it looks at) |
 | `updateInterval` | 1 | voxelize every N frames; light injection still runs every frame |
 
 ## Limits
 
+- At most 16 lights: the sun, lights without a range, then the nearest to the volume.
 - Instance batches (vegetation) and GPU-skinned items are not voxelized. They still receive
   GI, but they do not block or bounce it.
 - One volume, no cascades. Voxels are `extent / resolution` big (0.6 m by default), so small
