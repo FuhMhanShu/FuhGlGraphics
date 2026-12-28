@@ -93,7 +93,8 @@ void runRenderTests() {
 
     // --- render scale clamping + internal size ---
     CHECK_NEAR(clampedRenderScale(0.1f), 0.25, 1e-6);
-    CHECK_NEAR(clampedRenderScale(2.0f), 1.0, 1e-6);
+    CHECK_NEAR(clampedRenderScale(1.5f), 1.5, 1e-6);
+    CHECK_NEAR(clampedRenderScale(3.0f), 2.0, 1e-6);
     CHECK_NEAR(clampedRenderScale(0.6f), 0.6, 1e-6);
     int w = 0, h = 0;
     internalSize(1280, 720, 1.0f, w, h);
