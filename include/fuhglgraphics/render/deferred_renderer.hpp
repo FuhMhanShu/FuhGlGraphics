@@ -164,7 +164,8 @@ public:
                 const std::vector<const anim::GpuSkinner*>* skins = nullptr, // G14 (FrameData::skins)
                 const std::vector<float>* subsurface = nullptr, // G33 SSS factors, parallel to scene.items (FrameData::subsurface)
                 const weather::WeatherSystem* weather = nullptr, // G38 (FrameData::weather)
-                const std::vector<bool>* simTint = nullptr); // 12d sim-field tint opt-in, parallel to scene.items (FrameData::simTint)
+                const std::vector<bool>* simTint = nullptr, // 12d sim-field tint opt-in, parallel to scene.items
+                const std::vector<RibbonDraw>* ribbons = nullptr); // optional borrowed G5 ribbons, maxFrameRibbons
 
     /// @brief LDR output target (RGBA8, tonemapped when Effect::Tonemap is on).
     fuhgl::Framebuffer& output() override;
@@ -861,6 +862,7 @@ private:
     bool iblEnabled_ = true;
     bool particlesEnabled_ = true; ///< Effect::Particles
     const std::vector<const particles::ParticleSystem*>* curParticles_ = nullptr;
+    const std::vector<RibbonDraw>* curRibbons_ = nullptr; ///< borrowed for one render only
     bool lightProbesEnabled_ = true; ///< Effect::LightProbes
     const probes::LightProbeGrid* curProbes_ = nullptr;
     bool waterEnabled_ = true;       ///< Effect::Water

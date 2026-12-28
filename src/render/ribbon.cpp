@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <new>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -94,6 +95,8 @@ bool RibbonGeometry::build(const RibbonPoint* points, std::size_t count, const V
 
 struct RibbonRenderer::Impl {
     fuhgl::Program program;
+    fuhgl::Program depthProgram;
+    bool depthProgramAttempted = false;
     fuhgl::VertexArray vao;
     fuhgl::Buffer buffer;
     RibbonGeometry geometry;
@@ -104,28 +107,46 @@ RibbonRenderer::~RibbonRenderer() = default;
 RibbonRenderer::RibbonRenderer(RibbonRenderer&&) noexcept = default;
 RibbonRenderer& RibbonRenderer::operator=(RibbonRenderer&&) noexcept = default;
 
+namespace {
+bool buildRibbonProgram(fuhgl::Program& program, bool sampledDepth) {
+    using namespace fuhgl;
+    const char* vertexSource = shader::embeddedSource("effects/ribbon.vert");
+    const char* fragmentSource = shader::embeddedSource("effects/ribbon.frag");
+    if (!vertexSource || !fragmentSource) return false;
+    // Keep the forward program sampler-free (including WebGL feedback-loop
+    // validation); both variants use the exact same edge/blend shader source.
+    std::string depthSource;
+    if (sampledDepth) {
+        depthSource = fragmentSource;
+        const auto versionEnd = depthSource.find('\n');
+        if (versionEnd == std::string::npos) return false;
+        depthSource.insert(versionEnd + 1, "#define RIBBON_SCENE_DEPTH 1\n");
+        fragmentSource = depthSource.c_str();
+    }
+    Shader vertex(Shader::Type::Vertex), fragment(Shader::Type::Fragment);
+    if (!vertex.compile(vertexSource) || !fragment.compile(fragmentSource)) {
+        std::fprintf(stderr, "RibbonRenderer: shader: %s%s\n",
+                     vertex.infoLog().c_str(), fragment.infoLog().c_str());
+        return false;
+    }
+    if (!program.create()) return false;
+    program.attach(vertex);
+    program.attach(fragment);
+    if (!program.link()) {
+        std::fprintf(stderr, "RibbonRenderer: %s\n", program.infoLog().c_str());
+        return false;
+    }
+    return true;
+}
+} // namespace
+
 bool RibbonRenderer::create() try {
     using namespace fuhgl;
     using namespace fuhgl::gl;
     if (isReady()) return true;
     if (!isInitialized()) return false;
     auto candidate = std::make_unique<Impl>();
-    const char* vertexSource = shader::embeddedSource("effects/ribbon.vert");
-    const char* fragmentSource = shader::embeddedSource("effects/ribbon.frag");
-    Shader vertex(Shader::Type::Vertex), fragment(Shader::Type::Fragment);
-    if (!vertexSource || !fragmentSource || !vertex.compile(vertexSource) ||
-        !fragment.compile(fragmentSource)) {
-        std::fprintf(stderr, "RibbonRenderer: shader: %s%s\n",
-                     vertex.infoLog().c_str(), fragment.infoLog().c_str());
-        return false;
-    }
-    if (!candidate->program.create()) return false;
-    candidate->program.attach(vertex);
-    candidate->program.attach(fragment);
-    if (!candidate->program.link()) {
-        std::fprintf(stderr, "RibbonRenderer: %s\n", candidate->program.infoLog().c_str());
-        return false;
-    }
+    if (!buildRibbonProgram(candidate->program, false)) return false;
     // The existing transparent-pass guard also restores the caller's VAO
     // and generic array-buffer binding when configuring our private layout.
     const detail::ScopedTransparentPass restoreState;
@@ -146,26 +167,55 @@ bool RibbonRenderer::create() try {
 
 bool RibbonRenderer::draw(const fuhgl::Camera& camera, float aspect,
                           const RibbonPoint* points, std::size_t count, RibbonBlend blend) {
+    return drawInternal(camera, aspect, {}, points, count, blend, false);
+}
+
+bool RibbonRenderer::drawDepthSampled(const fuhgl::Camera& camera, float aspect,
+                                     const Vec2& jitterNdc, const RibbonPoint* points,
+                                     std::size_t count, RibbonBlend blend) {
+    return drawInternal(camera, aspect, jitterNdc, points, count, blend, true);
+}
+
+bool RibbonRenderer::drawInternal(const fuhgl::Camera& camera, float aspect,
+                                  const Vec2& jitterNdc, const RibbonPoint* points,
+                                  std::size_t count, RibbonBlend blend, bool sampledDepth) try {
     using namespace fuhgl::gl;
     if (!isReady() || !std::isfinite(aspect) || aspect <= 0.f ||
         (blend != RibbonBlend::Alpha && blend != RibbonBlend::Additive)) return false;
     const auto view = camera.view();
-    const auto viewProjection = camera.projection(aspect) * view;
+    const auto projection = camera.projection(aspect) * view;
+    const auto viewProjection = sampledDepth ? jitterViewProj(projection, jitterNdc) : projection;
     for (float value : viewProjection.m) if (!std::isfinite(value)) return false;
     const Vec3 backward{view(0, 2), view(1, 2), view(2, 2)};
     auto& geometry = impl_->geometry;
     if (!geometry.build(points, count, backward) || !geometry.vertexCount) return false;
     const detail::ScopedTransparentPass restoreState;
+    if (sampledDepth) {
+        // The HDR target has no depth attachment. Compare with the G-buffer
+        // in the fragment shader instead, leaving the physical depth untouched.
+        disable(Cap::DepthTest);
+        if (!impl_->depthProgramAttempted) {
+            impl_->depthProgramAttempted = true;
+            fuhgl::Program candidate;
+            if (buildRibbonProgram(candidate, true))
+                impl_->depthProgram = std::move(candidate);
+        }
+        if (!impl_->depthProgram.id()) return false;
+    }
+    auto& program = sampledDepth ? impl_->depthProgram : impl_->program;
     blendFuncSeparate(BlendFactor::SrcAlpha,
                       blend == RibbonBlend::Additive ? BlendFactor::One : BlendFactor::OneMinusSrcAlpha,
                       BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
-    impl_->program.use();
-    impl_->program.setUniform("uViewProj", viewProjection);
+    program.use();
+    program.setUniform("uViewProj", viewProjection);
+    if (sampledDepth) program.setUniform("uSceneDepth", 1);
     impl_->vao.bind();
     impl_->buffer.bind();
     impl_->buffer.setSubData(0, geometry.vertexCount * sizeof(RibbonVertex), geometry.vertices.data());
     drawArrays(Primitive::TriangleStrip, 0, static_cast<GLsizei>(geometry.vertexCount));
     return true;
+} catch (const std::bad_alloc&) {
+    return false;
 }
 
 } // namespace fuhglgraphics::render

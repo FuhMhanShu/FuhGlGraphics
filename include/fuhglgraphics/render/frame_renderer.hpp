@@ -8,6 +8,7 @@
 
 #include "effects.hpp"
 #include "hardware_tier.hpp"
+#include "ribbon.hpp"
 
 #include <fuhgl/render/scene.hpp>
 
@@ -43,6 +44,8 @@ struct FrameInputs {
     const std::vector<float>* subsurface = nullptr;
     const weather::WeatherSystem* weather = nullptr;
     const std::vector<bool>* simTint = nullptr;
+    /// Optional world-space ribbons, borrowed for this frame; Low ignores them.
+    const std::vector<RibbonDraw>* ribbons = nullptr;
 };
 
 class IFrameRenderer {

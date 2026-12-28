@@ -730,6 +730,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   transparent-pass GL-state guard is shared with forward particles. CPU
   geometry and real forward framebuffer tests cover limits, occlusion and replay.
 
+- Deferred HDR ribbons: optional borrowed `FrameInputs::ribbons` (64 paths
+  per frame) in the existing particle pass before bloom, using a lazily
+  built depth-sampling shader variant with matching opaque jitter and
+  internal pixel coordinates. Forward remains sampler-free; Low ignores
+  ribbons. The native/WebGL deferred smoke covers scene occlusion, replay,
+  the effect gate, bounded input and split G-buffer resize.
+
 ### Changed (shader library: particles and character GLSL as files)
 
 - The remaining GLSL literals (particle billboard/emit/integrate, character morph, pose driver, skinning, skin/eye pixel, SSSS) moved to `shaders/particles/` and `shaders/character/`, looked up with `shader::embeddedSource(name)`; the build embeds `.comp` files as well. Shader text is byte-identical except two ASCII-only comment fixes.

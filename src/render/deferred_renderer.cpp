@@ -167,6 +167,8 @@ void registerDeferredShaderSources(fuhglgraphics::shader::ShaderLibrary& lib) {
 
 struct DeferredRenderer::Impl {
     fuhgl::Framebuffer gbuffer, resolve, output;
+    RibbonRenderer ribbons; // one context-owned upload buffer for the G5 HDR pass
+    bool ribbonCreateAttempted = false;
     fuhgl::Framebuffer gbufferB;   ///< WG1 split fallback: motion + material ID (second geometry pass)
     bool gbufferSplit = false;     ///< the programs below were built with GBUFFER_SPLIT
     // WG1: decals read albedo/normal/depth while writing albedo/normal. WebGL drops such draws
@@ -300,9 +302,15 @@ bool DeferredRenderer::createInternal() {
         keptSkin = impl_->skinProgramReady;
         keptImpostor = impl_->impostorProgramReady;
     }
+    // Ribbon geometry/programs are independent of target resolution and of
+    // the G-buffer variant. Keep their context-local resources on resize.
+    RibbonRenderer keptRibbons;
+    if (impl_ && impl_->ribbons.isReady()) keptRibbons = std::move(impl_->ribbons);
     impl_.reset();
     impl_ = std::make_unique<Impl>();
     Impl& im = *impl_;
+    im.ribbons = std::move(keptRibbons);
+    im.ribbonCreateAttempted = im.ribbons.isReady();
     createError_.clear();
     // WG1: float render targets (emissive, motion, HDR chain) need EXT_color_buffer_float on
     // GLES / WebGL 2; without it every RGBA16F/RG16F framebuffer is incomplete.
@@ -987,7 +995,9 @@ bool DeferredRenderer::buildPostGraph() {
     rule("water", [this] { return curWater_ != nullptr; }, true);
     rule("flowWater", [this] { return flowWaterActive_; }, true);
     rule("particles", [this] {
-        return effectEnabled(Effect::Particles) && curParticles_ && !curParticles_->empty();
+        return effectEnabled(Effect::Particles) &&
+               ((curParticles_ && !curParticles_->empty()) ||
+                (curRibbons_ && !curRibbons_->empty()));
     }, true);
     rule("fire", [this] { return fireActive_; }, true);
     rule("haze", [this] { return hazeActive_; }, true);
@@ -2033,7 +2043,7 @@ void DeferredRenderer::renderGBufferPass() {
 void DeferredRenderer::renderFrame(const FrameInputs& in) {
     if (!in.scene) return;
     render(*in.scene, in.materialIds, in.castShadow, in.particleSystems, in.lightProbes, in.decals, in.water,
-           in.skins, in.subsurface, in.weather, in.simTint);
+           in.skins, in.subsurface, in.weather, in.simTint, in.ribbons);
 }
 
 void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
@@ -2046,7 +2056,8 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
                               const std::vector<const anim::GpuSkinner*>* skins,
                               const std::vector<float>* subsurface,
                               const weather::WeatherSystem* weather,
-                              const std::vector<bool>* simTint) {
+                              const std::vector<bool>* simTint,
+                              const std::vector<RibbonDraw>* ribbons) {
     if (!scene.camera || width_ <= 0) return;
     const auto t0 = std::chrono::steady_clock::now();
     { // P1: frame interval for the eye adaptation (wall clock between render() calls)
@@ -2109,6 +2120,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
         atmCloudShade_ = skyAmb * 2.2f;
     }
     curParticles_ = particleSystems;
+    curRibbons_ = ribbons;
     curProbes_ = lightProbes;
     curDecals_ = decals;
     curSkins_ = skins; // G14
@@ -2249,6 +2261,7 @@ void DeferredRenderer::render(const fuhgl::render::SceneView& scene,
     curScene_ = nullptr;
     frame_ = FrameData{}; // no dangling pointers to this frame's locals
     curParticles_ = nullptr;
+    curRibbons_ = nullptr;
     curProbes_ = nullptr;
     curDecals_ = nullptr;
     curSkins_ = nullptr;
@@ -2645,20 +2658,38 @@ void DeferredRenderer::drawParticles(fuhgl::render::RenderGraph::PassContext& ct
     ctx.bindInput(1, "gDepth");
     Impl& im = *impl_;
     drawFs(im.copyMat, [&](fuhgl::Program& p) { p.setUniform(p.uniformLocation("uSrc"), 0); });
-    if (!effectEnabled(Effect::Particles) || !curParticles_ || curParticles_->empty() || !curScene_) return;
+    if (!effectEnabled(Effect::Particles) || !curScene_) return;
     const fuhgl::render::SceneView& s = *curScene_;
     // the pass target hdrP has no depth attachment — occlusion is done in the billboard
     // shader against uSceneDepth (unit 1 = gDepth), with a soft-particle distance fade
-    for (const particles::ParticleSystem* ps : *curParticles_) {
-        if (!ps || !ps->isReady()) continue;
-        ps->beginPass(*s.camera, s.aspect, internalWidth_, internalHeight_, 1);
-        if (ps->emitter().blend == particles::BlendMode::Additive)
-            fuhgl::gl::blendFunc(fuhgl::gl::BlendFactor::One, fuhgl::gl::BlendFactor::One);
-        else
-            fuhgl::gl::blendFunc(fuhgl::gl::BlendFactor::SrcAlpha, fuhgl::gl::BlendFactor::OneMinusSrcAlpha);
-        fuhgl::gl::enable(fuhgl::gl::Cap::Blend);
-        ps->drawPass();
-        fuhgl::gl::disable(fuhgl::gl::Cap::Blend);
+    if (curParticles_) {
+        for (const particles::ParticleSystem* ps : *curParticles_) {
+            if (!ps || !ps->isReady()) continue;
+            ps->beginPass(*s.camera, s.aspect, internalWidth_, internalHeight_, 1);
+            if (ps->emitter().blend == particles::BlendMode::Additive)
+                fuhgl::gl::blendFunc(fuhgl::gl::BlendFactor::One, fuhgl::gl::BlendFactor::One);
+            else
+                fuhgl::gl::blendFunc(fuhgl::gl::BlendFactor::SrcAlpha, fuhgl::gl::BlendFactor::OneMinusSrcAlpha);
+            fuhgl::gl::enable(fuhgl::gl::Cap::Blend);
+            ps->drawPass();
+            fuhgl::gl::disable(fuhgl::gl::Cap::Blend);
+        }
+    }
+    if (!curRibbons_ || curRibbons_->empty()) return;
+    if (!im.ribbonCreateAttempted) {
+        im.ribbonCreateAttempted = true;
+        im.ribbons.create();
+    }
+    if (!im.ribbons.isReady()) return;
+    // Rebind after the particle shaders; match the opaque pass's actual
+    // jittered view-projection and internal resolution. No depth attachment
+    // on hdrP, so this is not framebuffer feedback.
+    ctx.bindInput(1, "gDepth");
+    const auto count = std::min(maxFrameRibbons, curRibbons_->size());
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& ribbon = (*curRibbons_)[i];
+        im.ribbons.drawDepthSampled(*s.camera, s.aspect, s.jitter,
+                                    ribbon.points, ribbon.count, ribbon.blend);
     }
 }
 

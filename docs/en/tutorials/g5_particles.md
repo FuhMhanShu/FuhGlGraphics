@@ -335,8 +335,8 @@ Use `RibbonBlend::Alpha` for smoke-like colored strips. The pass depth-tests,
 never writes depth and restores the changed GL state, including VAO and
 array-buffer bindings. It uses no texture sampler; a depth attachment may
 remain bound as a texture. It works with a caller-provided forward LDR or lit
-HDR target; automatic deferred scene integration, texture binding, history
-and sorting of intersecting transparent paths are separate work. The
+HDR target; texture binding, history and sorting of intersecting transparent paths
+remain separate work. See the deferred integration below. The
 camera-facing side uses the camera view axis with a deterministic fallback
 for edge-on paths. Sharp reversals may overlap; duplicate consecutive
 positions are ignored, invalid/oversized paths are rejected, and an empty
@@ -357,6 +357,35 @@ byte-identical (480 × 320); this pass does not depend on compute shaders.
 
 The [WebGL 2 run](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52235701448)
 passed the shared forward-particle smoke with 433 checks.
+
+### Deferred HDR integration
+
+For a deferred scene, submit the same points with the optional borrowed
+`FrameInputs::ribbons` list (no separate scene renderer):
+
+```cpp
+const std::vector<RibbonDraw> paths{{beam, 2, RibbonBlend::Additive}};
+FrameInputs inputs;
+inputs.scene = &sceneView;
+inputs.ribbons = &paths;
+deferred.renderFrame(inputs);
+```
+
+Keep the descriptors and their points alive through the call. The existing
+`Effect::Particles` gate controls both the particle and ribbon draws; Low
+ignores ribbons. At most the first 64 descriptors are considered per frame,
+each with at most 128 points. Ribbons draw after particles in caller order,
+before bloom. The context owns and reuses the geometry buffer and lazily
+builds the depth-sampling shader variant. The color-only HDR target samples
+the opaque G-buffer depth at the internal pixel coordinates, matching the
+jittered opaque projection. No depth attachment feedback or depth writes.
+A missing or empty list leaves no stale draw. Trail history and transparency
+sorting remain caller responsibilities.
+
+The extended native and WebGL 2 deferred smoke checks a visible path,
+an opaque wall hiding a path, replay, the effect gate, empty and oversized
+lists, particles alongside ribbons, and resize with the split G-buffer.
+Original framebuffer images will be linked after CI verification.
 
 ## Demo + result
 

@@ -348,8 +348,8 @@ Tiefenprüfung bleibt aktiv, keine Tiefenschreibzugriffe; der veränderte
 GL-Zustand einschließlich VAO und Array-Puffer wird wiederhergestellt.
 Kein Textur-Sampler, daher keine Rückkopplung mit dem Tiefenziel. Der
 Aufrufer stellt das Forward-LDR- oder beleuchtete HDR-Ziel bereit.
-Automatische Deferred-Szenenintegration, eigene Textur, Historie und
-Sortierung sich kreuzender transparenter Pfade folgen separat.
+Eigene Textur, Historie und Sortierung sich kreuzender transparenter
+Pfade bleiben separat. Die Deferred-Integration folgt unten.
 Die Bandseite orientiert sich an der Kameraachse mit deterministischem
 Rückfall bei parallelem Verlauf. Scharfe Umkehrungen können überlappen;
 aufeinanderfolgende gleiche Punkte werden übersprungen, ungültige oder zu
@@ -371,6 +371,35 @@ zeigt den türkisfarbenen gebogenen Trail und den orangefarbenen Strahl
 
 Der [WebGL-2-Lauf](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52235701448)
 bestätigte den gemeinsamen Forward-Particle-Smoke mit 433 Prüfschritten.
+
+### Deferred-HDR-Integration
+
+Für eine Deferred-Szene dieselben Punkte über die optionale geliehene
+Liste `FrameInputs::ribbons` übergeben (kein zweiter Szenenrenderer):
+
+```cpp
+const std::vector<RibbonDraw> paths{{beam, 2, RibbonBlend::Additive}};
+FrameInputs inputs;
+inputs.scene = &sceneView;
+inputs.ribbons = &paths;
+deferred.renderFrame(inputs);
+```
+
+Deskriptoren und Punkte müssen bis zum Ende des Aufrufs gültig bleiben.
+`Effect::Particles` schaltet Partikel und Bänder gemeinsam; Low ignoriert
+die Bänder. Pro Frame werden höchstens die ersten 64 Deskriptoren mit je
+maximal 128 Punkten berücksichtigt. Bänder werden nach den Partikeln in
+Aufruferreihenfolge vor Bloom gezeichnet. Der Kontext behält den
+Geometriepuffer und erstellt die Tiefen-Sampler-Shader-Variante bei Bedarf.
+Das reine HDR-Farbziel liest die opake G-Buffer-Tiefe an den internen
+Pixelkoordinaten passend zur Jitter-Projektion. Kein Tiefen-Feedback und
+keine Tiefenschreibzugriffe. Leere Listen zeichnen keine alten Daten.
+Trail-Historie und Transparenzsortierung bleiben Aufgabe des Aufrufers.
+
+Der erweiterte native und WebGL-2-Deferred-Smoke prüft sichtbare Bänder,
+Verdeckung durch eine Wand, Wiederholung, Effektschalter, leere und zu
+große Listen, gleichzeitige Partikel sowie Resize mit geteiltem G-Buffer.
+Originalaufnahmen werden nach der CI-Prüfung verlinkt.
 
 ## Demo + Ergebnis
 
