@@ -379,6 +379,8 @@ before bloom. The context owns and reuses the geometry buffer and lazily
 builds the depth-sampling shader variant. The color-only HDR target samples
 the opaque G-buffer depth at the internal pixel coordinates, matching the
 jittered opaque projection. No depth attachment feedback or depth writes.
+The same-size HDR copy uses exact texels (no UV filtering), including at
+non-power-of-two sizes, so a fully occluded path does not alter opaque pixels.
 A missing or empty list leaves no stale draw. Trail history and transparency
 sorting remain caller responsibilities.
 

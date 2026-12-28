@@ -735,7 +735,9 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   built depth-sampling shader variant with matching opaque jitter and
   internal pixel coordinates. Forward remains sampler-free; Low ignores
   ribbons. The native/WebGL deferred smoke covers scene occlusion, replay,
-  the effect gate, bounded input and split G-buffer resize.
+  the effect gate, bounded input and split G-buffer resize. The particle
+  pass copies same-size HDR texels exactly, rather than filtering UVs;
+  other copy paths retain their existing sampling.
 
 ### Changed (shader library: particles and character GLSL as files)
 

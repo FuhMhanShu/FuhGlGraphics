@@ -2300,7 +2300,10 @@ void DeferredRenderer::drawWater(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(0, chainSource("hdrS")); // G16: lighting + screen-space reflections
     ctx.bindInput(1, "gDepth");
     Impl& im = *impl_;
-    drawFs(im.copyMat, [&](fuhgl::Program& p) { p.setUniform(p.uniformLocation("uSrc"), 0); });
+    drawFs(im.copyMat, [&](fuhgl::Program& p) {
+        p.setUniform(p.uniformLocation("uSrc"), 0);
+        p.setUniform("uExactPixels", 0);
+    });
     if (!curWater_ || !curScene_) return;
     auto& f = fuhgl::gl::functions();
     const fuhgl::render::SceneView& s = *curScene_;
@@ -2411,7 +2414,10 @@ void DeferredRenderer::drawFlowWater(fuhgl::render::RenderGraph::PassContext& ct
     ctx.bindInput(0, chainSource("hdrW"));
     ctx.bindInput(1, "gDepth");
     Impl& im = *impl_;
-    drawFs(im.copyMat, [&](fuhgl::Program& p) { p.setUniform(p.uniformLocation("uSrc"), 0); });
+    drawFs(im.copyMat, [&](fuhgl::Program& p) {
+        p.setUniform(p.uniformLocation("uSrc"), 0);
+        p.setUniform("uExactPixels", 0);
+    });
     if (!flowWaterActive_ || !curScene_) return;
     auto& f = fuhgl::gl::functions();
     const fuhgl::render::SceneView& s = *curScene_;
@@ -2497,7 +2503,10 @@ void DeferredRenderer::drawGlass(fuhgl::render::RenderGraph::PassContext& ctx) {
     ctx.bindInput(0, chainSource("hdrH")); // scene + water + particles + fire + haze
     ctx.bindInput(1, "gDepth");
     Impl& im = *impl_;
-    drawFs(im.copyMat, [&](fuhgl::Program& p) { p.setUniform(p.uniformLocation("uSrc"), 0); });
+    drawFs(im.copyMat, [&](fuhgl::Program& p) {
+        p.setUniform(p.uniformLocation("uSrc"), 0);
+        p.setUniform("uExactPixels", 0);
+    });
     if (!glassActive_ || !curScene_) return;
     auto& f = fuhgl::gl::functions();
     const fuhgl::render::SceneView& s = *curScene_;
@@ -2657,7 +2666,11 @@ void DeferredRenderer::drawParticles(fuhgl::render::RenderGraph::PassContext& ct
     ctx.bindInput(0, chainSource("hdrFw")); // lighting + G13 water + Water 2.0 rivers
     ctx.bindInput(1, "gDepth");
     Impl& im = *impl_;
-    drawFs(im.copyMat, [&](fuhgl::Program& p) { p.setUniform(p.uniformLocation("uSrc"), 0); });
+    drawFs(im.copyMat, [&](fuhgl::Program& p) {
+        p.setUniform(p.uniformLocation("uSrc"), 0);
+        // hdrP and its upstream HDR source have the same internal size.
+        p.setUniform("uExactPixels", 1);
+    });
     if (!effectEnabled(Effect::Particles) || !curScene_) return;
     const fuhgl::render::SceneView& s = *curScene_;
     // the pass target hdrP has no depth attachment — occlusion is done in the billboard
@@ -3594,7 +3607,10 @@ void DeferredRenderer::drawPresent(fuhgl::render::RenderGraph::PassContext& ctx)
     const fuhgl::gl::GLenum buf[1] = {fuhgl::gl::GL_COLOR_ATTACHMENT0};
     fuhgl::gl::drawBuffers(1, buf);
     fuhgl::gl::viewport(0, 0, width_, height_);
-    drawFs(impl_->copyMat, [&](fuhgl::Program& p) { p.setUniform(p.uniformLocation("uSrc"), 0); });
+    drawFs(impl_->copyMat, [&](fuhgl::Program& p) {
+        p.setUniform(p.uniformLocation("uSrc"), 0);
+        p.setUniform("uExactPixels", 0); // present may resample to the output size
+    });
     fuhgl::Framebuffer::unbind();
 }
 

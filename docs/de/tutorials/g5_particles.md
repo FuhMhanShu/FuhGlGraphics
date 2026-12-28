@@ -393,7 +393,10 @@ Aufruferreihenfolge vor Bloom gezeichnet. Der Kontext behält den
 Geometriepuffer und erstellt die Tiefen-Sampler-Shader-Variante bei Bedarf.
 Das reine HDR-Farbziel liest die opake G-Buffer-Tiefe an den internen
 Pixelkoordinaten passend zur Jitter-Projektion. Kein Tiefen-Feedback und
-keine Tiefenschreibzugriffe. Leere Listen zeichnen keine alten Daten.
+keine Tiefenschreibzugriffe. Die gleich große HDR-Kopie nutzt exakte Texel
+(ohne UV-Filterung), auch bei nicht-zweierpotenzigen Auflösungen.
+Vollständig verdeckte Pfade ändern keine opaken Pixel. Leere Listen
+zeichnen keine alten Daten.
 Trail-Historie und Transparenzsortierung bleiben Aufgabe des Aufrufers.
 
 Der erweiterte native und WebGL-2-Deferred-Smoke prüft sichtbare Bänder,
