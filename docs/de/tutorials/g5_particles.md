@@ -359,7 +359,18 @@ des GL-Kontexts freigeben; kein Compute-Shader nötig.
 `test_particles.cpp` prüft die CPU-Geometrie ohne GL.
 `gl_smoke_forward_particles.cpp` prüft beide Mischarten, Verdeckung,
 Wiederholung, Zustand und Alpha null im echten Framebuffer. Derselbe Smoke
-läuft auf nativem GL 3.3, GLES und WebGL 2; CI sammelt die Aufnahmen.
+läuft auf nativem GL 3.3, GLES und WebGL 2. Der
+[Native-CI-Lauf](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52235701451)
+prüfte beide Mischarten und die Tiefenverdeckung; die Originalaufnahme
+zeigt den türkisfarbenen gebogenen Trail und den orangefarbenen Strahl
+über der beleuchteten Szene. Die GL-4.5- und
+[GL-3.3-Aufnahme](../../images/g5_ribbon_gl33.png) sind byteidentisch
+(480 × 320), ohne Compute-Abhängigkeit dieses Passes.
+
+![G5: gebogener Alpha-Trail und additiver Strahl (GL 4.5)](../../images/g5_ribbon_gl45.png)
+
+Der [WebGL-2-Lauf](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52235701448)
+bestätigte den gemeinsamen Forward-Particle-Smoke mit 433 Prüfschritten.
 
 ## Demo + Ergebnis
 

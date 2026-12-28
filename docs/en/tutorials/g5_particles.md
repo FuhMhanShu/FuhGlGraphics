@@ -347,7 +347,16 @@ The headless `test_particles.cpp` checks the CPU geometry including
 degeneracies and bounds. `gl_smoke_forward_particles.cpp` exercises both
 blends, occlusion, replay, state restoration and transparent zero alpha in
 the real framebuffer. Native GL 3.3, GLES and WebGL 2 run the same smoke.
-Framebuffer review images are collected in the CI artifact.
+The [native CI run](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52235701451)
+verified both blend modes and depth occlusion. Its original framebuffer
+shows the turquoise bent trail and orange beam over the lit scene. The
+GL 4.5 and [GL 3.3 captures](../../images/g5_ribbon_gl33.png) are
+byte-identical (480 × 320); this pass does not depend on compute shaders.
+
+![G5: bent alpha trail and additive beam (GL 4.5)](../../images/g5_ribbon_gl45.png)
+
+The [WebGL 2 run](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52235701448)
+passed the shared forward-particle smoke with 433 checks.
 
 ## Demo + result
 
