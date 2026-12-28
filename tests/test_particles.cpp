@@ -5,6 +5,7 @@
 #include "test_framework.hpp"
 
 #include <fuhglgraphics/particles/particle_system.hpp>
+#include <fuhglgraphics/render/ribbon.hpp>
 
 #include <cmath>
 #include <limits>
@@ -360,7 +361,86 @@ void testParticleColorOverLife() {
     }
 }
 
+void testRibbonGeometry() {
+    using namespace fuhgl::math;
+    using namespace fuhglgraphics::render;
+    RibbonGeometry geometry;
+    std::array<RibbonPoint, 4> points{{
+        {{-2.f, 0.f, 0.f}, 0.4f, {1, 0, 0, 0.2f}},
+        {{0.f, 0.f, 0.f}, 0.8f, {0, 1, 0, 0.5f}},
+        {{0.f, 0.f, 0.f}, 1.f,   {1, 1, 1, 1}},
+        {{0.f, 1.f, 0.f}, 0.2f, {0, 0, 1, 1}}
+    }};
+    CHECK(geometry.build(points.data(), points.size(), {0, 0, 1}));
+    CHECK(geometry.vertexCount == 6);
+    CHECK(geometry.vertices[0].uv == Vec2(0, 0));
+    CHECK(geometry.vertices[5].uv == Vec2(1, 1));
+    CHECK_NEAR(geometry.vertices[2].uv.x, 2.f / 3.f, 1e-6f);
+    CHECK(geometry.vertices[2].color == points[1].color); // duplicate ignored
+    CHECK(geometry.vertices[3].color == points[1].color);
+    for (std::size_t i = 0; i < geometry.vertexCount; i += 2) {
+        const auto& a = geometry.vertices[i];
+        const auto& b = geometry.vertices[i + 1];
+        const auto& source = points[i < 4 ? i / 2 : 3];
+        CHECK_NEAR(length(a.position - b.position), source.width, 1e-6f);
+        CHECK_NEAR(length((a.position + b.position) * 0.5f - source.position), 0.f, 1e-6f);
+    }
+    const auto original = geometry;
+    CHECK(geometry.build(points.data(), points.size(), {0, 0, 10}));
+    for (std::size_t i = 0; i < geometry.vertexCount; ++i)
+        CHECK(geometry.vertices[i].position == original.vertices[i].position);
+
+    // Reversing and camera-parallel paths remain finite, bounded and joined.
+    points[2].position = {-2, 0, 0};
+    points[3].position = {-2, 0, 1};
+    CHECK(geometry.build(points.data(), points.size(), {0, 0, 1}));
+    CHECK(geometry.vertexCount == 8);
+    for (std::size_t i = 0; i < geometry.vertexCount; i += 2) {
+        const Vec3 width = geometry.vertices[i + 1].position - geometry.vertices[i].position;
+        CHECK(std::isfinite(length(width)));
+        CHECK_NEAR(length(width), points[i / 2].width, 1e-5f);
+        if (i) CHECK(dot(width, geometry.vertices[i - 1].position - geometry.vertices[i - 2].position) >= -1e-6f);
+    }
+    CHECK(geometry.build(points.data() + 2, 2, {0, 0, 1}));
+    CHECK(geometry.vertexCount == 4); // no prior side, tangent parallel
+    CHECK_NEAR(length(geometry.vertices[1].position - geometry.vertices[0].position), 1.f, 1e-6f);
+    CHECK(geometry.build(points.data(), 0, {0, 0, 1}) && geometry.vertexCount == 0);
+    CHECK(geometry.build(points.data(), 1, {0, 0, 1}) && geometry.vertexCount == 0);
+    CHECK(!geometry.build(nullptr, 2, {0, 0, 1}) && geometry.vertexCount == 0);
+    CHECK(!geometry.build(points.data(), maxRibbonPoints + 1, {0, 0, 1}));
+    CHECK(!geometry.build(points.data(), 2, {}) && geometry.vertexCount == 0);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!geometry.build(points.data(), 2, {nan, 0, 1}));
+    points[0].width = -1.f;
+    CHECK(!geometry.build(points.data(), 2, {0, 0, 1}));
+    points[0].width = 0.f;
+    CHECK(geometry.build(points.data(), 2, {0, 0, 1}));
+    CHECK(geometry.vertices[0].position == geometry.vertices[1].position);
+    points[0].position.x = nan;
+    CHECK(!geometry.build(points.data(), 2, {0, 0, 1}) && geometry.vertexCount == 0);
+    points[0].position.x = 2e6f;
+    CHECK(!geometry.build(points.data(), 2, {0, 0, 1}));
+    points[0].position.x = 0.f;
+    points[0].color.w = 1.01f;
+    CHECK(!geometry.build(points.data(), 2, {0, 0, 1}));
+    points[0].color.w = 1.f;
+    CHECK(geometry.build(points.data(), 2, {0, 0, 1}) && geometry.vertexCount == 0);
+
+    std::array<RibbonPoint, maxRibbonPoints> longPath{};
+    for (std::size_t i = 0; i < longPath.size(); ++i)
+        longPath[i].position = {float(i), 0, 0};
+    CHECK(geometry.build(longPath.data(), longPath.size(), {0, 0, 1}));
+    CHECK(geometry.vertexCount == geometry.vertices.size());
+    CHECK(geometry.vertices.back().uv == Vec2(1, 1));
+    CHECK(!geometry.build(longPath.data(), longPath.size() + 1, {0, 0, 1}));
+    CHECK(geometry.vertexCount == 0);
+    RibbonRenderer unready;
+    fuhgl::FirstPersonCamera camera;
+    CHECK(!unready.isReady() && !unready.draw(camera, 1.f, points.data(), 2));
+}
+
 void runParticlesTests() {
+    testRibbonGeometry();
     testParticleLifetimeCurve();
     testParticleAlphaOverLife();
     testParticleColorOverLife();

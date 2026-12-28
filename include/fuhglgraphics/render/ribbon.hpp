@@ -1,0 +1,79 @@
+#pragma once
+
+/// @file ribbon.hpp
+/// @brief Bounded world-space ribbon/beam geometry and an unlit transparent pass.
+/// The caller supplies the path (two points for a beam), lifetime and draw order.
+
+#include <fuhgl/math.hpp>
+
+#include <array>
+#include <cstddef>
+#include <memory>
+
+namespace fuhgl { class Camera; }
+
+namespace fuhglgraphics::render {
+
+inline constexpr std::size_t maxRibbonPoints = 128;
+
+struct RibbonPoint {
+    fuhgl::math::Vec3 position{};
+    float width = 0.1f;                         ///< full world-space width, including zero
+    fuhgl::math::Vec4 color{1.f, 1.f, 1.f, 1.f}; ///< straight RGBA, each channel in [0,1]
+};
+
+struct RibbonVertex {
+    fuhgl::math::Vec3 position;
+    fuhgl::math::Vec4 color;
+    fuhgl::math::Vec2 uv; ///< u = normalized arc length, v = across width
+};
+
+/// @brief GL-free triangle strip, two shared vertices per distinct path point.
+/// Consecutive points closer than 1e-5 world units are skipped (first wins).
+/// Position components must be in [-1e6,1e6], width in [0,1e4].
+/// viewDirection is the camera's world-space backward axis (nonzero, finite).
+/// Joins use the averaged unit tangent, without unbounded miter extension;
+/// tight reversals may overlap. The side is kept continuous across joins.
+/// Every call clears the active vertex count, including invalid input.
+/// Valid but empty/degenerate paths return true with vertexCount == 0.
+struct RibbonGeometry {
+    std::array<RibbonVertex, 2 * maxRibbonPoints> vertices{};
+    std::size_t vertexCount = 0;
+    bool build(const RibbonPoint* points, std::size_t count,
+               const fuhgl::math::Vec3& viewDirection);
+};
+
+enum class RibbonBlend { Alpha, Additive };
+
+/// @brief One context-owned shader/VAO/VBO for arbitrarily many sequential ribbons.
+/// Create once on the render thread; destroy before the owning GL context.
+/// Draw into a caller-bound color + depth target after opaque rendering (LDR
+/// forward or lit HDR target). No framebuffer ownership, depth readback,
+/// texture sampling, history, automatic sorting, or particle simulation.
+/// A soft transverse edge is built in; custom textures are not yet supported.
+class RibbonRenderer {
+public:
+    RibbonRenderer();
+    ~RibbonRenderer();
+    RibbonRenderer(const RibbonRenderer&) = delete;
+    RibbonRenderer& operator=(const RibbonRenderer&) = delete;
+    RibbonRenderer(RibbonRenderer&&) noexcept;
+    RibbonRenderer& operator=(RibbonRenderer&&) noexcept;
+
+    /// @brief Idempotent in the same context. No global shader/buffer cache.
+    bool create();
+    bool isReady() const { return bool(impl_); }
+
+    /// @brief Draw one strip; false for unready, invalid or empty geometry.
+    /// Draws with depth test, no depth writes, and restores modified GL state.
+    /// The caller orders transparent paths; intersecting paths are not sorted here.
+    bool draw(const fuhgl::Camera& camera, float aspect,
+              const RibbonPoint* points, std::size_t count,
+              RibbonBlend blend = RibbonBlend::Alpha);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace fuhglgraphics::render

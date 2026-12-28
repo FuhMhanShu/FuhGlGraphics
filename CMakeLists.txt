@@ -122,6 +122,7 @@ add_library(fuhglgraphics STATIC
     src/mcp/tool_catalog_scene_query.cpp
     src/mcp/mcp_server.cpp
     src/particles/particle_system.cpp
+    src/render/ribbon.cpp
     src/anim/animation.cpp
     src/anim/gpu_skinner.cpp
     src/anim/cloth.cpp

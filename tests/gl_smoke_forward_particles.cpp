@@ -1,6 +1,7 @@
 // Forward particles: real color/depth target, additive fire and alpha smoke,
 // occlusion by opaque geometry, no texture feedback and GL state restoration.
 #include <fuhglgraphics/particles/particle_system.hpp>
+#include <fuhglgraphics/render/ribbon.hpp>
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/state.hpp>
 #include <fuhgl/render.hpp>
@@ -599,6 +600,75 @@ int main() {
         CHECK(fuhglgraphics::screenshot::writePng(screenshot, both.data(), W, 2 * H));
     }
 
+    // A single context-owned ribbon pass draws both a bent trail and straight
+    // beam into the same opaque target. No texture sampling or new renderer.
+    namespace fx = fuhglgraphics::render;
+    const fx::RibbonPoint trail[] = {
+        {{-2.0f, 0.7f, 0.f}, 0.03f, {0.1f, 0.6f, 1.f, 0.1f}},
+        {{-1.0f, 1.5f, 0.f}, 0.24f, {0.1f, 0.8f, 1.f, 0.6f}},
+        {{0.0f, 1.1f, 0.f}, 0.36f, {0.1f, 1.f, 0.8f, 1.f}},
+        {{1.7f, 2.0f, 0.f}, 0.18f, {0.1f, 1.f, 0.6f, 1.f}}
+    };
+    const fx::RibbonPoint beam[] = {
+        {{-1.8f, 2.2f, 0.f}, 0.16f, {1.f, 0.3f, 0.05f, 1.f}},
+        {{1.8f, 2.5f, 0.f}, 0.30f, {1.f, 0.8f, 0.1f, 1.f}}
+    };
+    drawOpaque();
+    const auto ribbonBackground = readColor();
+    const auto ribbonDepth = initialDepth.empty() ? std::vector<float>{} : readDepth();
+    const auto ribbonFramebuffer = integer(GL_DRAW_FRAMEBUFFER_BINDING);
+    const auto ribbonProgram = integer(GL_CURRENT_PROGRAM);
+    callerVao.bind();
+    Buffer callerBuffer;
+    if (!callerBuffer.create(Buffer::Target::Array)) return 1;
+    callerBuffer.bind();
+    const auto ribbonBuffer = integer(0x8894u); // GL_ARRAY_BUFFER_BINDING
+    disable(Cap::DepthTest);
+    enable(Cap::CullFace);
+    disable(Cap::Blend);
+    depthMask(true);
+    depthFunc(CompareFunc::Greater);
+    blendFuncSeparate(BlendFactor::DstAlpha, BlendFactor::Zero, BlendFactor::One, BlendFactor::Zero);
+    blendEquationSeparate(BlendEquation::FuncSubtract, BlendEquation::FuncReverseSubtract);
+    fx::RibbonRenderer ribbon;
+    if (!ribbon.create() || !ribbon.create()) return 1;
+    CHECK(integer(GL_VERTEX_ARRAY_BINDING) == static_cast<GLint>(callerVao.id()));
+    CHECK(integer(0x8894u) == ribbonBuffer);
+    depth.bind(GL_TEXTURE0); // strict browser texture-feedback regression
+    CHECK(ribbon.draw(camera, aspect, trail, 4, fx::RibbonBlend::Alpha));
+    const auto trailFrame = readColor();
+    CHECK(changedPixels(ribbonBackground, trailFrame) > 100);
+    CHECK(ribbon.draw(camera, aspect, beam, 2, fx::RibbonBlend::Additive));
+    auto ribbonFrame = readColor();
+    CHECK(changedPixels(trailFrame, ribbonFrame) > 100);
+    CHECK(!isEnabled(Cap::DepthTest) && !isEnabled(Cap::Blend) && isEnabled(Cap::CullFace));
+    CHECK(integer(depthWriteMask) == 1 && integer(depthCompareFunc) == GL_GREATER);
+    CHECK(integer(GL_BLEND_SRC_RGB) == GL_DST_ALPHA && integer(GL_BLEND_DST_RGB) == GL_ZERO);
+    CHECK(integer(GL_BLEND_SRC_ALPHA) == GL_ONE && integer(GL_BLEND_DST_ALPHA) == GL_ZERO);
+    CHECK(integer(GL_BLEND_EQUATION_RGB) == GL_FUNC_SUBTRACT && integer(GL_BLEND_EQUATION_ALPHA) == GL_FUNC_REVERSE_SUBTRACT);
+    CHECK(integer(GL_CURRENT_PROGRAM) == ribbonProgram &&
+          integer(GL_VERTEX_ARRAY_BINDING) == static_cast<GLint>(callerVao.id()) &&
+          integer(GL_DRAW_FRAMEBUFFER_BINDING) == ribbonFramebuffer &&
+          integer(0x8894u) == ribbonBuffer);
+    if (!ribbonDepth.empty()) CHECK(ribbonDepth == readDepth());
+    CHECK(!ribbon.draw(camera, aspect, nullptr, 2));
+    CHECK(!ribbon.draw(camera, aspect, trail, 1));
+    CHECK(!ribbon.draw(camera, aspect, trail, fx::maxRibbonPoints + 1));
+    CHECK(ribbonFrame == readColor());
+    drawOpaque();
+    fx::RibbonPoint invisible[2] = {beam[0], beam[1]};
+    invisible[0].color.w = invisible[1].color.w = 0.f;
+    CHECK(ribbon.draw(camera, aspect, invisible, 2, fx::RibbonBlend::Additive));
+    CHECK(changedPixels(ribbonBackground, readColor()) == 0);
+    CHECK(ribbon.draw(camera, aspect, trail, 4, fx::RibbonBlend::Alpha));
+    CHECK(ribbon.draw(camera, aspect, beam, 2, fx::RibbonBlend::Additive));
+    CHECK(readColor() == ribbonFrame); // bounded re-upload and deterministic replay
+    CHECK(lastError() == Error::NoError);
+    if (const char* path = std::getenv("FUHGL_RIBBON_SCREENSHOT")) {
+        for (std::size_t i = 3; i < ribbonFrame.size(); i += 4) ribbonFrame[i] = 255;
+        CHECK(fuhglgraphics::screenshot::writePng(path, ribbonFrame.data(), W, H));
+    }
+
     // Solid wall spans the whole viewport in front of both emitters. It must
     // be completely unchanged by either particle blend mode.
     opaque.push_back({&wall, nullptr, translate({0.f, 2.f, 3.f})});
@@ -609,6 +679,9 @@ int main() {
     // The attachment is intentionally bound again only for the sampler-free pass.
     depth.bind(GL_TEXTURE0);
     CHECK(particles::drawForwardParticles(camera, aspect, {&fireSystem, &smokeSystem, &burst}) == 3);
+    CHECK(changedPixels(wallOnly, readColor()) == 0);
+    CHECK(ribbon.draw(camera, aspect, trail, 4, fx::RibbonBlend::Alpha));
+    CHECK(ribbon.draw(camera, aspect, beam, 2, fx::RibbonBlend::Additive));
     CHECK(changedPixels(wallOnly, readColor()) == 0);
     CHECK(lastError() == Error::NoError);
     std::fprintf(stderr, "forward particles: %s (%d checks)\n",

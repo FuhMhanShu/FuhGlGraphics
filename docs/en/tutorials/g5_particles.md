@@ -308,6 +308,47 @@ one burst (CPU: 2558, GPU: 2520 changed pixels).
 | CPU | ![Quiet CPU emitter](../../images/g5_burst_quiet_cpu.png) | ![CPU burst](../../images/g5_burst_cpu.png) |
 | GPU | ![Quiet GPU emitter](../../images/g5_burst_quiet_gpu.png) | ![GPU burst](../../images/g5_burst_gpu.png) |
 
+## Trails and beams (ribbons)
+
+For a continuous unlit strip, use `fuhglgraphics::render::RibbonRenderer`
+rather than spawning many streak particles. Two path points form a beam;
+a path of up to 128 points forms a bent trail. The application supplies world
+positions, full widths and straight RGBA per point (all color channels in
+0..1). The CPU builds a shared-vertex strip with a soft transverse edge; a
+fixed-sized VBO is reused for every draw. There is no trail history or
+particle simulation in this reusable drawing primitive.
+
+```cpp
+#include <fuhglgraphics/render/ribbon.hpp>
+using namespace fuhglgraphics::render;
+RibbonRenderer ribbons; // create once with the owning GL context current
+if (!ribbons.create()) { /* choose a fallback */ }
+const RibbonPoint beam[] = {
+    {{-1.f, 1.f, 0.f}, 0.1f, {1, 0.2f, 0.05f, 0.4f}},
+    {{ 1.f, 2.f, 0.f}, 0.3f, {1, 0.8f, 0.1f, 1.f}}
+};
+// After opaque geometry, with the caller's color/depth target still bound:
+ribbons.draw(camera, aspect, beam, 2, RibbonBlend::Additive);
+```
+
+Use `RibbonBlend::Alpha` for smoke-like colored strips. The pass depth-tests,
+never writes depth and restores the changed GL state, including VAO and
+array-buffer bindings. It uses no texture sampler; a depth attachment may
+remain bound as a texture. It works with a caller-provided forward LDR or lit
+HDR target; automatic deferred scene integration, texture binding, history
+and sorting of intersecting transparent paths are separate work. The
+camera-facing side uses the camera view axis with a deterministic fallback
+for edge-on paths. Sharp reversals may overlap; duplicate consecutive
+positions are ignored, invalid/oversized paths are rejected, and an empty
+path never draws stale geometry. The renderer must be destroyed before its
+GL context. No compute shader is required.
+
+The headless `test_particles.cpp` checks the CPU geometry including
+degeneracies and bounds. `gl_smoke_forward_particles.cpp` exercises both
+blends, occlusion, replay, state restoration and transparent zero alpha in
+the real framebuffer. Native GL 3.3, GLES and WebGL 2 run the same smoke.
+Framebuffer review images are collected in the CI artifact.
+
 ## Demo + result
 
 `examples/particles_screenshot` builds a campfire scene (log pile, sun, sky cubemap, CSM
