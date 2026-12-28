@@ -22,7 +22,7 @@ void runDetailMaterialsTests() {
         int low = 255, high = 0;
         for (int y = 0; y < 64; ++y)
             for (int x = 0; x < 64; ++x) {
-                const std::size_t i = (static_cast<std::size_t>(m / 4 * 64 + y) * static_cast<std::size_t>(atlas.size) + static_cast<std::size_t>(m % 4 * 64 + x)) * 4;
+                const std::size_t i = (static_cast<std::size_t>(m / procedural::kDetailGrid * 64 + y) * static_cast<std::size_t>(atlas.size) + static_cast<std::size_t>(m % procedural::kDetailGrid * 64 + x)) * 4;
                 sum += atlas.albedo[i + 1];
                 low = std::min<int>(low, atlas.height[i]);
                 high = std::max<int>(high, atlas.height[i]);
@@ -52,6 +52,31 @@ void runDetailMaterialsTests() {
     }
     CHECK(layers);
     CHECK(stretched);
+
+    // Geometry built independently per animation frame receives a valid material
+    // assignment on every frame, without joining or removing any triangles.
+    const Vec3 coat{.52f, .29f, .16f};
+    procedural::MeshBuilder first, second;
+    first.box({0.f, .2f, 0.f}, {.3f, .4f, .5f}, coat);
+    second.box({0.f, .3f, 0.f}, {.4f, .5f, .6f}, coat);
+    second.box({0.f, .7f, 0.f}, {.12f, .2f, .15f}, coat);
+    std::vector<fuhgl::render::MeshData> changing{first.data, second.data};
+    procedural::projectDetail(changing, {{coat, procedural::DetailMaterial::Fur}});
+    CHECK(changing[0].indices.size() == first.data.indices.size());
+    CHECK(changing[1].indices.size() == second.data.indices.size());
+    for (const auto& frame : changing) {
+        bool correct = true;
+        for (std::size_t v = 0; v < frame.vertices.size(); v += fuhgl::render::MeshData::kFloatsPerVertex)
+            correct &= std::lround(frame.vertices[v + 9] / procedural::kDetailStride) == static_cast<int>(procedural::DetailMaterial::Fur);
+        for (auto index : frame.indices) correct &= index < frame.vertexCount();
+        CHECK(correct);
+    }
+    // Empty frames are harmless and must not suppress relief on other frames.
+    std::vector<fuhgl::render::MeshData> sparse{{}, first.data};
+    procedural::projectDetail(sparse, {{coat, procedural::DetailMaterial::Wool}});
+    CHECK(sparse[0].indices.empty());
+    CHECK(sparse[1].indices.size() == first.data.indices.size());
+    CHECK(std::lround(sparse[1].vertices[9] / procedural::kDetailStride) == static_cast<int>(procedural::DetailMaterial::Wool));
 
     const auto track = procedural::makeTrackTextures(128);
     const std::size_t middle = (64u * 128u + 28u) * 4, rim = 64u * 128u * 4;

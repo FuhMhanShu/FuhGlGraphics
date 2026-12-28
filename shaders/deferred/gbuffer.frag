@@ -232,6 +232,20 @@ void main() {
     // variance of the shading normal so sub-pixel normal detail cannot alias into sparkles
     float rough = uRoughness;
     float metal = uMetallic, aoOut = uAo;
+    // The existing metallic/roughness lighting model also applies to the shared
+    // relief atlas. Cell numbers are stable DetailMaterial values (see detail_materials.hpp).
+    // Only the relevant materials override the item's values; plain and scenery are unchanged.
+    if (uDetailAtlas > 0) {
+        int detailLayer = int(floor(vUV.x / 64.0 + 0.5));
+        if (detailLayer == 7) { metal = 0.88; rough = 0.48; }       // iron
+        else if (detailLayer == 16) { metal = 0.0; rough = 0.74; } // leather
+        else if (detailLayer == 17) { metal = 0.0; rough = 0.86; } // fur
+        else if (detailLayer == 18) { metal = 0.0; rough = 0.94; } // wool
+        else if (detailLayer == 19) { metal = 0.0; rough = 0.76; } // feathers
+        else if (detailLayer == 20) { metal = 0.0; rough = 0.64; } // scales
+        else if (detailLayer == 21) { metal = 0.0; rough = 0.60; } // horn
+        else if (detailLayer == 22) { metal = 0.92; rough = 0.36; } // brass
+    }
     if ((uScanItem & 1) != 0) {
         // P8: ORM map (R AO, G roughness, B metallic) replaces the scalar roughness/metallic
         vec3 orm = texture(uScanOrmTex, uv).rgb;

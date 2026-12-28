@@ -405,7 +405,7 @@ public:
     std::uint32_t detailAtlasMaterialId = 0;
     std::uint32_t detailAtlasMaterialLast = 0; ///< end of a range of such IDs, 0 = only the one above
     float detailGlow = 1.f; ///< emission of DetailMaterial::Glow (times its colour); high values bloom
-    int detailAtlasGrid = 4; ///< cells per side, as procedural::kDetailGrid
+    int detailAtlasGrid = 5; ///< cells per side, as procedural::kDetailGrid
 
     /// @brief Shadows of several point lights at once (lanterns, torches): the `lamps` (1..8) nearest to
     /// `lampShadowFocus` get six depth layers each in one array. Only `lampShadowUpdates` lamps are drawn

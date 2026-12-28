@@ -16,7 +16,9 @@ using fuhgl::math::Vec3;
 using fuhgl::render::MeshData;
 
 const char* detailMaterialName(DetailMaterial m) {
-    static const char* names[] = {"plain", "planks", "timber", "bark", "thatch", "hay", "rock", "iron", "cloth", "skin", "leaves", "soil", "masonry", "glow", "rags", "decay"};
+    static const char* names[] = {"plain", "planks", "timber", "bark", "thatch", "hay", "rock", "iron", "cloth", "skin", "leaves", "soil", "masonry", "glow", "rags", "decay", "leather", "fur", "wool", "feathers", "scales", "horn", "brass"};
+    static_assert(sizeof(names) / sizeof(*names) == static_cast<int>(DetailMaterial::Count));
+    static_assert(static_cast<int>(DetailMaterial::Count) <= kDetailGrid * kDetailGrid);
     const int i = static_cast<int>(m);
     return i >= 0 && i < static_cast<int>(DetailMaterial::Count) ? names[i] : nullptr;
 }
@@ -37,6 +39,13 @@ Vec2 detailTileMeters(DetailMaterial m) {
         case DetailMaterial::Masonry: return {1.8f, 1.8f};
         case DetailMaterial::Rags: return {.7f, .7f};
         case DetailMaterial::Decay: return {.6f, .6f};
+        case DetailMaterial::Leather: return {.24f, .24f};
+        case DetailMaterial::Fur: return {.26f, .30f};
+        case DetailMaterial::Wool: return {.28f, .28f};
+        case DetailMaterial::Feathers: return {.16f, .24f};
+        case DetailMaterial::Scales: return {.50f, .50f};
+        case DetailMaterial::Horn: return {.16f, .25f};
+        case DetailMaterial::Brass: return {.20f, .20f};
         default: return {1.f, 1.f};
     }
 }
@@ -243,6 +252,61 @@ Texel masonry(float u, float v) {
     return t;
 }
 
+// NPC materials reuse the existing periodic cell, grain and fBm helpers. Heights are
+// deliberately shallow: broad body shapes remain geometry and the texture only adds relief.
+Texel leather(float u, float v) {
+    float id = 0.f;
+    const float pore = cells(u, v, 28, 28, 241, id);
+    const float crease = 1.f - smooth(.012f, .055f, std::fabs(pfbm(u, v, 7, 3, 244) - .5f));
+    const float pebble = smooth(.08f, .48f, pore), wear = pfbm(u, v, 5, 3, 245);
+    return {grey(.62f + .18f * pebble + .18f * wear - .13f * crease),
+            .52f + .27f * pebble + .09f * id - .25f * crease};
+}
+
+Texel fur(float u, float v) {
+    const float bend = .022f * std::sin(kTau * v) + .015f * (pnoise(u, v, 4, 251) - .5f);
+    const float strands = grain(u + bend, v, 84, 6, 252);
+    const float clumps = grain(u + bend, v, 21, 4, 253);
+    return {grey(.55f + .31f * strands + .21f * clumps), .30f + .45f * strands + .20f * clumps};
+}
+
+Texel wool(float u, float v) {
+    float id = 0.f;
+    const float distance = cells(u + .025f * pnoise(u, v, 9, 261), v, 17, 17, 262, id);
+    const float tuft = 1.f - smooth(.08f, .72f, distance);
+    const float fibre = pfbm(u, v, 45, 2, 265);
+    return {grey(.50f + .34f * tuft + .20f * fibre + .08f * id),
+            .18f + .56f * tuft + .19f * fibre};
+}
+
+/// Reuse the staggered row profile of masonry, with rounded tips instead of flat blocks.
+Texel plates(float u, float v, bool feather) {
+    const int rows = feather ? 10 : 8, columns = feather ? 7 : 9;
+    const float rowPosition = v * static_cast<float>(rows);
+    const int row = static_cast<int>(std::floor(rowPosition));
+    const float across = u * static_cast<float>(columns) + .5f * static_cast<float>(row & 1);
+    const int column = static_cast<int>(std::floor(across));
+    const float x = 2.f * frac(across) - 1.f, y = frac(rowPosition);
+    const float tip = smooth(.04f, .22f, y - .20f * x * x);
+    const float border = smooth(.01f, .13f, 1.f - std::fabs(x));
+    const float tone = hashf((column % columns + columns) % columns, (row % rows + rows) % rows, feather ? 271 : 281);
+    const float ribs = feather ? .10f * grain(u + .04f * std::sin(kTau * v), v, 70, 18, 272) : .08f * pnoise(u, v, 36, 282);
+    const float body = tip * border * (.45f + .35f * (1.f - y));
+    return {grey(.51f + .39f * body + .12f * tone + ribs), .20f + body + ribs};
+}
+
+Texel horn(float u, float v) {
+    const float ridge = grain(u, v, 44, 5, 291);
+    const float bands = grain(v, u, 18, 4, 292);
+    return {grey(.60f + .23f * ridge + .16f * bands), .45f + .25f * ridge + .16f * bands};
+}
+
+Texel brass(float u, float v) {
+    const float fine = pfbm(u, v, 24, 3, 301), marks = grain(u, v, 36, 4, 302);
+    // Neutral to preserve the gold/copper colour supplied by the mesh.
+    return {grey(.66f + .14f * fine + .16f * marks), .55f + .15f * fine + .14f * marks};
+}
+
 Texel sample(DetailMaterial m, float u, float v) {
     switch (m) {
         case DetailMaterial::Planks: return planks(u, v);
@@ -259,6 +323,13 @@ Texel sample(DetailMaterial m, float u, float v) {
         case DetailMaterial::Masonry: return masonry(u, v);
         case DetailMaterial::Rags: return rags(u, v);
         case DetailMaterial::Decay: return decay(u, v);
+        case DetailMaterial::Leather: return leather(u, v);
+        case DetailMaterial::Fur: return fur(u, v);
+        case DetailMaterial::Wool: return wool(u, v);
+        case DetailMaterial::Feathers: return plates(u, v, true);
+        case DetailMaterial::Scales: return plates(u, v, false);
+        case DetailMaterial::Horn: return horn(u, v);
+        case DetailMaterial::Brass: return brass(u, v);
         default: return {grey(kDetailBrightness), 1.f};
     }
 }
@@ -281,6 +352,13 @@ Relief reliefOf(DetailMaterial m) {
         case DetailMaterial::Masonry: return {.04f, 4.f};
         case DetailMaterial::Rags: return {.014f, 2.4f};
         case DetailMaterial::Decay: return {.014f, 2.4f};
+        case DetailMaterial::Leather: return {.008f, 1.5f};
+        case DetailMaterial::Fur: return {.005f, 1.8f};
+        case DetailMaterial::Wool: return {.017f, 2.4f};
+        case DetailMaterial::Feathers: return {.012f, 1.8f};
+        case DetailMaterial::Scales: return {.020f, 2.3f};
+        case DetailMaterial::Horn: return {.006f, 1.2f};
+        case DetailMaterial::Brass: return {.004f, .8f};
         default: return {0.f, 0.f};
     }
 }
@@ -408,11 +486,25 @@ MaterialTextureSet makeBeamTextures(int size) {
 }
 
 void projectDetail(std::vector<MeshData>& frames, const std::vector<DetailRule>& rules, float size) {
-    if (frames.empty() || rules.empty() || frames[0].indices.empty()) return;
+    if (frames.empty() || rules.empty()) return;
     constexpr std::size_t stride = MeshData::kFloatsPerVertex;
     const MeshData& rest = frames[0];
-    for (const MeshData& frame : frames)
-        if (frame.vertices.size() != rest.vertices.size() || frame.indices != rest.indices) return; // no common topology
+    // The existing projection is valid for one mesh as well. If animation frames
+    // are rebuilt independently (e.g. CSG animals), project them separately rather
+    // than silently leaving the whole clip without valid atlas coordinates.
+    const bool sharedTopology = std::all_of(frames.begin(), frames.end(), [&](const MeshData& frame) {
+        return frame.vertices.size() == rest.vertices.size() && frame.indices == rest.indices;
+    });
+    if (!sharedTopology) {
+        for (MeshData& frame : frames) {
+            std::vector<MeshData> one;
+            one.push_back(std::move(frame));
+            projectDetail(one, rules, size);
+            frame = std::move(one.front());
+        }
+        return;
+    }
+    if (rest.indices.empty()) return;
     const auto position = [&](std::uint32_t v) { const float* p = &rest.vertices[v * stride]; return Vec3{p[0], p[1], p[2]}; };
 
     // Connected parts (equal positions count as one point): boards and posts have their grain along the longest side.
@@ -471,7 +563,8 @@ void projectDetail(std::vector<MeshData>& frames, const std::vector<DetailRule>&
         const Vec3 n = fuhgl::math::normalize(fuhgl::math::cross(b - a, c - a) + Vec3{0.f, 1e-9f, 0.f});
         const Box& box = boxes[root(corner[0])];
         const Vec3 span = box.hi - box.lo;
-        const bool grained = material == DetailMaterial::Planks || material == DetailMaterial::Timber || material == DetailMaterial::Bark;
+        const bool grained = material == DetailMaterial::Planks || material == DetailMaterial::Timber || material == DetailMaterial::Bark ||
+            material == DetailMaterial::Fur || material == DetailMaterial::Horn || material == DetailMaterial::Feathers;
         Vec3 up{0.f, 1.f, 0.f};
         if (grained && std::max(span.x, span.z) > span.y * 1.15f) up = span.x >= span.z ? Vec3{1.f, 0.f, 0.f} : Vec3{0.f, 0.f, 1.f};
         // Eight directions and three slopes: neighbours on a round surface share their projection.

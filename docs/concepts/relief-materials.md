@@ -5,8 +5,9 @@ textures gets relief, and which finished surfaces exist.
 
 ## Models with vertex colours
 
-`procedural/detail_materials.hpp` holds twelve neutral materials in one atlas: planks, timber, bark, thatch, hay,
-rock, iron, cloth, skin, leaves, soil, masonry. The vertex colour tints them.
+`procedural/detail_materials.hpp` holds neutral materials in one atlas: planks, timber, bark, thatch, hay,
+rock, iron, cloth, skin, leaves, soil, masonry, rags, decay, leather, fur, wool, feathers, scales, horn
+and brass, plus plain and glow. The vertex colour tints them.
 
 ```cpp
 std::vector<fuhgl::render::MeshData> frames{mesh};
@@ -18,8 +19,10 @@ entry.materialId = 23;
 entry.albedo = Vec3{1.f, 1.f, 1.f} * (1.f / procedural::kDetailBrightness);
 ```
 
-Every triangle takes the material whose colour is closest; brightness counts little. All frames of an animation
-share the coordinates, so the relief sticks to the surface. The triangle count does not change, and a model stays
+Every triangle takes the closest matching material. Frames with the same topology share coordinates from the
+first pose, so the relief sticks to the surface. If topology differs, each frame is projected separately
+using the existing single-mesh path instead of silently abandoning the clip. This fallback may cause some
+texture movement when the mesh is regenerated. The triangle count does not change, and a model stays
 one draw call however many materials it has.
 
 `DetailMaterial::Glow` has no relief: it shines in its vertex colour, `DeferredRenderer::detailGlow` sets how strongly.
@@ -38,8 +41,16 @@ one draw call however many materials it has.
 ## Limits
 
 - Parallax mapping does not change silhouettes: what stands out against the sky needs triangles.
-- The atlas has 16 cells, two of them are free.
+- The atlas now has 25 cells (5 × 5), 23 occupied; existing material IDs are unchanged. At 256 pixels per cell it is 1280 × 1280 instead of 1024 × 1024 (56.25% more texels). The renderer selects roughness and metallic values for iron and the seven new cells in the existing PBR path.
 - Relief needs the deferred renderer. The atlas UVs are wrong for other renderers, use the plain vertex colours there.
 
 Related: [Materials](materials.md), [PBR](../rendering/pbr.md), source `src/procedural/detail_materials.cpp`,
 `shaders/deferred/gbuffer.frag`, test `tests/test_detail_materials.cpp`.
+
+## Provenance and verification
+
+Routine extension of existing material slots, periodic grain/noise/cells, CPU bake, single-frame projection
+and existing PBR scalar values; no new rendering or texture-generation method, imported textures,
+third-party code or dependencies. The independently generated frames test verifies material ID and index
+count for both topologies, and the atlas test checks all cells. GPU visual acceptance and frame time on
+older hardware remain open; this is not a legal clearance.

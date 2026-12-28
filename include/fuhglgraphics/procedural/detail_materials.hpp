@@ -35,6 +35,13 @@ enum class DetailMaterial {
     Glow,      ///< shines by itself in the vertex colour (DeferredRenderer::detailGlow), e.g. eyes
     Rags,      ///< worn, dirty clothes: fine weave, creases, stains, small tears
     Decay,     ///< dead skin: bruises, dark veins, open sores
+    Leather,   ///< pebbled hide with shallow irregular creases
+    Fur,       ///< directional short hairs
+    Wool,      ///< small irregular wool tufts
+    Feathers,  ///< overlapping feather tips and fine barbs
+    Scales,    ///< overlapping reptile scales
+    Horn,      ///< fine longitudinal ridges (horn, hoof, claw)
+    Brass,     ///< fine hammered metal, tinted by the vertex colour
     Count
 };
 /// @brief "plain", "planks", ... ; nullptr for invalid values.
@@ -42,11 +49,11 @@ const char* detailMaterialName(DetailMaterial m);
 /// @brief Real size of one tile in metres.
 fuhgl::math::Vec2 detailTileMeters(DetailMaterial m);
 
-inline constexpr int kDetailGrid = 4;           ///< cells per side of the atlas
+inline constexpr int kDetailGrid = 5;           ///< cells per side of the atlas
 inline constexpr float kDetailStride = 64.f;    ///< distance of two materials in u
 inline constexpr float kDetailBrightness = .72f; ///< mean albedo of every cell: multiply the vertex colour by its inverse
 
-/// @brief The atlas, `cell` pixels per material (a sixteenth of it on each side repeats the opposite edge).
+/// @brief The atlas, `cell` pixels per material (a sixteenth of each cell on each side repeats the opposite edge).
 MaterialTextureSet makeDetailAtlas(int cell = 256);
 
 /// @brief Triangles whose colour comes closest to `color` (brightness counts little) get `material`.
@@ -54,8 +61,10 @@ struct DetailRule {
     fuhgl::math::Vec3 color;
     DetailMaterial material = DetailMaterial::Plain;
 };
-/// @brief Writes the atlas coordinates of all frames of an animation (same triangles in each). They are
-/// taken from the first one, so the relief sticks to the surface. `size` > 1 enlarges the pattern.
+/// @brief Writes the atlas coordinates of all animation frames. With shared topology, coordinates
+/// come from the first frame and stick to the surface. Independently generated frames use
+/// their own projection; unlike shared topology, this may cause visible texture movement.
+/// `size` > 1 enlarges the pattern.
 /// Colours far from every rule stay plain. Vertices are split where two projections meet.
 void projectDetail(std::vector<fuhgl::render::MeshData>& frames, const std::vector<DetailRule>& rules, float size = 1.f);
 
