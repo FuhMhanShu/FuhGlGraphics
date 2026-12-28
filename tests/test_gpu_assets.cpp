@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -127,6 +128,38 @@ void runGpuAssetsTests() {
         const std::uint32_t brokenFloats = 10u; // not a multiple of kFloatsPerVertex
         std::memcpy(bad.data() + 16, &brokenFloats, 4); // offset 16: FGMD vertex count
         CHECK(!assets::unpackMeshData(bad, out, &err));
+    }
+    // --- bounded geometry decoding: malicious counts and atomic failure ---
+    {
+        const auto quad = quadMeshData();
+        const auto packed = assets::packMeshDataList({quad, quad});
+        std::vector<fuhgl::render::MeshData> output{quad};
+        std::string err;
+        const auto reject = [&](std::vector<unsigned char> bytes, std::size_t offset, std::uint32_t value) {
+            std::memcpy(bytes.data() + offset, &value, sizeof(value));
+            CHECK(!assets::unpackMeshDataList(bytes, output, &err));
+            CHECK(!err.empty());
+            CHECK(output.size() == 1 && output[0].vertices == quad.vertices && output[0].indices == quad.indices);
+        };
+        constexpr auto largest = std::numeric_limits<std::uint32_t>::max();
+        reject(packed, 8, largest); // primitive count
+        reject(packed, 16, largest - largest % fuhgl::render::MeshData::kFloatsPerVertex);
+        reject(packed, 20, largest); // index count
+        reject(packed, 24 + quad.vertices.size() * sizeof(float), 4); // out-of-range index
+        const auto second = assets::packMeshData(quad).size();
+        reject(packed, second + 4, largest - largest % fuhgl::render::MeshData::kFloatsPerVertex);
+        for (std::size_t n = 0; n < packed.size(); ++n) {
+            const std::vector<unsigned char> truncated(packed.begin(), packed.begin() + n);
+            CHECK(!assets::unpackMeshDataList(truncated, output, &err));
+            CHECK(output.size() == 1 && output[0].indices == quad.indices);
+        }
+        CHECK(assets::unpackMeshDataList(packed, output, &err));
+        CHECK(output.size() == 2 && output[1].indices == quad.indices);
+        // Keep the accepted geometry-only prefix and optional trailer behavior.
+        auto trailer = packed;
+        trailer.insert(trailer.end(), {1, 2, 3, 4});
+        CHECK(assets::unpackMeshDataList(trailer, output, &err));
+        CHECK(output.size() == 2);
     }
     // --- texture header: valid extent, size mismatch rejected ---
     {

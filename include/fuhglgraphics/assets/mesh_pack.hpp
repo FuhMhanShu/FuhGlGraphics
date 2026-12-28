@@ -25,11 +25,15 @@ namespace fuhglgraphics::assets {
 /// @brief Packs one MeshData (little-endian, "FGMD" layout wrapped in a 1-primitive "FGGM").
 std::vector<unsigned char> packMeshData(const fuhgl::render::MeshData& mesh);
 /// @brief Unpacks a one-primitive mesh pack; false + `err` on truncated/corrupt input.
+/// Failure leaves out unchanged.
 bool unpackMeshData(const std::vector<unsigned char>& bytes, fuhgl::render::MeshData& out,
                     std::string* err = nullptr);
 /// @brief Packs several MeshData as one "FGGM" derived blob (glTF: all primitives in order).
 std::vector<unsigned char> packMeshDataList(const std::vector<fuhgl::render::MeshData>& meshes);
 /// @brief Unpacks a "FGGM" derived blob into its primitives.
+/// Counts must fit the remaining bytes before allocation and indices must
+/// address existing vertices. Failure leaves out unchanged; an optional
+/// glTF extras trailer is still ignored by this geometry reader.
 bool unpackMeshDataList(const std::vector<unsigned char>& bytes,
                         std::vector<fuhgl::render::MeshData>& out, std::string* err = nullptr);
 /// @brief Packs a top-down RGBA8 image as an "FGGT" blob (empty on size mismatch / zero extent).

@@ -21,6 +21,11 @@ Qt-free; the database part has no GL.
 - **GPU stage** (`gpu::GpuAssets`): derived mesh pack (`FGGM`) and texture (`FGGT`) formats become GL
   objects on the GL thread, deduplicated by derived key and tracked by the GPU resource registry;
   `reloadIfChanged(id)` recreates only assets whose key changed.
+- **Geometry validation**: the existing FGGM reader checks the primitive count and both
+  payload lengths against the remaining bytes before allocating. Indices must reference
+  a vertex in the same primitive. Truncated/corrupt geometry leaves the previous output
+  untouched; the optional glTF extras trailer remains a separate reader. This does not
+  authenticate the cache or impose a caller-specific geometry budget.
 - **MCP**: `asset_list`, `asset_info`, `asset_import` — only in hosts that bind `ToolHost::assets`
   ([Automation](../editor/automation.md)).
 

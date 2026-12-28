@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (derived mesh geometry)
+
+- Mesh-pack decoding checks primitive and array counts against the remaining bytes before allocating, rejects invalid indices, and keeps the previous result on failure. Valid geometry and glTF extras trailers are unchanged.
+
 ### Fixed (contact shadows without a shadow map)
 
 - The lighting pass got the view matrix only together with a shadow map. With cascades off, contact shadows darkened the picture at random.
