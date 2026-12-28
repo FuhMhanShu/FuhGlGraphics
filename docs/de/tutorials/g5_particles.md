@@ -320,6 +320,58 @@ nach dem einmaligen Burst (CPU: 2558, GPU: 2520 veränderte Pixel).
 | CPU | ![Ruhiger CPU-Emitter](../../images/g5_burst_quiet_cpu.png) | ![CPU-Burst](../../images/g5_burst_cpu.png) |
 | GPU | ![Ruhiger GPU-Emitter](../../images/g5_burst_quiet_gpu.png) | ![GPU-Burst](../../images/g5_burst_gpu.png) |
 
+## Trails und Strahlen (Bänder)
+
+Für ein durchgehendes unbeleuchtetes Band dient
+`fuhglgraphics::render::RibbonRenderer`, statt viele Streifenpartikel zu
+erzeugen. Zwei Wegpunkte ergeben einen Strahl, bis zu 128 einen gebogenen
+Trail. Die Anwendung liefert Weltposition, volle Breite und RGBA pro Punkt
+(alle Farbkanäle 0..1). Die CPU baut ein Band aus gemeinsam genutzten
+Eckpunkten mit weichem Querrand; ein fester VBO wird je Zeichnung
+wiederverwendet. Der Baustein verwaltet weder Historie noch Simulation.
+
+```cpp
+#include <fuhglgraphics/render/ribbon.hpp>
+using namespace fuhglgraphics::render;
+RibbonRenderer ribbons; // einmal mit aktuellem GL-Kontext erzeugen
+if (!ribbons.create()) { /* Rückfall wählen */ }
+const RibbonPoint beam[] = {
+    {{-1.f, 1.f, 0.f}, 0.1f, {1, 0.2f, 0.05f, 0.4f}},
+    {{ 1.f, 2.f, 0.f}, 0.3f, {1, 0.8f, 0.1f, 1.f}}
+};
+// Nach den undurchsichtigen Objekten, ins vorhandene Farb-/Tiefenziel:
+ribbons.draw(camera, aspect, beam, 2, RibbonBlend::Additive);
+```
+
+`RibbonBlend::Alpha` eignet sich für rauchartige farbige Bänder. Die
+Tiefenprüfung bleibt aktiv, keine Tiefenschreibzugriffe; der veränderte
+GL-Zustand einschließlich VAO und Array-Puffer wird wiederhergestellt.
+Kein Textur-Sampler, daher keine Rückkopplung mit dem Tiefenziel. Der
+Aufrufer stellt das Forward-LDR- oder beleuchtete HDR-Ziel bereit.
+Automatische Deferred-Szenenintegration, eigene Textur, Historie und
+Sortierung sich kreuzender transparenter Pfade folgen separat.
+Die Bandseite orientiert sich an der Kameraachse mit deterministischem
+Rückfall bei parallelem Verlauf. Scharfe Umkehrungen können überlappen;
+aufeinanderfolgende gleiche Punkte werden übersprungen, ungültige oder zu
+große Pfade abgewiesen, leere Pfade zeichnen keine alten Daten. Vor Ende
+des GL-Kontexts freigeben; kein Compute-Shader nötig.
+
+`test_particles.cpp` prüft die CPU-Geometrie ohne GL.
+`gl_smoke_forward_particles.cpp` prüft beide Mischarten, Verdeckung,
+Wiederholung, Zustand und Alpha null im echten Framebuffer. Derselbe Smoke
+läuft auf nativem GL 3.3, GLES und WebGL 2. Der
+[Native-CI-Lauf](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52235701451)
+prüfte beide Mischarten und die Tiefenverdeckung; die Originalaufnahme
+zeigt den türkisfarbenen gebogenen Trail und den orangefarbenen Strahl
+über der beleuchteten Szene. Die GL-4.5- und
+[GL-3.3-Aufnahme](../../images/g5_ribbon_gl33.png) sind byteidentisch
+(480 × 320), ohne Compute-Abhängigkeit dieses Passes.
+
+![G5: gebogener Alpha-Trail und additiver Strahl (GL 4.5)](../../images/g5_ribbon_gl45.png)
+
+Der [WebGL-2-Lauf](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52235701448)
+bestätigte den gemeinsamen Forward-Particle-Smoke mit 433 Prüfschritten.
+
 ## Demo + Ergebnis
 
 `examples/particles_screenshot` baut eine Campfire-Szene (Holzscheite, Sonne, Sky-Cubemap,

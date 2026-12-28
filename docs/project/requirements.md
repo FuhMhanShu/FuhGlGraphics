@@ -185,6 +185,13 @@ Linux X11 + EGL / macOS Cocoa. The editor runs on all three.
   the emitter. CPU free-slot limits and GPU recycling bound the combined births;
   dropped counts are never queued. CPU tests and actual forward framebuffer
   smokes cover rate-zero bursts, combined rate, replay and expiration.
+  Bounded unlit ribbons/beams: `render::RibbonGeometry` builds a fixed-size
+  camera-facing triangle strip from 2–128 world-space points; the context-local
+  `RibbonRenderer` reuses a VBO and shader for Alpha/Additive draws into an
+  existing color/depth target. No depth writes, sampler, history or new frame
+  renderer; the shared transparent-pass guard restores state. Unit and real
+  forward framebuffer smoke cover geometry, replay and occlusion. Automatic
+  scene integration and textures remain separate.
   G9 integration: `scene::ParticleEmitterComponent` → `FrameData::particleSystems` →
   `DeferredRenderer::render(..., &particleSystems)`. See `tests/test_particles.cpp`,
   `tests/gl_smoke_particles.cpp`, `examples/particles_screenshot`,

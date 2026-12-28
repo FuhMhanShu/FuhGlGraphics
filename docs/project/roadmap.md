@@ -59,7 +59,10 @@ An independent [RGB color curve](../en/tutorials/g5_particles.md#rgb-color-over-
 multiplies the shaded color per channel, with the same bounded age keys.
 A bounded [one-shot birth count](../en/tutorials/g5_particles.md#one-shot-spawn-bursts)
 can be added to a normal simulation step without changing the configured rate.
-Recipe storage, scheduling and authoring are Engine responsibilities.
+[Bounded ribbons and beams](../en/tutorials/g5_particles.md#trails-and-beams-ribbons)
+provide a CPU triangle strip and context-local unlit alpha/additive drawing
+primitive for existing color/depth targets. Recipe history, scheduling,
+authoring and automatic scene integration are separate responsibilities.
 
 ## Complementary web-platform track (planned, 2026-12-15)
 
