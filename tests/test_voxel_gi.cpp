@@ -92,6 +92,22 @@ void runVoxelGiTests() {
         CHECK(voxelMipCount(64) == 7);
         CHECK(voxelMipCount(16) == 5);
     }
+    // The sample schedule depends on the uniform grid spacing and cone footprint,
+    // not on the number, order or sizes of scene objects. Scaling the regular grid
+    // and trace distance by the same factor preserves sample count and mip levels.
+    {
+        const float aperture = 0.577f;
+        const auto smallGrid = voxelConeSchedule(aperture, 0.25f, 8.f);
+        const auto largeGrid = voxelConeSchedule(aperture, 0.5f, 16.f);
+        CHECK(!smallGrid.empty() && smallGrid.size() == largeGrid.size());
+        for (std::size_t i = 0; i < smallGrid.size() && i < largeGrid.size(); ++i) {
+            CHECK_NEAR(2.f * smallGrid[i], largeGrid[i], 1e-5f);
+            const float smallDiameter = std::fmax(0.25f, 2.f * aperture * smallGrid[i]);
+            const float largeDiameter = std::fmax(0.5f, 2.f * aperture * largeGrid[i]);
+            CHECK_NEAR(voxelConeLod(smallDiameter, 0.25f, 7),
+                       voxelConeLod(largeDiameter, 0.5f, 7), 1e-5f);
+        }
+    }
     // --- edge fade: 1 in the middle, 0 at the boundary, smooth ---
     {
         const VoxelGrid g = voxelGridAround({0.f, 0.f, 0.f}, 20.f, 32);

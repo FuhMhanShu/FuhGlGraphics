@@ -6,11 +6,13 @@
 
 #include <fuhglgraphics/graphics.hpp>
 #include "gl_smoke_support.hpp"
+#include <fuhglgraphics/shader/embedded_shaders.hpp>
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
 #include <fuhgl/render.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +30,120 @@ void expect(bool ok, const char* what) {
     }
 }
 
+// Resolve the real embedded shader at a single pixel with a deliberately skewed 3x3
+// neighbourhood. Full componentwise extrema are retained, even for an isolated
+// bright/dark sample. This catches accidental replacement of the resolve's envelope,
+// and verifies its blend/reset behaviour independently of the 3D scene.
+void checkTaaResolve() {
+    namespace g = fuhgl::gl;
+    constexpr int size = 3;
+    using Pixels = std::array<unsigned char, size * size * 4>;
+    using Pixel = std::array<unsigned char, 4>;
+    const auto pixelAt = [](Pixels& pixels, int index, const Pixel& value) {
+        for (int c = 0; c < 4; ++c) pixels[4 * index + c] = value[c];
+    };
+    Pixels current{}, motion{}, history{}, still{};
+    for (int i = 0; i < size * size; ++i) {
+        pixelAt(current, i, {64, 128, 192, 255});
+        pixelAt(history, i, {255, 0, 255, 255});
+        pixelAt(still, i, {0, 0, 0, 255});
+    }
+    pixelAt(current, 0, {224, 32, 240, 255});
+    pixelAt(current, 8, {16, 240, 16, 255});
+
+    fuhgl::Shader vertex, fragment;
+    fuhgl::Program program;
+    const auto* vertexSource = fuhglgraphics::shader::embeddedSource("deferred/fullscreen.vert");
+    const auto* fragmentSource = fuhglgraphics::shader::embeddedSource("deferred/taa.frag");
+    if (!vertex.create(fuhgl::Shader::Type::Vertex) || !vertex.compile(vertexSource) ||
+        !fragment.create(fuhgl::Shader::Type::Fragment) || !fragment.compile(fragmentSource) ||
+        !program.create()) {
+        expect(false, "compile embedded TAA resolve");
+        return;
+    }
+    program.attach(vertex);
+    program.attach(fragment);
+    if (!program.link()) {
+        expect(false, "link embedded TAA resolve");
+        return;
+    }
+
+    fuhgl::Texture currentTexture, motionTexture, historyTexture, stillTexture, outputTexture;
+    const auto makeTexture = [](fuhgl::Texture& texture, const unsigned char* pixels) {
+        if (!texture.create(fuhgl::Texture::Target::Tex2D)) return false;
+        texture.bind();
+        texture.setImage2D(0, g::GL_RGBA8, size, size, g::GL_RGBA, g::GL_UNSIGNED_BYTE, pixels);
+        texture.setParameteri(g::GL_TEXTURE_MIN_FILTER, g::GL_NEAREST);
+        texture.setParameteri(g::GL_TEXTURE_MAG_FILTER, g::GL_NEAREST);
+        texture.setParameteri(g::GL_TEXTURE_WRAP_S, g::GL_CLAMP_TO_EDGE);
+        texture.setParameteri(g::GL_TEXTURE_WRAP_T, g::GL_CLAMP_TO_EDGE);
+        return true;
+    };
+    if (!makeTexture(currentTexture, current.data()) || !makeTexture(motionTexture, motion.data()) ||
+        !makeTexture(historyTexture, history.data()) || !makeTexture(stillTexture, still.data()) ||
+        !makeTexture(outputTexture, nullptr)) {
+        expect(false, "create TAA resolve textures");
+        return;
+    }
+    fuhgl::Framebuffer output;
+    fuhgl::VertexArray fullscreen;
+    if (!output.create() || !fullscreen.create()) {
+        expect(false, "create TAA resolve framebuffer and VAO");
+        return;
+    }
+    output.bind();
+    output.attachTexture2D(fuhgl::Framebuffer::Attachment::Color0, outputTexture);
+    if (!output.isComplete()) {
+        fuhgl::Framebuffer::unbind();
+        expect(false, "complete TAA resolve framebuffer");
+        return;
+    }
+    g::viewport(0, 0, size, size);
+    g::disable(g::Cap::DepthTest);
+    g::disable(g::Cap::Blend);
+    g::disable(g::Cap::CullFace);
+    g::disable(g::Cap::ScissorTest);
+    program.use();
+    program.setUniform("uCur", 0);
+    program.setUniform("uMotion", 1);
+    program.setUniform("uHist", 2);
+    program.setUniform("uStill", 3);
+    program.setUniform("uTexel", fuhgl::math::Vec2{1.f / size, 1.f / size});
+    program.setUniform("uMovingAlpha", 0.75f);
+    fullscreen.bind();
+
+    const auto resolve = [&](float currentWeight) {
+        currentTexture.bind(g::GL_TEXTURE0);
+        motionTexture.bind(g::GL_TEXTURE0 + 1);
+        historyTexture.bind(g::GL_TEXTURE0 + 2);
+        stillTexture.bind(g::GL_TEXTURE0 + 3);
+        program.setUniform("uAlpha", currentWeight);
+        g::drawArrays(g::Primitive::Triangles, 0, 3);
+        Pixel result{};
+        g::readPixels(1, 1, 1, 1, g::GL_RGBA, g::GL_UNSIGNED_BYTE, result.data());
+        return result;
+    };
+    const auto matches = [](const Pixel& actual, const Pixel& expected) {
+        for (int c = 0; c < 4; ++c)
+            if (std::abs(static_cast<int>(actual[c]) - static_cast<int>(expected[c])) > 1) return false;
+        return true;
+    };
+    expect(matches(resolve(0.f), {224, 32, 240, 255}), "TAA retains full neighbourhood extrema");
+    expect(matches(resolve(0.25f), {184, 56, 228, 255}), "TAA clamps then blends the single history");
+    expect(matches(resolve(1.f), {64, 128, 192, 255}), "TAA reset uses only the current frame");
+
+    // A moving neighbour also marks the outline: larger current-frame weight.
+    pixelAt(still, 8, {0, 0, 0, 0});
+    stillTexture.bind(g::GL_TEXTURE0 + 3);
+    stillTexture.setSubImage2D(0, 0, 0, size, size, g::GL_RGBA, g::GL_UNSIGNED_BYTE, still.data());
+    expect(matches(resolve(0.25f), {104, 104, 204, 255}), "TAA moving outline uses the larger current weight");
+    fuhgl::VertexArray::unbind();
+    fuhgl::Framebuffer::unbind();
+    g::functions().glUseProgram(0);
+    g::activeTexture(g::GL_TEXTURE0);
+    expect(g::functions().glGetError() == g::GL_NO_ERROR, "TAA resolve leaves no GL error");
+}
+
 } // namespace
 
 int main() {
@@ -42,6 +158,7 @@ int main() {
         std::fprintf(stderr, "gl_smoke_temporal: no GL >= 3.3 context - SKIP\n");
         return kSkip;
     }
+    checkTaaResolve();
     const int W = 160, H = 90;
 
     fuhgl::render::Mesh box;
