@@ -387,7 +387,15 @@ sorting remain caller responsibilities.
 The extended native and WebGL 2 deferred smoke checks a visible path,
 an opaque wall hiding a path, replay, the effect gate, empty and oversized
 lists, particles alongside ribbons, and resize with the split G-buffer.
-Original framebuffer images will be linked after CI verification.
+Actual framebuffer captures from the [native GL smoke](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52289895030)
+with the normal G-buffer (256 × 256) and after resize with the split
+G-buffer (192 × 160). The [WebGL 2 smoke](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52289895031)
+reports 1437 and 560 visible pixels respectively, and zero changed
+pixels for the fully occluded path in both cases.
+
+![Visible turquoise path in front of the opaque wall](../../images/g5_ribbon_deferred.png)
+
+![The same path after resize with the split G-buffer](../../images/g5_ribbon_deferred_split.png)
 
 ## Demo + result
 

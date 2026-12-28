@@ -402,7 +402,15 @@ Trail-Historie und Transparenzsortierung bleiben Aufgabe des Aufrufers.
 Der erweiterte native und WebGL-2-Deferred-Smoke prüft sichtbare Bänder,
 Verdeckung durch eine Wand, Wiederholung, Effektschalter, leere und zu
 große Listen, gleichzeitige Partikel sowie Resize mit geteiltem G-Buffer.
-Originalaufnahmen werden nach der CI-Prüfung verlinkt.
+Echte Framebuffer-Aufnahmen des [nativen GL-Smokes](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52289895030)
+mit normalem G-Buffer (256 × 256) und nach Resize mit geteiltem G-Buffer
+(192 × 160). Der [WebGL-2-Smoke](https://github.com/FuhMhanShu/FuhGlGraphics/actions/runs/52289895031)
+weist 1437 bzw. 560 sichtbare Pixel und jeweils null veränderte Pixel
+bei vollständig verdecktem Pfad nach.
+
+![Sichtbarer türkisfarbener Pfad vor der opaken Wand](../../images/g5_ribbon_deferred.png)
+
+![Derselbe Pfad nach Resize mit geteiltem G-Buffer](../../images/g5_ribbon_deferred_split.png)
 
 ## Demo + Ergebnis
 
