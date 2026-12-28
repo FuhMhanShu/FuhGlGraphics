@@ -61,8 +61,10 @@ A bounded [one-shot birth count](../en/tutorials/g5_particles.md#one-shot-spawn-
 can be added to a normal simulation step without changing the configured rate.
 [Bounded ribbons and beams](../en/tutorials/g5_particles.md#trails-and-beams-ribbons)
 provide a CPU triangle strip and context-local unlit alpha/additive drawing
-primitive for existing color/depth targets. Recipe history, scheduling,
-authoring and automatic scene integration are separate responsibilities.
+primitive for existing color/depth targets. Deferred HDR integration uses
+borrowed paths in the existing transparent pass, with opaque depth sampling
+and the same jittered projection. Recipe history, scheduling, authoring,
+textures and transparency sorting are separate responsibilities.
 
 ## Complementary web-platform track (planned, 2026-12-15)
 

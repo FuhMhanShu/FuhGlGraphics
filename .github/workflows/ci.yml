@@ -122,6 +122,8 @@ jobs:
           FUHGL_PARTICLE_BURST_QUIET_SCREENSHOT="${GITHUB_WORKSPACE}/forward-particle-review/burst_quiet_gpu.png" \
           FUHGL_PARTICLE_BURST_SCREENSHOT="${GITHUB_WORKSPACE}/forward-particle-review/burst_gpu.png" \
           FUHGL_RIBBON_SCREENSHOT="${GITHUB_WORKSPACE}/forward-particle-review/ribbon_gl45.png" \
+          FUHGL_DEFERRED_RIBBON_SCREENSHOT="${GITHUB_WORKSPACE}/forward-particle-review/ribbon_deferred.png" \
+          FUHGL_DEFERRED_RIBBON_SPLIT_SCREENSHOT="${GITHUB_WORKSPACE}/forward-particle-review/ribbon_deferred_split.png" \
             FUHGL_BACKEND=surfaceless ctest --test-dir build --output-on-failure -L gl_context
 
       # macOS allows 16 samplers per fragment shader; the lighting pass has a variant for that

@@ -7,6 +7,7 @@
 
 #include <fuhglgraphics/graphics.hpp>
 #include "gl_smoke_support.hpp"
+#include "../examples/screenshot/png_writer.hpp"
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
@@ -229,6 +230,90 @@ int main() {
         std::fprintf(stderr, "gl_smoke_particles: 60k/s emitter, 3 replays differ in %d bytes\n", differing);
         CHECK(differing == 0);
     }
+
+    // A solid wall hides a path behind it; an otherwise identical path in
+    // front must be visible. Exercise the same FrameInputs entry point an
+    // application uses, with and without particles, and after a split resize.
+    fuhgl::render::Mesh wall;
+    fuhgl::render::shapes::box(wall, {2.f, 1.5f, 0.1f}, {0.24f, 0.27f, 0.32f});
+    auto& wallEntry = scene.root().createChild("ribbon wall").attach<scene::MeshComponent>().addMesh(&wall);
+    wallEntry.localOffset = fuhgl::math::translate({0.f, 1.5f, 1.5f});
+    wallEntry.albedo = {0.24f, 0.27f, 0.32f};
+    wallEntry.castShadow = false;
+
+    const render::RibbonPoint front[] = {
+        {{-0.8f, 1.3f, 2.2f}, 0.18f, {0.1f, 0.95f, 0.7f, 1.f}},
+        {{ 0.0f, 1.8f, 2.2f}, 0.25f, {0.1f, 0.95f, 0.7f, 1.f}},
+        {{ 0.8f, 1.3f, 2.2f}, 0.18f, {0.1f, 0.95f, 0.7f, 1.f}}
+    };
+    render::RibbonPoint behind[3] = {front[0], front[1], front[2]};
+    for (auto& point : behind) point.position.z = 0.5f;
+    const std::vector<render::RibbonDraw> visible{{front, 3, render::RibbonBlend::Alpha}};
+    const std::vector<render::RibbonDraw> occluded{{behind, 3, render::RibbonBlend::Alpha}};
+    const std::vector<render::RibbonDraw> additive{{front, 3, render::RibbonBlend::Additive}};
+    const std::vector<render::RibbonDraw> empty;
+    std::vector<render::RibbonDraw> overBudget(render::maxFrameRibbons);
+    overBudget.push_back(visible.front()); // never draw beyond the cap
+
+    auto ribbonFrame = [&](const std::vector<render::RibbonDraw>* paths,
+                           bool withParticles = false, bool enabled = true) {
+        const int width = renderer.width(), height = renderer.height();
+        scene::FrameData frame;
+        scene.fillFrame(frame, nullptr, width, height);
+        frame.effects.applyTo(renderer);
+        renderer.setEffectEnabled(render::Effect::Taa, false);
+        renderer.setEffectEnabled(render::Effect::Particles, enabled);
+        std::vector<const particles::ParticleSystem*> systems;
+        if (withParticles) systems.push_back(&emitter.system);
+        render::FrameInputs input;
+        input.scene = &frame.view;
+        input.materialIds = &frame.materialIds;
+        input.castShadow = &frame.castShadow;
+        input.particleSystems = withParticles ? &systems : nullptr;
+        input.ribbons = paths;
+        renderer.renderFrame(input);
+        fuhgl::gl::flush();
+        renderer.output().bind();
+        std::vector<unsigned char> pixels(static_cast<std::size_t>(width) * height * 4);
+        fuhgl::gl::readPixels(0, 0, width, height, fuhgl::gl::GL_RGBA,
+                              fuhgl::gl::GL_UNSIGNED_BYTE, pixels.data());
+        CHECK(fuhgl::gl::lastError() == fuhgl::gl::Error::NoError);
+        return pixels;
+    };
+    auto changedRgbPixels = [](const auto& a, const auto& b) {
+        std::size_t different = 0;
+        for (std::size_t i = 0; i < a.size(); i += 4)
+            if (a[i] != b[i] || a[i+1] != b[i+1] || a[i+2] != b[i+2]) ++different;
+        return different;
+    };
+    auto verifyRibbons = [&](const char* screenshot) {
+        const auto opaque = ribbonFrame(nullptr);
+        const auto inFront = ribbonFrame(&visible);
+        const auto hiddenPath = ribbonFrame(&occluded);
+        const auto changed = changedRgbPixels(opaque, inFront);
+        std::fprintf(stderr, "deferred ribbons: %zu visible pixels, %zu hidden pixels (%d G-buffer passes)\n",
+                     changed, changedRgbPixels(opaque, hiddenPath), renderer.gBufferPasses());
+        CHECK(changed > 100);
+        CHECK(changedRgbPixels(opaque, hiddenPath) == 0);
+        CHECK(ribbonFrame(&visible) == inFront);
+        CHECK(ribbonFrame(nullptr) == opaque); // no retained pointers or stale draws
+        CHECK(ribbonFrame(&empty) == opaque);
+        CHECK(changedRgbPixels(opaque, ribbonFrame(&overBudget)) == 0);
+        CHECK(ribbonFrame(&visible, false, false) == opaque);
+        CHECK(changedRgbPixels(inFront, ribbonFrame(&additive)) > 100);
+        const auto onlyParticles = ribbonFrame(nullptr, true);
+        CHECK(changedRgbPixels(onlyParticles, ribbonFrame(&visible, true)) > 100);
+        // Same hidden path even with the legacy particle pass active.
+        CHECK(changedRgbPixels(onlyParticles, ribbonFrame(&occluded, true)) == 0);
+        if (screenshot)
+            CHECK(fuhglgraphics::screenshot::writePng(screenshot, inFront.data(),
+                                                      renderer.width(), renderer.height()));
+    };
+    verifyRibbons(std::getenv("FUHGL_DEFERRED_RIBBON_SCREENSHOT"));
+    renderer.setMaxGBufferDrawBuffers(4);
+    renderer.resize(192, 160);
+    CHECK(renderer.gBufferPasses() == 2);
+    verifyRibbons(std::getenv("FUHGL_DEFERRED_RIBBON_SPLIT_SCREENSHOT"));
 
     std::fprintf(stderr, "gl_smoke_particles: %s (GL %d.%d, gpu=%d)\n", fuhglgraphicstest::failures() ? "FAIL" : "PASS",
                  fuhgl::gl::version().major,

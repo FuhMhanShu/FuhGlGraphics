@@ -45,11 +45,21 @@ struct RibbonGeometry {
 
 enum class RibbonBlend { Alpha, Additive };
 
+/// Borrowed draw description; the point array must outlive the draw/frame.
+struct RibbonDraw {
+    const RibbonPoint* points = nullptr;
+    std::size_t count = 0;
+    RibbonBlend blend = RibbonBlend::Alpha;
+};
+
+/// Deferred frames draw at most this many descriptions, in supplied order.
+inline constexpr std::size_t maxFrameRibbons = 64;
+
 /// @brief One context-owned shader/VAO/VBO for arbitrarily many sequential ribbons.
 /// Create once on the render thread; destroy before the owning GL context.
 /// Draw into a caller-bound color + depth target after opaque rendering (LDR
-/// forward or lit HDR target). No framebuffer ownership, depth readback,
-/// texture sampling, history, automatic sorting, or particle simulation.
+/// forward or lit HDR target), or sample unattached scene depth in a color-only
+/// pass. No framebuffer ownership, history or automatic sorting/simulation.
 /// A soft transverse edge is built in; custom textures are not yet supported.
 class RibbonRenderer {
 public:
@@ -71,7 +81,20 @@ public:
               const RibbonPoint* points, std::size_t count,
               RibbonBlend blend = RibbonBlend::Alpha);
 
+    /// @brief Draw into a color-only target with scene depth already bound on unit 1.
+    /// The depth texture must have the viewport's pixel dimensions, origin (0,0),
+    /// normal non-reversed window depth and no comparison mode or FBO attachment.
+    /// Use the exact NDC jitter of the opaque pass. No texture state is modified.
+    bool drawDepthSampled(const fuhgl::Camera& camera, float aspect,
+                          const fuhgl::math::Vec2& jitterNdc,
+                          const RibbonPoint* points, std::size_t count,
+                          RibbonBlend blend = RibbonBlend::Alpha);
+
 private:
+    bool drawInternal(const fuhgl::Camera& camera, float aspect,
+                      const fuhgl::math::Vec2& jitterNdc,
+                      const RibbonPoint* points, std::size_t count,
+                      RibbonBlend blend, bool sampledDepth);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
