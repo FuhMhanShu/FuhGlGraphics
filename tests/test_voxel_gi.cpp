@@ -3,6 +3,7 @@
 
 #include "test_framework.hpp"
 
+#include <fuhgl/render/light.hpp>
 #include <fuhglgraphics/render/effects.hpp>
 #include <fuhglgraphics/render/hardware_tier.hpp>
 #include <fuhglgraphics/render/voxel_gi.hpp>
@@ -102,5 +103,19 @@ void runVoxelGiTests() {
         CHECK_NEAR(voxelEdgeFade(g, c + Vec3{0.f, 0.f, -15.f}), 0.f, 1e-6f);
         const float mid = voxelEdgeFade(g, c + Vec3{9.f, 0.f, 0.f});
         CHECK(mid > 0.f && mid < 1.f);
+    }
+    // --- what touches the grid, which lights reach it ---
+    {
+        const VoxelGrid g = voxelGridAround({0.f, 0.f, 0.f}, 20.f, 32);
+        CHECK(voxelGridTouches(g, {0.f, 0.f, 0.f, 1.f}));
+        CHECK(voxelGridTouches(g, {14.f, 0.f, 0.f, 5.f}));
+        CHECK(!voxelGridTouches(g, {14.f, 0.f, 0.f, 2.f}));
+        CHECK(!voxelGridTouches(g, {13.f, 13.f, 13.f, 4.f})); // a corner is further away than each side
+        using fuhgl::render::Light;
+        std::vector<Light> lights;
+        for (int i = 0; i < 5; ++i) lights.push_back(Light::point({100.f - 20.f * float(i), 0.f, 0.f}, {1.f, 1.f, 1.f}, 1.f, 5.f));
+        lights.push_back(Light::directional({0.f, -1.f, 0.f}, {1.f, 1.f, 1.f}, 1.f));
+        CHECK((voxelLights(g, lights, 3) == std::vector<int>{3, 4, 5}));
+        CHECK(voxelLights(g, lights, 16).size() == 6);
     }
 }

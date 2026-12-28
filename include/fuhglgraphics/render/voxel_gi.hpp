@@ -59,6 +59,8 @@ struct VoxelGiSettings {
     float normalOffset = 1.5f;   ///< cone start offset along the normal [voxels] (self-occlusion)
     float ambientInject = 1.f;   ///< scene ambient lighting the voxels (sky bounce)
     int updateInterval = 1;      ///< re-voxelize every N frames (light injection runs every frame)
+    bool followCamera = true;    ///< volume around the camera; false = around `center`
+    fuhgl::math::Vec3 center{0.f, 0.f, 0.f}; ///< for a camera high above the scene: the point it looks at
 };
 
 /// @brief Placement of the voxel volume: min corner, voxel size, resolution.
@@ -75,6 +77,13 @@ VoxelGrid voxelGridAround(const fuhgl::math::Vec3& center, float extent, int res
 
 /// @brief Voxel containing `p`; false outside the grid.
 bool voxelIndex(const VoxelGrid& g, const fuhgl::math::Vec3& p, int& x, int& y, int& z);
+
+/// @brief Whether a sphere (xyz centre, w radius) touches the grid; everything else need not be voxelized.
+bool voxelGridTouches(const VoxelGrid& g, const fuhgl::math::Vec4& sphere);
+
+/// @brief Indices of the lights that matter most to the grid, in their order: directional ones and those without
+/// a range first, then the nearest. At most `most`.
+std::vector<int> voxelLights(const VoxelGrid& g, const std::vector<fuhgl::render::Light>& lights, int most);
 
 /// @brief World-space centre of voxel (x, y, z).
 fuhgl::math::Vec3 voxelCenter(const VoxelGrid& g, int x, int y, int z);
