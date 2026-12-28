@@ -36,7 +36,7 @@ void expect(bool ok, const char* what) {
 // and verifies its blend/reset behaviour independently of the 3D scene.
 void checkTaaResolve() {
     namespace g = fuhgl::gl;
-    constexpr int size = 3;
+    static constexpr int size = 3;
     using Pixels = std::array<unsigned char, size * size * 4>;
     using Pixel = std::array<unsigned char, 4>;
     const auto pixelAt = [](Pixels& pixels, int index, const Pixel& value) {
