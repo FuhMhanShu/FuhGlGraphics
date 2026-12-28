@@ -1504,7 +1504,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
 
     // --- P7 voxel GI: voxelize the draw items around the camera, then light the voxels ---
     if (voxelGiEnabled_ && im.vxgi.create(voxelGi.resolution, shaderLib_, kMaterialBlockBinding)) {
-        const VoxelGrid grid = voxelGridAround(scene.camera->eye(), voxelGi.extent, im.vxgi.resolution());
+        const VoxelGrid grid = voxelGridAround(voxelGi.followCamera ? scene.camera->eye() : voxelGi.center, voxelGi.extent, im.vxgi.resolution());
         const bool moved = grid.origin.x != im.vxGrid.origin.x || grid.origin.y != im.vxGrid.origin.y ||
                            grid.origin.z != im.vxGrid.origin.z || grid.voxelSize != im.vxGrid.voxelSize;
         const std::uint64_t interval = static_cast<std::uint64_t>(std::max(voxelGi.updateInterval, 1));
@@ -1522,6 +1522,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
                     if (skins && i < skins->size() && (*skins)[i]) continue; // skinned: not voxelized
                     const fuhgl::render::Mesh* mesh = fuhgl::render::resolveLodMesh(item, scene.camera->eye(), scene.lodEnabled, nullptr);
                     if (!mesh) continue;
+                    if (mesh->instanceCount() == 0 && !voxelGridTouches(grid, fuhgl::math::transformSphere(item.model, mesh->boundingSphere()))) continue;
                     vp.setUniform(lModel, item.model);
                     vp.setUniform(lInst, mesh->instanceCount() > 0 ? 1 : 0);
                     mats.bind(itemSlot[i]);

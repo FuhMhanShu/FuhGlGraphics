@@ -41,6 +41,31 @@ Vec3 voxelCenter(const VoxelGrid& g, int x, int y, int z) {
                           g.voxelSize;
 }
 
+bool voxelGridTouches(const VoxelGrid& g, const fuhgl::math::Vec4& sphere) {
+    float away = 0.f;
+    const float at[3] = {sphere.x, sphere.y, sphere.z}, low[3] = {g.origin.x, g.origin.y, g.origin.z};
+    for (int k = 0; k < 3; ++k) {
+        const float d = at[k] - std::clamp(at[k], low[k], low[k] + g.extent());
+        away += d * d;
+    }
+    return away <= sphere.w * sphere.w;
+}
+
+std::vector<int> voxelLights(const VoxelGrid& g, const std::vector<fuhgl::render::Light>& lights, int most) {
+    std::vector<int> chosen(lights.size());
+    for (std::size_t i = 0; i < chosen.size(); ++i) chosen[i] = static_cast<int>(i);
+    if (static_cast<int>(lights.size()) <= most) return chosen;
+    const float half = 0.5f * g.extent();
+    const fuhgl::math::Vec3 middle = g.origin + fuhgl::math::Vec3{half, half, half};
+    std::vector<float> away; // from the edge of its reach
+    for (const auto& l : lights)
+        away.push_back(l.type == fuhgl::render::LightType::Directional || l.range <= 0.f ? -1e9f : fuhgl::math::length(l.position - middle) - l.range);
+    std::stable_sort(chosen.begin(), chosen.end(), [&](int a, int b) { return away[static_cast<std::size_t>(a)] < away[static_cast<std::size_t>(b)]; });
+    chosen.resize(static_cast<std::size_t>(std::max(most, 0)));
+    std::sort(chosen.begin(), chosen.end()); // the same lights in the same places from picture to picture
+    return chosen;
+}
+
 float voxelEdgeFade(const VoxelGrid& g, const Vec3& p, float band) {
     const float half = 0.5f * g.extent();
     const Vec3 c = g.origin + Vec3{half, half, half};
@@ -236,10 +261,11 @@ void VoxelGi::inject(const InjectInputs& in) {
     // lights (packed like the lighting pass, at most 16)
     constexpr int kMax = 16;
     fuhgl::math::Vec4 pi[kMax], col[kMax], dt[kMax], p0[kMax], p1[kMax];
-    int n = 0;
+    int n = 0, shadowLight = -1;
     if (in.lights)
-        for (const fuhgl::render::Light& l : *in.lights) {
-            if (n >= kMax) break;
+        for (const int index : voxelLights(grid_, *in.lights, kMax)) {
+            const fuhgl::render::Light& l = (*in.lights)[static_cast<std::size_t>(index)];
+            if (index == in.shadowLight) shadowLight = n;
             const float type = l.type == fuhgl::render::LightType::Directional ? 1.f
                                : l.type == fuhgl::render::LightType::Spot      ? 2.f
                                                                                : 0.f;
@@ -261,8 +287,8 @@ void VoxelGi::inject(const InjectInputs& in) {
             inject_.setUniform(("uLightP1" + ix).c_str(), p1[k]);
         }
     }
-    const bool shadow = in.cascades && in.cascades->cascadeCount() > 0 && in.shadowLight >= 0 && in.shadowLight < n;
-    inject_.setUniform(inject_.uniformLocation("uShadowLight"), shadow ? in.shadowLight : -1);
+    const bool shadow = in.cascades && in.cascades->cascadeCount() > 0 && shadowLight >= 0;
+    inject_.setUniform(inject_.uniformLocation("uShadowLight"), shadow ? shadowLight : -1);
     inject_.setUniform(inject_.uniformLocation("uShadowMapArray"), kShadowUnit);
     if (shadow) {
         fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + kShadowUnit);
