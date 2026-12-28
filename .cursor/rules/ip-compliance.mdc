@@ -1,0 +1,6 @@
+---
+description: Repositoryweite Rechte-, Patent- und Lizenzprüfung für KI-Änderungen
+alwaysApply: true
+---
+
+Lies und befolge die zentrale `AGENTS.md` im Repository-Stamm, insbesondere den Abschnitt „Schutzrechte, Herkunft und kommerzielle Nutzung“. Ohne dokumentierte Vorprüfung keine ungeklärten technischen Verfahren, Abhängigkeiten oder Assets integrieren oder ausliefern. Melde offene Fragen dem Eigentümer; keine rechtliche Freigabe durch die KI.
