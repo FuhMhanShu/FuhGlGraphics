@@ -142,6 +142,14 @@ void main() {
         uv = curUV;
     }
     vec3 albedo = uAlbedo * vColor;
+    if (vColor.b < -0.5) { // worn surface (docs/world/roads.md): r = brightness, g = how much is left; the lowest parts go first
+        float h = USE_HEIGHT ? materialTexel(uHeightTex, uv).r : 1.0;
+        float need = (1.0 - vColor.g) * 1.05;
+        if (h < need || vColor.g < 0.02) discard;
+        float dirt = (1.0 - smoothstep(0.0, 0.22, h - need)) * smoothstep(0.0, 0.25, need); // earth clings to what is half sunk
+        albedo = uAlbedo * vColor.r * mix(vec3(1.0), vec3(0.50, 0.40, 0.28), dirt);
+        albedo *= mix(0.55, 1.0, smoothstep(0.05, 0.6, h)); // little light reaches the joints
+    }
     if (!USE_TEX && isLeafCard(vUV)) {
         float leaf;
         if (!leafCardCovers(vUV, max(length(duv1), length(duv2)), leaf)) discard;

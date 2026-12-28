@@ -7,6 +7,7 @@
 #include "test_framework.hpp"
 
 #include <fuhglgraphics/procedural/bridgegen.hpp>
+#include <fuhglgraphics/procedural/wildflowers.hpp>
 #include <fuhglgraphics/procedural/roadgen.hpp>
 
 #include <algorithm>
@@ -643,6 +644,75 @@ void testRoadEras() {
     }
 }
 
+/// Worn roads and rustic bridges: same network, broken edges with their cover in u, and no gap along the parapet.
+void testWornRoadsAndRusticBridges() {
+    FlatWorld w = flatWorld(81, 160.f, 10.f, 0.3f, 0.55f);
+    w.biome.assign(w.h.size(), static_cast<unsigned char>(8)); // rock: a stone bridge
+    w.in.biome = &w.biome;
+    for (int z = 0; z < 81; ++z)
+        for (int x = 34; x <= 46; ++x) w.h[static_cast<std::size_t>(x) + 81u * static_cast<std::size_t>(z)] = 0.05f;
+    w.in.sites = {{{-60.f, 0.f}, 0.9f, 0}, {{60.f, 0.f}, 0.9f, 1}, {{-50.f, 60.f}, 0.3f, 2}};
+    RoadGenParams p;
+    p.seed = 7u;
+    p.era = Era::Medieval;
+    p.wornEdge = 1.f;
+    p.potholes = 1.f;
+    p.bridges.rustic = true;
+    RoadGenerator rg;
+    RoadNetwork net = rg.generate(w.in, p);
+    const BridgeSpan* span = nullptr;
+    CHECK(pathWithSpan(net, &span) != nullptr);
+    rg.buildGeometry(net, w.in, p);
+    CHECK(net.bridgeMesh.vertexCount() > 0);
+    if (span && span->type == BridgeType::StoneArch) { // gutters beside the parapet must not look down
+        int up = 0, down = 0;
+        for (std::size_t q = 0; q + 3 < net.bridgeMesh.vertexCount(); ++q) {
+            const float* v = &net.bridgeMesh.vertices[q * 11];
+            if (v[1] > span->deckY && v[1] < span->deckY + 0.08f && std::fabs(v[4]) > 0.9f) ++(v[4] > 0.f ? up : down);
+        }
+        CHECK(up > 0);
+        CHECK(down == 0);
+    }
+    CHECK(net.roadMesh.vertexCount() > 0);
+    bool broken = false, whole = false;
+    for (std::size_t i = 0; i < net.roadMesh.vertexCount(); ++i) {
+        const float cover = net.roadMesh.vertices[i * 11 + 9];
+        CHECK(cover >= -0.001f && cover <= 1.001f);
+        broken |= cover < 0.4f;
+        whole |= cover > 0.9f;
+    }
+    CHECK(broken);
+    CHECK(whole);
+}
+
+void testWildflowers() {
+    for (int k = 0; k < static_cast<int>(WildflowerKind::Count); ++k) {
+        const auto kind = static_cast<WildflowerKind>(k);
+        const auto fine = makeWildflowers(kind, 3u), far = makeWildflowers(kind, 3u, false);
+        CHECK(wildflowerName(kind) != nullptr);
+        CHECK(fine.indices.size() > far.indices.size());
+        CHECK(far.indices.size() / 3 < 280);
+        CHECK(makeWildflowers(kind, 3u).vertices == fine.vertices);
+    }
+    CHECK(wildflowerName(WildflowerKind::Count) == nullptr);
+    GeneratedWorld world; // flat meadow, a road across the middle
+    world.gridW = world.gridH = 65;
+    world.sizeX = world.sizeZ = 128.f;
+    world.waterLevelWorld = -5.f;
+    world.heightmap.assign(65 * 65, 0.f);
+    world.splatmap.assign(65 * 65 * 4, 0);
+    for (int z = 0; z < 65; ++z) for (int x = 0; x < 65; ++x) world.splatmap[static_cast<std::size_t>(z * 65 + x) * 4] = std::abs(z - 32) < 3 ? 0 : 255;
+    WildflowerParams p;
+    p.maxClumps = 500;
+    const auto layers = scatterWildflowers(world, p);
+    std::size_t total = 0;
+    for (const auto& layer : layers) for (const auto& m : layer.transforms) { ++total; CHECK(std::fabs(m.m[14]) > 3.f); }
+    CHECK(total > 100 && total <= 500);
+    CHECK(layers.size() >= 3);
+    p.maxClumps = 0;
+    CHECK(scatterWildflowers(world, p).empty());
+}
+
 void runProceduralRoadgenTests() {
     testAstarSlopeDetour();
     testAstarFordVsBridge();
@@ -654,4 +724,6 @@ void runProceduralRoadgenTests() {
     testBridgeDeckFollowsShores();
     testRibbonQuality();
     testRoadEras();
+    testWornRoadsAndRusticBridges();
+    testWildflowers();
 }

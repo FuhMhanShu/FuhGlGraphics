@@ -157,6 +157,20 @@ void addQuad(fuhgl::render::MeshData& md, const Vec3& p0, const Vec3& p1, const 
     }
 }
 
+/// @brief UVs for makeBeamTextures() on the quads from vertex `first` on: u in tiles of 1.6 m along the longer side, v 0..1 across.
+void beamUvs(fuhgl::render::MeshData& md, std::size_t first) {
+    for (std::size_t q = first; q + 3 < md.vertexCount(); q += 4) {
+        const auto at = [&](std::size_t i) { const float* v = &md.vertices[(q + i) * 11]; return Vec3{v[0], v[1], v[2]}; };
+        const float a = len3(at(1) - at(0)), b = len3(at(3) - at(0)), shift = 0.37f * static_cast<float>(q / 4 % 23);
+        const float s[4] = {0.f, a, a, 0.f}, t[4] = {0.f, 0.f, b, b};
+        for (std::size_t i = 0; i < 4; ++i) {
+            float* v = &md.vertices[(q + i) * 11];
+            v[9] = (a >= b ? s[i] : t[i]) / 1.6f + shift;
+            v[10] = (a >= b ? t[i] : s[i]) > 0.f ? 1.f : 0.f;
+        }
+    }
+}
+
 /// @brief Oriented beam (4-sided tube) from `a` to `b` with square cross-section `2*halfThick`.
 void addBeam(fuhgl::render::MeshData& md, const Vec3& a, const Vec3& b, float halfThick,
              const Vec3& color) {
@@ -323,6 +337,10 @@ std::vector<BridgeSpan> BridgeGenerator::analyzeRuns(const RoadPath& path, const
         if (p.era == Era::Antique) span.type = BridgeType::StoneArch;
         else if (p.era == Era::Medieval && (span.type == BridgeType::Truss || span.type == BridgeType::Suspension))
             span.type = span.span < bp.woodSpanMax ? BridgeType::WoodBeam : BridgeType::StoneArch;
+        if (bp.rustic && p.era != Era::Modern) {
+            span.type = path.paved ? BridgeType::StoneArch : BridgeType::WoodBeam;
+            if (path.paved) span.rise = std::max(span.rise, std::min(0.6f, 0.045f * span.span)); // the hump of old stone bridges
+        }
         spans.push_back(span);
     }
     return spans;
@@ -341,6 +359,7 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
     if (span.last <= span.first || span.last >= n || n < 2) return;
     const BridgeParams& bp = p.bridges;
     Rng rng(seed);
+    const std::size_t begin = md.vertexCount();
     const float hw = roadPathHalfWidth(p, path);
     const float slab = bp.slabThickness;
 
@@ -413,6 +432,13 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
     // stone bridges keep a solid masonry parapet; wood / steel bridges get a low edge beam and
     // an open railing (posts + rails, built below) — a solid wall read as a concrete block
     const bool solidParapet = span.type == BridgeType::StoneArch;
+    const bool rustic = bp.rustic && p.era != Era::Modern;
+    const bool planks = rustic && !solidParapet; // the deck is laid from single planks below
+    const auto chance = [seed](std::uint32_t i) { // 0..1, the same for the same bridge
+        std::uint32_t h = i * 0x9E3779B1u ^ seed;
+        h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+        return static_cast<float>(h & 0xffffu) / 65536.f;
+    };
     const float ph = solidParapet ? bp.parapetHeight : 0.14f;
     const float ch = bp.curbHeight;
     const SecPt prof[14] = {
@@ -439,8 +465,13 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
         const Vec3& c = path.points[span.first + k];
         const Vec3& c2 = path.points[span.first + k + 1];
         for (int j = 0; j < 14; ++j) {
-            const float yA = prof[j].y == BOT ? bottomY[k].y : deckY[k].y + prof[j].y;
-            const float yB = prof[j].y == BOT ? bottomY[k + 1].y : deckY[k + 1].y + prof[j].y;
+            const auto height = [&](std::size_t at) {
+                if (prof[j].y == BOT) return bottomY[at].y;
+                if (planks) return deckY[at].y - 0.09f - (prof[j].role == 2 ? 0.02f : 0.f); // only the beams that carry them
+                const bool top = rustic && prof[j].role == 2 && prof[j].y == ph;
+                return deckY[at].y + (top ? ph * (0.72f + 0.3f * chance(static_cast<std::uint32_t>(at) * 2u + (prof[j].t > 0.f ? 1u : 0u))) : prof[j].y);
+            };
+            const float yA = height(k), yB = height(k + 1);
             secA[j] = {c.x + norm[k].x * prof[j].t * hw, yA, c.z + norm[k].z * prof[j].t * hw};
             secB[j] = {c2.x + norm[k + 1].x * prof[j].t * hw, yB, c2.z + norm[k + 1].z * prof[j].t * hw};
         }
@@ -457,8 +488,57 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
             const Vec3 col = (role == 2 || role == 1 || (role == 0 && span.type == BridgeType::WoodBeam))
                                  ? secColor(role) * var
                                  : secColor(role);
-            addQuad(md, secA[j], secA[j2], secB[j2], secB[j], col, mid);
+            // the inner faces of the parapets look towards the deck, away from the middle of their own wall
+            const float wall = j == 4 ? 0.94f : j == 10 ? -0.94f : 0.f;
+            const float below = j >= 5 && j <= 9 ? 50.f : 0.f; // gutters and curbs always look up, else a gap opens along the parapet
+            const Vec3 inside{mid.x + 0.5f * (norm[k].x + norm[k + 1].x) * wall * hw, mid.y - below, mid.z + 0.5f * (norm[k].z + norm[k + 1].z) * wall * hw};
+            addQuad(md, secA[j], secA[j2], secB[j2], secB[j], col, inside);
         }
+    }
+
+    if (planks) {
+        std::uint32_t number = 100;
+        for (float a = 0.13f; a < spanLen - 0.05f; ++number) {
+            const float half = 0.10f + 0.045f * chance(number * 3u); // along the way
+            Vec3 c, nr;
+            float dy;
+            pointAtArc(a + half, c, nr, dy);
+            const float nl = std::max(1e-4f, dmath::hypot(nr.x, nr.z)), skew = 0.07f * (chance(number * 5u) - 0.5f);
+            const Vec3 across{nr.x / nl, 0.f, nr.z / nl}, along{across.z, 0.f, -across.x};
+            const float y = dy - 0.035f + 0.035f * (chance(number * 7u) - 0.5f), tilt = 0.03f * (chance(number * 11u) - 0.5f);
+            const float ends[2] = {-hw * (1.f + 0.09f * chance(number * 13u)), hw * (1.f + 0.09f * chance(number * 17u))};
+            Vec3 box[8];
+            for (int i = 0; i < 8; ++i) {
+                const float t = ends[(i & 1) != 0 ? 1 : 0], s = (i & 2) != 0 ? half : -half, up = (i & 4) != 0 ? 0.035f : -0.035f;
+                box[i] = {c.x + across.x * t + along.x * (s + t * skew), y + up + (t > 0.f ? tilt : -tilt), c.z + across.z * t + along.z * (s + t * skew)};
+            }
+            const Vec3 color = colDeck * (0.72f + 0.5f * chance(number * 19u)), mid{c.x, y, c.z};
+            const int faces[6][4] = {{4, 5, 7, 6}, {0, 1, 3, 2}, {0, 1, 5, 4}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 3, 7, 5}};
+            for (const auto& f : faces) addQuad(md, box[f[0]], box[f[1]], box[f[2]], box[f[3]], color, mid);
+            a += 2.f * half + 0.012f + 0.02f * chance(number * 23u);
+        }
+    } else if (rustic) { // boulders on the parapet, a thick stone at each end
+        std::uint32_t number = 500;
+        for (int side = -1; side <= 1; side += 2)
+            for (float a = 0.1f; a < spanLen - 0.2f; ++number) {
+                const float size = 0.15f + 0.09f * chance(number * 3u), length = size * (1.5f + 1.2f * chance(number * 5u));
+                Vec3 c, nr, c2, nr2;
+                float dy, dy2;
+                pointAtArc(a, c, nr, dy);
+                pointAtArc(a + length, c2, nr2, dy2);
+                const float t = 0.94f * hw * static_cast<float>(side), up = ph * 0.84f + 0.08f * chance(number * 7u);
+                if (chance(number * 11u) > 0.14f) // here and there one has fallen into the river
+                    addBeam(md, {c.x + nr.x * t, dy + up, c.z + nr.z * t}, {c2.x + nr2.x * t, dy2 + up + 0.05f * (chance(number * 13u) - 0.5f), c2.z + nr2.z * t}, size,
+                            colParapet * (0.8f + 0.3f * chance(number * 17u)));
+                a += length + 0.03f;
+            }
+        for (int side = -1; side <= 1; side += 2)
+            for (const std::size_t k : {std::size_t(0), cnt - 1}) {
+                const Vec3& c = path.points[span.first + k];
+                const float t = 0.98f * hw * static_cast<float>(side);
+                const Vec3 foot{c.x + norm[k].x * t, deckY[k].y - 1.2f, c.z + norm[k].z * t};
+                addBeam(md, foot, {foot.x + 0.05f * (chance(static_cast<std::uint32_t>(k) + 31u) - 0.5f), deckY[k].y + ph * 1.45f, foot.z}, 0.30f, colParapet * 0.92f);
+            }
     }
 
     // --- 1b. railing on wood / steel decks: posts every railEvery m + top and mid rail ---
@@ -478,11 +558,14 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
                 pointAtArc(a, c, nr, dy);
                 const float nl = std::max(1e-4f, dmath::hypot(nr.x, nr.z));
                 const float px = c.x + nr.x / nl * 0.94f * hw * side, pz = c.z + nr.z / nl * 0.94f * hw * side;
-                const Vec3 base{px, dy + ph, pz}, top{px, dy + railH, pz}, midP{px, dy + railH * 0.5f, pz};
-                addBeam(md, base, top, postR, railCol);
+                const std::uint32_t id = static_cast<std::uint32_t>(i) * 2u + (side > 0 ? 901u : 900u);
+                const float lean = rustic ? 1.f : 0.f; // posts driven in by hand
+                const Vec3 bend{lean * 0.18f * (chance(id * 3u) - 0.5f), lean * 0.16f * (chance(id * 5u) - 0.5f), lean * 0.18f * (chance(id * 7u) - 0.5f)};
+                const Vec3 base{px, dy + (rustic ? -0.3f : ph), pz}, top{px + bend.x, dy + railH + bend.y, pz + bend.z}, midP{px + bend.x * 0.5f, dy + railH * 0.5f, pz + bend.z * 0.5f};
+                addBeam(md, base, top, postR * (rustic ? 1.5f : 1.f), railCol);
                 if (i > 0) {
-                    addBeam(md, prevTop, top, railR, railCol);
-                    addBeam(md, prevMid, midP, railR * 0.8f, railCol);
+                    addBeam(md, prevTop, top, railR * (rustic ? 1.3f : 1.f), railCol);
+                    if (!rustic || chance(id * 11u) > 0.18f) addBeam(md, prevMid, midP, railR * (rustic ? 1.1f : 0.8f), railCol); // one or the other rail is missing
                 }
                 prevTop = top;
                 prevMid = midP;
@@ -674,6 +757,7 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
         }
         props.push_back(std::move(prop));
     };
+    if (rustic) beamUvs(md, begin);
     const bool bigBridge = span.span > bp.archSpanMax || span.type == BridgeType::Suspension;
     for (int end = 0; end < 2; ++end) {
         const std::size_t k = end == 0 ? 0 : cnt - 1;
@@ -684,7 +768,7 @@ void BridgeGenerator::buildSpan(fuhgl::render::MeshData& md, std::vector<RoadPro
         const float jitter = (rng.nextf() - 0.5f) * 0.6f;
         const RoadProp::Kind gateKind =
             span.type == BridgeType::WoodBeam ? RoadProp::Kind::Bollard : RoadProp::Kind::StoneLion;
-        for (int side = -1; side <= 1; side += 2) {
+        for (int side = -1; side <= 1 && !rustic; side += 2) {
             const float px = c.x + norm[k].x * (hw + 0.8f + jitter) * side + outward.x * 0.6f;
             const float pz = c.z + norm[k].z * (hw + 0.8f + jitter) * side + outward.z * 0.6f;
             placeProp(gateKind, {px, raycastGround(in, px, pz), pz}, rotY);

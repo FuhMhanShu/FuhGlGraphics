@@ -907,6 +907,17 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
         }
         cols.push_back({prof.back().t, prof.back().y, prof.back().rut, false});
         cols.push_back({skirtT, 0.f, false, true});
+        const bool worn = p.wornEdge > 0.f && p.era != Era::Modern && path.cls != RoadClass::Highway;
+        const float reach = worn ? 1.f + p.wornEdge / hw : 1.f; // of t
+        if (worn) { // no skirts: two more columns on either side
+            cols.erase(cols.begin());
+            cols.pop_back();
+            for (const float share : {0.5f, 1.f}) {
+                const float t = 1.f + (reach - 1.f) * share;
+                cols.insert(cols.begin(), {-t, cols.front().y, false, false});
+                cols.push_back({t, cols.back().y, false, false});
+            }
+        }
         const std::uint32_t ncols = static_cast<std::uint32_t>(cols.size());
         // stations: subdivide every road segment (span points excluded)
         struct Station { fuhgl::math::Vec3 c; float tx, tz, s; bool link; };
@@ -942,6 +953,19 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
             }
             arc += len;
         }
+        // How much of a worn surface is left: it thins out at the edges, where a track ends, in potholes and on the
+        // grass ridge between the wheels.
+        const auto coverAt = [&](float t, float x, float z, float s, float& hole) {
+            const float side = std::fabs(t), n = roadNoise(x * 0.55f, z * 0.55f, 0x61u), fine = roadNoise(x * 1.7f, z * 1.7f, 0x62u);
+            float cover = 1.f - smoothstep(0.66f, reach, side + 0.62f * (n - 0.5f) + 0.4f * (fine - 0.5f));
+            const float broken = 0.72f * roadNoise(x * 0.21f, z * 0.21f, 0x63u) + 0.28f * roadNoise(x * 0.9f, z * 0.9f, 0x64u);
+            hole = p.potholes * smoothstep(0.60f, 0.74f, broken);
+            hole *= cover > 0.7f ? 1.f : 0.f;
+            if (path.paved) return cover * (1.f - 0.85f * hole);
+            cover *= 1.f - 0.6f * hole;
+            cover *= 1.f - 0.68f * (1.f - smoothstep(0.05f, 0.34f, side)) * smoothstep(0.25f, 0.6f, n);
+            return cover * smoothstep(0.f, 2.6f, std::min(s, arc - s));
+        };
         const fuhgl::math::Vec3 verge{0.24f, 0.21f, 0.15f}; // worn earth under the skirt
         std::uint32_t prevBase = 0;
         for (std::size_t si = 0; si < st.size(); ++si) {
@@ -957,6 +981,7 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                 if (path.cls == RoadClass::Highway && std::fabs(cc.t) > p.highwayWidth * 0.5f / hw + 1e-3f && !cc.skirt)
                     col = {0.36f, 0.34f, 0.30f};
                 float off = cc.t * hw;
+                float cover = 1.f, hole = 0.f;
                 const bool oldStreet = p.era == Era::Medieval && path.paved && path.cls != RoadClass::Highway;
                 if (oldStreet) {
                     // hand-laid street: the edge wanders, only inwards, so it stays on its bench
@@ -968,12 +993,15 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                 // wear: low-frequency patches + fine grain (deterministic in world space)
                 const float n = roadNoise(px * 0.45f, pz * 0.45f, 0x51u) * 0.6f + roadNoise(px * 2.3f, pz * 2.3f, 0x77u) * 0.4f;
                 col = col * (0.86f + 0.28f * n);
-                if (oldStreet && std::fabs(cc.t) > 0.999f) col = col * 0.6f; // dirty gutter
+                if (worn) cover = coverAt(cc.t, px, pz, sta.s, hole);
+                else if (oldStreet && std::fabs(cc.t) > 0.999f) col = col * 0.6f; // dirty gutter
                 float y;
                 if (cc.skirt) {
                     const float edgeY = heightConservative(in, px, pz) + lift;
                     y = std::min(heightWorld(in, px, pz) - 0.1f, edgeY - 0.3f); // tuck under the terrain
                     col = verge;
+                } else if (worn) { // in the ground, not on it; stones lie over the earth of a track that joins them
+                    y = heightConservative(in, px, pz) + std::max((path.paved ? 0.045f : 0.022f) + cc.y * 0.45f - 0.05f * hole, path.paved ? 0.03f : 0.012f);
                 } else {
                     // ruts/ditches dip into the ribbon but never below the terrain surface
                     y = heightConservative(in, px, pz) + std::max(lift + cc.y, 0.03f);
@@ -983,7 +1011,9 @@ void RoadGenerator::buildGeometry(RoadNetwork& net, const RoadInput& in,
                 const float dx = heightWorld(in, px + e, pz) - heightWorld(in, px - e, pz);
                 const float dz = heightWorld(in, px, pz + e) - heightWorld(in, px, pz - e);
                 const fuhgl::math::Vec3 nrm = fuhgl::math::normalize({-dx, 2.f * e, -dz});
-                pushVertex(net.roadMesh, {px, y, pz}, nrm, col, off * uvScale, sta.s * uvScale);
+                if (worn) pushVertex(net.roadMesh, {px, y, pz}, nrm, col, cover, (path.paved ? 1.f : 0.f) + (path.paved ? -0.4f : 0.4f) * hole);
+                else if (p.wornEdge > 0.f && p.era != Era::Modern) pushVertex(net.roadMesh, {px, y, pz}, nrm, col, 1.f, 1.f); // a highway stays whole, in the same UVs
+                else pushVertex(net.roadMesh, {px, y, pz}, nrm, col, off * uvScale, sta.s * uvScale);
             }
             if (sta.link && si > 0)
                 for (std::uint32_t k = 0; k + 1 < ncols; ++k) {
