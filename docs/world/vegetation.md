@@ -209,3 +209,11 @@ of cylinders. Its bark is marked the same way (`u` in [-28, -27]) and gets fissu
 world stays the same bit for bit.
 
 Tests: `test_procedural_vegetation.cpp` (`testLeafCards`, `testSmoothLimbs`).
+
+## Wild flowers
+
+`#include <fuhglgraphics/procedural/wildflowers.hpp>`: `scatterWildflowers(world, params)` returns one layer of
+transforms per kind (daisy, poppy, cornflower, buttercup, bellflower, clover), `makeWildflowers(kind, seed, fine)`
+the clump to draw there. They grow in patches of about 8 m with one or two leading kinds, only on open grass:
+not on roads, steep slopes, in water or right at a trunk. `fine = false` is the light version for the distance
+and for slow graphics cards. Deterministic per seed. Tests: `testWildflowers`.

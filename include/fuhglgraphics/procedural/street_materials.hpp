@@ -26,6 +26,8 @@ enum class StreetSurface {
     Gravel,         ///< loose rounded gravel / chippings
     GraniteCurb,    ///< granite curb stone, 1 m blocks (u along the curb)
     Fieldstones,    ///< medieval paving: pale, hand-cut stones of 25 to 60 cm in wavy courses, wide joints
+    OldFieldstones, ///< the same after centuries: every stone sunk and tilted its own way, chipped, deep joints; strong relief
+    TroddenEarth,   ///< a dirt road: clods, hoof prints, half-buried pebbles; strong relief
     Count
 };
 

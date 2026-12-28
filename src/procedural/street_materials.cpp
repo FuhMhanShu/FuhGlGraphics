@@ -24,6 +24,8 @@ const char* streetSurfaceName(StreetSurface s) {
         case StreetSurface::Gravel: return "gravel";
         case StreetSurface::GraniteCurb: return "granite_curb";
         case StreetSurface::Fieldstones: return "fieldstones";
+        case StreetSurface::OldFieldstones: return "old_fieldstones";
+        case StreetSurface::TroddenEarth: return "trodden_earth";
         default: return nullptr;
     }
 }
@@ -37,6 +39,8 @@ fuhgl::math::Vec2 streetTileMeters(StreetSurface s) {
         case StreetSurface::Gravel: return {1.0f, 1.0f};
         case StreetSurface::GraniteCurb: return {1.0f, 0.5f};   // one 1 m curb block per tile
         case StreetSurface::Fieldstones: return {3.0f, 3.0f};   // 8 courses of about 37 cm
+        case StreetSurface::OldFieldstones: return {3.0f, 3.0f};
+        case StreetSurface::TroddenEarth: return {2.5f, 2.5f};
         default: return {1.f, 1.f};
     }
 }
@@ -202,7 +206,7 @@ Texel curb(float u, float v, unsigned seed) {
 }
 
 // --- medieval paving: hand-cut stones in wavy courses -----------------------------------------
-Texel fieldstones(float u, float v, unsigned seed) {
+Texel fieldstones(float u, float v, unsigned seed, bool old = false) {
     const int rows = 8, columns = 7;
     // wavy courses and crooked joints: bend the lattice with periodic noise
     const float y = v * rows + 0.7f * (pnoise(u, v, 4, 701u + seed) - 0.5f) + 0.25f * (pnoise(u, v, 14, 702u + seed) - 0.5f);
@@ -230,6 +234,56 @@ Texel fieldstones(float u, float v, unsigned seed) {
     Texel t;
     t.c = mixc(gap, c, face);
     t.h = 0.08f + 0.92f * face * (0.75f + 0.25f * dome);
+    if (old) {
+        // sunk by its own amount, leaning its own way, with a chipped rim and a rough face
+        const float across = (x - left) / std::max(width, 0.1f) - 0.5f, along = y - cy - 0.5f;
+        const float sunk = 0.42f * hashf(rx, ry, 711u + seed) * hashf(rx, ry, 712u + seed);
+        const float lean = 0.34f * ((hashf(rx, ry, 713u + seed) - 0.5f) * across + (hashf(rx, ry, 714u + seed) - 0.5f) * along) * 2.f;
+        const float rough = pfbm(u, v, 40, 3, 715u + seed) - 0.5f, chips = smooth(0.62f, 0.72f, pfbm(u, v, 22, 2, 716u + seed)) * (1.f - dome);
+        t.h = 0.05f + face * sat(0.66f + 0.29f * dome - sunk + lean + 0.16f * rough - 0.22f * chips);
+        t.c = t.c * (0.80f + 0.24f * smooth(0.1f, 0.75f, t.h)) * (1.f + 0.25f * rough);
+    }
+    return t;
+}
+
+// --- a road of bare earth ----------------------------------------------------------------------
+Texel earth(float u, float v, unsigned seed) {
+    float h = 0.40f + 0.34f * pfbm(u, v, 5, 4, 801u + seed) + 0.16f * (pfbm(u, v, 26, 3, 802u + seed) - 0.5f);
+    Vec3 c = mixc(Vec3{0.40f, 0.30f, 0.20f}, Vec3{0.56f, 0.45f, 0.31f}, pfbm(u, v, 4, 3, 803u + seed)) * (0.82f + 0.36f * pfbm(u, v, 48, 2, 804u + seed));
+    // hoof prints: a horseshoe pressed into the ground, its rim pushed up
+    const int n = 5;
+    const float x = u * n, y = v * n;
+    const int ix = static_cast<int>(std::floor(x)), iy = static_cast<int>(std::floor(y));
+    for (int oy = -1; oy <= 1; ++oy)
+        for (int ox = -1; ox <= 1; ++ox) {
+            const int wx = ((ix + ox) % n + n) % n, wy = ((iy + oy) % n + n) % n;
+            if (hashf(wx, wy, 805u + seed) < 0.45f) continue;
+            const float dx = x - (ix + ox + 0.25f + 0.5f * hashf(wx, wy, 806u + seed)), dy = y - (iy + oy + 0.25f + 0.5f * hashf(wx, wy, 807u + seed));
+            const float a = 6.2831853f * hashf(wx, wy, 808u + seed), px = dx * std::cos(a) + dy * std::sin(a), py = dy * std::cos(a) - dx * std::sin(a);
+            const float r = std::hypot(px, py * 0.85f), open = py < -0.02f && std::fabs(px) < 0.07f ? 0.f : 1.f;
+            const float iron = (1.f - smooth(0.022f, 0.05f, std::fabs(r - 0.13f))) * open, sole = 1.f - smooth(0.09f, 0.14f, r), rim = 1.f - smooth(0.f, 0.04f, std::fabs(r - 0.215f));
+            h += -0.26f * iron - 0.10f * sole + 0.09f * rim;
+            c = c * (1.f - 0.25f * iron - 0.10f * sole);
+        }
+    // pebbles, half buried
+    const int m = 17;
+    const float gx = u * m, gy = v * m;
+    const int jx = static_cast<int>(std::floor(gx)), jy = static_cast<int>(std::floor(gy));
+    for (int oy = -1; oy <= 1; ++oy)
+        for (int ox = -1; ox <= 1; ++ox) {
+            const int wx = ((jx + ox) % m + m) % m, wy = ((jy + oy) % m + m) % m;
+            if (hashf(wx, wy, 809u + seed) < 0.66f) continue;
+            const float r = 0.14f + 0.26f * hashf(wx, wy, 810u + seed) * hashf(wx, wy, 813u + seed);
+            const float dx = gx - (jx + ox + 0.3f + 0.4f * hashf(wx, wy, 811u + seed)), dy = gy - (jy + oy + 0.3f + 0.4f * hashf(wx, wy, 812u + seed));
+            const float d = std::hypot(dx, dy * 1.25f) / r;
+            if (d >= 1.f) continue;
+            const float dome = std::sqrt(1.f - d * d);
+            h = std::max(h, 0.42f + 0.55f * dome);
+            c = mixc(c, mixc(Vec3{0.46f, 0.45f, 0.42f}, Vec3{0.68f, 0.64f, 0.56f}, hashf(wx, wy, 814u + seed)), smooth(0.f, 0.3f, dome));
+        }
+    Texel t;
+    t.h = sat(h);
+    t.c = c * (0.78f + 0.28f * smooth(0.15f, 0.7f, t.h));
     return t;
 }
 
@@ -252,6 +306,10 @@ MaterialTextureSet makeStreetTextures(StreetSurface s, int size, unsigned seed) 
             return bake(size, tile, 0.006f, 0.7f, 5.f, [&](float u, float v) { return curb(u, v, seed); });
         case StreetSurface::Fieldstones:
             return bake(size, tile, 0.03f, 0.75f, 9.f, [&](float u, float v) { return fieldstones(u, v, seed); });
+        case StreetSurface::OldFieldstones:
+            return bake(size, tile, 0.045f, 0.8f, 11.f, [&](float u, float v) { return fieldstones(u, v, seed, true); });
+        case StreetSurface::TroddenEarth:
+            return bake(size, tile, 0.04f, 0.92f, 12.f, [&](float u, float v) { return earth(u, v, seed); });
         default: break;
     }
     return bake(size, tile, 0.f, 0.8f, 1.f, [](float, float) { return Texel{}; });

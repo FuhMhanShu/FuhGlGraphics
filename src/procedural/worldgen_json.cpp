@@ -192,6 +192,7 @@ template <class P, class V> void visitBridge(P& b, V& v) {
     v.field("clearanceRise", b.clearanceRise);
     v.field("woodSpanMax", b.woodSpanMax);
     v.field("archSpanMax", b.archSpanMax);
+    v.field("rustic", b.rustic);
     v.field("techLevel", b.techLevel);
     v.field("slabThickness", b.slabThickness);
     v.field("parapetHeight", b.parapetHeight);
@@ -241,6 +242,8 @@ template <class P, class V> void visitRoads(P& r, V& v) {
     v.field("crownHeight", r.crownHeight);
     v.field("rutDepth", r.rutDepth);
     v.field("rutOffset", r.rutOffset);
+    v.field("wornEdge", r.wornEdge);
+    v.field("potholes", r.potholes);
     v.field("benchCut", r.benchCut);
     v.field("embankment", r.embankment);
     v.field("blendMargin", r.blendMargin);

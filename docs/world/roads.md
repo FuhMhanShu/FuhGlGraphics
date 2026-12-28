@@ -266,3 +266,20 @@ is untouched. Tests: `tests/test_procedural_roadgen.cpp` (A\* slope detour, ford
 existing-road merge, spline min-radius, hierarchy + carving + meshes + determinism) and
 `testLandscapeSettlementsAndRoads` in `tests/test_procedural_worldgen.cpp` (settlements,
 hamlet houses off the corridor, road mask suppression of vegetation, off-switch, determinism).
+
+## 8. Worn roads and rustic bridges
+
+Off by default; meant for roads before the modern era.
+
+| Field | Effect |
+| --- | --- |
+| `RoadGenParams::wornEdge` | metres the road frays out on either side; no skirts, no clean border |
+| `RoadGenParams::potholes` | 0..1, holes and bare patches |
+| `BridgeParams::rustic` | paved roads get a humped stone bridge with rough parapets, tracks a wooden one of single crooked planks |
+
+A worn road writes **what is left of it** into the UVs instead of texture coordinates: `u` = cover 0..1,
+`v` = 1 paved or 0 earth, moved by 0.4 in a hole. The app turns that into a "worn surface" vertex colour
+(brightness, cover, -1), and the G-buffer shader drops pixels by the height of the material: joints go first,
+single stones stay. Materials: `StreetSurface::OldFieldstones` and `TroddenEarth` (hoof prints, pebbles), both with
+strong relief for parallax and normal mapping. JSON names: `wornEdge`, `potholes`, `rustic`.
+Highways stay whole. Tests: `testWornRoadsAndRusticBridges`.

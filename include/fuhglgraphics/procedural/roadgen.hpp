@@ -126,6 +126,9 @@ struct BridgeParams {
     // --- Statik-Auswahl (Spannweiten-Schwellen) ---
     float woodSpanMax = 10.f;      ///< Spannweite < 10 m (Dorf/Wald) -> Holzsteg / Balkenbruecke
     float archSpanMax = 60.f;      ///< 10..60 m (Stein-Region) -> Steinbogenbruecke
+    /// Old and hand-built, before the modern era: the road decides the material. A paved one gets a slightly
+    /// humped stone bridge with a rough parapet, a track a deck of loose, uneven planks with crooked posts.
+    bool rustic = false;
     float techLevel = 0.5f;        ///< Wohlstand/Tech-Level 0..1 (worldgen: mittlere Siedlungs-Importance)
 
     // --- Geometrie-Aufbau ---
@@ -211,6 +214,12 @@ struct RoadGenParams {
     float trailWidth = 1.3f;
     float crownHeight = 0.14f;          ///< highway crown (rain runs off to the sides)
     float rutDepth = 0.09f;             ///< country-road wheel-rut depth
+    /// Before the modern era, metres: streets and tracks reach this much farther and thin out there instead of
+    /// ending at a line. They lie lower and have no skirts. The UVs of the road mesh then hold no texture
+    /// coordinates but (cover 0..1, 1 = paved or 0 = earth; up to 0.4 towards the other in a pothole): how much of the surface is left, for a renderer that
+    /// drops the lowest parts of its texture first (render: "worn surface"). 0 = off.
+    float wornEdge = 0.f;
+    float potholes = 0.f;               ///< with wornEdge, 0..1: patches where the paving is broken open
     float rutOffset = 0.3f;             ///< |t| of the ruts, fraction of the half width
 
     // --- terrain carving (bench / embankment) ---
