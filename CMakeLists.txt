@@ -190,6 +190,7 @@ add_library(fuhglgraphics STATIC
     src/procedural/citygen.cpp
     src/procedural/plant.cpp
     src/procedural/vegetation.cpp
+    src/procedural/foliage.cpp
     src/procedural/grass.cpp
     src/weather/weather.cpp
     src/ui/batch2d.cpp

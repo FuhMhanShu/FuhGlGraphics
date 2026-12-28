@@ -60,3 +60,13 @@ as their own generators: [medieval props](medieval-props.md) (PA-2b) and
 [antique and modern props](period-props.md) (PA-2c/PA-2d, 30 kinds per era), plus furnished
 [dungeon levels](dungeon-levels.md) and [cave levels](cave-levels.md) per era. The remaining plan
 (catalog, editor integration, export) is in the [game-content track](procedural-game-assets.md).
+
+## Medieval houses on real footprints
+
+`buildHalfTimberedHouse()` (`procedural/half_timbered.hpp`) knows four faces, and the world generator deals them out
+house by house: bare timber frame, boarded upper storeys or gables (`boardsFrom`, `boardTint`), masonry
+(`stoneFloors`), each with tiles in four shades, shingles or thatch. Thatch and a part of the others get a half-hipped
+roof (`halfHip`). Thatch is common on free-standing houses and rare in a row, because towns feared the fire.
+
+A building outline may therefore become several `PlacedMesh` entries: each holds one facade and one covering, the first
+one also beams and panes. Tests: `test_geo_features.cpp` (`testHouseVariety`).

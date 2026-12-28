@@ -302,6 +302,8 @@ template <class P, class V> void visitParams(P& p, V& v) {
     v.field("treeCount", p.treeCount);
     v.field("bushCount", p.bushCount);
     v.field("vegetationVariants", p.vegetationVariants);
+    v.field("coniferShare", p.coniferShare);
+    v.field("smoothLimbs", p.smoothLimbs);
     v.field("cityHouseVariants", p.cityHouseVariants);
     v.field("workerThreads", p.workerThreads);
     v.en("stopAfter", p.stopAfter, kStageNames, 8);

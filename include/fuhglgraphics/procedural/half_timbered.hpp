@@ -43,6 +43,10 @@ struct HalfTimberedParams {
     bool party[4] = {false, false, false, false}; ///< +x, -x, +z, -z touch a neighbor: plain wall
     int doorSide = 2;                ///< index as in `party`, -1 = none
     bool stoneGround = false;        ///< ground floor in masonry instead of timber
+    int stoneFloors = 0;             ///< this many storeys in masonry; `floors` or more = a stone house with a timber gable
+    int boardsFrom = 1000;           ///< storeys from this one on and the gables are clad with boards; `floors` = only the gables
+    fuhgl::math::Vec3 boardTint{0.62f, 0.50f, 0.40f};
+    float halfHip = 0.f;             ///< 0..0.6: this share of the gable's height is cut off by a small sloping roof
     bool barn = false;               ///< plain boarded shed: no windows, no chimney
     fuhgl::math::Vec3 wallTint{0.95f, 0.92f, 0.84f};
     fuhgl::math::Vec3 timberColor{0.23f, 0.14f, 0.085f};
@@ -57,6 +61,7 @@ struct HalfTimberedParams {
 /// @brief Parts by material. Walls, stone and roof carry metric UVs and a tint, details plain colors.
 struct HalfTimberedMesh {
     fuhgl::render::MeshData walls;   ///< plaster (FacadeMaterial::Plaster), boards for a barn (Wood)
+    fuhgl::render::MeshData boards;  ///< cladding (FacadeMaterial::Wood), see HalfTimberedParams::boardsFrom
     fuhgl::render::MeshData stone;   ///< plinth, masonry ground floor, chimney (FacadeMaterial::Stone)
     fuhgl::render::MeshData roof;
     fuhgl::render::MeshData details; ///< beams, window frames, doors, shutters, flower boxes
