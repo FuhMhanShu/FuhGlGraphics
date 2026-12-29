@@ -725,7 +725,19 @@ int main() {
             return readColor();
         };
         const auto plain = drawRibbon(nullptr);
-        CHECK(drawRibbon(&whiteSprite) == plain);
+        const auto white = drawRibbon(&whiteSprite);
+        if (white != plain) {
+            unsigned int maxDifference = 0;
+            std::size_t changedChannels = 0;
+            for (std::size_t i = 0; i < plain.size(); ++i) {
+                const auto difference = static_cast<unsigned int>(std::abs(int(plain[i]) - int(white[i])));
+                if (difference) ++changedChannels;
+                maxDifference = std::max(maxDifference, difference);
+            }
+            std::fprintf(stderr, "forward white ribbon: %zu changed channels, max delta %u\n",
+                         changedChannels, maxDifference);
+        }
+        CHECK(white == plain);
         CHECK(drawRibbon(&clearSprite) == ribbonBackground);
         const auto textured = drawRibbon(&splitSprite);
         CHECK(changedPixels(plain, textured) > 100);

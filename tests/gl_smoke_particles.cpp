@@ -356,7 +356,19 @@ int main() {
         CHECK(changedRgbPixels(onlyParticles, ribbonFrame(&visible, true)) > 100);
         // Same hidden path even with the legacy particle pass active.
         CHECK(changedRgbPixels(onlyParticles, ribbonFrame(&occluded, true)) == 0);
-        CHECK(ribbonFrame(&whitePath) == inFront);
+        const auto white = ribbonFrame(&whitePath);
+        if (white != inFront) {
+            unsigned int maxDifference = 0;
+            std::size_t changedChannels = 0;
+            for (std::size_t i = 0; i < inFront.size(); ++i) {
+                const auto difference = static_cast<unsigned int>(std::abs(int(inFront[i]) - int(white[i])));
+                if (difference) ++changedChannels;
+                maxDifference = std::max(maxDifference, difference);
+            }
+            std::fprintf(stderr, "deferred white ribbon: %zu changed channels, max delta %u\n",
+                         changedChannels, maxDifference);
+        }
+        CHECK(white == inFront);
         CHECK(changedRgbPixels(opaque, ribbonFrame(&clearPath)) == 0);
         CHECK(changedRgbPixels(opaque, ribbonFrame(&invalidPath)) == 0);
         CHECK(changedRgbPixels(opaque, ribbonFrame(&hiddenTexture)) == 0);

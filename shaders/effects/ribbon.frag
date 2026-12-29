@@ -1,6 +1,13 @@
 #version 330 core
+// Desktop GLSL requires matching invariant interface qualifiers. ESSL
+// permits invariant only on the producing stage's outputs.
+#ifdef GL_ES
 in vec4 vColor;
 in vec2 vUv;
+#else
+invariant in vec4 vColor;
+invariant in vec2 vUv;
+#endif
 layout(location = 0) out vec4 fragColor;
 #ifdef RIBBON_SCENE_DEPTH
 uniform sampler2D uSceneDepth;
