@@ -329,6 +329,17 @@ self-generated split texture; drawPass restores the active unit and binding.
 This is conventional UV/RGBA texture modulation in the existing renderer
 (no new technical method, external assets or dependencies).
 
+Actual forward framebuffer captures from the CI particle smoke (480 × 320).
+The self-generated split texture tints one half green and makes the other
+transparent; the untextured reference is unchanged. CPU (GL 3.3) and GPU
+(GL 4.5) captures are byte-identical for each setting. The split texture
+changes 2,780 pixels in each comparison; no simulation change is required.
+
+| Backend | Without sprite texture | With split sprite texture |
+| --- | --- | --- |
+| CPU | ![Untextured CPU sprite](../../images/g5_texture_full_cpu.png) | ![Textured CPU sprite](../../images/g5_texture_cpu.png) |
+| GPU | ![Untextured GPU sprite](../../images/g5_texture_full_gpu.png) | ![Textured GPU sprite](../../images/g5_texture_gpu.png) |
+
 ## Trails and beams (ribbons)
 
 For a continuous unlit strip, use `fuhglgraphics::render::RibbonRenderer`

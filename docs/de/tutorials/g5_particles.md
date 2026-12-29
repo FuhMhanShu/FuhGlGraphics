@@ -341,6 +341,18 @@ zweigeteilten Texturen. drawPass stellt Texturbindung und aktive Einheit wieder 
 Konventionelle UV-/RGBA-Modulation im vorhandenen Renderer, keine neue
 technische Methode, keine externen Inhalte oder Abhängigkeiten.
 
+Echte Forward-Framebuffer-Aufnahmen aus dem CI-Partikel-Smoke (480 × 320).
+Die selbst erzeugte zweigeteilte Textur färbt eine Hälfte grün und macht die
+andere transparent. Die untexturierte Referenz bleibt unverändert. CPU (GL
+3.3) und GPU (GL 4.5) liefern pro Einstellung byteidentische Bilder. Die
+zweigeteilte Textur verändert je Vergleich 2.780 Pixel, ohne die Simulation
+zu ändern.
+
+| Backend | Ohne Sprite-Textur | Mit zweigeteilter Sprite-Textur |
+| --- | --- | --- |
+| CPU | ![Untexturiertes CPU-Sprite](../../images/g5_texture_full_cpu.png) | ![Texturiertes CPU-Sprite](../../images/g5_texture_cpu.png) |
+| GPU | ![Untexturiertes GPU-Sprite](../../images/g5_texture_full_gpu.png) | ![Texturiertes GPU-Sprite](../../images/g5_texture_gpu.png) |
+
 ## Trails und Strahlen (Bänder)
 
 Für ein durchgehendes unbeleuchtetes Band dient
