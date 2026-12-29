@@ -2,7 +2,9 @@
 
 #include "fuhglgraphics/io/binary.hpp"
 
+#include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace fuhglgraphics::assets {
 
@@ -25,12 +27,19 @@ bool readMeshData(io::BlobReader& r, fuhgl::render::MeshData& out) {
     if (r.read<std::uint32_t>() != kMeshDataMagic) return false;
     const std::uint32_t vertexFloats = r.read<std::uint32_t>();
     const std::uint32_t indexCount = r.read<std::uint32_t>();
-    if (vertexFloats % fuhgl::render::MeshData::kFloatsPerVertex != 0) return false;
+    if (!r.ok() || vertexFloats % fuhgl::render::MeshData::kFloatsPerVertex != 0) return false;
+    // Check both payload lengths before allocating. Division/subtraction
+    // also avoids overflow on 32-bit Web builds when counts are corrupt.
+    if (vertexFloats > r.remaining() / sizeof(float)) return false;
+    const auto vertexBytes = static_cast<std::size_t>(vertexFloats) * sizeof(float);
+    if (indexCount > (r.remaining() - vertexBytes) / sizeof(std::uint32_t)) return false;
     out.vertices.resize(vertexFloats);
     out.indices.resize(indexCount);
-    r.readBytes(out.vertices.data(), vertexFloats * sizeof(float));
-    r.readBytes(out.indices.data(), indexCount * sizeof(std::uint32_t));
-    return r.ok();
+    if (vertexFloats) r.readBytes(out.vertices.data(), vertexBytes);
+    if (indexCount) r.readBytes(out.indices.data(), static_cast<std::size_t>(indexCount) * sizeof(std::uint32_t));
+    // A corrupt index must not reach a GPU draw. Empty index arrays remain valid.
+    return r.ok() && std::all_of(out.indices.begin(), out.indices.end(),
+        [&](std::uint32_t index) { return index < vertexFloats / fuhgl::render::MeshData::kFloatsPerVertex; });
 }
 
 } // namespace
@@ -71,13 +80,23 @@ bool unpackMeshDataList(const std::vector<unsigned char>& bytes,
         return false;
     }
     const std::uint32_t count = r.read<std::uint32_t>();
-    out.clear();
-    out.resize(count);
-    for (std::uint32_t i = 0; i < count; ++i)
-        if (!readMeshData(r, out[i])) {
+    // Every primitive begins with three u32 fields, even an empty one.
+    if (!r.ok() || count > r.remaining() / (3 * sizeof(std::uint32_t))) {
+        if (err) *err = "truncated/corrupt primitive count";
+        return false;
+    }
+    // Build a candidate incrementally; failure never publishes a partial list.
+    std::vector<fuhgl::render::MeshData> candidate;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        fuhgl::render::MeshData primitive;
+        if (!readMeshData(r, primitive)) {
             if (err) *err = "truncated/corrupt primitive " + std::to_string(i);
             return false;
         }
+        candidate.push_back(std::move(primitive));
+    }
+    // The optional glTF extras trailer is deliberately left to its own reader.
+    out = std::move(candidate);
     return true;
 }
 
