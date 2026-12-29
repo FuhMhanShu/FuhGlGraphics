@@ -725,6 +725,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
   neither path queues dropped counts. Unit and forward framebuffer smokes
   exercise exact births, combined rate, reset/replay and saturation.
 
+### Added (G5 billboard textures)
+
+- Optional caller-owned RGBA8 sprite texture via `ParticleSystem::setSpriteTexture`
+  for both forward and deferred billboards; standard UV color/alpha modulation,
+  lazy shader variants, reset isolation and restored texture/sampler bindings.
+  Existing untextured shaders and simulation remain unchanged.
+
 ### Added (G5 ribbons and beams)
 
 - Bounded `render::RibbonGeometry` from explicit world-space points and a

@@ -308,6 +308,38 @@ one burst (CPU: 2558, GPU: 2520 changed pixels).
 | CPU | ![Quiet CPU emitter](../../images/g5_burst_quiet_cpu.png) | ![CPU burst](../../images/g5_burst_cpu.png) |
 | GPU | ![Quiet GPU emitter](../../images/g5_burst_quiet_gpu.png) | ![GPU burst](../../images/g5_burst_gpu.png) |
 
+## Optional billboard texture
+
+A complete caller-owned 2D RGBA8 texture can modulate the existing billboard:
+`system.setSpriteTexture(&texture)` returns false for an invalid texture or
+shader creation failure. Use the existing asset/texture upload path. The
+texture must outlive the selection in the same current context, and may not
+be a draw-target attachment. Set `nullptr` to clear it. A reset also clears the
+selection, but retains lazily created programs for reuse.
+
+The shared shader maps existing billboard coordinates from [-1,1] to [0,1].
+Straight RGB and alpha multiply the legacy shade and opacity before blending,
+including flame, streak and cloud modes. White is neutral, transparent pixels
+hide the sprite without changing its lifetime or emission. The radial or
+procedural shape remains; this is not an atlas, flipbook, or material system.
+The untextured variants have no additional active sampler. Forward and
+deferred tests compare actual pixels, including transparent/white and a
+self-generated split texture; drawPass restores the active unit and binding.
+
+This is conventional UV/RGBA texture modulation in the existing renderer
+(no new technical method, external assets or dependencies).
+
+Actual forward framebuffer captures from the CI particle smoke (480 × 320).
+The self-generated split texture tints one half green and makes the other
+transparent; the untextured reference is unchanged. CPU (GL 3.3) and GPU
+(GL 4.5) captures are byte-identical for each setting. The split texture
+changes 2,780 pixels in each comparison; no simulation change is required.
+
+| Backend | Without sprite texture | With split sprite texture |
+| --- | --- | --- |
+| CPU | ![Untextured CPU sprite](../../images/g5_texture_full_cpu.png) | ![Textured CPU sprite](../../images/g5_texture_cpu.png) |
+| GPU | ![Untextured GPU sprite](../../images/g5_texture_full_gpu.png) | ![Textured GPU sprite](../../images/g5_texture_gpu.png) |
+
 ## Trails and beams (ribbons)
 
 For a continuous unlit strip, use `fuhglgraphics::render::RibbonRenderer`

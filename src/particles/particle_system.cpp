@@ -7,6 +7,7 @@
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/info.hpp>
 #include <fuhgl/gl/state.hpp>
+#include <fuhgl/gl/texture.hpp>
 #include <fuhgl/render/material.hpp>
 
 #include <algorithm>
@@ -65,6 +66,22 @@ void clearBuffer(const fuhgl::Buffer& buffer, fuhgl::Buffer::Target target,
         buffer.setSubData(static_cast<GLintptr>(offset), static_cast<GLsizeiptr>(count), zeros.data());
     }
     functions().glBindBuffer(static_cast<GLenum>(target), static_cast<GLuint>(previous));
+}
+bool createBillboard(fuhgl::render::Material& material, const char* fragment) {
+    if (!material.create()) return false;
+    fuhgl::Shader vs(fuhgl::Shader::Type::Vertex), fs(fuhgl::Shader::Type::Fragment);
+    if (!vs.compile(kBillboardVert) || !fs.compile(fragment)) {
+        std::fprintf(stderr, "ParticleSystem: billboard shader: %s%s\n", vs.infoLog().c_str(),
+                     fs.infoLog().c_str());
+        return false;
+    }
+    material.program().attach(vs);
+    material.program().attach(fs);
+    if (!material.program().link()) {
+        std::fprintf(stderr, "ParticleSystem: billboard link: %s\n", material.program().infoLog().c_str());
+        return false;
+    }
+    return true;
 }
 } // namespace
 
@@ -143,6 +160,10 @@ struct ParticleSystem::Impl {
     // shared render path
     fuhgl::render::Material billboardMat;
     fuhgl::render::Material forwardBillboardMat; // sampler-free fragment variant
+    fuhgl::render::Material texturedBillboardMat, texturedForwardBillboardMat;
+    const fuhgl::Texture* spriteTexture = nullptr;
+    bool texturedReady = false;
+    mutable int spriteUnit = 0; // selected at begin*Pass, distinct from sampled scene depth
     fuhgl::VertexArray vaoGpu, vaoCpu;
     fuhgl::Buffer quadVbo;
     float emitAcc = 0.f;
@@ -193,22 +214,6 @@ bool ParticleSystem::create(int maxParticles, const EmitterConfig& cfg) try {
     // Compile both variants from the same shader source. Keeping the sampler
     // out of the forward program entirely also avoids texture feedback checks
     // on WebGL when the depth texture is attached to the draw framebuffer.
-    auto createBillboard = [](fuhgl::render::Material& material, const char* fragment) {
-        if (!material.create()) return false;
-        fuhgl::Shader vs(fuhgl::Shader::Type::Vertex), fs(fuhgl::Shader::Type::Fragment);
-        if (!vs.compile(kBillboardVert) || !fs.compile(fragment)) {
-            std::fprintf(stderr, "ParticleSystem: billboard shader: %s%s\n", vs.infoLog().c_str(),
-                         fs.infoLog().c_str());
-            return false;
-        }
-        material.program().attach(vs);
-        material.program().attach(fs);
-        if (!material.program().link()) {
-            std::fprintf(stderr, "ParticleSystem: billboard link: %s\n", material.program().infoLog().c_str());
-            return false;
-        }
-        return true;
-    };
     std::string forwardSource = kBillboardFrag;
     const auto versionEnd = forwardSource.find('\n');
     if (versionEnd == std::string::npos) return false;
@@ -295,6 +300,7 @@ bool ParticleSystem::create(int maxParticles, const EmitterConfig& cfg) try {
 
 bool ParticleSystem::reset(const EmitterConfig& cfg) {
     if (!isReady() || !fuhgl::gl::isInitialized()) return false;
+    impl_->spriteTexture = nullptr;
     if (!impl_->clearSlots(gpu_, maxParticles_)) {
         ready_ = false;
         return false;
@@ -309,6 +315,40 @@ bool ParticleSystem::reset(const EmitterConfig& cfg) {
 }
 
 void ParticleSystem::setEmitter(const EmitterConfig& cfg) { emitter_ = cfg; }
+
+bool ParticleSystem::setSpriteTexture(const fuhgl::Texture* texture) try {
+    if (!isReady()) return false;
+    if (!texture) {
+        impl_->spriteTexture = nullptr;
+        return true;
+    }
+    if (!fuhgl::gl::isInitialized() || !*texture ||
+        texture->target() != fuhgl::Texture::Target::Tex2D ||
+        texture->width() <= 0 || texture->height() <= 0 ||
+        texture->internalFormat() != fuhgl::gl::GL_RGBA8) return false;
+    if (!impl_->texturedReady) {
+        std::string source = kBillboardFrag;
+        const auto versionEnd = source.find('\n');
+        if (versionEnd == std::string::npos) return false;
+        source.insert(versionEnd + 1, "#define FUH_PARTICLE_TEXTURE 1\n");
+        auto forwardSource = source;
+        forwardSource.insert(versionEnd + 1, "#define FUH_PARTICLE_FORWARD 1\n");
+        fuhgl::render::Material deferred, forward;
+        if (!createBillboard(deferred, source.c_str()) ||
+            !createBillboard(forward, forwardSource.c_str())) return false;
+        impl_->texturedBillboardMat = std::move(deferred);
+        impl_->texturedForwardBillboardMat = std::move(forward);
+        impl_->texturedReady = true;
+    }
+    impl_->spriteTexture = texture;
+    return true;
+} catch (const std::bad_alloc&) {
+    return false;
+}
+
+const fuhgl::Texture* ParticleSystem::spriteTexture() const {
+    return isReady() ? impl_->spriteTexture : nullptr;
+}
 
 void ParticleSystem::update(float dt) {
     update(dt, 0);
@@ -393,8 +433,9 @@ int ParticleSystem::aliveCount() {
 void ParticleSystem::beginPass(const fuhgl::Camera& camera, float aspect, int viewportW, int viewportH,
                                int depthTexUnit) const {
     if (!isReady()) return;
+    impl_->spriteUnit = depthTexUnit == 0 ? 1 : 0;
     setBillboardUniforms(camera, aspect, false);
-    auto& p = impl_->billboardMat.program();
+    auto& p = (impl_->spriteTexture ? impl_->texturedBillboardMat : impl_->billboardMat).program();
     p.setUniform("uViewport", fuhgl::math::Vec2(static_cast<float>(viewportW), static_cast<float>(viewportH)));
     p.setUniform("uSceneDepth", depthTexUnit);
     p.setUniform("uCsZNear", camera.zNear());
@@ -403,13 +444,17 @@ void ParticleSystem::beginPass(const fuhgl::Camera& camera, float aspect, int vi
 
 void ParticleSystem::beginForwardPass(const fuhgl::Camera& camera, float aspect) const {
     if (!isReady()) return;
+    impl_->spriteUnit = 0;
     setBillboardUniforms(camera, aspect, true);
 }
 
 void ParticleSystem::setBillboardUniforms(const fuhgl::Camera& camera, float aspect, bool forward) const {
-    auto& material = forward ? impl_->forwardBillboardMat : impl_->billboardMat;
+    auto& material = impl_->spriteTexture
+        ? (forward ? impl_->texturedForwardBillboardMat : impl_->texturedBillboardMat)
+        : (forward ? impl_->forwardBillboardMat : impl_->billboardMat);
     auto& p = material.program();
     material.bind();
+    if (impl_->spriteTexture) p.setUniform("uSpriteTexture", impl_->spriteUnit);
     const fuhgl::math::Mat4 view = camera.view();
     p.setUniform("uViewProj", camera.viewProj(aspect));
     p.setUniform("uInvView", view.inverse());
@@ -483,6 +528,26 @@ void ParticleSystem::setBillboardUniforms(const fuhgl::Camera& camera, float asp
 
 void ParticleSystem::drawPass() const {
     if (!isReady()) return;
+    // Keep the caller's texture/sampler and active unit intact. A sampler object
+    // left by an opaque pass must not override this texture's sampling settings.
+    using namespace fuhgl::gl;
+    GLint active = 0, previousTexture = 0, previousSampler = 0;
+    const auto unit = GL_TEXTURE0 + static_cast<GLenum>(impl_->spriteUnit);
+    const auto& gl = functions();
+    // Sampler objects are core in desktop GL 3.3 and GLES 3.0.
+    const bool samplerObjects = impl_->spriteTexture && gl.glBindSampler &&
+        (fuhgl::gl::version().atLeast(3, 3) || fuhgl::gl::api().es());
+    if (impl_->spriteTexture) {
+        constexpr GLenum activeTexture = 0x84E0; // GL_ACTIVE_TEXTURE
+        gl.glGetIntegerv(activeTexture, &active);
+        gl.glActiveTexture(unit);
+        gl.glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+        if (samplerObjects) {
+            gl.glGetIntegerv(GL_SAMPLER_BINDING, &previousSampler);
+            gl.glBindSampler(impl_->spriteUnit, 0);
+        }
+        impl_->spriteTexture->bind(unit);
+    }
     if (gpu_) {
         impl_->vaoGpu.bind();
         fuhgl::gl::drawArraysInstanced(fuhgl::gl::Primitive::TriangleStrip, 0, 4, maxParticles_);
@@ -491,6 +556,11 @@ void ParticleSystem::drawPass() const {
         fuhgl::gl::drawArraysInstanced(fuhgl::gl::Primitive::TriangleStrip, 0, 4, impl_->sim.alive());
     }
     fuhgl::VertexArray::unbind();
+    if (impl_->spriteTexture) {
+        gl.glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previousTexture));
+        if (samplerObjects) gl.glBindSampler(impl_->spriteUnit, static_cast<GLuint>(previousSampler));
+        gl.glActiveTexture(static_cast<GLenum>(active));
+    }
 }
 
 

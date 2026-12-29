@@ -166,6 +166,7 @@ void testCpuSimResetAndCapacity() {
     CHECK(sim.alive() == 0);
     ParticleSystem uncreated;
     CHECK(!uncreated.reset(cfg));
+    CHECK(!uncreated.setSpriteTexture(nullptr) && !uncreated.spriteTexture());
     CHECK(!uncreated.create(0, cfg));
     CHECK(!uncreated.create(maxParticleCapacity + 1, cfg));
     CHECK(!uncreated.create(8, cfg)); // no GL context is required for these checks

@@ -9,6 +9,9 @@ uniform sampler2D uSceneDepth; // unit set by beginPass (the G-buffer depth)
 uniform vec2 uViewport;        // internal render resolution
 uniform float uCsZNear, uCsZFar;
 #endif
+#ifdef FUH_PARTICLE_TEXTURE
+uniform sampler2D uSpriteTexture; // normalized billboard UV, not scene depth
+#endif
 uniform int uBlendMode;        // 0 = additive (premultiplied), 1 = alpha
 uniform int uFlame;            // G35: 1 = teardrop flame shading instead of a soft round sprite
 uniform float uTime;           // G35: simulation time, scrolls the flame turbulence upward
@@ -118,6 +121,13 @@ vec4 smallCloud(float age) {
     return a <= 0.001 ? vec4(0.0) : vec4(light / a, a);
 }
 void main() {
+    // Standard straight RGBA modulation, before additive premultiplication.
+    // The untextured variants have no additional active sampler (WebGL feedback).
+#ifdef FUH_PARTICLE_TEXTURE
+    vec4 sprite = texture(uSpriteTexture, vUV * 0.5 + 0.5);
+#else
+    vec4 sprite = vec4(1.0);
+#endif
     float lifeFade = smoothstep(0.0, 0.1, vLifeFrac) * smoothstep(1.0, 0.6, vLifeFrac);
 #ifdef FUH_PARTICLE_FORWARD
     // Forward already has a depth attachment. Do not sample it (which would
@@ -152,8 +162,8 @@ void main() {
             col = mix(col, vec3(1.0, 0.92, 0.70), smoothstep(0.62, 0.92, heat));
             col *= mix(vec3(1.0), vColor.rgb, 0.4);   // emitter tint
         }
-        col *= vColorFactor;
-        float a = shape * vColor.a * lifeFade * depthFade;
+        col *= vColorFactor * sprite.rgb;
+        float a = shape * vColor.a * lifeFade * depthFade * sprite.a;
         if (a <= 0.001) discard;
         if (uBlendMode == 0) FragColor = vec4(col * a, a); // premultiplied additive
         else FragColor = vec4(col * (0.8 + 0.2 * n), a);
@@ -162,8 +172,8 @@ void main() {
     if (uVolume > 0.0) {
         lifeFade = smoothstep(0.0, 0.35, vLifeFrac) * smoothstep(1.0, 0.95, vLifeFrac); // there at once, dissolves slowly
         vec4 cloud = smallCloud(1.0 - vLifeFrac);
-        cloud.rgb *= vColorFactor;
-        float a = cloud.a * vColor.a * lifeFade * depthFade;
+        cloud.rgb *= vColorFactor * sprite.rgb;
+        float a = cloud.a * vColor.a * lifeFade * depthFade * sprite.a;
         if (a <= 0.001) discard;
         if (uBlendMode == 0) FragColor = vec4(cloud.rgb * a, a);
         else FragColor = vec4(cloud.rgb, a);
@@ -176,12 +186,12 @@ void main() {
         float flick = 0.75 + 0.25 * sin(uTime * 23.0 + vSeed * 0.37);
         baseCol = blackbody(T) * max(max(vColor.r, vColor.g), vColor.b) * flick;
     }
-    baseCol *= vColorFactor;
+    baseCol *= vColorFactor * sprite.rgb;
     if (uStreak > 0.0) {
         // streak: soft across, fading toward both ends (motion blur)
         float across = 1.0 - abs(vUV.x);
         float along = 1.0 - vUV.y * vUV.y;
-        float a = vColor.a * across * along * lifeFade * depthFade;
+        float a = vColor.a * across * along * lifeFade * depthFade * sprite.a;
         if (a <= 0.001) discard;
         if (uBlendMode == 0) FragColor = vec4(baseCol * a, a);
         else FragColor = vec4(baseCol, a);
@@ -190,7 +200,7 @@ void main() {
     float r = length(vUV);
     if (r > 1.0) discard;
     float soft = smoothstep(1.0, 0.15, r);                 // radial falloff
-    float a = vColor.a * soft * lifeFade * depthFade;
+    float a = vColor.a * soft * lifeFade * depthFade * sprite.a;
     if (a <= 0.001) discard;
     if (uBlendMode == 0) FragColor = vec4(baseCol * a, a); // premultiplied additive
     else FragColor = vec4(baseCol, a);

@@ -29,6 +29,8 @@
 #include <memory>
 #include <vector>
 
+namespace fuhgl { class Texture; }
+
 namespace fuhglgraphics::particles {
 
 /// @brief Blend mode of the billboard pass.
@@ -275,6 +277,17 @@ public:
     /// curves apply to all its current particles, as well as future births.
     void setEmitter(const EmitterConfig& cfg);
     const EmitterConfig& emitter() const { return emitter_; }
+
+    /// Optional borrowed, complete RGBA8 2D color texture in the same GL context.
+    /// Multiplies the existing billboard RGB and opacity using normalized UVs.
+    /// The caller owns the texture, keeps it alive and never samples an attached
+    /// draw-target image. Set nullptr to return to the sampler-free legacy sprite.
+    /// First non-null call lazily builds both textured variants; failure leaves the
+    /// previous selection unchanged. No simulation reset, ownership or upload.
+    /// Call between passes (never between begin*Pass and drawPass).
+    /// create/reset clear the selection so a recycled system cannot inherit it.
+    bool setSpriteTexture(const fuhgl::Texture* texture);
+    const fuhgl::Texture* spriteTexture() const;
 
     /// @brief Emits + integrates one step (GPU: compute dispatch; CPU: CpuSim).
     void update(float dt);

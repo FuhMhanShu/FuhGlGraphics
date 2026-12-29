@@ -185,6 +185,11 @@ Linux X11 + EGL / macOS Cocoa. The editor runs on all three.
   the emitter. CPU free-slot limits and GPU recycling bound the combined births;
   dropped counts are never queued. CPU tests and actual forward framebuffer
   smokes cover rate-zero bursts, combined rate, replay and expiration.
+  Optional borrowed RGBA8 billboard texture: normalized UV modulation of shaded RGB
+  and opacity before blending, with lazily reused forward/deferred shader variants.
+  Reset clears the borrowed selection; no texture upload/ownership or simulation changes.
+  Real CPU/GPU forward and deferred framebuffer smokes verify white, transparent,
+  and split textures, state restoration and the legacy fallback.
   Bounded unlit ribbons/beams: `render::RibbonGeometry` builds a fixed-size
   camera-facing triangle strip from 2–128 world-space points; the context-local
   `RibbonRenderer` reuses a VBO and shader for Alpha/Additive draws into an
