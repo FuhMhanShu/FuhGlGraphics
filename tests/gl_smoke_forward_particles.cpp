@@ -344,6 +344,25 @@ int main() {
             CHECK(fuhglgraphics::screenshot::writePng(screenshot, picture.data(), W, H));
         }
     };
+    // Self-generated two-texel RGBA sprites; no fixture or additional asset.
+    Texture whiteSprite, clearSprite, splitSprite, invalidSprite;
+    const unsigned char whiteRgba[] = {255,255,255,255};
+    const unsigned char clearRgba[] = {255,255,255,0};
+    const unsigned char splitRgba[] = {0,255,255,255, 255,255,255,0};
+    auto createSprite = [&](Texture& texture, int width, const unsigned char* pixels) {
+        CHECK(texture.create(Texture::Target::Tex2D));
+        texture.bind();
+        texture.setImage2D(0, GL_RGBA8, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        texture.setParameteri(GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        texture.setParameteri(GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        texture.setParameteri(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        texture.setParameteri(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    };
+    createSprite(whiteSprite, 1, whiteRgba);
+    createSprite(clearSprite, 1, clearRgba);
+    createSprite(splitSprite, 2, splitRgba);
+    CHECK(!unready.setSpriteTexture(&whiteSprite));
+    CHECK(!ageSystem.setSpriteTexture(&invalidSprite));
     for (int mode = 0; mode < 7; ++mode) {
         // 0 additive, 1 alpha smoke, 2 streak, 3 flame, 4 heated cloud,
         // 5 blackbody-coloured ember, 6 thermal flame. All share the same live particle.
@@ -357,6 +376,33 @@ int main() {
         ageSystem.setEmitter(aged);
         auto fullAlpha = drawAge();
         CHECK(rgbDistance(fullAlpha) > 100);
+        CHECK(ageSystem.setSpriteTexture(&whiteSprite));
+        CHECK(ageSystem.spriteTexture() == &whiteSprite);
+        CHECK(!ageSystem.setSpriteTexture(&invalidSprite));
+        CHECK(ageSystem.spriteTexture() == &whiteSprite);
+        CHECK(drawAge() == fullAlpha);
+        CHECK(ageSystem.setSpriteTexture(&clearSprite));
+        CHECK(drawAge() == background);
+        CHECK(ageSystem.setSpriteTexture(&splitSprite));
+        const auto textured = drawAge();
+        CHECK(rgbDistance(textured) > 0 && rgbDistance(textured) < rgbDistance(fullAlpha));
+        if (mode == 0) {
+            capture("FUHGL_PARTICLE_TEXTURE_SCREENSHOT", textured);
+            capture("FUHGL_PARTICLE_TEXTURE_FULL_SCREENSHOT", fullAlpha);
+            // The color texture temporarily replaces a bound depth attachment on
+            // unit 0; the caller's active unit and binding must be restored.
+            drawOpaque();
+            depth.bind(GL_TEXTURE0);
+            functions().glActiveTexture(GL_TEXTURE0 + 1);
+            CHECK(particles::drawForwardParticles(camera, aspect, {&ageSystem}) == 1);
+            CHECK(integer(0x84E0) == static_cast<GLint>(GL_TEXTURE0 + 1));
+            functions().glActiveTexture(GL_TEXTURE0);
+            CHECK(integer(GL_TEXTURE_BINDING_2D) == static_cast<GLint>(depth.id()));
+            CHECK(lastError() == Error::NoError);
+            CHECK(readColor() == textured);
+        }
+        CHECK(ageSystem.setSpriteTexture(nullptr));
+        CHECK(!ageSystem.spriteTexture() && drawAge() == fullAlpha);
         CHECK(aged.alphaOverLife.setKeys({{0.f, 0.5f}, {1.f, 0.5f}}));
         ageSystem.setEmitter(aged);
         auto halfAlpha = drawAge();
@@ -412,7 +458,9 @@ int main() {
     CHECK(aged.alphaOverLife.setKeys({{0.f, 0.f}, {1.f, 0.f}}));
     CHECK(aged.colorOverLife.setKeys(rgbAgeKeys));
     ageSystem.setEmitter(aged);
-    CHECK(ageSystem.reset(fire)); // pooled systems do not retain the old curves
+    CHECK(ageSystem.setSpriteTexture(&splitSprite));
+    CHECK(ageSystem.reset(fire)); // pooled systems do not retain the old curves or texture
+    CHECK(!ageSystem.spriteTexture());
     CHECK(ageSystem.emitter().sizeOverLife.size() == 0 && ageSystem.emitter().alphaOverLife.size() == 0 &&
           ageSystem.emitter().colorOverLife.size() == 0 && ageSystem.aliveCount() == 0);
     CHECK(changedPixels(background, drawAge()) == 0);

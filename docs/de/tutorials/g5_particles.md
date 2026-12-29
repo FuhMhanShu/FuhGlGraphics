@@ -320,6 +320,27 @@ nach dem einmaligen Burst (CPU: 2558, GPU: 2520 veränderte Pixel).
 | CPU | ![Ruhiger CPU-Emitter](../../images/g5_burst_quiet_cpu.png) | ![CPU-Burst](../../images/g5_burst_cpu.png) |
 | GPU | ![Ruhiger GPU-Emitter](../../images/g5_burst_quiet_gpu.png) | ![GPU-Burst](../../images/g5_burst_gpu.png) |
 
+## Optionale Billboard-Textur
+
+Eine vollständige, vom Aufrufer besessene RGBA8-2D-Textur lässt sich über
+`system.setSpriteTexture(&texture)` auswählen. Fehler bei Texturprüfung oder
+Shadererzeugung melden false; den vorhandenen Asset-/Textur-Upload verwenden.
+Die Textur muss im selben GL-Kontext länger leben als ihre Auswahl und darf
+kein Anhang des aktuellen Renderziels sein. `nullptr` entfernt die Auswahl.
+Auch Reset entfernt sie, behält aber bereits erzeugte Shaderprogramme.
+
+Die vorhandenen Billboard-Koordinaten [-1,1] werden auf [0,1] abgebildet.
+RGB und Alpha multiplizieren Farbe und Deckkraft vor dem Mischen, auch bei
+Flammen, Streifen und Wolken. Weiß ist neutral, transparente Pixel sind
+unsichtbar, ohne die Simulation zu ändern. Die bisherige radiale oder
+prozedurale Form bleibt erhalten; kein Atlas, Flipbook oder Materialsystem.
+Ohne Textur gibt es keinen zusätzlichen Sampler. Forward-/Deferred-Smokes
+vergleichen echte Pixel mit weißen, transparenten und selbst erzeugten
+zweigeteilten Texturen. drawPass stellt Texturbindung und aktive Einheit wieder her.
+
+Konventionelle UV-/RGBA-Modulation im vorhandenen Renderer, keine neue
+technische Methode, keine externen Inhalte oder Abhängigkeiten.
+
 ## Trails und Strahlen (Bänder)
 
 Für ein durchgehendes unbeleuchtetes Band dient

@@ -204,6 +204,35 @@ int main() {
     CHECK(emitter.system.aliveCount() == liveBefore && emitter.system.time() == timeBefore);
     CHECK(fuhgl::gl::lastError() == fuhgl::gl::Error::NoError);
 
+    // The deferred variant must sample a different unit from scene depth.
+    // White is neutral, transparent hides and a split RGBA sprite changes pixels.
+    fuhgl::Texture sprite;
+    CHECK(sprite.create(fuhgl::Texture::Target::Tex2D));
+    auto uploadSprite = [&](const unsigned char* pixels, int width) {
+        using namespace fuhgl::gl;
+        sprite.bind();
+        sprite.setImage2D(0, GL_RGBA8, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        sprite.setParameteri(GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        sprite.setParameteri(GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        sprite.setParameteri(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        sprite.setParameteri(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    };
+    const unsigned char white[] = {255,255,255,255};
+    const unsigned char clear[] = {255,255,255,0};
+    const unsigned char split[] = {0,255,255,255,255,255,255,0};
+    uploadSprite(white, 1);
+    CHECK(emitter.system.setSpriteTexture(&sprite));
+    CHECK(renderFrame(true) == with);
+    uploadSprite(clear, 1);
+    CHECK(renderFrame(true) == without);
+    uploadSprite(split, 2);
+    const auto textured = renderFrame(true);
+    CHECK(textured != with && textured != without);
+    CHECK(emitter.system.setSpriteTexture(nullptr));
+    CHECK(renderFrame(true) == with);
+    CHECK(emitter.system.aliveCount() == liveBefore && emitter.system.time() == timeBefore);
+    CHECK(fuhgl::gl::lastError() == fuhgl::gl::Error::NoError);
+
     // phase 17: the particle field is reproducible — a fresh system with the same emitter and
     // the same steps renders the identical frame (the GPU emit used to mix the invocation index
     // into the seed, and invocation -> slot assignment via atomicAdd varies run to run)
