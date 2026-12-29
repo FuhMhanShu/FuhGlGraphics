@@ -280,6 +280,28 @@ int main() {
     const std::vector<render::RibbonDraw> visible{{front, 3, render::RibbonBlend::Alpha}};
     const std::vector<render::RibbonDraw> occluded{{behind, 3, render::RibbonBlend::Alpha}};
     const std::vector<render::RibbonDraw> additive{{front, 3, render::RibbonBlend::Additive}};
+    fuhgl::Texture ribbonWhite, ribbonClear, ribbonSplit, ribbonInvalid;
+    auto createRibbonTexture = [&](fuhgl::Texture& texture, int width, const unsigned char* pixels) {
+        using namespace fuhgl::gl;
+        CHECK(texture.create(fuhgl::Texture::Target::Tex2D));
+        texture.bind();
+        texture.setImage2D(0, GL_RGBA8, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        texture.setParameteri(GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        texture.setParameteri(GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        texture.setParameteri(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        texture.setParameteri(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    };
+    const unsigned char opaqueWhite[] = {255,255,255,255};
+    const unsigned char transparentWhite[] = {255,255,255,0};
+    const unsigned char splitPixels[] = {255,255,255,255, 255,255,255,0};
+    createRibbonTexture(ribbonWhite, 1, opaqueWhite);
+    createRibbonTexture(ribbonClear, 1, transparentWhite);
+    createRibbonTexture(ribbonSplit, 2, splitPixels);
+    const std::vector<render::RibbonDraw> whitePath{{front, 3, render::RibbonBlend::Alpha, &ribbonWhite}};
+    const std::vector<render::RibbonDraw> clearPath{{front, 3, render::RibbonBlend::Alpha, &ribbonClear}};
+    const std::vector<render::RibbonDraw> splitPath{{front, 3, render::RibbonBlend::Alpha, &ribbonSplit}};
+    const std::vector<render::RibbonDraw> hiddenTexture{{behind, 3, render::RibbonBlend::Alpha, &ribbonSplit}};
+    const std::vector<render::RibbonDraw> invalidPath{{front, 3, render::RibbonBlend::Alpha, &ribbonInvalid}};
     const std::vector<render::RibbonDraw> empty;
     std::vector<render::RibbonDraw> overBudget(render::maxFrameRibbons);
     overBudget.push_back(visible.front()); // never draw beyond the cap
@@ -315,7 +337,7 @@ int main() {
             if (a[i] != b[i] || a[i+1] != b[i+1] || a[i+2] != b[i+2]) ++different;
         return different;
     };
-    auto verifyRibbons = [&](const char* screenshot) {
+    auto verifyRibbons = [&](const char* screenshot, const char* textureScreenshot) {
         const auto opaque = ribbonFrame(nullptr);
         const auto inFront = ribbonFrame(&visible);
         const auto hiddenPath = ribbonFrame(&occluded);
@@ -334,15 +356,29 @@ int main() {
         CHECK(changedRgbPixels(onlyParticles, ribbonFrame(&visible, true)) > 100);
         // Same hidden path even with the legacy particle pass active.
         CHECK(changedRgbPixels(onlyParticles, ribbonFrame(&occluded, true)) == 0);
+        CHECK(ribbonFrame(&whitePath) == inFront);
+        CHECK(changedRgbPixels(opaque, ribbonFrame(&clearPath)) == 0);
+        CHECK(changedRgbPixels(opaque, ribbonFrame(&invalidPath)) == 0);
+        CHECK(changedRgbPixels(opaque, ribbonFrame(&hiddenTexture)) == 0);
+        const auto textured = ribbonFrame(&splitPath);
+        CHECK(changedRgbPixels(opaque, textured) > 100);
+        CHECK(changedRgbPixels(inFront, textured) > 100);
+        CHECK(ribbonFrame(&splitPath) == textured);
+        CHECK(ribbonFrame(&visible) == inFront);
+        if (textureScreenshot)
+            CHECK(fuhglgraphics::screenshot::writePng(textureScreenshot, textured.data(),
+                                                      renderer.width(), renderer.height()));
         if (screenshot)
             CHECK(fuhglgraphics::screenshot::writePng(screenshot, inFront.data(),
                                                       renderer.width(), renderer.height()));
     };
-    verifyRibbons(std::getenv("FUHGL_DEFERRED_RIBBON_SCREENSHOT"));
+    verifyRibbons(std::getenv("FUHGL_DEFERRED_RIBBON_SCREENSHOT"),
+                  std::getenv("FUHGL_DEFERRED_RIBBON_TEXTURE_SCREENSHOT"));
     renderer.setMaxGBufferDrawBuffers(4);
     renderer.resize(192, 160);
     CHECK(renderer.gBufferPasses() == 2);
-    verifyRibbons(std::getenv("FUHGL_DEFERRED_RIBBON_SPLIT_SCREENSHOT"));
+    verifyRibbons(std::getenv("FUHGL_DEFERRED_RIBBON_SPLIT_SCREENSHOT"),
+                  std::getenv("FUHGL_DEFERRED_RIBBON_TEXTURE_SPLIT_SCREENSHOT"));
 
     std::fprintf(stderr, "gl_smoke_particles: %s (GL %d.%d, gpu=%d)\n", fuhglgraphicstest::failures() ? "FAIL" : "PASS",
                  fuhgl::gl::version().major,

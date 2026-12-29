@@ -649,7 +649,7 @@ int main() {
     }
 
     // A single context-owned ribbon pass draws both a bent trail and straight
-    // beam into the same opaque target. No texture sampling or new renderer.
+    // beam into the same opaque target, without a second renderer.
     namespace fx = fuhglgraphics::render;
     const fx::RibbonPoint trail[] = {
         {{-2.0f, 0.7f, 0.f}, 0.03f, {0.1f, 0.6f, 1.f, 0.1f}},
@@ -717,6 +717,32 @@ int main() {
         CHECK(fuhglgraphics::screenshot::writePng(path, ribbonFrame.data(), W, H));
     }
 
+    // Use the same self-generated textures as the billboard regression.
+    for (auto blend : {fx::RibbonBlend::Alpha, fx::RibbonBlend::Additive}) {
+        auto drawRibbon = [&](const Texture* texture) {
+            drawOpaque();
+            CHECK(ribbon.draw(camera, aspect, beam, 2, blend, texture));
+            return readColor();
+        };
+        const auto plain = drawRibbon(nullptr);
+        CHECK(drawRibbon(&whiteSprite) == plain);
+        CHECK(drawRibbon(&clearSprite) == ribbonBackground);
+        const auto textured = drawRibbon(&splitSprite);
+        CHECK(changedPixels(plain, textured) > 100);
+        CHECK(changedPixels(ribbonBackground, textured) > 100);
+        drawOpaque();
+        depth.bind(GL_TEXTURE0);
+        functions().glActiveTexture(GL_TEXTURE0 + 1);
+        CHECK(!ribbon.draw(camera, aspect, beam, 2, blend, &invalidSprite));
+        CHECK(ribbon.draw(camera, aspect, beam, 2, blend, &splitSprite));
+        CHECK(integer(0x84E0) == static_cast<GLint>(GL_TEXTURE0 + 1));
+        functions().glActiveTexture(GL_TEXTURE0);
+        CHECK(integer(GL_TEXTURE_BINDING_2D) == static_cast<GLint>(depth.id()));
+        CHECK(readColor() == textured);
+        CHECK(drawRibbon(nullptr) == plain);
+        if (blend == fx::RibbonBlend::Alpha)
+            capture("FUHGL_RIBBON_TEXTURE_SCREENSHOT", textured);
+    }
     // Solid wall spans the whole viewport in front of both emitters. It must
     // be completely unchanged by either particle blend mode.
     opaque.push_back({&wall, nullptr, translate({0.f, 2.f, 3.f})});
@@ -730,6 +756,7 @@ int main() {
     CHECK(changedPixels(wallOnly, readColor()) == 0);
     CHECK(ribbon.draw(camera, aspect, trail, 4, fx::RibbonBlend::Alpha));
     CHECK(ribbon.draw(camera, aspect, beam, 2, fx::RibbonBlend::Additive));
+    CHECK(ribbon.draw(camera, aspect, beam, 2, fx::RibbonBlend::Alpha, &splitSprite));
     CHECK(changedPixels(wallOnly, readColor()) == 0);
     CHECK(lastError() == Error::NoError);
     std::fprintf(stderr, "forward particles: %s (%d checks)\n",

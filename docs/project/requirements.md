@@ -193,14 +193,16 @@ Linux X11 + EGL / macOS Cocoa. The editor runs on all three.
   Bounded unlit ribbons/beams: `render::RibbonGeometry` builds a fixed-size
   camera-facing triangle strip from 2–128 world-space points; the context-local
   `RibbonRenderer` reuses a VBO and shader for Alpha/Additive draws into an
-  existing color/depth target; the forward draw has no sampler. Optional
+  existing color/depth target; the untextured forward draw has no sampler. Optional
   borrowed `FrameInputs::ribbons` (first 64 descriptors) use the existing
   Deferred HDR transparent pass before bloom and sample unattached opaque
   depth with matching jitter and internal pixel coordinates. Low ignores the
   list. No depth writes, history or new frame renderer; the shared guard
   restores state. Unit and real forward/deferred framebuffer smokes cover
   geometry, replay and occlusion, including split G-buffer after resize.
-  Textures and transparency sorting remain separate.
+  Optional caller-owned RGBA8 ribbon textures modulate existing normalized UVs
+  before blending, with lazy shader variants and restored unit-zero texture/sampler
+  state. No geometry change or ownership transfer. Transparency sorting remains separate.
   G9 integration: `scene::ParticleEmitterComponent` → `FrameData::particleSystems` →
   `DeferredRenderer::render(..., &particleSystems)`. See `tests/test_particles.cpp`,
   `tests/gl_smoke_particles.cpp`, `examples/particles_screenshot`,

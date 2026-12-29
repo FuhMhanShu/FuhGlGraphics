@@ -97,6 +97,8 @@ struct RibbonRenderer::Impl {
     fuhgl::Program program;
     fuhgl::Program depthProgram;
     bool depthProgramAttempted = false;
+    fuhgl::Program texturedProgram, texturedDepthProgram;
+    bool texturedAttempted = false, texturedDepthAttempted = false;
     fuhgl::VertexArray vao;
     fuhgl::Buffer buffer;
     RibbonGeometry geometry;
@@ -108,7 +110,7 @@ RibbonRenderer::RibbonRenderer(RibbonRenderer&&) noexcept = default;
 RibbonRenderer& RibbonRenderer::operator=(RibbonRenderer&&) noexcept = default;
 
 namespace {
-bool buildRibbonProgram(fuhgl::Program& program, bool sampledDepth) {
+bool buildRibbonProgram(fuhgl::Program& program, bool sampledDepth, bool textured = false) {
     using namespace fuhgl;
     const char* vertexSource = shader::embeddedSource("effects/ribbon.vert");
     const char* fragmentSource = shader::embeddedSource("effects/ribbon.frag");
@@ -116,11 +118,12 @@ bool buildRibbonProgram(fuhgl::Program& program, bool sampledDepth) {
     // Keep the forward program sampler-free (including WebGL feedback-loop
     // validation); both variants use the exact same edge/blend shader source.
     std::string depthSource;
-    if (sampledDepth) {
+    if (sampledDepth || textured) {
         depthSource = fragmentSource;
         const auto versionEnd = depthSource.find('\n');
         if (versionEnd == std::string::npos) return false;
-        depthSource.insert(versionEnd + 1, "#define RIBBON_SCENE_DEPTH 1\n");
+        if (sampledDepth) depthSource.insert(versionEnd + 1, "#define RIBBON_SCENE_DEPTH 1\n");
+        if (textured) depthSource.insert(versionEnd + 1, "#define RIBBON_TEXTURE 1\n");
         fragmentSource = depthSource.c_str();
     }
     Shader vertex(Shader::Type::Vertex), fragment(Shader::Type::Fragment);
@@ -138,6 +141,39 @@ bool buildRibbonProgram(fuhgl::Program& program, bool sampledDepth) {
     }
     return true;
 }
+
+// Unit zero is private to the color sample during this draw; the deferred
+// scene depth remains on unit one. Preserve even a caller-bound sampler.
+class ScopedRibbonTexture {
+public:
+    explicit ScopedRibbonTexture(const fuhgl::Texture* texture) : bound_(texture != nullptr) {
+        using namespace fuhgl::gl;
+        if (!bound_) return;
+        const auto& gl = functions();
+        gl.glGetIntegerv(0x84E0, &active_); // GL_ACTIVE_TEXTURE
+        gl.glActiveTexture(GL_TEXTURE0);
+        gl.glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture_);
+        samplerObjects_ = gl.glBindSampler && (version().atLeast(3, 3) || api().es());
+        if (samplerObjects_) {
+            gl.glGetIntegerv(GL_SAMPLER_BINDING, &sampler_);
+            gl.glBindSampler(0, 0);
+        }
+        texture->bind(GL_TEXTURE0);
+    }
+    ~ScopedRibbonTexture() {
+        using namespace fuhgl::gl;
+        if (!bound_) return;
+        const auto& gl = functions();
+        gl.glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture_));
+        if (samplerObjects_) gl.glBindSampler(0, static_cast<GLuint>(sampler_));
+        gl.glActiveTexture(static_cast<GLenum>(active_));
+    }
+    ScopedRibbonTexture(const ScopedRibbonTexture&) = delete;
+    ScopedRibbonTexture& operator=(const ScopedRibbonTexture&) = delete;
+private:
+    bool bound_, samplerObjects_ = false;
+    fuhgl::gl::GLint active_ = 0, texture_ = 0, sampler_ = 0;
+};
 } // namespace
 
 bool RibbonRenderer::create() try {
@@ -166,22 +202,27 @@ bool RibbonRenderer::create() try {
 }
 
 bool RibbonRenderer::draw(const fuhgl::Camera& camera, float aspect,
-                          const RibbonPoint* points, std::size_t count, RibbonBlend blend) {
-    return drawInternal(camera, aspect, {}, points, count, blend, false);
+                          const RibbonPoint* points, std::size_t count, RibbonBlend blend,
+                          const fuhgl::Texture* texture) {
+    return drawInternal(camera, aspect, {}, points, count, blend, false, texture);
 }
 
 bool RibbonRenderer::drawDepthSampled(const fuhgl::Camera& camera, float aspect,
                                      const Vec2& jitterNdc, const RibbonPoint* points,
-                                     std::size_t count, RibbonBlend blend) {
-    return drawInternal(camera, aspect, jitterNdc, points, count, blend, true);
+                                     std::size_t count, RibbonBlend blend, const fuhgl::Texture* texture) {
+    return drawInternal(camera, aspect, jitterNdc, points, count, blend, true, texture);
 }
 
 bool RibbonRenderer::drawInternal(const fuhgl::Camera& camera, float aspect,
                                   const Vec2& jitterNdc, const RibbonPoint* points,
-                                  std::size_t count, RibbonBlend blend, bool sampledDepth) try {
+                                  std::size_t count, RibbonBlend blend, bool sampledDepth,
+                                  const fuhgl::Texture* texture) try {
     using namespace fuhgl::gl;
     if (!isReady() || !std::isfinite(aspect) || aspect <= 0.f ||
         (blend != RibbonBlend::Alpha && blend != RibbonBlend::Additive)) return false;
+    if (texture && (!*texture || texture->target() != fuhgl::Texture::Target::Tex2D ||
+                    texture->width() <= 0 || texture->height() <= 0 ||
+                    texture->internalFormat() != GL_RGBA8)) return false;
     const auto view = camera.view();
     const auto projection = camera.projection(aspect) * view;
     const auto viewProjection = sampledDepth ? jitterViewProj(projection, jitterNdc) : projection;
@@ -194,21 +235,34 @@ bool RibbonRenderer::drawInternal(const fuhgl::Camera& camera, float aspect,
         // The HDR target has no depth attachment. Compare with the G-buffer
         // in the fragment shader instead, leaving the physical depth untouched.
         disable(Cap::DepthTest);
-        if (!impl_->depthProgramAttempted) {
+        if (!texture && !impl_->depthProgramAttempted) {
             impl_->depthProgramAttempted = true;
             fuhgl::Program candidate;
             if (buildRibbonProgram(candidate, true))
                 impl_->depthProgram = std::move(candidate);
         }
-        if (!impl_->depthProgram.id()) return false;
+        if (!texture && !impl_->depthProgram.id()) return false;
     }
-    auto& program = sampledDepth ? impl_->depthProgram : impl_->program;
+    auto& program = texture
+        ? (sampledDepth ? impl_->texturedDepthProgram : impl_->texturedProgram)
+        : (sampledDepth ? impl_->depthProgram : impl_->program);
+    if (texture) {
+        auto& attempted = sampledDepth ? impl_->texturedDepthAttempted : impl_->texturedAttempted;
+        if (!attempted) {
+            attempted = true;
+            fuhgl::Program candidate;
+            if (buildRibbonProgram(candidate, sampledDepth, true)) program = std::move(candidate);
+        }
+        if (!program.id()) return false;
+    }
+    const ScopedRibbonTexture restoreTexture(texture);
     blendFuncSeparate(BlendFactor::SrcAlpha,
                       blend == RibbonBlend::Additive ? BlendFactor::One : BlendFactor::OneMinusSrcAlpha,
                       BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
     program.use();
     program.setUniform("uViewProj", viewProjection);
     if (sampledDepth) program.setUniform("uSceneDepth", 1);
+    if (texture) program.setUniform("uRibbonTexture", 0);
     impl_->vao.bind();
     impl_->buffer.bind();
     impl_->buffer.setSubData(0, geometry.vertexCount * sizeof(RibbonVertex), geometry.vertices.data());

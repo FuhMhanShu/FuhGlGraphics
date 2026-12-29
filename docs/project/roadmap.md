@@ -67,7 +67,8 @@ provide a CPU triangle strip and context-local unlit alpha/additive drawing
 primitive for existing color/depth targets. Deferred HDR integration uses
 borrowed paths in the existing transparent pass, with opaque depth sampling
 and the same jittered projection. Recipe history, scheduling, authoring,
-ribbon textures and transparency sorting are separate responsibilities.
+transparency sorting are separate responsibilities. Optional RGBA8 textures
+use the existing normalized arc-length/across-width UVs and the same pass.
 
 ## Complementary web-platform track (planned, 2026-12-15)
 
