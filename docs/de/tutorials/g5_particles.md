@@ -379,9 +379,9 @@ ribbons.draw(camera, aspect, beam, 2, RibbonBlend::Additive);
 `RibbonBlend::Alpha` eignet sich für rauchartige farbige Bänder. Die
 Tiefenprüfung bleibt aktiv, keine Tiefenschreibzugriffe; der veränderte
 GL-Zustand einschließlich VAO und Array-Puffer wird wiederhergestellt.
-Kein Textur-Sampler, daher keine Rückkopplung mit dem Tiefenziel. Der
+Ohne eigene Textur kein Textur-Sampler, daher keine Rückkopplung mit dem Tiefenziel. Der
 Aufrufer stellt das Forward-LDR- oder beleuchtete HDR-Ziel bereit.
-Eigene Textur, Historie und Sortierung sich kreuzender transparenter
+Historie und Sortierung sich kreuzender transparenter
 Pfade bleiben separat. Die Deferred-Integration folgt unten.
 Die Bandseite orientiert sich an der Kameraachse mit deterministischem
 Rückfall bei parallelem Verlauf. Scharfe Umkehrungen können überlappen;
@@ -483,3 +483,32 @@ Dieselbe Szene ohne Partikel/Effekte (`--no-particles --no-shadows --no-rays`) z
   System auf dem GL-Kontext an, prüft `gpu()` gegen die GL-Version, simuliert 1 s
   (`aliveCount() > 50`), rendert über den G3-Renderer mit und ohne System und assertet, dass
   die Bildschirmregion des Emitters heller wird + kein GL-Fehler.
+
+
+### Optionale Bandtextur
+
+Eine vollständige RGBA8-2D-Textur im gleichen Kontext als letztes Draw-Argument
+oder viertes Feld von `RibbonDraw` übergeben. Sie muss den Draw/Frame überleben
+und darf kein aktives Framebuffer-Attachment sein. Ihre RGBA-Werte multiplizieren
+Farbe und weiche Kanten-Deckkraft über vorhandene UVs (u = normierte Pfadlänge,
+v = quer zur Breite). Weiß ist neutral, transparente Pixel tragen keine Farbe
+bei. Null behält den bisherigen Pfad. Ungültige Texturen werden ohne Draw
+abgewiesen. Farbe nutzt Unit 0, Textur/Sampler/aktive Unit werden restauriert;
+Deferred-Tiefe bleibt auf Unit 1. Kein Upload, Atlas, Sortierung oder Historie.
+Routine-UV-Modulation vorhandener Geometrie, selbst erzeugte Testpixel und keine
+neuen Abhängigkeiten. Native/WebGL-Smokes prüfen Weiß, Transparenz, Muster,
+ungültige Textur, Verdeckung, Replay und beide Deferred-G-Buffer-Layouts.
+Die CI vergleicht weiße Texturen bitgenau mit der untexturierten Variante.
+Gemeinsame Interpolanten und die Basisfarbe werden bei verfügbarer Shader-5-
+Präzisionsunterstützung präzise berechnet (auch ESSL 310); der ESSL-300-Pfad
+bleibt ohne diese Erweiterung nutzbar.
+
+Originalaufnahmen der CI mit gemusterter Textur:
+
+![Texturiertes Band im Forward-Pfad GL 4.5](../../images/g5_ribbon_texture_gl45.png)
+
+![Texturiertes Band im Forward-Pfad GL 3.3](../../images/g5_ribbon_texture_gl33.png)
+
+![Texturiertes Band im Deferred-Pfad](../../images/g5_ribbon_texture_deferred.png)
+
+![Texturiertes Band nach Resize mit getrenntem G-Buffer](../../images/g5_ribbon_texture_deferred_split.png)

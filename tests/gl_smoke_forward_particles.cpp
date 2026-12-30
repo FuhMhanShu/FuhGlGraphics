@@ -4,6 +4,7 @@
 #include <fuhglgraphics/render/ribbon.hpp>
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/state.hpp>
+#include <fuhgl/gl/glsl_variants.hpp>
 #include <fuhgl/render.hpp>
 #include "gl_smoke_support.hpp"
 #include "test_framework.hpp"
@@ -126,8 +127,9 @@ int main() {
     }
     CHECK(fireSystem.aliveCount() > 0 && smokeSystem.aliveCount() > 0);
     CHECK(fireSystem.gpu() == version().atLeast(4, 3));
-    std::fprintf(stderr, "forward particles: gpu=%d, GL %d.%d\n",
-                 fireSystem.gpu() ? 1 : 0, version().major, version().minor);
+    std::fprintf(stderr, "forward particles: gpu=%d, API %d.%d, GLSL %s\n",
+                 fireSystem.gpu() ? 1 : 0, api().version.major, api().version.minor,
+                 glslTargetName(activeGlslTarget()));
 
     auto drawOpaque = [&] {
         // Only the forward particle program is deliberately tested with its
@@ -649,7 +651,7 @@ int main() {
     }
 
     // A single context-owned ribbon pass draws both a bent trail and straight
-    // beam into the same opaque target. No texture sampling or new renderer.
+    // beam into the same opaque target, without a second renderer.
     namespace fx = fuhglgraphics::render;
     const fx::RibbonPoint trail[] = {
         {{-2.0f, 0.7f, 0.f}, 0.03f, {0.1f, 0.6f, 1.f, 0.1f}},
@@ -717,6 +719,44 @@ int main() {
         CHECK(fuhglgraphics::screenshot::writePng(path, ribbonFrame.data(), W, H));
     }
 
+    // Use the same self-generated textures as the billboard regression.
+    for (auto blend : {fx::RibbonBlend::Alpha, fx::RibbonBlend::Additive}) {
+        auto drawRibbon = [&](const Texture* texture) {
+            drawOpaque();
+            CHECK(ribbon.draw(camera, aspect, beam, 2, blend, texture));
+            return readColor();
+        };
+        const auto plain = drawRibbon(nullptr);
+        const auto white = drawRibbon(&whiteSprite);
+        if (white != plain) {
+            unsigned int maxDifference = 0;
+            std::size_t changedChannels = 0;
+            for (std::size_t i = 0; i < plain.size(); ++i) {
+                const auto difference = static_cast<unsigned int>(std::abs(int(plain[i]) - int(white[i])));
+                if (difference) ++changedChannels;
+                maxDifference = std::max(maxDifference, difference);
+            }
+            std::fprintf(stderr, "forward white ribbon: %zu changed channels, max delta %u\n",
+                         changedChannels, maxDifference);
+        }
+        CHECK(white == plain);
+        CHECK(drawRibbon(&clearSprite) == ribbonBackground);
+        const auto textured = drawRibbon(&splitSprite);
+        CHECK(changedPixels(plain, textured) > 100);
+        CHECK(changedPixels(ribbonBackground, textured) > 100);
+        drawOpaque();
+        depth.bind(GL_TEXTURE0);
+        functions().glActiveTexture(GL_TEXTURE0 + 1);
+        CHECK(!ribbon.draw(camera, aspect, beam, 2, blend, &invalidSprite));
+        CHECK(ribbon.draw(camera, aspect, beam, 2, blend, &splitSprite));
+        CHECK(integer(0x84E0) == static_cast<GLint>(GL_TEXTURE0 + 1));
+        functions().glActiveTexture(GL_TEXTURE0);
+        CHECK(integer(GL_TEXTURE_BINDING_2D) == static_cast<GLint>(depth.id()));
+        CHECK(readColor() == textured);
+        CHECK(drawRibbon(nullptr) == plain);
+        if (blend == fx::RibbonBlend::Alpha)
+            capture("FUHGL_RIBBON_TEXTURE_SCREENSHOT", textured);
+    }
     // Solid wall spans the whole viewport in front of both emitters. It must
     // be completely unchanged by either particle blend mode.
     opaque.push_back({&wall, nullptr, translate({0.f, 2.f, 3.f})});
@@ -730,6 +770,7 @@ int main() {
     CHECK(changedPixels(wallOnly, readColor()) == 0);
     CHECK(ribbon.draw(camera, aspect, trail, 4, fx::RibbonBlend::Alpha));
     CHECK(ribbon.draw(camera, aspect, beam, 2, fx::RibbonBlend::Additive));
+    CHECK(ribbon.draw(camera, aspect, beam, 2, fx::RibbonBlend::Alpha, &splitSprite));
     CHECK(changedPixels(wallOnly, readColor()) == 0);
     CHECK(lastError() == Error::NoError);
     std::fprintf(stderr, "forward particles: %s (%d checks)\n",

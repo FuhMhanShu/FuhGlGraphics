@@ -2703,7 +2703,7 @@ void DeferredRenderer::drawParticles(fuhgl::render::RenderGraph::PassContext& ct
     for (std::size_t i = 0; i < count; ++i) {
         const auto& ribbon = (*curRibbons_)[i];
         im.ribbons.drawDepthSampled(*s.camera, s.aspect, s.jitter,
-                                    ribbon.points, ribbon.count, ribbon.blend);
+                                    ribbon.points, ribbon.count, ribbon.blend, ribbon.texture);
     }
 }
 

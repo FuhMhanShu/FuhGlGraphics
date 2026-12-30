@@ -10,7 +10,7 @@
 #include <cstddef>
 #include <memory>
 
-namespace fuhgl { class Camera; }
+namespace fuhgl { class Camera; class Texture; }
 
 namespace fuhglgraphics::render {
 
@@ -45,11 +45,12 @@ struct RibbonGeometry {
 
 enum class RibbonBlend { Alpha, Additive };
 
-/// Borrowed draw description; the point array must outlive the draw/frame.
+/// Borrowed draw description; the point array and optional texture must outlive the draw/frame.
 struct RibbonDraw {
     const RibbonPoint* points = nullptr;
     std::size_t count = 0;
     RibbonBlend blend = RibbonBlend::Alpha;
+    const fuhgl::Texture* texture = nullptr; ///< complete RGBA8 Tex2D in the same context
 };
 
 /// Deferred frames draw at most this many descriptions, in supplied order.
@@ -60,7 +61,8 @@ inline constexpr std::size_t maxFrameRibbons = 64;
 /// Draw into a caller-bound color + depth target after opaque rendering (LDR
 /// forward or lit HDR target), or sample unattached scene depth in a color-only
 /// pass. No framebuffer ownership, history or automatic sorting/simulation.
-/// A soft transverse edge is built in; custom textures are not yet supported.
+/// A soft transverse edge is built in. Optional straight-RGBA textures modulate
+/// the existing normalized arc-length/across-width UVs. No texture ownership.
 class RibbonRenderer {
 public:
     RibbonRenderer();
@@ -77,24 +79,27 @@ public:
     /// @brief Draw one strip; false for unready, invalid or empty geometry.
     /// Draws with depth test, no depth writes, and restores modified GL state.
     /// The caller orders transparent paths; intersecting paths are not sorted here.
+    /// A non-null texture must be complete RGBA8 Tex2D, belong to the same
+    /// context and not alias an active framebuffer attachment. Invalid textures
+    /// return false without drawing; null retains the sampler-free variant.
     bool draw(const fuhgl::Camera& camera, float aspect,
               const RibbonPoint* points, std::size_t count,
-              RibbonBlend blend = RibbonBlend::Alpha);
+              RibbonBlend blend = RibbonBlend::Alpha, const fuhgl::Texture* texture = nullptr);
 
     /// @brief Draw into a color-only target with scene depth already bound on unit 1.
     /// The depth texture must have the viewport's pixel dimensions, origin (0,0),
     /// normal non-reversed window depth and no comparison mode or FBO attachment.
-    /// Use the exact NDC jitter of the opaque pass. No texture state is modified.
+    /// Use the exact NDC jitter of the opaque pass. Color texture bindings and active unit are restored; depth unit 1 is untouched.
     bool drawDepthSampled(const fuhgl::Camera& camera, float aspect,
                           const fuhgl::math::Vec2& jitterNdc,
                           const RibbonPoint* points, std::size_t count,
-                          RibbonBlend blend = RibbonBlend::Alpha);
+                          RibbonBlend blend = RibbonBlend::Alpha, const fuhgl::Texture* texture = nullptr);
 
 private:
     bool drawInternal(const fuhgl::Camera& camera, float aspect,
                       const fuhgl::math::Vec2& jitterNdc,
                       const RibbonPoint* points, std::size_t count,
-                      RibbonBlend blend, bool sampledDepth);
+                      RibbonBlend blend, bool sampledDepth, const fuhgl::Texture* texture);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -365,9 +365,9 @@ ribbons.draw(camera, aspect, beam, 2, RibbonBlend::Additive);
 
 Use `RibbonBlend::Alpha` for smoke-like colored strips. The pass depth-tests,
 never writes depth and restores the changed GL state, including VAO and
-array-buffer bindings. It uses no texture sampler; a depth attachment may
+array-buffer bindings. The untextured variant uses no texture sampler; a depth attachment may
 remain bound as a texture. It works with a caller-provided forward LDR or lit
-HDR target; texture binding, history and sorting of intersecting transparent paths
+HDR target; history and sorting of intersecting transparent paths
 remain separate work. See the deferred integration below. The
 camera-facing side uses the camera view axis with a deterministic fallback
 for edge-on paths. Sharp reversals may overlap; duplicate consecutive
@@ -468,3 +468,33 @@ comparison:
   creates a system on the GL context, checks `gpu()` against the GL version, simulates 1 s
   (`aliveCount() > 50`), renders through the G3 renderer with and without the system and
   asserts the emitter's screen region gets brighter + no GL error.
+
+
+### Optional ribbon texture
+
+Pass a complete RGBA8 2D texture in the same context as the last draw argument,
+or as the fourth member of `RibbonDraw`. It must outlive the draw/frame and must
+not alias an active framebuffer attachment. Its straight RGBA multiplies
+vertex color and soft-edge opacity on the existing UVs (u = normalized path
+length, v = across width). White has no effect; transparent samples add no
+color. Null keeps the original untextured path. Invalid texture descriptors
+return false without drawing. Color uses unit zero and restores the previous
+texture, sampler and active unit; deferred depth stays on unit one. No upload,
+atlas, sorting or history is added. This is routine standard UV modulation of
+the existing geometry, with self-generated test pixels and no new dependencies.
+The native and WebGL smokes exercise white, transparent, patterned, invalid
+and occluded textures, replay and both deferred G-buffer layouts.
+CI checks white textures against the untextured variant bit for bit.
+Shared interpolants and the base color use precise calculations when shader-5
+precision support is available (including ESSL 310); the ESSL 300 path remains
+usable without that extension.
+
+Original CI captures using a patterned texture:
+
+![Textured ribbon in Forward GL 4.5](../../images/g5_ribbon_texture_gl45.png)
+
+![Textured ribbon in Forward GL 3.3](../../images/g5_ribbon_texture_gl33.png)
+
+![Textured ribbon in Deferred](../../images/g5_ribbon_texture_deferred.png)
+
+![Textured ribbon after resize with split G-buffer](../../images/g5_ribbon_texture_deferred_split.png)
