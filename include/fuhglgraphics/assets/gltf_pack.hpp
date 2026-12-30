@@ -59,6 +59,7 @@ GltfExtras buildGltfExtras(const io::GltfAsset& asset);
 void appendGltfExtras(std::vector<unsigned char>& derived, const GltfExtras& extras);
 /// @brief Reads the trailer of a derived blob. false + `err` when there is none or it is
 /// corrupt (a mesh-only blob is not an error for the mesh path, only for this one).
+/// Bounds are checked before allocation; failure leaves the prior output unchanged.
 bool readGltfExtras(const std::vector<unsigned char>& derived, GltfExtras& out,
                     std::string* err = nullptr);
 

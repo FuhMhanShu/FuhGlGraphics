@@ -11,6 +11,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - Borrowed RGBA8 textures modulate existing ribbon UVs in Forward and Deferred. Null retains the sampler-free Forward path; color unit zero and caller state are restored, with scene depth on unit one. No geometry or history change.
 
+### Fixed (derived glTF extras)
+
+- Validate trailer lengths, nested counts, strings and array payloads before allocation, reject invalid material/image indices, and preserve the previous decoded extras on failure. The pack format is unchanged.
+
 ### Fixed (derived mesh geometry)
 
 - Mesh-pack decoding checks primitive and array counts against the remaining bytes before allocating, rejects invalid indices, and keeps the previous result on failure. Valid geometry and glTF extras trailers are unchanged.

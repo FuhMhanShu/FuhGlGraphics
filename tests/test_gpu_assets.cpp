@@ -12,6 +12,7 @@
 #include <fuhglgraphics/assets/gltf_pack.hpp>
 #include <fuhglgraphics/assets/mesh_pack.hpp>
 #include <fuhglgraphics/gpu/gpu_assets.hpp>
+#include <fuhglgraphics/io/binary.hpp>
 
 #include <cstring>
 #include <filesystem>
@@ -93,6 +94,92 @@ void runGpuAssetsTests() {
         CHECK(gpuAssets.requestMaterials(rec.id) == nullptr && gpuAssets.stats().pending == 2);
         gpuAssets.clear();
         fs::remove_all(proj, ec);
+    }
+
+    // Small synthetic extras, independent of the importer and graphics context.
+    // Rebuild every truncated payload with its own plausible trailer length.
+    {
+        assets::GltfExtras original;
+        original.images.push_back({1, 1, {12, 34, 56, 255}});
+        original.materials.emplace_back();
+        original.materials[0].name = "material";
+        original.materials[0].baseColorImage = 0;
+        original.primitiveMaterials = {0, -1};
+        original.clips.emplace_back();
+        original.clips[0].name = "clip";
+        original.clips[0].channels.emplace_back();
+        original.clips[0].channels[0].nodeName = "node";
+        original.clips[0].channels[0].times = {0.f, 1.f};
+        original.clips[0].channels[0].translations = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}};
+        std::vector<unsigned char> packed;
+        assets::appendGltfExtras(packed, original);
+        assets::GltfExtras decoded;
+        std::string err;
+        CHECK(assets::readGltfExtras(packed, decoded, &err));
+        const auto unchanged = [&] {
+            std::vector<unsigned char> roundtrip;
+            assets::appendGltfExtras(roundtrip, decoded);
+            CHECK(roundtrip == packed);
+        };
+        unchanged();
+        const auto reject = [&](const std::vector<unsigned char>& bad) {
+            CHECK(!assets::readGltfExtras(bad, decoded, &err) && !err.empty());
+            unchanged();
+        };
+        const auto trailer = [](std::vector<unsigned char> payload) {
+            io::BlobWriter writer(&payload);
+            writer.write(static_cast<std::uint32_t>(payload.size()));
+            writer.write(std::uint32_t(0x58474746u));
+            return payload;
+        };
+        const auto overwrite = [](std::vector<unsigned char>& bytes, std::size_t offset,
+                                  std::uint32_t value) {
+            std::memcpy(bytes.data() + offset, &value, sizeof(value));
+        };
+        const auto payloadSize = packed.size() - 8;
+        for (std::size_t length = 0; length < payloadSize; ++length)
+            reject(trailer(std::vector<unsigned char>(packed.begin(), packed.begin() + length)));
+        auto broken = packed;
+        overwrite(broken, payloadSize, std::numeric_limits<std::uint32_t>::max());
+        reject(broken);
+        broken = packed;
+        overwrite(broken, 4, 65536); // image count fits the old hard cap, not the payload
+        reject(broken);
+        broken = packed;
+        overwrite(broken, 24, 1u << 20); // material count
+        reject(broken);
+        broken = packed;
+        overwrite(broken, 28, 1u << 24); // material name length
+        reject(broken);
+        broken = packed;
+        overwrite(broken, 124, 1u << 20); // clip count
+        reject(broken);
+        broken = packed;
+        overwrite(broken, 140, 1u << 20); // channel count
+        reject(broken);
+        auto trailing = std::vector<unsigned char>(packed.begin(), packed.end() - 8);
+        trailing.push_back(0);
+        reject(trailer(std::move(trailing)));
+        auto invalid = original;
+        invalid.materials[0].baseColorImage = -2;
+        broken.clear(); assets::appendGltfExtras(broken, invalid); reject(broken);
+        invalid = original;
+        invalid.primitiveMaterials[0] = 1;
+        broken.clear(); assets::appendGltfExtras(broken, invalid); reject(broken);
+        invalid = original;
+        invalid.images[0].width = std::numeric_limits<int>::max();
+        invalid.images[0].height = std::numeric_limits<int>::max();
+        broken.clear(); assets::appendGltfExtras(broken, invalid); reject(broken);
+
+        // A huge count in a small generic blob must fail before resize even
+        // on 32-bit platforms (where count * sizeof(float) would wrap).
+        std::vector<unsigned char> arrayBlob;
+        io::BlobWriter writer(&arrayBlob);
+        writer.write(std::uint32_t(1u << 30));
+        io::BlobReader reader(arrayBlob);
+        std::vector<float> values{42.f};
+        reader.readArray(values);
+        CHECK(!reader.ok() && values == std::vector<float>{42.f});
     }
 
     // --- mesh pack: roundtrip, single + multi primitive ---

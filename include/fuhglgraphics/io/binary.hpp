@@ -42,6 +42,7 @@ public:
         out.insert(out.end(), p, p + sizeof(T));
     }
     void writeBytes(const void* src, std::size_t n) {
+        if (!n) return;
         const auto* p = reinterpret_cast<const unsigned char*>(src);
         std::vector<unsigned char>& out = target_ ? *target_ : out_;
         out.insert(out.end(), p, p + n);
@@ -80,7 +81,7 @@ public:
     template <typename T>
     T read() {
         static_assert(std::is_trivially_copyable_v<T>);
-        if (!ok_ || pos_ + sizeof(T) > bytes_.size()) {
+        if (!ok_ || sizeof(T) > bytes_.size() - pos_) {
             ok_ = false;
             return T{};
         }
@@ -90,22 +91,23 @@ public:
         return v;
     }
     void readBytes(void* dst, std::size_t n) {
-        if (!ok_ || pos_ + n > bytes_.size()) {
+        if (!ok_ || n > bytes_.size() - pos_) {
             ok_ = false;
             return;
         }
-        std::memcpy(dst, bytes_.data() + pos_, n);
+        if (n) std::memcpy(dst, bytes_.data() + pos_, n);
         pos_ += n;
     }
     template <typename T>
     void readArray(std::vector<T>& out) {
         const std::uint32_t n = read<std::uint32_t>();
         if (!ok_) return;
-        const std::size_t bytes = static_cast<std::size_t>(n) * sizeof(T);
-        if (pos_ + bytes > bytes_.size()) {
+        // Divide before multiplying so corrupt counts cannot wrap on 32-bit hosts.
+        if (n > (bytes_.size() - pos_) / sizeof(T)) {
             ok_ = false;
             return;
         }
+        const std::size_t bytes = static_cast<std::size_t>(n) * sizeof(T);
         out.resize(n);
         readBytes(out.data(), bytes);
     }
@@ -113,7 +115,7 @@ public:
     void readBlob(std::vector<unsigned char>& out) {
         const std::uint32_t n = read<std::uint32_t>();
         if (!ok_) return;
-        if (pos_ + n > bytes_.size()) {
+        if (n > bytes_.size() - pos_) {
             ok_ = false;
             return;
         }

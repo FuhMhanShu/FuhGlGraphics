@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace fuhglgraphics::assets {
 
@@ -18,13 +19,19 @@ void writeString(io::BlobWriter& w, const std::string& s) {
     w.writeBytes(s.data(), s.size());
 }
 
-std::string readString(io::BlobReader& r) {
-    const std::uint32_t n = r.read<std::uint32_t>();
-    std::string s;
-    if (!r.ok() || n > (1u << 24)) return s;
-    s.resize(n);
-    r.readBytes(s.data(), n);
-    return s;
+bool readString(io::BlobReader& r, std::string& value) {
+    const std::uint32_t length = r.read<std::uint32_t>();
+    if (!r.ok() || length > (1u << 24) || length > r.remaining()) return false;
+    value.resize(length);
+    r.readBytes(value.data(), length);
+    return r.ok();
+}
+
+// Every item has a fixed minimum encoded size even when its strings
+// and arrays are empty. Bound counts before allocating containers.
+bool fitsRemaining(const io::BlobReader& reader, std::uint32_t count,
+                   std::size_t minimumItemBytes) {
+    return reader.ok() && count <= reader.remaining() / minimumItemBytes;
 }
 
 template <typename V>
@@ -161,32 +168,32 @@ bool readGltfExtras(const std::vector<unsigned char>& derived, GltfExtras& out, 
         if (err) *err = msg;
         return false;
     };
-    out = GltfExtras{};
+    GltfExtras candidate;
     if (derived.size() < 8) return fail("no glTF extras trailer");
     std::uint32_t magic = 0, size = 0;
     std::memcpy(&magic, derived.data() + derived.size() - 4, 4);
     std::memcpy(&size, derived.data() + derived.size() - 8, 4);
     if (magic != kExtrasMagic) return fail("no glTF extras trailer");
-    if (size + 8u > derived.size()) return fail("corrupt glTF extras trailer");
+    if (size > derived.size() - 8) return fail("corrupt glTF extras trailer");
     const std::vector<unsigned char> payload(derived.end() - 8 - size, derived.end() - 8);
     io::BlobReader r(payload);
     if (r.read<std::uint32_t>() != kExtrasVersion) return fail("unsupported glTF extras version");
     const std::uint32_t nImages = r.read<std::uint32_t>();
-    if (!r.ok() || nImages > (1u << 16)) return fail("corrupt glTF extras (images)");
-    out.images.resize(nImages);
-    for (PackedImage& im : out.images) {
+    if (!fitsRemaining(r, nImages, 12) || nImages > (1u << 16)) return fail("corrupt glTF extras (images)");
+    candidate.images.resize(nImages);
+    for (PackedImage& im : candidate.images) {
         im.width = r.read<std::int32_t>();
         im.height = r.read<std::int32_t>();
         r.readArray(im.rgba);
         if (!r.ok() || im.width <= 0 || im.height <= 0 ||
-            im.rgba.size() != static_cast<std::size_t>(im.width) * im.height * 4u)
+            im.rgba.size() != static_cast<std::uint64_t>(im.width) * im.height * 4u)
             return fail("corrupt glTF extras (image)");
     }
     const std::uint32_t nMat = r.read<std::uint32_t>();
-    if (!r.ok() || nMat > (1u << 20)) return fail("corrupt glTF extras (materials)");
-    out.materials.resize(nMat);
-    for (PackedMaterial& m : out.materials) {
-        m.name = readString(r);
+    if (!fitsRemaining(r, nMat, 76) || nMat > (1u << 20)) return fail("corrupt glTF extras (materials)");
+    candidate.materials.resize(nMat);
+    for (PackedMaterial& m : candidate.materials) {
+        if (!readString(r, m.name)) return fail("corrupt glTF extras (material name)");
         float f[11] = {};
         r.readBytes(f, sizeof(f));
         std::int32_t i[7] = {};
@@ -205,27 +212,32 @@ bool readGltfExtras(const std::vector<unsigned char>& derived, GltfExtras& out, 
         m.alphaMode = i[5];
         m.doubleSided = i[6] != 0;
         for (int idx : {m.baseColorImage, m.normalImage, m.occlusionImage, m.emissiveImage, m.metallicRoughnessImage})
-            if (idx >= static_cast<int>(nImages)) return fail("glTF extras: image index out of range");
+            if (idx < -1 || idx >= static_cast<int>(nImages)) return fail("glTF extras: image index out of range");
     }
-    r.readArray(out.primitiveMaterials);
+    r.readArray(candidate.primitiveMaterials);
+    for (int index : candidate.primitiveMaterials)
+        if (index < -1 || index >= static_cast<int>(nMat))
+            return fail("glTF extras: material index out of range");
     const std::uint32_t nClips = r.read<std::uint32_t>();
-    if (!r.ok() || nClips > (1u << 20)) return fail("corrupt glTF extras (clips)");
-    out.clips.resize(nClips);
-    for (anim::AnimationClip& c : out.clips) {
-        c.name = readString(r);
+    if (!fitsRemaining(r, nClips, 12) || nClips > (1u << 20)) return fail("corrupt glTF extras (clips)");
+    candidate.clips.resize(nClips);
+    for (anim::AnimationClip& c : candidate.clips) {
+        if (!readString(r, c.name)) return fail("corrupt glTF extras (clip name)");
         c.duration = r.read<float>();
         const std::uint32_t nCh = r.read<std::uint32_t>();
-        if (!r.ok() || nCh > (1u << 20)) return fail("corrupt glTF extras (channels)");
+        if (!fitsRemaining(r, nCh, 20) || nCh > (1u << 20)) return fail("corrupt glTF extras (channels)");
         c.channels.resize(nCh);
         for (anim::TrsChannel& ch : c.channels) {
-            ch.nodeName = readString(r);
+            if (!readString(r, ch.nodeName)) return fail("corrupt glTF extras (node name)");
             r.readArray(ch.times);
             readVec(r, ch.translations);
             readVec(r, ch.rotations);
             readVec(r, ch.scales);
         }
     }
-    if (!r.ok()) return fail("truncated glTF extras");
+    if (!r.ok() || r.remaining() != 0) return fail("invalid glTF extras payload size");
+    out = std::move(candidate);
+    if (err) err->clear();
     return true;
 }
 

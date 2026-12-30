@@ -24,8 +24,11 @@ Qt-free; the database part has no GL.
 - **Geometry validation**: the existing FGGM reader checks the primitive count and both
   payload lengths against the remaining bytes before allocating. Indices must reference
   a vertex in the same primitive. Truncated/corrupt geometry leaves the previous output
-  untouched; the optional glTF extras trailer remains a separate reader. This does not
-  authenticate the cache or impose a caller-specific geometry budget.
+  untouched. The separate FGGX glTF extras reader validates trailer lengths, nested counts,
+  strings and array payloads before allocation, checks image dimensions and image/material
+  indices (minus one means absent), and atomically replaces output only after the entire
+  payload is decoded. The existing binary format is unchanged. These checks do not
+  authenticate the cache or impose a caller-specific geometry or material budget.
 - **MCP**: `asset_list`, `asset_info`, `asset_import` — only in hosts that bind `ToolHost::assets`
   ([Automation](../editor/automation.md)).
 
