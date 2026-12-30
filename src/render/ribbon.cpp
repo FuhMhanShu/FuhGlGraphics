@@ -4,6 +4,7 @@
 
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/state.hpp>
+#include <fuhgl/gl/glsl_variants.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -125,6 +126,25 @@ bool buildRibbonProgram(fuhgl::Program& program, bool sampledDepth, bool texture
         if (sampledDepth) depthSource.insert(versionEnd + 1, "#define RIBBON_SCENE_DEPTH 1\n");
         if (textured) depthSource.insert(versionEnd + 1, "#define RIBBON_TEXTURE 1\n");
         fragmentSource = depthSource.c_str();
+    }
+    // Core's ES converter inserts default precision declarations directly
+    // after #version. Optional extension directives must precede those
+    // declarations. Use its existing conversion, then insert the guarded
+    // preamble at that location; WebGL/ESSL 300 remains unchanged.
+    std::string esFragmentSource;
+    if (gl::activeGlslTarget() == gl::GlslTarget::Glsl310Es) {
+        esFragmentSource = gl::makeGlslVariant(fragmentSource, gl::GlslTarget::Glsl310Es).source;
+        const auto versionEnd = esFragmentSource.find('\n');
+        if (versionEnd == std::string::npos) return false;
+        esFragmentSource.insert(versionEnd + 1,
+            "#if defined(GL_EXT_gpu_shader5)\n"
+            "#extension GL_EXT_gpu_shader5 : enable\n"
+            "#define RIBBON_PRECISE precise\n"
+            "#elif defined(GL_OES_gpu_shader5)\n"
+            "#extension GL_OES_gpu_shader5 : enable\n"
+            "#define RIBBON_PRECISE precise\n"
+            "#endif\n");
+        fragmentSource = esFragmentSource.c_str();
     }
     Shader vertex(Shader::Type::Vertex), fragment(Shader::Type::Fragment);
     if (!vertex.compile(vertexSource) || !fragment.compile(fragmentSource)) {

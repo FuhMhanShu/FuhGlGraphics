@@ -4,6 +4,7 @@
 #include <fuhglgraphics/render/ribbon.hpp>
 #include <fuhgl/fuhgl.hpp>
 #include <fuhgl/gl/state.hpp>
+#include <fuhgl/gl/glsl_variants.hpp>
 #include <fuhgl/render.hpp>
 #include "gl_smoke_support.hpp"
 #include "test_framework.hpp"
@@ -126,8 +127,9 @@ int main() {
     }
     CHECK(fireSystem.aliveCount() > 0 && smokeSystem.aliveCount() > 0);
     CHECK(fireSystem.gpu() == version().atLeast(4, 3));
-    std::fprintf(stderr, "forward particles: gpu=%d, GL %d.%d\n",
-                 fireSystem.gpu() ? 1 : 0, version().major, version().minor);
+    std::fprintf(stderr, "forward particles: gpu=%d, API %d.%d, GLSL %s\n",
+                 fireSystem.gpu() ? 1 : 0, api().version.major, api().version.minor,
+                 glslTargetName(activeGlslTarget()));
 
     auto drawOpaque = [&] {
         // Only the forward particle program is deliberately tested with its

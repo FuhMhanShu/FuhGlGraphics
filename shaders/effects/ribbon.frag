@@ -4,7 +4,7 @@
 #if !defined(GL_ES) && __VERSION__ >= 330 && defined(GL_ARB_gpu_shader5)
 #extension GL_ARB_gpu_shader5 : enable
 #define RIBBON_PRECISE precise
-#else
+#elif !defined(RIBBON_PRECISE)
 #define RIBBON_PRECISE
 #endif
 // Desktop GLSL requires matching invariant interface qualifiers. ESSL
