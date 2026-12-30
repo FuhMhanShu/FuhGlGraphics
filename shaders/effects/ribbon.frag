@@ -1,4 +1,12 @@
 #version 330 core
+// Where available, prevent contraction/reassociation of the shared edge
+// calculation when separately linking textured and sampler-free variants.
+#if !defined(GL_ES) && __VERSION__ >= 330 && defined(GL_ARB_gpu_shader5)
+#extension GL_ARB_gpu_shader5 : enable
+#define RIBBON_PRECISE precise
+#else
+#define RIBBON_PRECISE
+#endif
 // Desktop GLSL requires matching invariant interface qualifiers. ESSL
 // permits invariant only on the producing stage's outputs.
 #ifdef GL_ES
@@ -22,9 +30,16 @@ void main() {
     if (gl_FragCoord.z > texelFetch(uSceneDepth, ivec2(gl_FragCoord.xy), 0).r)
         discard;
 #endif
-    float edge = 1.0 - smoothstep(0.65, 1.0, abs(vUv.y * 2.0 - 1.0));
-    fragColor = vec4(vColor.rgb, vColor.a * edge);
+    RIBBON_PRECISE float edge = 1.0 - smoothstep(0.65, 1.0, abs(vUv.y * 2.0 - 1.0));
+    RIBBON_PRECISE vec4 baseColor = vec4(vColor.rgb, vColor.a * edge);
 #ifdef RIBBON_TEXTURE
-    fragColor *= texture(uRibbonTexture, vUv);
+    // A fully white texel is the identity operation, including alpha.
+    // Return the common base color directly rather than multiplying it.
+    vec4 texel = texture(uRibbonTexture, vUv);
+    if (any(notEqual(texel, vec4(1.0)))) {
+        fragColor = baseColor * texel;
+        return;
+    }
 #endif
+    fragColor = baseColor;
 }
