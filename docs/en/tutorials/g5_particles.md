@@ -484,3 +484,17 @@ atlas, sorting or history is added. This is routine standard UV modulation of
 the existing geometry, with self-generated test pixels and no new dependencies.
 The native and WebGL smokes exercise white, transparent, patterned, invalid
 and occluded textures, replay and both deferred G-buffer layouts.
+CI checks white textures against the untextured variant bit for bit.
+Shared interpolants and the base color use precise calculations when shader-5
+precision support is available (including ESSL 310); the ESSL 300 path remains
+usable without that extension.
+
+Original CI captures using a patterned texture:
+
+![Textured ribbon in Forward GL 4.5](../../images/g5_ribbon_texture_gl45.png)
+
+![Textured ribbon in Forward GL 3.3](../../images/g5_ribbon_texture_gl33.png)
+
+![Textured ribbon in Deferred](../../images/g5_ribbon_texture_deferred.png)
+
+![Textured ribbon after resize with split G-buffer](../../images/g5_ribbon_texture_deferred_split.png)

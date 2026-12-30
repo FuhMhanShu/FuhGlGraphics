@@ -498,3 +498,17 @@ Deferred-Tiefe bleibt auf Unit 1. Kein Upload, Atlas, Sortierung oder Historie.
 Routine-UV-Modulation vorhandener Geometrie, selbst erzeugte Testpixel und keine
 neuen Abhängigkeiten. Native/WebGL-Smokes prüfen Weiß, Transparenz, Muster,
 ungültige Textur, Verdeckung, Replay und beide Deferred-G-Buffer-Layouts.
+Die CI vergleicht weiße Texturen bitgenau mit der untexturierten Variante.
+Gemeinsame Interpolanten und die Basisfarbe werden bei verfügbarer Shader-5-
+Präzisionsunterstützung präzise berechnet (auch ESSL 310); der ESSL-300-Pfad
+bleibt ohne diese Erweiterung nutzbar.
+
+Originalaufnahmen der CI mit gemusterter Textur:
+
+![Texturiertes Band im Forward-Pfad GL 4.5](../../images/g5_ribbon_texture_gl45.png)
+
+![Texturiertes Band im Forward-Pfad GL 3.3](../../images/g5_ribbon_texture_gl33.png)
+
+![Texturiertes Band im Deferred-Pfad](../../images/g5_ribbon_texture_deferred.png)
+
+![Texturiertes Band nach Resize mit getrenntem G-Buffer](../../images/g5_ribbon_texture_deferred_split.png)
