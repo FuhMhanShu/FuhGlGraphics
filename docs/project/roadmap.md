@@ -106,7 +106,7 @@ Downstream coordination: [FuhGameEngine roadmap](https://github.com/FuhMhanShu/F
 
 ## Asset-pipeline maintenance
 
-- Mesh-pack geometry decoding checks allocation lengths and index ranges, preserves the previous result on failure, and keeps glTF extras compatible. Unit coverage includes oversized counts, every truncated prefix of a small two-primitive pack and valid roundtrips. This is a prerequisite for consumers of immutable imported mesh snapshots, not a new importer or rendering path.
+- Mesh-pack geometry decoding checks allocation lengths and index ranges, preserves the previous result on failure, and keeps glTF extras compatible. Unit coverage includes oversized counts, every truncated prefix of a small two-primitive pack and valid roundtrips. This is a prerequisite for consumers of immutable imported mesh snapshots, not a new importer or rendering path. The separate FGGX extras reader now bounds trailer lengths, nested counts, strings and arrays before allocation, validates material/image indices and preserves the previous result on failure; tested with truncated trailers, oversized counts and valid roundtrips.
 
 ## Source of truth
 
