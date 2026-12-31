@@ -95,7 +95,7 @@ int main() {
     scene.root().effects.enable(render::Effect::Decals);
 
     auto checkPath = [&](int drawBufferCap, int requestedSamples) -> bool {
-        gpu::GpuResourceRegistry registry;
+        gpu::GpuResourceRegistry registry, replacementRegistry;
         render::DeferredRenderer renderer;
         renderer.setGpuRegistry(&registry);
         const auto decalResources = [&] {
@@ -133,8 +133,11 @@ int main() {
         CHECK(decalResources() == 0); // no extra textures at create()
         const std::vector<unsigned char> off = renderFrame(false, 1u);
         CHECK(decalResources() == 0); // no allocation without a draw
+        const std::size_t baselineBytes = registry.stats(gpu::ResourceCategory::GBuffer).bytes;
+        const std::size_t copyBytes = static_cast<std::size_t>(W) * H * 12;
         const std::vector<unsigned char> on = renderFrame(true, 1u);
         CHECK(decalResources() == 3);
+        CHECK(registry.stats(gpu::ResourceCategory::GBuffer).bytes == baselineBytes + copyBytes);
         const std::vector<unsigned char> wrongMask = renderFrame(true, 2u); // crate only: ground untouched
         if (fuhgl::gl::lastError() != fuhgl::gl::Error::NoError) {
             std::fprintf(stderr, "gl_smoke_decals: FAIL (GL error)\n");
@@ -181,9 +184,20 @@ int main() {
         CHECK(rOn > gOn + 30 && rOn > bOn + 30); // the mark is red
         CHECK(dMask < 20);                   // wrong material mask -> ground unchanged
         CHECK(decalResources() == 3);        // stable across repeated draws
+        CHECK(registry.stats(gpu::ResourceCategory::GBuffer).bytes == baselineBytes + copyBytes);
+        // Changing the accounting registry must migrate the existing copies, not allocate new ones.
+        renderer.setGpuRegistry(&replacementRegistry);
+        CHECK(registry.liveCount() == 0);
+        CHECK(replacementRegistry.stats(gpu::ResourceCategory::GBuffer).bytes == baselineBytes + copyBytes);
+        renderer.setGpuRegistry(&registry);
+        CHECK(replacementRegistry.liveCount() == 0);
+        CHECK(decalResources() == 3);
+        CHECK(registry.stats(gpu::ResourceCategory::GBuffer).bytes == baselineBytes + copyBytes);
         if (drawBufferCap == 0 && requestedSamples == 0) {
             renderer.resize(W - 32, H - 32);
             CHECK(decalResources() == 0);    // no stale copy after resize
+            CHECK(registry.stats(gpu::ResourceCategory::GBuffer).bytes ==
+                  static_cast<std::size_t>(W - 32) * (H - 32) * 32);
         }
 
         return true;

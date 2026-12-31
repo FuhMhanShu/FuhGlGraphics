@@ -82,11 +82,11 @@ int main() {
         std::fprintf(stderr, "%s", gpu::formatGpuMemory(reg, 6).c_str());
 
         // G-buffer: 4x RGBA8 (albedo, normal, pbr, matid) + RGBA16F + RG16F + D24 per pixel;
-        // GLES/WebGL 2 add the decal source copies (albedo, normal, D24: 12 B/px, WG1a) because
-        // the decal pass may not sample what it renders into there
+        // WG1 source copies (12 B/px) are now lazy on every profile; this scene
+        // submits no decals and must never allocate those copies.
         const std::size_t px = static_cast<std::size_t>(W) * H;
-        const std::size_t gbPerPx = 32 + (fuhglgraphics::test::isGles() ? 12 : 0);
-        expect(gb() == px * gbPerPx, "G-buffer bytes = 32 B/px (+12 on GLES/WebGL)");
+        const std::size_t gbPerPx = 32;
+        expect(gb() == px * gbPerPx, "G-buffer bytes = 32 B/px without decals");
         expect(reg.stats(gpu::ResourceCategory::Output).bytes == px * 4, "output RGBA8");
         expect(reg.stats(gpu::ResourceCategory::Reflection).bytes > 0, "reflection targets");
         expect(reg.stats(gpu::ResourceCategory::Shadow).bytes == 512u * 512u * 4u, "512^2 D24 shadow map");
@@ -134,7 +134,7 @@ int main() {
             expect(fuhgl::gl::functions().glGetError() == 0, "MSAA request without GL error (GLES)");
             msaa.render(scene);
             expect(!msaa.effectEnabled(fuhglgraphics::render::Effect::Msaa), "MSAA off on GLES/WebGL 2");
-            expect(gb() == 160u * 90u * 44u, "single-sampled G-buffer bytes (GLES)");
+            expect(gb() == 160u * 90u * 32u, "single-sampled G-buffer bytes (GLES)");
         } else if (msaa.effectEnabled(fuhglgraphics::render::Effect::Msaa)) {
             expect(fuhgl::gl::functions().glGetError() == 0, "MSAA create without GL error");
             msaa.render(scene);
