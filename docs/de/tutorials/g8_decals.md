@@ -70,9 +70,9 @@ FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_decals_screenshot \
     --out decals.png --width 1280 --height 720 --frames 16
 ```
 
-Mit Decals (`Effect::Decals`) — rote Ring-Markierung + Kugellöcher auf Boden und Wand:
+Mit Decals (`Effect::Decals`) — rote Ring-Markierung und kleinere Marken:
 
-![G8 Platz mit Decals (rote Markierung, Kugellöcher)](../../images/g8_decals_on.png)
+![G8 Platz mit Decals (rote Ring-Markierung)](../../images/g8_decals_on.png)
 
 Dieselbe Szene mit `--no-decals`:
 
@@ -91,3 +91,11 @@ Ohne Decals/Schatten/Rays (`--no-decals --no-shadows --no-rays`) zum Vergleich:
   (ID 2) mit roter Decal-Box, mit `Effect::Decals` an vs. aus gerendert — die Mitte wird
   nur mit aktivem Effekt rot, und eine Maske auf ID 2 lässt den Boden unverändert; kein
   GL-Fehler.
+
+  Der Smoke deckt auch den vollständigen und geteilten G-Buffer ab und fordert MSAA
+  an (Resolve bei Unterstützung, sonst der dokumentierte Rückfall). Er prüft die
+  verzögerte Allokation, Wiederverwendung, Registry-Wechsel und Freigabe bei Resize.
+  Ohne Decals benötigt der G-Buffer ohne MSAA 32 Byte pro Pixel; die aktive
+  Decal-Kopie ergänzt exakt 12 Byte pro Pixel, unabhängig vom GL-Profil.
+- Die drei obigen Screenshots sind Original-CI-Ausgaben des Stands mit
+  feedbackfreier Kopie und Regressionstests zur Ressourcenbilanz.
