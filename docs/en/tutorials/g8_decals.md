@@ -24,6 +24,12 @@ Toggle: `render::Effect::Decals`.
   matrix from the node and appends it to `FrameData::decals`; pass `&frame.decals` to
   `renderer.render(..., &frame.decals)`.
 
+All GL paths reuse the existing WG1 albedo, normal and depth copies
+(after resolve with MSAA). The three source textures are allocated only on
+the first active decal pass per renderer allocation and tracked in the GPU
+registry. Incomplete copy targets omit the pass until renderer recreation.
+Overlapping marks each sample the original geometry, not the preceding mark.
+
 ## Code
 
 ```cpp

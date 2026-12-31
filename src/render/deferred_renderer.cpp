@@ -171,8 +171,10 @@ struct DeferredRenderer::Impl {
     bool ribbonCreateAttempted = false;
     fuhgl::Framebuffer gbufferB;   ///< WG1 split fallback: motion + material ID (second geometry pass)
     bool gbufferSplit = false;     ///< the programs below were built with GBUFFER_SPLIT
-    // WG1: decals read albedo/normal/depth while writing albedo/normal. WebGL drops such draws
-    // (feedback loop), so on GLES/WebGL and on the split fallback they read copies instead.
+    // Decals read copies of albedo/normal/depth while writing albedo/normal.
+    // Allocate once on the first actual decal draw for this Impl, regardless
+    // of GL dialect or MSAA. Never sample attachments of the draw FBO.
+    bool decalCopyAttempted = false;
     bool decalCopy = false;
     fuhgl::Framebuffer decalFbo, decalCopyFbo;
     fuhgl::Texture decalSrcAlbedo{fuhgl::Texture::Target::Tex2D}, decalSrcNormal{fuhgl::Texture::Target::Tex2D},
@@ -388,37 +390,6 @@ bool DeferredRenderer::createInternal() {
             std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: G-buffer B incomplete (0x%x)\n", im.gbufferB.status());
             return false;
         }
-        im.gbuffer.bind();
-    }
-    // WG1: decal source copies (see Impl::decalCopy)
-    im.decalCopy = false;
-    if (msaa_ == 0 && (split || isGles())) {
-        auto depthTex = [&](fuhgl::Texture& t) {
-            t = fuhgl::Texture(fuhgl::Texture::Target::Tex2D);
-            t.bind();
-            t.texStorage2D(1, fuhgl::gl::GL_DEPTH_COMPONENT24, iw, ih);
-            t.setParameteri(fuhgl::gl::GL_TEXTURE_MIN_FILTER, fuhgl::gl::GL_NEAREST);
-            t.setParameteri(fuhgl::gl::GL_TEXTURE_MAG_FILTER, fuhgl::gl::GL_NEAREST);
-            t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_S, fuhgl::gl::GL_CLAMP_TO_EDGE);
-            t.setParameteri(fuhgl::gl::GL_TEXTURE_WRAP_T, fuhgl::gl::GL_CLAMP_TO_EDGE);
-        };
-        makeTarget(im.decalSrcAlbedo, fuhgl::gl::GL_RGBA8, iw, ih, 0);
-        makeTarget(im.decalSrcNormal, kNormalFormat, iw, ih, 0);
-        depthTex(im.decalSrcDepth);
-        im.decalCopyFbo.create();
-        im.decalCopyFbo.setSize(iw, ih);
-        im.decalCopyFbo.bind();
-        im.decalCopyFbo.attachTexture2D(0, im.decalSrcAlbedo);
-        im.decalCopyFbo.attachTexture2D(1, im.decalSrcNormal);
-        im.decalCopyFbo.attachTexture2D(fuhgl::Framebuffer::Attachment::Depth, im.decalSrcDepth);
-        im.decalFbo.create();
-        im.decalFbo.setSize(iw, ih);
-        im.decalFbo.bind();
-        im.decalFbo.attachTexture2D(0, im.texAlbedo);
-        im.decalFbo.attachTexture2D(1, im.texNormal);
-        im.decalFbo.attachTexture2D(fuhgl::Framebuffer::Attachment::Depth, im.texDepth);
-        im.decalCopy = im.decalCopyFbo.isComplete() && im.decalFbo.isComplete();
-        if (!im.decalCopy) std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: decal copy targets incomplete\n");
         im.gbuffer.bind();
     }
     if (!im.gbuffer.isComplete()) {
@@ -677,7 +648,7 @@ void DeferredRenderer::registerGpuResources() {
         tex(im.rMotion, "gbuffer.resolve.motion", C::GBuffer, g::GL_RG16F, iw, ih);
         tex(im.rMatId, "gbuffer.resolve.matid", C::GBuffer, g::GL_RGBA8, iw, ih);
     }
-    if (im.decalCopy) { // WG1
+    if (im.decalCopy) { // live lazy decal targets (also on registry changes)
         tex(im.decalSrcAlbedo, "gbuffer.decal_src.albedo", C::GBuffer, g::GL_RGBA8, iw, ih);
         tex(im.decalSrcNormal, "gbuffer.decal_src.normal", C::GBuffer, kNormalFormat, iw, ih);
         tex(im.decalSrcDepth, "gbuffer.decal_src.depth", C::GBuffer, g::GL_DEPTH_COMPONENT24, iw, ih);
@@ -1601,31 +1572,71 @@ void DeferredRenderer::drawDecals(const fuhgl::render::SceneView& scene) {
     }
 
 
-    // target: the resolved FBO when MSAA (samplers need non-multisample textures), else the G-buffer
-    fuhgl::Framebuffer& target = im.decalCopy ? im.decalFbo : msaa_ > 0 ? im.resolve : im.gbuffer;
-    const fuhgl::Texture& gAlbedo = im.decalCopy ? im.decalSrcAlbedo : msaa_ > 0 ? im.rAlbedo : im.texAlbedo;
-    const fuhgl::Texture& gNormal = im.decalCopy ? im.decalSrcNormal : msaa_ > 0 ? im.rNormal : im.texNormal;
-    const fuhgl::Texture& gMatId = msaa_ > 0 ? im.rMatId : im.texMatId;
-    const fuhgl::Texture& gDepth = im.decalCopy ? im.decalSrcDepth : im.texDepth;
-    if (im.decalCopy) {
-        // WG1: copy albedo, normal and depth first; the decal pass samples the copies and writes
-        // albedo/normal through decalFbo (material ID is not attached there)
-        f.glBindFramebuffer(fuhgl::gl::GL_READ_FRAMEBUFFER, im.gbuffer.id());
-        f.glBindFramebuffer(fuhgl::gl::GL_DRAW_FRAMEBUFFER, im.decalCopyFbo.id());
-        for (int i = 0; i < 2; ++i) {
-            const fuhgl::gl::GLenum att = fuhgl::gl::GL_COLOR_ATTACHMENT0 + static_cast<fuhgl::gl::GLenum>(i);
-            f.glReadBuffer(att);
-            const fuhgl::gl::GLenum dst[2] = {i == 0 ? att : fuhgl::gl::GL_NONE, i == 1 ? att : fuhgl::gl::GL_NONE};
-            fuhgl::gl::drawBuffers(2, dst);
-            f.glBlitFramebuffer(0, 0, internalWidth_, internalHeight_, 0, 0, internalWidth_, internalHeight_,
-                                fuhgl::gl::GL_COLOR_BUFFER_BIT, fuhgl::gl::GL_NEAREST);
+    // The existing WG1 copy path is required on desktop too, including MSAA:
+    // reading an attached draw texture is undefined, even if its writes are
+    // disabled. A dedicated two-color draw FBO also excludes material ID.
+    if (!im.decalCopyAttempted) {
+        im.decalCopyAttempted = true;
+        const int iw = internalWidth_, ih = internalHeight_;
+        makeTarget(im.decalSrcAlbedo, fuhgl::gl::GL_RGBA8, iw, ih, 0);
+        makeTarget(im.decalSrcNormal, kNormalFormat, iw, ih, 0);
+        makeTarget(im.decalSrcDepth, fuhgl::gl::GL_DEPTH_COMPONENT24, iw, ih, 0);
+        im.decalCopyFbo.create();
+        im.decalCopyFbo.setSize(iw, ih);
+        im.decalCopyFbo.bind();
+        im.decalCopyFbo.attachTexture2D(0, im.decalSrcAlbedo);
+        im.decalCopyFbo.attachTexture2D(1, im.decalSrcNormal);
+        im.decalCopyFbo.attachTexture2D(fuhgl::Framebuffer::Attachment::Depth, im.decalSrcDepth);
+        im.decalFbo.create();
+        im.decalFbo.setSize(iw, ih);
+        im.decalFbo.bind();
+        im.decalFbo.attachTexture2D(0, msaa_ > 0 ? im.rAlbedo : im.texAlbedo);
+        im.decalFbo.attachTexture2D(1, msaa_ > 0 ? im.rNormal : im.texNormal);
+        im.decalFbo.attachTexture2D(fuhgl::Framebuffer::Attachment::Depth, im.texDepth);
+        im.decalCopy = im.decalCopyFbo.isComplete() && im.decalFbo.isComplete();
+        if (im.decalCopy) {
+            namespace gpu = fuhglgraphics::gpu;
+            using C = gpu::ResourceCategory;
+            auto& registry = *gpuRegistry_;
+            im.tracked.push_back(gpu::trackTexture(registry, im.decalSrcAlbedo, "FGG.gbuffer.decal_src.albedo", C::GBuffer, fuhgl::gl::GL_RGBA8, iw, ih, 1, 1, 0));
+            im.tracked.push_back(gpu::trackTexture(registry, im.decalSrcNormal, "FGG.gbuffer.decal_src.normal", C::GBuffer, kNormalFormat, iw, ih, 1, 1, 0));
+            im.tracked.push_back(gpu::trackTexture(registry, im.decalSrcDepth, "FGG.gbuffer.decal_src.depth", C::GBuffer, fuhgl::gl::GL_DEPTH_COMPONENT24, iw, ih, 1, 1, 0));
+        } else {
+            // No fallback to a feedback loop, and no retry until the Impl is recreated.
+            std::fprintf(stderr, "fuhglgraphics::DeferredRenderer: decal copy targets incomplete, decals omitted\n");
+            im.decalFbo = {};
+            im.decalCopyFbo = {};
+            im.decalSrcAlbedo = fuhgl::Texture(fuhgl::Texture::Target::Tex2D);
+            im.decalSrcNormal = fuhgl::Texture(fuhgl::Texture::Target::Tex2D);
+            im.decalSrcDepth = fuhgl::Texture(fuhgl::Texture::Target::Tex2D);
+            fuhgl::Framebuffer::unbind();
         }
-        f.glBlitFramebuffer(0, 0, internalWidth_, internalHeight_, 0, 0, internalWidth_, internalHeight_,
-                            fuhgl::gl::GL_DEPTH_BUFFER_BIT, fuhgl::gl::GL_NEAREST);
-        f.glReadBuffer(fuhgl::gl::GL_COLOR_ATTACHMENT0);
-        f.glBindFramebuffer(fuhgl::gl::GL_READ_FRAMEBUFFER, 0);
-        f.glBindFramebuffer(fuhgl::gl::GL_DRAW_FRAMEBUFFER, 0);
     }
+    if (!im.decalCopy) return;
+
+    fuhgl::Framebuffer& target = im.decalFbo;
+    const fuhgl::Texture& gAlbedo = im.decalSrcAlbedo;
+    const fuhgl::Texture& gNormal = im.decalSrcNormal;
+    const fuhgl::Texture& gMatId = msaa_ > 0 ? im.rMatId : im.texMatId;
+    const fuhgl::Texture& gDepth = im.decalSrcDepth;
+    // Capture the original geometry once, preserving the existing WG1 overlap
+    // rule (later marks replace earlier ones on overlapping pixels).
+    const auto& source = msaa_ > 0 ? im.resolve : im.gbuffer;
+    f.glBindFramebuffer(fuhgl::gl::GL_READ_FRAMEBUFFER, source.id());
+    f.glBindFramebuffer(fuhgl::gl::GL_DRAW_FRAMEBUFFER, im.decalCopyFbo.id());
+    for (int i = 0; i < 2; ++i) {
+        const fuhgl::gl::GLenum att = fuhgl::gl::GL_COLOR_ATTACHMENT0 + static_cast<fuhgl::gl::GLenum>(i);
+        f.glReadBuffer(att);
+        const fuhgl::gl::GLenum dst[2] = {i == 0 ? att : fuhgl::gl::GL_NONE, i == 1 ? att : fuhgl::gl::GL_NONE};
+        fuhgl::gl::drawBuffers(2, dst);
+        f.glBlitFramebuffer(0, 0, internalWidth_, internalHeight_, 0, 0, internalWidth_, internalHeight_,
+                            fuhgl::gl::GL_COLOR_BUFFER_BIT, fuhgl::gl::GL_NEAREST);
+    }
+    f.glBlitFramebuffer(0, 0, internalWidth_, internalHeight_, 0, 0, internalWidth_, internalHeight_,
+                        fuhgl::gl::GL_DEPTH_BUFFER_BIT, fuhgl::gl::GL_NEAREST);
+    f.glReadBuffer(fuhgl::gl::GL_COLOR_ATTACHMENT0);
+    f.glBindFramebuffer(fuhgl::gl::GL_READ_FRAMEBUFFER, 0);
+    f.glBindFramebuffer(fuhgl::gl::GL_DRAW_FRAMEBUFFER, 0);
     target.bind();
     const fuhgl::gl::GLenum decalBufs[2] = {fuhgl::gl::GL_COLOR_ATTACHMENT0, fuhgl::gl::GL_COLOR_ATTACHMENT1};
     fuhgl::gl::drawBuffers(2, decalBufs);
@@ -1645,8 +1656,9 @@ void DeferredRenderer::drawDecals(const fuhgl::render::SceneView& scene) {
 
     fuhgl::Program& p = im.decalMat.program();
     p.use();
-    p.setUniform("uViewProj", fuhgl::math::jitterViewProj(scene.camera->viewProj(scene.aspect), scene.jitter));
-    p.setUniform("uInvViewProj", scene.camera->viewProj(scene.aspect).inverse());
+    const auto decalViewProjection = fuhgl::math::jitterViewProj(scene.camera->viewProj(scene.aspect), scene.jitter);
+    p.setUniform("uViewProj", decalViewProjection);
+    p.setUniform("uInvViewProj", decalViewProjection.inverse());
     p.setUniform("uResolution", fuhgl::math::Vec2(static_cast<float>(internalWidth_),
                                                   static_cast<float>(internalHeight_)));
     p.setUniform(p.uniformLocation("uGAlbedo"), 0);
@@ -1675,11 +1687,8 @@ void DeferredRenderer::drawDecals(const fuhgl::render::SceneView& scene) {
         im.decalBox.draw();
     }
 
-    // restore the G-buffer state (all attachments + depth writes) for the next passes
-    const fuhgl::gl::GLenum allBufs[6] = {fuhgl::gl::GL_COLOR_ATTACHMENT0, fuhgl::gl::GL_COLOR_ATTACHMENT1,
-                                           fuhgl::gl::GL_COLOR_ATTACHMENT2, fuhgl::gl::GL_COLOR_ATTACHMENT3,
-                                           fuhgl::gl::GL_COLOR_ATTACHMENT4, fuhgl::gl::GL_COLOR_ATTACHMENT5};
-    if (!im.decalCopy) fuhgl::gl::drawBuffers(gBufferSplit_ ? 4 : 6, allBufs); // decalFbo has two
+    // Only the dedicated two-color FBO was bound; the G-buffer draw
+    // attachments are untouched. Restore depth writes for subsequent passes.
     fuhgl::gl::depthMask(true);
     fuhgl::Framebuffer::unbind();
 }

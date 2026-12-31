@@ -25,6 +25,13 @@ erhält. Schalter: `render::Effect::Decals`.
   World-Matrix aus dem Node und hängt es in `FrameData::decals`; `&frame.decals` an
   `renderer.render(..., &frame.decals)` übergeben.
 
+Die vorhandene WG1-Kopie von Albedo, Normale und Tiefe wird auf allen
+GL-Pfaden verwendet (bei MSAA nach Resolve). Die drei Texturen werden erst
+beim ersten aktiven Decal-Pass pro Renderer-Allokation angelegt und im
+GPU-Inventar erfasst. Bei unvollständigen Kopiezielen entfällt der Pass bis
+zur nächsten Renderer-Allokation. Überlappende Marken lesen jeweils die
+ursprüngliche Geometrie, nicht die vorherige Marke.
+
 ## Code
 
 ```cpp
