@@ -245,11 +245,14 @@ Linux X11 + EGL / macOS Cocoa. The editor runs on all three.
   (`materialIdMask`, "material-ID/stencil from G3"); box projection onto the dominant face
   axis of the surface normal, optional albedo texture + normal map, `opacity`, sorted
   back-to-front, limited to `render::kMaxDecals` = 16 (farthest dropped with a one-time
-  warning); with MSAA the pass runs after the resolve. New `render::Effect::Decals`
+  warning); with MSAA the pass runs after the resolve. All modes read a separate snapshot of
+  the geometry albedo, normal and depth (three tracked, lazily allocated textures; no
+  attachment feedback). Incomplete copy targets omit decals until renderer recreation.
+  Overlapping marks sample the original geometry, not an earlier mark. New `render::Effect::Decals`
   (kEffectCount = 12). Pure projection helper `render::decalProject()` (unit-tested).
   G9: `scene::DecalComponent` → `FrameData::decals` →
   `DeferredRenderer::render(..., &decals)`. See `tests/test_render.cpp` (decalProject),
-  `tests/gl_smoke_decals.cpp` (mark appears only when enabled, material-ID mask gates it),
+  `tests/gl_smoke_decals.cpp` (mark appears only when enabled, material-ID mask gates it; full/split/MSAA paths and lazy resource tracking),
   `examples/decals_screenshot`, `docs/images/g8_decals_*.png` and the
   [G8 tutorial](../en/tutorials/g8_decals.md).
 - **G10 — quick upgrades (roadmap 7)** — implemented: MSAA wiring+test in G3

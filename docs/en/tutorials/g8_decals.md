@@ -24,6 +24,12 @@ Toggle: `render::Effect::Decals`.
   matrix from the node and appends it to `FrameData::decals`; pass `&frame.decals` to
   `renderer.render(..., &frame.decals)`.
 
+All GL paths reuse the existing WG1 albedo, normal and depth copies
+(after resolve with MSAA). The three source textures are allocated only on
+the first active decal pass per renderer allocation and tracked in the GPU
+registry. Incomplete copy targets omit the pass until renderer recreation.
+Overlapping marks each sample the original geometry, not the preceding mark.
+
 ## Code
 
 ```cpp
@@ -62,9 +68,9 @@ FUHGL_BACKEND=surfaceless ./build/examples/fuhglgraphics_decals_screenshot \
     --out decals.png --width 1280 --height 720 --frames 16
 ```
 
-With decals (`Effect::Decals`) — red ring marking + bullet holes on ground and wall:
+With decals (`Effect::Decals`) — red ring marking with smaller marks:
 
-![G8 plaza with decals (red marking, bullet holes)](../../images/g8_decals_on.png)
+![G8 plaza with decals (red ring marking)](../../images/g8_decals_on.png)
 
 Same scene with `--no-decals`:
 
@@ -83,3 +89,11 @@ Without decals/shadows/rays (`--no-decals --no-shadows --no-rays`) for compariso
   (ID 2) with a red decal box, rendered with `Effect::Decals` on vs off — the center gets
   red only when enabled, and a mask targeting ID 2 leaves the ground unchanged; no GL
   error.
+
+  The smoke also covers the full and split G-buffer paths and requests MSAA (resolve
+  where supported, otherwise the documented fallback). It verifies lazy allocation,
+  reuse, registry replacement and resize cleanup. Without decals the non-MSAA
+  G-buffer uses 32 bytes per pixel; the active decal copy adds exactly 12 bytes per
+  pixel, independent of GL profile.
+- The three screenshots above are original CI output from the head with the
+  feedback-free copy and resource-accounting regression tests.

@@ -7,6 +7,10 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed (deferred decal inputs)
+
+- Reuse the WG1 source-copy path on all GL dialects, including resolved MSAA; never sample attached draw textures. Allocate and account for the three source textures only on the first enabled decal draw per renderer allocation, omit decals when copy targets are incomplete, and reconstruct positions with the actual jittered projection. No new decal technique or asset format.
+
 ### Added (optional ribbon textures)
 
 - Borrowed RGBA8 textures modulate existing ribbon UVs in Forward and Deferred. Null retains the sampler-free Forward path; color unit zero and caller state are restored, with scene depth on unit one. No geometry or history change.
