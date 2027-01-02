@@ -54,8 +54,8 @@ they are ordered, culled and timed like the post chain. The debug HUD is drawn a
 
 ### Capability gating
 
-Every shader is GLSL 330. `effectSupported(effect, glMajor, glMinor)` is a pure function; GPU
-skinning, occlusion culling and voxel GI need GL 4.3, everything else 3.3. A refused effect prints a warning and is disabled.
+Every shader is GLSL 330. `effectSupported(effect, glMajor, glMinor)` is a pure function;
+occlusion culling and voxel GI need GL 4.3, everything else 3.3. A refused effect prints a warning and is disabled.
 
 ## Usage
 

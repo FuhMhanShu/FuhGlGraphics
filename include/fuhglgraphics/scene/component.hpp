@@ -70,7 +70,7 @@ struct MeshEntry {
     bool castShadow = true;                           ///< drawn into the shadow depth pass
     bool moves = false;                               ///< a figure or vehicle: TAA gets motion vectors of its own way (FrameData::movers); without them it blurs and shines through
     std::uint32_t materialId = 0;                     ///< G-buffer MaterialId attachment (G8 decals)
-    anim::GpuSkinner* gpuSkin = nullptr;              ///< G14: GPU skinning binding (drawn instead of `mesh` when Effect::GpuSkinning is on and GL >= 4.3)
+    anim::GpuSkinner* gpuSkin = nullptr;              ///< G14: GPU skinning binding (drawn instead of `mesh` when Effect::GpuSkinning is on)
     const fuhgl::render::MeshData* meshData = nullptr; ///< G18: CPU-side triangle data of `mesh` for ray-cast picking (glTF loader sets it; may be null)
 
     // --- material / textures (used when material == nullptr) ---

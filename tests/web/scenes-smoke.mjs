@@ -19,7 +19,6 @@ try{
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',message=>{
       const text=message.text();
-      if(/disabled/.test(text)&&/GPU skinning/.test(text))return; // expected on WebGL 2 (needs GL 4.3)
       if(/disabled|INVALID|incomplete|Feedback loop|failed/i.test(text)&&!/Failed to load resource/.test(text))warnings.push(text);
     });
     await page.goto(captureUrl(`${base}?scene=${scene}${extra}`));

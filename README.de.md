@@ -102,7 +102,7 @@ Damit hast du aus einem Seed eine Welt erzeugt — `meine_welt_world_castle.png`
 fünf weitere Ansichten. Der Build dauert about 3 min auf 4 Kernen; der Welt-Lauf 2.6 min mit
 Software-Rendering und Sekunden mit GPU. Headless unter Linux: `-DFUHGL_LINUX_BACKEND=EGL` und
 `FUHGL_BACKEND=surfaceless`, Mesa llvmpipe genügt. Voraussetzungen: C++17-Compiler, CMake ≥ 3.20,
-OpenGL ≥ 3.3 (GL 4.3 aktiviert GPU-Partikel, -Skinning und -Culling). FuhGLCore wird automatisch geholt.
+OpenGL ≥ 3.3 (GL 4.3 aktiviert GPU-Partikel und -Culling). FuhGLCore wird automatisch geholt.
 → [Vollständige Installation](docs/getting-started/installation.md)
 
 ---

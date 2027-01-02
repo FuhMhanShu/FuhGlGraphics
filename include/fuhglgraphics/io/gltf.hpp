@@ -15,8 +15,9 @@
 /// RGBA8 by the in-tree decoders of `io/image.hpp` — no Qt needed — and skipped with a log
 /// plus a fallback to the material's color factors when the bytes cannot be decoded);
 /// samplers; nodes (TRS or matrix); scenes.
-/// Not supported (skipped with a log): skins, animations, morph targets, Draco/meshopt
-/// compression, points/lines primitives, alpha BLEND (rendered opaque).
+/// skins (4 influences, up to 256 joints), animations and morph targets (POSITION/NORMAL deltas with their
+/// names and default weights; `applyMorphTargets()` adds them on the CPU), sparse accessors.
+/// Not supported (skipped with a log): TANGENT deltas, animated morph weights, Draco/meshopt compression, points/lines primitives, alpha BLEND (rendered opaque).
 ///
 /// Conventions: no exceptions — fallible APIs return bool + err string. Parsing needs no
 /// GL context; `instantiateGltf` needs a current GL context (creates Mesh/Texture objects).
@@ -78,6 +79,12 @@ struct GltfMaterial {
     bool doubleSided = false;
 };
 
+/// @brief One morph target of a primitive: what is added per vertex at weight 1 (xyz per vertex, same order).
+struct GltfMorphTarget {
+    std::vector<float> positions; ///< empty = no position change
+    std::vector<float> normals;   ///< empty = no normal change
+};
+
 /// @brief One glTF mesh: one MeshData per primitive plus the primitive's material index.
 /// G6: skinned primitives additionally carry JOINTS_0/WEIGHTS_0 per primitive and the
 /// mesh's skin index.
@@ -89,6 +96,9 @@ struct GltfMesh {
     int skin = -1;                                           ///< G6: index into GltfAsset::skins
     std::vector<std::vector<std::uint8_t>> primitiveJoints;  ///< G6: 4 joint indices per vertex
     std::vector<std::vector<float>> primitiveWeights;        ///< G6: 4 weights per vertex
+    std::vector<std::vector<GltfMorphTarget>> primitiveTargets; ///< morph targets per primitive (same number in each)
+    std::vector<std::string> targetNames;  ///< `extras.targetNames`; "target<i>" where the file has none
+    std::vector<float> targetWeights;      ///< default weights, parallel to targetNames
 };
 
 /// @brief One glTF animation channel (G6): node + path (translation/rotation/scale) with
@@ -138,6 +148,7 @@ struct GltfAsset {
     std::vector<GltfSkin> skins;           ///< G6
     int defaultScene = -1;
     std::string generator;
+    Json extras;                 ///< `asset.extras`, free-form metadata (null when absent)
     std::string baseDir; ///< directory of the .gltf/.glb file (external buffers/images resolve against it)
 
     /// @brief Decodes image bytes (PNG/JPEG) to RGBA8 into `img` via `io::decodeImage()`.
@@ -150,6 +161,11 @@ struct GltfAsset {
 /// @brief Loads a glTF 2.0 file (.gltf JSON or .glb binary) into `out`. Pure CPU —
 /// no GL context needed. Returns false + err on malformed input (bool + log convention).
 bool loadGltf(const std::string& path, GltfAsset& out, std::string* err = nullptr);
+
+/// @brief Adds `weights[i] * targets[i]` to the vertices of `mesh` and renormalizes changed normals. Missing weights
+/// count as 0. Pure CPU, meant for once per figure. False (mesh untouched) when a target does not fit the mesh.
+bool applyMorphTargets(fuhgl::render::MeshData& mesh, const std::vector<GltfMorphTarget>& targets,
+                       const std::vector<float>& weights);
 
 /// @brief Borrowed RGBA8 pixels (null = no image).
 struct PixelView {
@@ -178,10 +194,10 @@ struct GltfGpuResources {
         std::size_t primitive = 0;
         fuhgl::render::MeshData base;           ///< bind-pose MeshData
         anim::SkinWeights weights;              ///< JOINTS_0 / WEIGHTS_0
-        anim::GpuSkinner* gpuSkin = nullptr;    ///< G14: GPU skinning binding (created on GL >= 4.3)
+        anim::GpuSkinner* gpuSkin = nullptr;    ///< G14: GPU skinning binding (where GpuSkinner::supported())
     };
     std::vector<SkinnedMesh> skinnedMeshes;    ///< primitives with JOINTS_0/WEIGHTS_0 (CPU skinning)
-    std::vector<std::unique_ptr<anim::GpuSkinner>> gpuSkins; ///< G14: owned skinners (GL >= 4.3)
+    std::vector<std::unique_ptr<anim::GpuSkinner>> gpuSkins; ///< G14: owned skinners
 };
 
 /// @brief Instantiates the asset's default scene into the G9 scene graph: one scene::Node

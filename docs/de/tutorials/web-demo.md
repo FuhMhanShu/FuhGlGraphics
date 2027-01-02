@@ -129,8 +129,8 @@ Ergebnis in Chromium (SwiftShader, 19.12.2026): **48 von 52 Tests bestehen, 4 ü
 
 | Ergebnis | Tests |
 | --- | --- |
-| bestanden (48) | anim, atmosphere, bloom, ca, clusters, comic, decals, flame, flare, fx, g10, gbuffer_split, gi, gltf, gpu_assets, gpu_resources, hair_cloth, hbao, instancing, lighting, material_permutations, materials, parallax, particles, picking, probes, procedural, profiler, render, scan_asset, scene, serialize, shader_library, sim_fields, ssao, ssr, sss, streaming, surface_layers, temporal, terrain, tonemap, ui, vegetation, volumetric, water, weather, wetness |
-| übersprungen (4), brauchen GL-4.3-Compute | culling (Hi-Z), gpu_skin (SSBO-Palette), shader_variants (Compute-Varianten), voxel_gi |
+| bestanden (50) | anim, atmosphere, bloom, ca, clusters, comic, decals, flame, flare, fx, g10, gbuffer_split, gi, gltf, gpu_assets, gpu_resources, gpu_skin, hair_cloth, hbao, instancing, lighting, material_permutations, materials, parallax, particles, picking, probes, procedural, profiler, render, scan_asset, scene, serialize, shader_library, sim_fields, skinned_forward, ssao, ssr, sss, streaming, surface_layers, temporal, terrain, tonemap, ui, vegetation, volumetric, water, weather, wetness |
+| übersprungen (3), brauchen GL-4.3-Compute | culling (Hi-Z), shader_variants (Compute-Varianten), voxel_gi |
 
 `gl_smoke_pi5` wird nicht gebaut (misst Raspberry-Pi-5-Treiber). Die ganze Suite dauert etwa
 6 Minuten; am langsamsten sind `shader_library` (43 s, kompiliert jeden Shader), `streaming`
@@ -156,4 +156,4 @@ WebGL ist strenger als Desktop-GL. Diese Fehler sind für alle Plattformen behob
 | MSAA legte Multisample-Texturen an, die GLES / WebGL 2 nicht haben (GL-Fehler, schwarzes Bild) | MSAA ist auf GLES / WebGL mit Meldung aus; das Bild gleicht dem ohne MSAA (WG2a) |
 | Asset-Laden, World-Streaming und die Thread-Pools der Generatoren starten `std::thread`; ohne pthreads bricht die Seite ab | `threading.hpp`: ohne Threads läuft alles im aufrufenden Thread (Streaming im synchronen Modus, `loadAsync` liefert eine fertige Future) (WG2a) |
 
-GPU-Skinning (braucht GL 4.3) bleibt im Browser aus; der Renderer gibt dazu eine Warnung aus.
+GPU-Skinning hält seine Palette im Uniform Buffer und soll damit auch im Browser laufen.

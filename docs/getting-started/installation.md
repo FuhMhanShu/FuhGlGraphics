@@ -3,7 +3,7 @@
 ## Requirements
 
 - A C++17 compiler (GCC, Clang, MSVC), CMake ≥ 3.20, Git (to fetch FuhGLCore).
-- An OpenGL ≥ 3.3 context at run time. GL 4.3 additionally enables GPU particles, GPU skinning and GPU
+- An OpenGL ≥ 3.3 context at run time. GL 4.3 additionally enables GPU particles and GPU
   culling; below that the engine uses CPU fallbacks.
 - No other dependencies: GL loading, window and math come from FuhGLCore; image decoding, JSON and glTF
   parsing are part of the library. The repository is Qt-free.

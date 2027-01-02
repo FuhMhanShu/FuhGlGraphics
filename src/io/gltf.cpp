@@ -147,7 +147,35 @@ float readComponent(const unsigned char* p, int componentType, bool normalized) 
     }
 }
 
-/// @brief Reads accessor `accIdx` as `count * comps` floats (normalized ints -> [0,1]/[-1,1]).
+/// @brief Finds `count` elements of `elemSize` bytes in a bufferView, or null when they do not fit.
+const unsigned char* locateElements(const LoadContext& ctx, int viewIdx, int byteOffset, int count, int elemSize, std::size_t& stride) {
+    const Json& bv = ctx.root->at("bufferViews")[static_cast<std::size_t>(viewIdx)];
+    if (viewIdx < 0 || !bv.isObject()) return nullptr;
+    const int bufferIdx = bv.at("buffer").asInt();
+    if (bufferIdx < 0 || bufferIdx >= static_cast<int>(ctx.buffers.size())) return nullptr;
+    const std::vector<unsigned char>& buf = ctx.buffers[static_cast<std::size_t>(bufferIdx)];
+    const int bvOffsetI = bv.at("byteOffset").asInt(0);
+    const int bvLengthI = bv.at("byteLength").asInt(0);
+    const int strideI = bv.contains("byteStride") ? bv.at("byteStride").asInt() : elemSize;
+    if (bvOffsetI < 0 || bvLengthI < 0 || byteOffset < 0 || strideI < elemSize) {
+        ctx.log("negative/invalid accessor or bufferView offsets");
+        return nullptr;
+    }
+    // all operands are non-negative ints -> computing in 64 bit cannot overflow
+    const std::uint64_t offset = static_cast<std::uint64_t>(byteOffset);
+    const std::uint64_t length = static_cast<std::uint64_t>(bvLengthI);
+    const std::uint64_t need = count > 0 ? offset + static_cast<std::uint64_t>(count - 1) * static_cast<std::uint64_t>(strideI) +
+                                               static_cast<std::uint64_t>(elemSize)
+                                         : offset;
+    if (need > length || static_cast<std::uint64_t>(bvOffsetI) + length > buf.size()) {
+        ctx.log("accessor out of bufferView bounds");
+        return nullptr;
+    }
+    stride = static_cast<std::size_t>(strideI);
+    return buf.data() + bvOffsetI + byteOffset;
+}
+
+/// @brief Reads accessor `accIdx` as `count * comps` floats (normalized ints -> [0,1]/[-1,1]), sparse ones included.
 bool readAccessorFloats(const LoadContext& ctx, int accIdx, std::vector<float>& out, int& comps) {
     const Json& accessors = ctx.root->at("accessors");
     const Json& acc = accessors[static_cast<std::size_t>(accIdx)];
@@ -155,50 +183,53 @@ bool readAccessorFloats(const LoadContext& ctx, int accIdx, std::vector<float>& 
     const int componentType = acc.at("componentType").asInt();
     const int count = acc.at("count").asInt();
     const bool normalized = acc.at("normalized").asBool(false);
-    const std::string type = acc.at("type").asString();
-    comps = compsForType(type);
+    comps = compsForType(acc.at("type").asString());
     const int cs = compSizeBytes(componentType);
     if (comps <= 0 || cs <= 0 || count < 0) return false;
-    if (acc.contains("sparse")) ctx.log("sparse accessors are not supported; using base data");
+    const int elemSize = comps * cs;
     const Json* bvIdx = acc.find("bufferView");
     if (!bvIdx) {
         if (count > (1 << 24)) return false; // zero-filled accessor: cap the allocation
+        out.assign(static_cast<std::size_t>(count) * comps, 0.f); // all zeros (base of a sparse accessor)
+    } else {
+        std::size_t stride = 0;
+        const unsigned char* base = locateElements(ctx, bvIdx->asInt(), acc.at("byteOffset").asInt(0), count, elemSize, stride);
+        if (!base) return false;
         out.assign(static_cast<std::size_t>(count) * comps, 0.f);
-        return true; // no bufferView: all zeros (allowed by spec for sparse base)
+        for (int e = 0; e < count; ++e)
+            for (int c = 0; c < comps; ++c)
+                out[static_cast<std::size_t>(e) * comps + c] =
+                    readComponent(base + static_cast<std::size_t>(e) * stride + static_cast<std::size_t>(c) * cs, componentType, normalized);
     }
-    const Json& bufferViews = ctx.root->at("bufferViews");
-    const Json& bv = bufferViews[static_cast<std::size_t>(bvIdx->asInt())];
-    if (!bv.isObject()) return false;
-    const int bufferIdx = bv.at("buffer").asInt();
-    if (bufferIdx < 0 || bufferIdx >= static_cast<int>(ctx.buffers.size())) return false;
-    const std::vector<unsigned char>& buf = ctx.buffers[static_cast<std::size_t>(bufferIdx)];
-    const int bvOffsetI = bv.at("byteOffset").asInt(0);
-    const int bvLengthI = bv.at("byteLength").asInt(0);
-    const int accOffsetI = acc.at("byteOffset").asInt(0);
-    const int elemSize = comps * cs;
-    const int strideI = bv.contains("byteStride") ? bv.at("byteStride").asInt() : elemSize;
-    if (bvOffsetI < 0 || bvLengthI < 0 || accOffsetI < 0 || strideI < elemSize) {
-        ctx.log("negative/invalid accessor or bufferView offsets");
+    const Json* sparse = acc.find("sparse");
+    if (!sparse) return true;
+    const int changed = sparse->at("count").asInt();
+    const Json& si = sparse->at("indices");
+    const Json& sv = sparse->at("values");
+    const int indexType = si.at("componentType").asInt();
+    const int indexSize = compSizeBytes(indexType);
+    if (changed < 0 || changed > count || (indexType != 5121 && indexType != 5123 && indexType != 5125)) {
+        ctx.log("invalid sparse accessor");
         return false;
     }
-    // all operands are non-negative ints -> computing in 64 bit cannot overflow
-    const std::uint64_t bvOffset = static_cast<std::uint64_t>(bvOffsetI);
-    const std::uint64_t bvLength = static_cast<std::uint64_t>(bvLengthI);
-    const std::uint64_t stride = static_cast<std::uint64_t>(strideI);
-    const std::uint64_t accOffset = static_cast<std::uint64_t>(accOffsetI);
-    const std::uint64_t need =
-        count > 0 ? accOffset + static_cast<std::uint64_t>(count - 1) * stride + static_cast<std::uint64_t>(elemSize) : accOffset;
-    if (need > bvLength || bvOffset + bvLength > buf.size()) {
-        ctx.log("accessor out of bufferView bounds");
-        return false;
-    }
-    out.assign(static_cast<std::size_t>(count) * comps, 0.f);
-    const unsigned char* base = buf.data() + bvOffset + accOffset;
-    for (int e = 0; e < count; ++e)
+    std::size_t indexStride = 0, valueStride = 0;
+    const unsigned char* at = locateElements(ctx, si.at("bufferView").asInt(-1), si.at("byteOffset").asInt(0), changed, indexSize, indexStride);
+    const unsigned char* values = locateElements(ctx, sv.at("bufferView").asInt(-1), sv.at("byteOffset").asInt(0), changed, elemSize, valueStride);
+    if (!at || !values) return false;
+    for (int e = 0; e < changed; ++e) {
+        const unsigned char* p = at + static_cast<std::size_t>(e) * indexStride;
+        std::uint32_t target = 0;
+        if (indexType == 5121) target = *p;
+        else if (indexType == 5123) { std::uint16_t v; std::memcpy(&v, p, 2); target = v; }
+        else std::memcpy(&target, p, 4);
+        if (target >= static_cast<std::uint32_t>(count)) {
+            ctx.log("sparse accessor index out of range");
+            return false;
+        }
         for (int c = 0; c < comps; ++c)
-            out[static_cast<std::size_t>(e) * comps + c] =
-                readComponent(base + static_cast<std::size_t>(e) * stride + static_cast<std::size_t>(c) * cs, componentType,
-                              normalized);
+            out[static_cast<std::size_t>(target) * comps + c] =
+                readComponent(values + static_cast<std::size_t>(e) * valueStride + static_cast<std::size_t>(c) * cs, componentType, normalized);
+    }
     return true;
 }
 
@@ -400,8 +431,13 @@ bool parseMeshPrimitive(LoadContext& ctx, const Json& prim, GltfMesh& meshOut) {
             ctx.log("JOINTS_0 with != 4 components ignored");
         else {
             std::vector<std::uint8_t> j(n * 4);
-            for (std::size_t i = 0; i < n * 4 && i < jointsF.size(); ++i)
+            for (std::size_t i = 0; i < n * 4 && i < jointsF.size(); ++i) {
+                if (jointsF[i] > 255.f) { // one byte per joint: a wrapped index would move the vertex with a wrong bone
+                    ctx.log("skinned primitive with more than 256 joints skipped");
+                    return false;
+                }
                 j[i] = static_cast<std::uint8_t>(jointsF[i]);
+            }
             meshOut.primitiveJoints.push_back(std::move(j));
         }
     }
@@ -463,6 +499,24 @@ bool parseMeshPrimitive(LoadContext& ctx, const Json& prim, GltfMesh& meshOut) {
         }
     }
     data.indices = std::move(indices);
+    std::vector<GltfMorphTarget> targets;
+    if (const Json* list = prim.find("targets"); list && list->isArray()) {
+        for (const Json& t : list->arr) {
+            GltfMorphTarget target;
+            const auto read = [&](const char* name, std::vector<float>& to) {
+                const Json* index = t.find(name);
+                if (!index) return true;
+                int comps = 0;
+                return readAccessorFloats(ctx, index->asInt(-1), to, comps) && comps == 3 && to.size() == n * 3;
+            };
+            if (!read("POSITION", target.positions) || !read("NORMAL", target.normals)) {
+                ctx.log("morph target does not fit its primitive; primitive skipped");
+                return false;
+            }
+            targets.push_back(std::move(target));
+        }
+    }
+    meshOut.primitiveTargets.push_back(std::move(targets));
     meshOut.primitives.push_back(std::move(data));
     meshOut.primitiveMaterials.push_back(prim.at("material").asInt(-1));
     // keep the skin attribute arrays parallel to primitives
@@ -486,6 +540,14 @@ void parseMeshes(LoadContext& ctx) {
         const Json& prims = m.at("primitives");
         if (prims.isArray())
             for (std::size_t p = 0; p < prims.size(); ++p) parseMeshPrimitive(ctx, prims[p], mesh);
+        std::size_t targetCount = 0;
+        for (const auto& t : mesh.primitiveTargets) targetCount = std::max(targetCount, t.size());
+        const Json& names = m.at("extras").at("targetNames");
+        const Json& weights = m.at("weights");
+        for (std::size_t t = 0; t < targetCount; ++t) {
+            mesh.targetNames.push_back(names.isArray() && t < names.arr.size() ? names.arr[t].asString() : "target" + std::to_string(t));
+            mesh.targetWeights.push_back(weights.isArray() && t < weights.arr.size() ? static_cast<float>(weights.arr[t].asNumber()) : 0.f);
+        }
         ctx.asset.meshes.push_back(std::move(mesh));
     }
 }
@@ -615,6 +677,33 @@ void parseSkins(LoadContext& ctx) {
 
 } // namespace
 
+bool applyMorphTargets(fuhgl::render::MeshData& mesh, const std::vector<GltfMorphTarget>& targets,
+                       const std::vector<float>& weights) {
+    const std::size_t n = mesh.vertexCount(), stride = fuhgl::render::MeshData::kFloatsPerVertex;
+    for (const GltfMorphTarget& t : targets)
+        if ((!t.positions.empty() && t.positions.size() != n * 3) || (!t.normals.empty() && t.normals.size() != n * 3)) return false;
+    bool turned = false;
+    for (std::size_t i = 0; i < targets.size() && i < weights.size(); ++i) {
+        const float w = weights[i];
+        if (w == 0.f) continue;
+        const auto add = [&](const std::vector<float>& delta, std::size_t at) {
+            if (delta.empty()) return;
+            for (std::size_t v = 0; v < n; ++v)
+                for (std::size_t c = 0; c < 3; ++c) mesh.vertices[v * stride + at + c] += w * delta[v * 3 + c];
+        };
+        add(targets[i].positions, 0);
+        add(targets[i].normals, 3);
+        turned = turned || !targets[i].normals.empty();
+    }
+    if (turned)
+        for (std::size_t v = 0; v < n; ++v) {
+            float* at = &mesh.vertices[v * stride + 3];
+            const float length = std::sqrt(at[0] * at[0] + at[1] * at[1] + at[2] * at[2]);
+            if (length > 1e-6f) for (int c = 0; c < 3; ++c) at[c] /= length;
+        }
+    return true;
+}
+
 bool GltfAsset::decodeImage(const std::vector<unsigned char>& bytes, GltfImage& img, std::string* err) {
     ImageData pixels;
     std::string reason;
@@ -704,6 +793,7 @@ bool loadGltf(const std::string& path, GltfAsset& out, std::string* err) {
         return false;
     }
     out.generator = assetInfo.at("generator").asString();
+    out.extras = assetInfo.at("extras");
     ctx.root = &root;
 
     const Json& buffers = root.at("buffers");
@@ -940,7 +1030,7 @@ bool instantiateGltf(const GltfAsset& asset, fuhglgraphics::scene::Scene& scene,
         }
     }
 
-    // --- G14: GPU skinning bindings for the skinned primitives (GL >= 4.3 only) ---
+    // --- G14: GPU skinning bindings for the skinned primitives ---
     gpu.gpuSkins.clear();
     if (anim::GpuSkinner::supported()) {
         for (auto& sm : gpu.skinnedMeshes) {

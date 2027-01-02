@@ -33,7 +33,7 @@ enum class Effect {
     Dof,            ///< G10 depth of field with a hexagonal bokeh kernel (post pass after upscale)
     DebugHud,       ///< G10 mini debug HUD (fps, frame time, effect toggles) on FuhGLCore TextRenderer
     Water,          ///< G13 water surface: Gerstner waves + planar reflection + foam pass
-    GpuSkinning,    ///< G14 GPU skinning: matrix-palette SSBO in the G-buffer pass (GL >= 4.3, CPU fallback below)
+    GpuSkinning,    ///< G14 GPU skinning: matrix palette in a uniform buffer (G-buffer pass; off = plain mesh)
     Ssao,           ///< G15 screen-space ambient occlusion from the G-buffer (pass before lighting)
     Ssr,            ///< G16 screen-space reflections: raymarch vs the G-buffer depth (post pass after lighting)
     Bloom,          ///< G17 bloom: bright-pass (adjustable threshold) + blur + add in the HDR chain before TAA
@@ -144,11 +144,9 @@ inline bool effectFromName(const std::string& name, Effect& out) {
 /// All G3 shaders are GLSL 330 and multisample textures are core since GL 3.2, so every
 /// effect needs GL >= 3.3. Kept as a pure function so unit tests need no GL context.
 inline bool effectSupported(Effect e, int glMajor, int glMinor) {
-    // G14: the matrix-palette SSBO path of the G-buffer pass needs GL >= 4.3
-    // (below that the renderer falls back to CPU skinning, G6)
     // P5: Hi-Z occlusion culling runs in compute shaders (GL >= 4.3)
     // P7: voxel GI voxelizes with image stores and injects light in compute (GL >= 4.3)
-    if (e == Effect::GpuSkinning || e == Effect::OcclusionCulling || e == Effect::VoxelGi)
+    if (e == Effect::OcclusionCulling || e == Effect::VoxelGi)
         return glMajor > 4 || (glMajor == 4 && glMinor >= 3);
     return glMajor > 3 || (glMajor == 3 && glMinor >= 3);
 }

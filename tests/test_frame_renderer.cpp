@@ -58,7 +58,8 @@ void testEffectGating() {
     info.version = Version{3, 3};
     CHECK(effectSupported(Effect::Ssao, info, HardwareTier::Mid));
     CHECK(!effectSupported(Effect::Ssao, info, HardwareTier::Low));
-    CHECK(!effectSupported(Effect::GpuSkinning, info, HardwareTier::High)); // needs GL 4.3
+    CHECK(effectSupported(Effect::GpuSkinning, info, HardwareTier::High)); // palette in a uniform buffer
+    CHECK(!effectSupported(Effect::VoxelGi, info, HardwareTier::High));    // needs GL 4.3
     info.version = Version{3, 1};
     CHECK(!effectSupported(Effect::Tonemap, info, HardwareTier::Low)); // shaders are 330; 3.1 uses the GLSL variants
     // WG1: six G-buffer targets need six draw buffers and colour attachments, else two passes
@@ -81,7 +82,7 @@ void testEffectGating() {
     web.api = fuhgl::gl::Api{fuhgl::gl::ApiFamily::WebGL, {3, 0}};
     CHECK(effectSupported(Effect::Taa, web));
     CHECK(effectSupported(Effect::Ibl, web, HardwareTier::High));
-    CHECK(!effectSupported(Effect::GpuSkinning, web));
+    CHECK(effectSupported(Effect::GpuSkinning, web));
     CHECK(!effectSupported(Effect::VoxelGi, web));
 #endif
 }

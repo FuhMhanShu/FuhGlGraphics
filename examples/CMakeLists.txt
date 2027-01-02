@@ -56,9 +56,13 @@ add_executable(fuhglgraphics_water_screenshot water_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_water_screenshot PRIVATE fuhglgraphics)
 
 # G14 GPU-skinning demo: skeletal arm skinned on the GPU (anim::GpuSkinner palette SSBO in
-# the G3 G-buffer pass, Effect::GpuSkinning, GL >= 4.3) — headless to PNG.
+# the G3 G-buffer pass, Effect::GpuSkinning) — headless to PNG.
 add_executable(fuhglgraphics_gpu_skinning_screenshot gpu_skinning_screenshot/main.cpp)
 target_link_libraries(fuhglgraphics_gpu_skinning_screenshot PRIVATE fuhglgraphics)
+
+# Base human (character::HumanBase) in the forward path for OpenGL 3.1: pictures or frame times.
+add_executable(fuhglgraphics_human_screenshot human_screenshot/main.cpp)
+target_link_libraries(fuhglgraphics_human_screenshot PRIVATE fuhglgraphics)
 
 # G15 SSAO demo: courtyard (crates + wall) where the G3 "ssao" post pass darkens the
 # contact corners/edges (Effect::Ssao) — headless to PNG.

@@ -5,7 +5,7 @@
 //              (CPU frustum culling: WebGL 2 has no compute shaders), sun with CSM shadows
 //   dungeon    PA-1b generateDungeonLevel: architecture, period props, point lights
 //   character  a generated human (humangen) walking in place: gait pose -> rig -> CPU skinning
-//              every frame (anim::skinMeshCpu; GPU skinning needs GL 4.3)
+//              every frame (anim::skinMeshCpu; anim::GpuSkinner would work too)
 //   props      a lineup of generated medieval props with their light hints
 //
 // "?gbuffer=4" additionally forces the WG1a G-buffer fallback (two geometry passes).
