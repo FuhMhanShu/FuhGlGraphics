@@ -112,6 +112,7 @@ add_library(fuhglgraphics STATIC
     src/io/glb_export.cpp
     src/io/inflate.cpp
     src/io/png.cpp
+    src/io/png_encode.cpp
     src/io/jpeg.cpp
     src/io/image.cpp
     src/content/generated_asset.cpp

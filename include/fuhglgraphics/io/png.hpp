@@ -1,7 +1,7 @@
 #pragma once
 
 /// @file png.hpp
-/// @brief G2b: PNG decoder for glTF textures (RGB/RGBA/gray/palette, 1/2/4/8/16 bit).
+/// @brief G2b: PNG decoder for glTF textures (RGB/RGBA/gray/palette, 1/2/4/8/16 bit), and an encoder for RGB(A)8.
 ///
 /// Reference: PNG specification (ISO/IEC 15948). The decoder walks the chunk stream,
 /// concatenates the IDAT payloads, inflates them with `io/inflate.hpp`, reverses the
@@ -87,5 +87,9 @@ private:
     bool hasTransparentKey_ = false;         ///< tRNS color key valid for gray/RGB
     unsigned transparentKey_[3] = {0, 0, 0}; ///< the key as raw sample values (RGB order)
 };
+
+/// @brief Encodes 8-bit RGBA pixels as a PNG file image; RGB when every alpha is 255. Lossless and deterministic.
+/// First row = top, or = bottom with `bottomUp` (frame buffers). Empty for a missing picture.
+std::vector<unsigned char> encodePng(const unsigned char* rgba, int width, int height, bool bottomUp = false);
 
 } // namespace fuhglgraphics::io
