@@ -149,6 +149,7 @@ add_library(fuhglgraphics STATIC
     src/character/character_morph.cpp
     src/character/character_bake.cpp
     src/character/human_base.cpp
+    src/character/human_look.cpp
     src/character/character_skinning.cpp
     src/character/character_shading.cpp
     src/character/character_textures.cpp

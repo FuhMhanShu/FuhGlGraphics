@@ -11,6 +11,7 @@
 #include <fuhglgraphics/anim/animation.hpp>
 #include <fuhglgraphics/io/gltf.hpp>
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
@@ -21,6 +22,8 @@ namespace fuhglgraphics::character {
 struct HumanPart {
     int material = 0; ///< index into HumanBase::materials
     int first = 0, count = 0;
+    std::string piece;                 ///< what it belongs to: "skin", "eyes", "hair.short", "top.shirt" ...
+    std::vector<std::string> hiddenBy; ///< not seen while one of these pieces is worn
 };
 
 struct HumanLevel {
@@ -30,10 +33,11 @@ struct HumanLevel {
 };
 
 struct HumanMaterial {
-    std::string name; ///< "skin", "eyes", "mouth", "underwear"
+    std::string name; ///< "skin", "eyes", "mouth", "cloth", "leather", "hair", "haircap"
     fuhgl::math::Vec3 color{1.f, 1.f, 1.f}; ///< linear
     float roughness = 0.6f;
     int image = -1;          ///< colour texture, index into HumanBase::images; -1 = none
+    float alphaCutoff = 0.f; ///< > 0: pixels with less alpha are left out (strands of hair)
 };
 
 struct HumanBase {
@@ -42,7 +46,7 @@ struct HumanBase {
     std::vector<HumanLevel> levels;    ///< finest first
     std::vector<HumanMaterial> materials;
     std::vector<io::GltfImage> images; ///< decoded RGBA8, first row = top (v = 0)
-    std::vector<std::string> shapeNames;           ///< body shapes first, then expressions
+    std::vector<std::string> shapeNames;           ///< body and face shapes first, then expressions
     std::size_t bodyShapes = 0;
     std::vector<io::GltfMorphTarget> shapes;       ///< parallel to shapeNames
     std::vector<std::string> jointNames;           ///< parents before children
@@ -50,8 +54,11 @@ struct HumanBase {
     std::vector<fuhgl::math::Vec3> joints;         ///< bind positions; bind rotations are identity
     std::vector<std::vector<fuhgl::math::Vec3>> jointShapes; ///< per body shape: what it adds to `joints`
 
+    std::vector<std::uint32_t> sharedPoint; ///< per vertex: first vertex at the same place (UV seams), for normals
     int joint(const std::string& name) const;
     int shape(const std::string& name) const;
+    bool hasPiece(const std::string& name) const;
+    const io::GltfImage* image(const std::string& name) const;
 };
 
 /// @brief Reads and checks a base human. False + `err` when a part is missing or does not fit; `out` is
@@ -64,10 +71,26 @@ struct HumanShape {
     std::vector<fuhgl::math::Vec3> joints;
 };
 
-/// @brief Adds the named shapes to the base. Same weights = same result. False + `err` for an unknown name or a
+/// @brief Adds the named shapes to the base and computes the normals anew where the file has none for its shapes.
+/// Same weights = same result. False + `err` for an unknown name or a
 /// weight that is not finite or outside [-1, 2].
 bool shapeHuman(const HumanBase& base, const std::map<std::string, float>& weights, HumanShape& out,
                 std::string* err = nullptr);
+
+/// @brief A dressed figure, ready for anim::GpuSkinner: only the vertices it needs, in its own order.
+struct HumanFigure {
+    fuhgl::render::MeshData mesh;
+    anim::SkinWeights skin;
+    std::vector<fuhgl::math::Vec3> joints;
+    std::vector<HumanLevel> levels;              ///< from `finest` on; parts hide what the clothes cover
+    std::vector<std::string> expressionNames;
+    std::vector<io::GltfMorphTarget> expressions; ///< for the face at run time
+};
+
+/// @brief Shapes the base, puts `pieces` on (for example "hair.short", "top.shirt") and drops all other vertices.
+/// "skin", "eyes" and "mouth" are always there. Levels finer than `finest` are left out.
+bool buildHumanFigure(const HumanBase& base, const std::map<std::string, float>& weights,
+                      const std::vector<std::string>& pieces, int finest, HumanFigure& out, std::string* err = nullptr);
 
 /// @brief Skinning matrices from local joint rotations (missing ones = identity). `offset` moves the root.
 void humanPalette(const HumanBase& base, const std::vector<fuhgl::math::Vec3>& joints,

@@ -46,6 +46,7 @@ namespace fuhglgraphics::io {
 
 /// @brief One glTF image: external URI or GLB-embedded bufferView; decoded RGBA8 when possible.
 struct GltfImage {
+    std::string name;
     std::string uri;                  ///< external URI relative to the asset (percent-decoded)
     std::string mimeType;             ///< "image/png" / "image/jpeg"
     int bufferView = -1;              ///< GLB-embedded image data
@@ -97,6 +98,7 @@ struct GltfMesh {
     std::vector<std::vector<std::uint8_t>> primitiveJoints;  ///< G6: 4 joint indices per vertex
     std::vector<std::vector<float>> primitiveWeights;        ///< G6: 4 weights per vertex
     std::vector<std::vector<GltfMorphTarget>> primitiveTargets; ///< morph targets per primitive (same number in each)
+    Json extras;                           ///< free-form metadata of the mesh (null when absent)
     std::vector<std::string> targetNames;  ///< `extras.targetNames`; "target<i>" where the file has none
     std::vector<float> targetWeights;      ///< default weights, parallel to targetNames
 };
