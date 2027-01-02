@@ -1,5 +1,5 @@
 // Headless G14 smoke test (label "gl_context"): builds a small skinned ribbon (2 joints),
-// creates an anim::GpuSkinner (GL >= 4.3 SSBO palette), renders two frames through the G3
+// creates an anim::GpuSkinner (palette in a uniform buffer), renders two frames through the G3
 // DeferredRenderer with different palettes and Effect::GpuSkinning ON — the images must
 // differ (the GPU skinning deforms the mesh). With the effect OFF both frames must be
 // identical (the plain bind-pose mesh is drawn — the CPU-skinning fallback path).
@@ -85,10 +85,9 @@ int main() {
     fuhgl::Window window;
     if (!headlessContext(window)) return kSkip;
 
-    // capability gate: GpuSkinning needs GL >= 4.3
-    if (!render::effectSupported(render::Effect::GpuSkinning, fuhgl::gl::version().major,
-                                 fuhgl::gl::version().minor)) {
-        std::fprintf(stderr, "gl_smoke_gpu_skin: GL < 4.3 — GpuSkinning unsupported, SKIP\n");
+    // capability gate: GpuSkinning runs wherever the renderer does
+    if (!render::effectSupported(render::Effect::GpuSkinning, fuhgl::gl::queryDeviceInfo())) {
+        std::fprintf(stderr, "gl_smoke_gpu_skin: GpuSkinning unsupported, SKIP\n");
         return kSkip;
     }
     if (!anim::GpuSkinner::supported()) {

@@ -1,7 +1,7 @@
 // G14 GPU-skinning screenshot tool: the same 2-joint skeletal arm as the G6 animation
 // demo, but skinned ON THE GPU — an anim::GpuSkinner (VAO + JOINTS/WEIGHTS attributes +
 // matrix-palette SSBO) drawn by the G3 G-buffer pass's skinning vertex shader
-// (Effect::GpuSkinning, GL >= 4.3). No per-frame CPU skinMeshCpu/upload. With --cpu
+// (Effect::GpuSkinning). No per-frame CPU skinMeshCpu/upload. With --cpu
 // (or Effect::GpuSkinning off) the plain bind-pose mesh is drawn instead (G6 fallback).
 // Renders headless (surfaceless EGL) to PNG for docs/images/.
 //
@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
     }
     const bool gpuSkin = anim::GpuSkinner::supported() && !args.cpu;
     if (!args.cpu && !anim::GpuSkinner::supported())
-        std::fprintf(stderr, "gpu_skinning_screenshot: GL < 4.3 — falling back to the bind-pose mesh\n");
+        std::fprintf(stderr, "gpu_skinning_screenshot: not supported — falling back to the bind-pose mesh\n");
 
     // --- stage: ground + sun + camera ---
     scene::Scene scene;

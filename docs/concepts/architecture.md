@@ -9,7 +9,7 @@ Code → Dependency analysis (tools/check_layering.py) → Layering baseline →
 
 FuhGlGraphics is one static library (`FuhGlGraphics::fuhglgraphics`) with 20 modules under
 `include/fuhglgraphics/` and `src/`, built on FuhGLCore. This page describes the layers as they
-**actually exist in the code** (measured with `python3 tools/check_layering.py --report`: 72 module edges,
+**actually exist in the code** (measured with `python3 tools/check_layering.py --report`: 73 module edges,
 all in the baseline), the places where the code does not yet follow the intended layering, and the rule for
 adding a system.
 
@@ -67,13 +67,13 @@ Application layer           command/ (undo/redo)   mcp/ (JSON-RPC, tool catalog,
 
 ## Measured dependencies
 
-Module → module edges from `#include` (72 edges; `--public` restricts the scan to public headers):
+Module → module edges from `#include` (73 edges; `--public` restricts the scan to public headers):
 
 | module | depends on (public headers **and** sources) |
 | --- | --- |
 | anim | scene *(src)* |
 | assets | anim, io |
-| character | anim, procedural, shader *(src)* |
+| character | anim, io *(base human: a validated view of a glTF asset)*, procedural, shader *(src)* |
 | command | io, render, scene |
 | content | assets, io, procedural, scene |
 | editor | anim, command, io, mcp, scene, world *(owns the document's `WorldSimulation` for the `sim_*` tools)* |

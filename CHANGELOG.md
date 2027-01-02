@@ -7,6 +7,20 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 ## [Unreleased]
 
+### Added (base human, forward skinning, glTF morph targets)
+
+- `character::HumanBase` loads one fixed human (vertex order, UVs, skeleton) whose levels of detail are index lists into the
+  same vertices; `shapeHuman()` adds body shapes once per figure. The model itself ships with FuhGameEngine.
+- `render::SkinnedForwardPass` draws GPU-skinned figures into forward pictures from OpenGL 3.1 on (one light, no shadows yet).
+- glTF: morph targets, sparse accessors, `asset.extras`. Primitives with joint indices above 255 are skipped instead of
+  being deformed by the wrong bone.
+
+### Changed (GPU skinning below GL 4.3)
+
+- `anim::GpuSkinner` keeps its palette in a uniform buffer (256 joints) instead of a storage buffer, so `Effect::GpuSkinning`
+  runs wherever the deferred renderer does, macOS and WebGL 2 included. Own shaders that read the palette from storage
+  binding 0 must use the `Palette` uniform block at `anim::kPaletteBinding`.
+
 ### Fixed (deferred decal inputs)
 
 - Reuse the WG1 source-copy path on all GL dialects, including resolved MSAA; never sample attached draw textures. Allocate and account for the three source textures only on the first enabled decal draw per renderer allocation, omit decals when copy targets are incomplete, and reconstruct positions with the actual jittered projection. No new decal technique or asset format.

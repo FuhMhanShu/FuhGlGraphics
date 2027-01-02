@@ -1,16 +1,18 @@
-# Tutorial G14 — GPU-Skinning (GL ≥ 4.3, Matrix-Palette-SSBO)
+# Tutorial G14 — GPU-Skinning (Matrix-Palette im Uniform Buffer)
 
 > 🇬🇧 **English version:** [docs/en/tutorials/g14_gpu_skinning.md](../../en/tutorials/g14_gpu_skinning.md)
 
 **Ziel:** die in G6 als „future work" markierte Fortsetzung — skeletales Skinning **auf der
 GPU** statt auf der CPU. `anim::GpuSkinner` besitzt die GPU-Seite eines geskinnten Meshes
-(VAO mit den Bind-Pose-Vertexdaten + `JOINTS_0`/`WEIGHTS_0` als float4-Attribute an den
-Locations 5/6 sowie einen SSBO mit der Joint-Matrix-Palette an Binding 0). Ist
-`render::Effect::GpuSkinning` aktiv und die GPU GL ≥ 4.3, zeichnet der G3-G-Buffer-Pass den
-Skinner mit einem Skinning-Vertex-Shader (`#version 430`, `kGBufferVertSkin`), der pro
-Vertex `skin = Σ wᵢ · uPalette[jᵢ]` rechnet. Unter GL 4.3 (oder mit abgeschaltetem Effekt)
-fällt der Renderer auf das normale Mesh zurück — dort greift weiterhin das CPU-Skinning
-(`anim::skinMeshCpu`, G6).
+(VAO mit den Bind-Pose-Vertexdaten + `JOINTS_0`/`WEIGHTS_0` an den Locations 5/6 sowie
+einen Uniform Buffer mit der Joint-Matrix-Palette, `anim::kPaletteBinding`). Ist `render::Effect::GpuSkinning`
+aktiv, zeichnet der G3-G-Buffer-Pass den Skinner mit `shaders/deferred/gbuffer_skin.vert`, das pro Vertex
+`skin = Σ wᵢ · uPalette[jᵢ]` rechnet. Die Palette hat 256 Matrizen: genau die 16 KB, die jeder Treiber für einen
+Uniform-Block garantiert. Damit skinnen auch OpenGL 3.1, GLES 3.0 und macOS (GL 4.1) auf der GPU. Mit
+abgeschaltetem Effekt zeichnet der Renderer das unverformte Mesh.
+
+Forward-Bilder (OpenGL 3.1, Raspberry Pi 5) zeichnen denselben Skinner mit `render::SkinnedForwardPass`
+(`render/skinned_forward.hpp`), siehe [Basis-Mensch](../../world/human-base.md).
 
 ## Anbindung
 
@@ -19,27 +21,26 @@ anim::SkinWeights skin;              // JOINTS_0 / WEIGHTS_0 (4+4 pro Vertex)
 fuhgl::render::MeshData base = ...;  // Bind-Pose
 fuhgl::render::Mesh mesh;  mesh.create(); mesh.setMeshData(base); // Fallback-Mesh
 anim::GpuSkinner skinner;
-skinner.create(base, skin);          // braucht aktuellen GL-≥-4.3-Kontext
+skinner.create(base, skin);          // braucht einen aktuellen Kontext
 
 scene::MeshEntry& e = node.attach<scene::MeshComponent>().addMesh(&mesh);
 e.gpuSkin = &skinner;                // Scene::fillFrame -> FrameData::skins (parallel zu items)
 e.meshData = &base;                  // CPU-Kopie, z. B. für G18-Picking
 
 // pro Frame, nach Skeleton::updatePalette(jointNodePtrs):
-skinner.uploadPalette(skeleton.palette);            // Palette -> SSBO
+skinner.uploadPalette(skeleton.palette);            // Palette -> Uniform Buffer
 renderer.render(frame.view, &frame.materialIds, &frame.castShadow,
                 &frame.particleSystems, frame.lightProbes, &frame.decals,
                 frame.water, &frame.skins);          // G14: Skins an den G-Buffer-Pass
 ```
 
-`Effect::GpuSkinning` ist kapazitätsgesteuert (`effectSupported(Effect::GpuSkinning, ...)`
-verlangt GL ≥ 4.3 — pure Funktion, unit-getestet). glTF-Assets bekommen Skinner automatisch:
-`io::instantiateGltf()` erzeugt auf GL ≥ 4.3 je einen `GpuSkinner` pro geskinntem Primitiv
+`Effect::GpuSkinning` läuft überall, wo der Deferred-Renderer läuft (GL ≥ 3.3). glTF-Assets bekommen Skinner automatisch:
+`io::instantiateGltf()` erzeugt je einen `GpuSkinner` pro geskinntem Primitiv
 und setzt `MeshEntry::gpuSkin` (+ `meshData` für jedes Primitiv).
 
 ```cpp
 scene.root().effects.enable(fuhglgraphics::render::Effect::GpuSkinning); // Default an
-// renderer.setEffectEnabled(render::Effect::GpuSkinning, false);       // -> CPU-Fallback
+// renderer.setEffectEnabled(render::Effect::GpuSkinning, false);       // -> unverformtes Mesh
 ```
 
 ## Demo + Ergebnis
@@ -67,8 +68,8 @@ Dieselbe Szene mit `--cpu` (`Effect::GpuSkinning` aus — normales Bind-Pose-Mes
 
 - `tests/test_render.cpp` (Unit): `kEffectCount = 16`, `effectName(Effect::GpuSkinning)`,
   `effectFromName()`-Roundtrip für jeden Effekt, `effectSupported(GpuSkinning, 4, 3) = true`,
-  `(4, 2) / (3, 3) = false`.
-- `tests/gl_smoke_gpu_skin.cpp` (Label `gl_context`, skippt mit 77 unter GL 4.3): ein
+  `(3, 3) = true`.
+- `tests/gl_smoke_gpu_skin.cpp` (Label `gl_context`, skippt mit 77 ohne Kontext): ein
   2-Joint-Skinned-Ribbon wird mit `Effect::GpuSkinning` mit zwei Paletten gerendert — die
   Frames unterscheiden sich; mit ausgeschaltetem Effekt sind beide Frames identisch
   (Fallback zeichnet das Bind-Pose-Mesh); kein GL-Fehler.

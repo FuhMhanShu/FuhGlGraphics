@@ -145,7 +145,7 @@ public:
     /// projected into the G-buffer (albedo + normal) after the geometry pass when
     /// Effect::Decals is enabled; limited to render::kMaxDecals, sorted back-to-front.
     /// @param skins optional G14 GPU-skinning bindings (e.g. FrameData::skins), parallel to
-    /// scene.items: when set for an item and Effect::GpuSkinning is enabled (GL >= 4.3), the
+    /// scene.items: when set for an item and Effect::GpuSkinning is enabled, the
     /// item is drawn with the skinning vertex shader (matrix-palette SSBO) instead of the
     /// plain mesh — otherwise the plain mesh is drawn (CPU-skinning fallback, G6).
     /// @param weather optional G38 weather state (e.g. FrameData::weather from a
@@ -866,7 +866,7 @@ private:
     bool lightProbesEnabled_ = true; ///< Effect::LightProbes
     const probes::LightProbeGrid* curProbes_ = nullptr;
     bool waterEnabled_ = true;       ///< Effect::Water
-    bool gpuSkinningEnabled_ = true; ///< Effect::GpuSkinning (GL >= 4.3, CPU fallback below)
+    bool gpuSkinningEnabled_ = true; ///< Effect::GpuSkinning (off = plain mesh)
     const std::vector<const anim::GpuSkinner*>* curSkins_ = nullptr; ///< G14 skins of this frame
     bool ssaoEnabled_ = false;   ///< Effect::Ssao (off by default)
     bool ssrEnabled_ = false;    ///< Effect::Ssr (off by default)

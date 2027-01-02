@@ -125,8 +125,8 @@ Result in Chromium (SwiftShader, 2026-12-19): **48 of 52 tests pass, 4 skip them
 
 | Outcome | Tests |
 | --- | --- |
-| pass (48) | anim, atmosphere, bloom, ca, clusters, comic, decals, flame, flare, fx, g10, gbuffer_split, gi, gltf, gpu_assets, gpu_resources, hair_cloth, hbao, instancing, lighting, material_permutations, materials, parallax, particles, picking, probes, procedural, profiler, render, scan_asset, scene, serialize, shader_library, sim_fields, ssao, ssr, sss, streaming, surface_layers, temporal, terrain, tonemap, ui, vegetation, volumetric, water, weather, wetness |
-| skip (4), need GL 4.3 compute | culling (Hi-Z), gpu_skin (SSBO palette), shader_variants (compute variants), voxel_gi |
+| pass (50) | anim, atmosphere, bloom, ca, clusters, comic, decals, flame, flare, fx, g10, gbuffer_split, gi, gltf, gpu_assets, gpu_resources, gpu_skin, hair_cloth, hbao, instancing, lighting, material_permutations, materials, parallax, particles, picking, probes, procedural, profiler, render, scan_asset, scene, serialize, shader_library, sim_fields, skinned_forward, ssao, ssr, sss, streaming, surface_layers, temporal, terrain, tonemap, ui, vegetation, volumetric, water, weather, wetness |
+| skip (3), need GL 4.3 compute | culling (Hi-Z), shader_variants (compute variants), voxel_gi |
 
 `gl_smoke_pi5` is not built (it measures Raspberry Pi 5 drivers). The whole suite takes about
 6 minutes; the slowest tests are `shader_library` (43 s, it compiles every shader), `streaming`
@@ -153,4 +153,4 @@ for all platforms:
 | MSAA created multisampled textures, which GLES / WebGL 2 lack (GL errors, black frame) | MSAA is off on GLES / WebGL with a message; the frame matches the single-sampled one (WG2a) |
 | Asset loading, world streaming and the generators' thread pools start `std::thread`; without pthreads that aborts the page | `threading.hpp`: without threads everything runs on the calling thread (streaming in its synchronous mode, `loadAsync` returns a ready future) (WG2a) |
 
-GPU skinning (needs GL 4.3) stays off in the browser; the renderer prints one warning for it.
+GPU skinning keeps its palette in a uniform buffer and is expected to run in the browser too.

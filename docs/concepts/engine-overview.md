@@ -95,7 +95,7 @@ Notes grounded in the code:
   resolves it, culls passes whose effect is off, aliases transient textures and times every pass
   (`GpuProfiler`, MCP tool `render_graph_info`). Details: [render graph](../developer/render-graph.md).
 - Passes the GPU cannot run are disabled with a warning (`effectSupported`); the baseline is
-  OpenGL 3.3, GL 4.3 enables compute-based GPU skinning, particles and instance culling.
+  OpenGL 3.3, GL 4.3 enables compute-based particles and instance culling.
 
 ## World lifecycle
 

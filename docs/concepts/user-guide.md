@@ -381,13 +381,13 @@ The technical part is in [development.md](../developer/development.md); the agre
   screenshots: [on](../images/g15_ssao_on.png), [off](../images/g15_ssao_off.png).
 - **GPU skinning (G14).** `anim::GpuSkinner` owns one skinned mesh's GPU side: VAO with the
   bind-pose vertices plus `JOINTS_0`/`WEIGHTS_0` as float4 attributes (locations 5/6) and an
-  SSBO with the joint matrix palette (binding 0). On GL >= 4.3 the G3 G-buffer pass draws it
-  with a GLSL-430 skinning vertex shader when `render::Effect::GpuSkinning` is enabled;
-  below 4.3 / with the effect off the plain mesh is drawn (CPU skinning via
+  uniform buffer with the joint matrix palette. The G3 G-buffer pass draws it with a
+  skinning vertex shader when `render::Effect::GpuSkinning` is enabled;
+  with the effect off the plain mesh is drawn (CPU skinning via
   `anim::skinMeshCpu`, G6). Wire it via `MeshEntry::gpuSkin` (-> `FrameData::skins`,
   parallel to `view.items`) and call `skinner.uploadPalette(skeleton.palette)` per frame
   after `Skeleton::updatePalette()`; pass `&frame.skins` as the last `render(...)` argument.
-  glTF assets get skinners automatically in `io::instantiateGltf()` on GL >= 4.3. Quick
+  glTF assets get skinners automatically in `io::instantiateGltf()`. Quick
   start: [G14 tutorial](../en/tutorials/g14_gpu_skinning.md), demo
   `examples/gpu_skinning_screenshot`, screenshots: [GPU on](../images/g14_gpu_skinning_on.png),
   [CPU fallback](../images/g14_gpu_skinning_off.png).
@@ -421,4 +421,4 @@ info-log string.
 ## Platforms
 
 Windows (WGL), Linux (X11 + EGL), macOS (Cocoa) — inherited from FuhGLCore. GL 3.3 core
-baseline; GL 4.3 gates GPU particles/GPU skinning; macOS caps at GL 4.1.
+baseline; GL 4.3 gates GPU particles; macOS caps at GL 4.1.

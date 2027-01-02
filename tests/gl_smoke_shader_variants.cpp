@@ -23,12 +23,12 @@ namespace {
 namespace sh = fuhglgraphics::shader;
 using fuhgl::gl::GlslTarget;
 
-// `#version 430` vertex/fragment sources: need GL >= 4.3 (SSBO skinning, fullscreen helper of the
+// `#version 430` vertex/fragment sources: need GL >= 4.3 (character DQS skinning, fullscreen helper of the
 // SSS pass, P7 voxelization with image stores) and keep their fallbacks below that
-// (gpu_skinner.cpp; effects.hpp effectSupported() turns Effect::VoxelGi off below 4.3).
+// (effects.hpp effectSupported() turns Effect::VoxelGi off below 4.3).
 // Listed so that a new 430 shader is noticed in review.
 const std::set<std::string> kGl43Only = {
-    "character/skin.vert", "character/ssss_fullscreen.vert", "deferred/gbuffer_skin.vert",
+    "character/skin.vert", "character/ssss_fullscreen.vert",
     "deferred/voxelize.vert",
 };
 

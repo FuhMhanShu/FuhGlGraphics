@@ -1,11 +1,11 @@
-#version 430 core
+#version 330 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aColor;
 layout(location = 3) in vec2 aUV;
 layout(location = 5) in vec4 aJoints;
 layout(location = 6) in vec4 aWeights;
-layout(std430, binding = 0) buffer Palette { mat4 uPalette[]; };
+layout(std140) uniform Palette { mat4 uPalette[256]; }; // anim::kMaxPaletteJoints, bound to anim::kPaletteBinding
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 uniform mat4 uPrevModel; // movers: uModel of the last frame

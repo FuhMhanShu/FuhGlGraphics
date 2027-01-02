@@ -161,7 +161,7 @@ DEMOS = [
              sys="`anim::AnimationPlayer`, `anim::Skeleton`", cmd="--out arm.png --time 0.55 --width 1280 --height 720 --frames 16", run="animation",
              docs=[("Animation", "concepts/animation.md"), ("G6 tutorial", "en/tutorials/g6_animation.md")]),
         dict(id="gpu-skinning", exe="gpu_skinning_screenshot", title="GPU skinning", img="g14_gpu_skinning_on.png",
-             what="The same arm skinned in the G-buffer vertex shader (GL 4.3), `--cpu` for the fallback.",
+             what="The same arm skinned in the G-buffer vertex shader, `--cpu` for the fallback.",
              sys="`anim::GpuSkinner`, `Effect::GpuSkinning`", cmd="--out skin.png --width 1280 --height 720 --frames 16 --bend 1.05", run="gpu_skinning",
              docs=[("Animation", "concepts/animation.md"), ("G14 tutorial", "en/tutorials/g14_gpu_skinning.md")]),
         dict(id="picking", exe="picking_screenshot", title="Picking", img="g18_picking_marker.png",

@@ -18,8 +18,6 @@ try{
   page.on('pageerror',error=>errors.push(error.message));
   page.on('console',message=>{
     const text=message.text();
-    // the only expected degradation on WebGL 2: GPU skinning needs GL 4.3 compute/SSBOs
-    if(/disabled/.test(text)&&/GPU skinning/.test(text))return;
     if(/disabled|INVALID|incomplete|Feedback loop|failed/i.test(text)&&!/Failed to load resource/.test(text))warnings.push(text);
   });
   await page.goto(captureUrl(url));

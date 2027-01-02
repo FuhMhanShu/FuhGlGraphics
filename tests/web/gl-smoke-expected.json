@@ -57,8 +57,7 @@
       "outcome": "pass"
     },
     "gl_smoke_gpu_skin": {
-      "outcome": "skip",
-      "reason": "GPU skinning uses an SSBO matrix palette (GL 4.3); WebGL 2 uses CPU skinning (gl_smoke_anim)"
+      "outcome": "pass"
     },
     "gl_smoke_hair_cloth": {
       "outcome": "pass"
@@ -125,6 +124,9 @@
       "reason": "compiles the GL 4.3 compute/SSBO shader variants"
     },
     "gl_smoke_sim_fields": {
+      "outcome": "pass"
+    },
+    "gl_smoke_skinned_forward": {
       "outcome": "pass"
     },
     "gl_smoke_ssao": {

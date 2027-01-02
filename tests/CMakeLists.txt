@@ -42,6 +42,7 @@ add_executable(fuhglgraphics_tests
     test_procedural_creature.cpp
     test_procedural_creaturegen.cpp
     test_character.cpp
+    test_human_base.cpp
     test_procedural_worldgen.cpp
     test_heightmap_import.cpp
     test_geo_features.cpp
@@ -213,13 +214,22 @@ add_test(NAME fuhglgraphics_gl_smoke_water COMMAND fuhglgraphics_gl_smoke_water)
 set_tests_properties(fuhglgraphics_gl_smoke_water PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
 
 # Headless GL smoke test for the G14 GPU skinning (label "gl_context"): a 2-joint skinned
-# ribbon is rendered with Effect::GpuSkinning on (GL >= 4.3 palette SSBO) at two palettes —
+# ribbon is rendered with Effect::GpuSkinning on (palette in a uniform buffer) at two palettes —
 # the frames must differ; with the effect off both frames are identical (CPU fallback).
-# Skips (exit code 77) without GL >= 3.3 (or GL >= 4.3 for the skinning path itself).
+# Skips (exit code 77) without GL >= 3.3.
 add_executable(fuhglgraphics_gl_smoke_gpu_skin gl_smoke_gpu_skin.cpp)
 target_link_libraries(fuhglgraphics_gl_smoke_gpu_skin PRIVATE fuhglgraphics)
 add_test(NAME fuhglgraphics_gl_smoke_gpu_skin COMMAND fuhglgraphics_gl_smoke_gpu_skin)
 set_tests_properties(fuhglgraphics_gl_smoke_gpu_skin PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+
+# Forward pass for skinned figures, also on OpenGL 3.1 (Raspberry Pi 5): GPU and CPU skinning must match.
+add_executable(fuhglgraphics_gl_smoke_skinned_forward gl_smoke_skinned_forward.cpp)
+target_link_libraries(fuhglgraphics_gl_smoke_skinned_forward PRIVATE fuhglgraphics)
+add_test(NAME fuhglgraphics_gl_smoke_skinned_forward COMMAND fuhglgraphics_gl_smoke_skinned_forward)
+set_tests_properties(fuhglgraphics_gl_smoke_skinned_forward PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77)
+add_test(NAME fuhglgraphics_gl_smoke_skinned_forward_gl31 COMMAND fuhglgraphics_gl_smoke_skinned_forward) # Mesa only
+set_tests_properties(fuhglgraphics_gl_smoke_skinned_forward_gl31 PROPERTIES LABELS "gl_context" SKIP_RETURN_CODE 77
+    ENVIRONMENT "MESA_GL_VERSION_OVERRIDE=3.1;MESA_GLSL_VERSION_OVERRIDE=140")
 
 # Headless GL smoke test for the G15 SSAO (label "gl_context"): box on ground — with
 # Effect::Ssao on vs off the frames must differ and the changed pixels must get darker

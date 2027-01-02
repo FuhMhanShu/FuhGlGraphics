@@ -9,6 +9,7 @@
     ],
     "character": [
       "anim",
+      "io",
       "procedural",
       "shader"
     ],

@@ -1,0 +1,56 @@
+# Base human: one mesh and skeleton for every figure
+
+The generators in [Characters](characters.md) mesh each figure anew, so vertices and UVs differ from figure to
+figure. `character::HumanBase` is the counterpart for figures that must share animations, clothes and texture
+masks: one vertex order, one set of UVs, one skeleton.
+
+![Body shapes of the same mesh](../images/human_base_shapes.png)
+
+## Use
+
+```cpp
+character::HumanBase base;
+std::string err;
+if (!character::loadHumanBase("base_human.glb", base, &err)) { /* err names the problem */ }
+
+character::HumanShape figure;                                       // once per figure
+character::shapeHuman(base, {{"Female", 1.f}, {"HeightHigh", 0.3f}}, figure, &err);
+
+anim::GpuSkinner skinner;
+skinner.create(figure.mesh, base.skin);
+
+std::vector<fuhgl::math::Mat4> palette;                             // every frame
+character::humanPalette(base, figure.joints, localRotations, palette);
+skinner.uploadPalette(palette);
+int level = character::selectHumanLevel(base, character::HumanQuality::Medium, distance);
+// draw base.levels[level].parts with render::SkinnedForwardPass (after ForwardRenderer::render())
+```
+
+The same skinner works in the G-buffer pass through `MeshEntry::gpuSkin`.
+
+## File layout
+
+A GLB with one skin and one mesh per level, finest first, named `human_<level>`. All primitives of all levels use
+the same vertices; each level only has its own indices. Bind rotations are identity, parents come before children.
+Morph targets are named in `mesh.extras.targetNames`, body shapes first. `asset.extras.bodyShapes` is their number and
+`asset.extras.jointShapes[name]` what each of them adds to the joints. `loadHumanBase` refuses anything else.
+
+The model is not in this repository. FuhGameEngine ships `assets/human/base_human.glb` and the script that bakes it.
+
+## Limits
+
+- `SkinnedForwardPass`: one directional light, no shadows cast or received.
+- Weights of shapes are limited to -1..2; far outside 0..1 the body looks wrong.
+- Linear blend skinning: strongly twisted joints lose volume. The dual quaternion path of `character/` needs GL 4.3.
+
+## Technique review
+
+Not subject to a new patent search: linear blend skinning with a matrix palette, linear morph targets and level of
+detail by index lists are long-established standard methods and were in use here already (G6, G14, F41). What changed is
+the buffer type and the file layout.
+
+## Check
+
+`test_human_base` (loader, shapes, palette, levels), `gl_smoke_skinned_forward` (GPU equals CPU skinning with 256
+joints, also on a GL 3.1 context), `fuhglgraphics_human_screenshot base_human.glb PREFIX` for pictures and `--bench`
+for frame times.

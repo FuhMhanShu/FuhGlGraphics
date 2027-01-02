@@ -440,7 +440,7 @@ A skeletal arm (CPU skinning) and a waving flag (TRS clip).
 
 [![GPU skinning](images/demos/gpu-skinning.png)](images/g14_gpu_skinning_on.png)
 
-The same arm skinned in the G-buffer vertex shader (GL 4.3), `--cpu` for the fallback.  
+The same arm skinned in the G-buffer vertex shader, `--cpu` for the fallback.  
 **Systems:** `anim::GpuSkinner`, `Effect::GpuSkinning`  
 **Time:** 1.3 s · **Read:** [Animation](concepts/animation.md) · [G14 tutorial](en/tutorials/g14_gpu_skinning.md)
 

@@ -123,6 +123,7 @@ add_library(fuhglgraphics STATIC
     src/mcp/mcp_server.cpp
     src/particles/particle_system.cpp
     src/render/ribbon.cpp
+    src/render/skinned_forward.cpp
     src/anim/animation.cpp
     src/anim/gpu_skinner.cpp
     src/anim/cloth.cpp
@@ -147,6 +148,7 @@ add_library(fuhglgraphics STATIC
     src/character/character_asset.cpp
     src/character/character_morph.cpp
     src/character/character_bake.cpp
+    src/character/human_base.cpp
     src/character/character_skinning.cpp
     src/character/character_shading.cpp
     src/character/character_textures.cpp

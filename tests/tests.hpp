@@ -44,6 +44,7 @@ void runProceduralSdfTests();
 void runProceduralCreatureTests();
 void runProceduralCreaturegenTests();
 void runCharacterTests();
+void runHumanBaseTests();
 void runProceduralWorldgenTests();
 void runHeightmapImportTests();
 void runGeoFeaturesTests();

@@ -16,9 +16,10 @@ share one small model: clips sample node transforms, skeletons turn them into jo
   the apply step writes the sampled pose into the named nodes of a `Scene` (call it before
   `fillFrame()`). Pure CPU, unit-testable.
 - **Skinning**: `anim::Skeleton` (joint palette + inverse bind matrices) and weights
-  (JOINTS_0 / WEIGHTS_0). The default path skins on the CPU (`skinMeshCpu`). With GL ≥ 4.3 and
-  `Effect::GpuSkinning`, `anim::GpuSkinner` keeps the bind-pose mesh plus a joint-matrix SSBO and the
-  G-buffer pass skins in the vertex shader; otherwise the renderer falls back to the base mesh.
+  (JOINTS_0 / WEIGHTS_0). The default path skins on the CPU (`skinMeshCpu`). With
+  `Effect::GpuSkinning`, `anim::GpuSkinner` keeps the bind-pose mesh plus a joint-matrix uniform buffer and the
+  G-buffer pass skins in the vertex shader; otherwise it draws the base mesh. Forward pictures
+  (OpenGL 3.1) use `render::SkinnedForwardPass`, see [Base human](../world/human-base.md).
 - **glTF**: `io::instantiateGltf()` parses clips and skins into `GltfGpuResources` (`player`,
   `skeletons`, `skinnedMeshes`).
 

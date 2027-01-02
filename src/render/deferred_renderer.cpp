@@ -205,7 +205,7 @@ struct DeferredRenderer::Impl {
         std::uint8_t state = 0; ///< 0 = not tried, 1 = ready, 2 = failed (falls back to the generic program)
     };
     GbufferVariant gbufferVariants[16]; ///< material permutations, index = feature mask
-    bool skinProgramReady = false; ///< G14: the GLSL 430 skinning G-buffer program (GL >= 4.3)
+    bool skinProgramReady = false; ///< G14: the skinning G-buffer program
     // B1: which library/generation the programs were built from (reused across createInternal)
     const fuhglgraphics::shader::ShaderLibrary* programLib = nullptr;
     std::uint64_t programGeneration = 0;
@@ -485,12 +485,10 @@ bool DeferredRenderer::createInternal() {
     };
     if (!reuse) {
     if (!build(im.gbufferMat, "gbuffer", "deferred/gbuffer.vert", "deferred/gbuffer.frag", true, true)) return false;
-    // G14: skinning variant of the G-buffer pass (GLSL 430 SSBO palette) on GL >= 4.3;
-    // when it fails to compile the renderer silently falls back to CPU skinning (G6)
-    im.skinProgramReady = false;
-    if (glMajor_ > 4 || (glMajor_ == 4 && glMinor_ >= 3))
-        im.skinProgramReady = build(im.gbufferSkinMat, "gbuffer skin", "deferred/gbuffer_skin.vert",
-                                    "deferred/gbuffer.frag", false, true);
+    // G14: skinning variant of the G-buffer pass (palette in a uniform buffer); when it fails to
+    // compile the renderer draws the plain mesh, which the application may skin on the CPU (G6)
+    im.skinProgramReady = build(im.gbufferSkinMat, "gbuffer skin", "deferred/gbuffer_skin.vert",
+                                "deferred/gbuffer.frag", false, true);
     // P4 impostor quads (G-buffer pass); optional — without it impostor batches draw meshes
     im.impostorProgramReady = build(im.impostorMat, "impostor", "deferred/impostor.vert", "deferred/impostor.frag", false, true);
     if (im.impostorProgramReady) im.impostorMat.program().bindUniformBlock("MaterialBlock", kMaterialBlockBinding);
@@ -536,7 +534,10 @@ bool DeferredRenderer::createInternal() {
     im.programsBuilt = true;
     // B2: G-buffer programs read the material parameters from the MaterialBlock UBO
     im.gbufferMat.program().bindUniformBlock("MaterialBlock", kMaterialBlockBinding);
-    if (im.skinProgramReady) im.gbufferSkinMat.program().bindUniformBlock("MaterialBlock", kMaterialBlockBinding);
+    if (im.skinProgramReady) {
+        im.gbufferSkinMat.program().bindUniformBlock("MaterialBlock", kMaterialBlockBinding);
+        im.gbufferSkinMat.program().bindUniformBlock("Palette", anim::kPaletteBinding);
+    }
     if (!im.materials.create()) return false;
     // G44 blackbody LUT (CPU Planck x CIE integration, once per create)
     for (int i = 0; i < 32; ++i) {
@@ -1297,7 +1298,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
                 if (!itemFrustum.containsSphere({ball.x, ball.y, ball.z}, ball.w)) continue;
             }
             if (lodLevel >= 0) scene.lastLodLevel = lodLevel;
-            // G14: skinned item -> skinning program (GLSL 430 palette SSBO) when enabled+supported
+            // G14: skinned item -> skinning program when enabled+supported
             const anim::GpuSkinner* skin =
                 (skins && i < skins->size()) ? (*skins)[i] : nullptr;
             if (skin && skin->isReady() && skinAvailable) {

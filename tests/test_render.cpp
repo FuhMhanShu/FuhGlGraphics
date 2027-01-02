@@ -64,8 +64,8 @@ void runRenderTests() {
         CHECK(effectSupported(eff, 4, 5));
         CHECK(!effectSupported(eff, 3, 0)); // below baseline
         CHECK(!effectSupported(eff, 2, 1));
-        if (eff == Effect::GpuSkinning || eff == Effect::OcclusionCulling || eff == Effect::VoxelGi) {
-            // G14: the SSBO palette path needs GL >= 4.3 (CPU fallback below); P5 Hi-Z = compute;
+        if (eff == Effect::OcclusionCulling || eff == Effect::VoxelGi) {
+            // P5 Hi-Z = compute;
             // P7 voxel GI = image stores + compute
             CHECK(effectSupported(eff, 4, 3));
             CHECK(effectSupported(eff, 4, 6));
