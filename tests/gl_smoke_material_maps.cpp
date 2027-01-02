@@ -27,11 +27,20 @@ fuhgl::Texture flat(unsigned char r, unsigned char g, unsigned char b, unsigned 
     return fuhgl::render::procedural::makeTexture(image, true);
 }
 struct Pixel { float v[4]; };
-Pixel at(const fuhgl::Texture& texture, int x) {
-    std::vector<float> all(static_cast<std::size_t>(W) * H * 4, 0.f);
-    fuhglgraphics::test::readTexture(texture, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_FLOAT, all.data());
-    const float* p = &all[(static_cast<std::size_t>(H / 2) * W + static_cast<std::size_t>(x)) * 4];
-    return {{p[0], p[1], p[2], p[3]}};
+/// Byte targets are read as bytes: WebGL 2 has no float readback for them.
+Pixel at(const fuhgl::Texture& texture, int x, bool hdr = false) {
+    const std::size_t from = (static_cast<std::size_t>(H / 2) * W + static_cast<std::size_t>(x)) * 4, size = static_cast<std::size_t>(W) * H * 4;
+    Pixel result{};
+    if (hdr) {
+        std::vector<float> all(size, 0.f);
+        fuhglgraphics::test::readTexture(texture, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_FLOAT, all.data());
+        for (std::size_t i = 0; i < 4; ++i) result.v[i] = all[from + i];
+    } else {
+        std::vector<unsigned char> all(size, 0);
+        fuhglgraphics::test::readTexture(texture, fuhgl::gl::GL_RGBA, fuhgl::gl::GL_UNSIGNED_BYTE, all.data());
+        for (std::size_t i = 0; i < 4; ++i) result.v[i] = static_cast<float>(all[from + i]) / 255.f;
+    }
+    return result;
 }
 bool near(float a, float b) { return std::fabs(a - b) < 0.02f; }
 } // namespace
@@ -77,11 +86,11 @@ int main() {
         plain.albedoTexture = nullptr;
         plain.alphaCutoff = 0.f;
         renderer.render(scene);
-        Pixel pbr = at(renderer.texPbr(), left), emissive = at(renderer.texEmissive(), left);
+        Pixel pbr = at(renderer.texPbr(), left), emissive = at(renderer.texEmissive(), left, true);
         expect(near(pbr.v[0], 0.f) && near(pbr.v[1], 0.5f) && near(pbr.v[2], 0.25f), "surface map: metallic, roughness, occlusion");
         expect(near(emissive.v[0], 0.f) && near(emissive.v[1], 2.f) && near(emissive.v[2], 0.f), "emissive map colours the emission");
         pbr = at(renderer.texPbr(), right);
-        emissive = at(renderer.texEmissive(), right);
+        emissive = at(renderer.texEmissive(), right, true);
         expect(near(pbr.v[0], 1.f) && near(pbr.v[1], 1.f) && near(pbr.v[2], 1.f) && near(emissive.v[1], 0.f), "plain neighbour keeps its factors");
         plain.albedoTexture = &half; // alpha 100/255 = 0.39
         plain.alphaCutoff = 0.3f;
