@@ -213,6 +213,21 @@ bool parseJson(const std::string& text, Json& out, std::string* err) {
     return true;
 }
 
+std::string base64Encode(const std::vector<unsigned char>& in) {
+    static constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((in.size() + 2) / 3 * 4);
+    for (std::size_t i = 0; i < in.size(); i += 3) {
+        const std::size_t left = in.size() - i;
+        const unsigned v = static_cast<unsigned>(in[i]) << 16 | (left > 1 ? static_cast<unsigned>(in[i + 1]) << 8 : 0u) | (left > 2 ? static_cast<unsigned>(in[i + 2]) : 0u);
+        out += alphabet[v >> 18];
+        out += alphabet[v >> 12 & 63u];
+        out += left > 1 ? alphabet[v >> 6 & 63u] : '=';
+        out += left > 2 ? alphabet[v & 63u] : '=';
+    }
+    return out;
+}
+
 bool base64Decode(const std::string& in, std::vector<unsigned char>& out) {
     auto val = [](char c) -> int {
         if (c >= 'A' && c <= 'Z') return c - 'A';
@@ -276,14 +291,8 @@ void writeNumber(std::string& out, double v) {
         return;
     }
     char buf[40];
-    std::snprintf(buf, sizeof(buf), "%.17g", v);
-    // trim to the shortest representation that round-trips
-    double back = std::strtod(buf, nullptr);
-    if (back == v) {
-        out += buf;
-        return;
-    }
-    for (int prec = 1; prec < 17; ++prec) {
+    // the shortest of these that reads back as the same number: 0.3 instead of 0.29999999999999999
+    for (int prec = 15; prec <= 17; ++prec) {
         std::snprintf(buf, sizeof(buf), "%.*g", prec, v);
         if (std::strtod(buf, nullptr) == v) break;
     }

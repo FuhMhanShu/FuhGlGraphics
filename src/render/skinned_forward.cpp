@@ -61,7 +61,8 @@ std::size_t SkinnedForwardPass::draw(const fuhgl::Camera& camera, float aspect, 
     p.setUniform("uFogDensity", lighting.fogDensity);
     p.setUniform("uTexture", 0);
     const gl::GLint model = p.uniformLocation("uModel"), color = p.uniformLocation("uColor"), roughness = p.uniformLocation("uRoughness"),
-                    softness = p.uniformLocation("uSoftness"), useTexture = p.uniformLocation("uUseTexture");
+                    softness = p.uniformLocation("uSoftness"), useTexture = p.uniformLocation("uUseTexture"),
+                    cutoff = p.uniformLocation("uAlphaCutoff"), bump = p.uniformLocation("uBump");
     std::size_t triangles = 0;
     for (std::size_t i = 0; i < count; ++i) {
         const SkinnedFigure& figure = figures[i];
@@ -74,11 +75,15 @@ std::size_t SkinnedForwardPass::draw(const fuhgl::Camera& camera, float aspect, 
             p.setUniform(roughness, part.roughness);
             p.setUniform(softness, part.softness);
             p.setUniform(useTexture, part.texture ? 1 : 0);
+            p.setUniform(cutoff, part.texture ? part.alphaCutoff : 0.f);
+            p.setUniform(bump, part.texture ? part.bump : 0.f);
+            if (part.twoSided) gl::disable(gl::Cap::CullFace); else gl::enable(gl::Cap::CullFace);
             if (part.texture) part.texture->bind(gl::GL_TEXTURE0);
             figure.skinner->drawRange(part.first, part.count);
             triangles += static_cast<std::size_t>(part.count > 0 ? part.count : 0) / 3;
         }
     }
+    gl::enable(gl::Cap::CullFace);
     VertexArray::unbind();
     return triangles;
 }

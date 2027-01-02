@@ -112,6 +112,7 @@ add_library(fuhglgraphics STATIC
     src/io/glb_export.cpp
     src/io/inflate.cpp
     src/io/png.cpp
+    src/io/png_encode.cpp
     src/io/jpeg.cpp
     src/io/image.cpp
     src/content/generated_asset.cpp
@@ -149,6 +150,7 @@ add_library(fuhglgraphics STATIC
     src/character/character_morph.cpp
     src/character/character_bake.cpp
     src/character/human_base.cpp
+    src/character/human_look.cpp
     src/character/character_skinning.cpp
     src/character/character_shading.cpp
     src/character/character_textures.cpp

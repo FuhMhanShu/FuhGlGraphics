@@ -77,5 +77,7 @@ bool writeJsonFile(const std::string& path, const Json& v, std::string* err = nu
 /// @brief Base64 decode (glTF `data:` URIs). Whitespace is ignored; returns false on
 /// invalid characters or bad padding.
 bool base64Decode(const std::string& in, std::vector<unsigned char>& out);
+/// @brief Base64 with padding, without line breaks.
+std::string base64Encode(const std::vector<unsigned char>& in);
 
 } // namespace fuhglgraphics::io

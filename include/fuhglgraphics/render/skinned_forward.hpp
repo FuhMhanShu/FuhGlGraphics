@@ -27,6 +27,9 @@ struct SkinnedPart {
     float roughness = 0.6f;
     float softness = 0.f;                      ///< light that wraps around the edge; skin about 0.3
     const fuhgl::Texture* texture = nullptr;   ///< optional RGBA8 colour texture (display values)
+    float alphaCutoff = 0.f;                   ///< > 0: alpha is coverage, pixels below are left out
+    float bump = 0.f;                          ///< else alpha is height: metres from 0 to 1, e.g. pores, folds
+    bool twoSided = false;                     ///< strands, open hems
 };
 
 /// @brief One figure. The pointers are borrowed until draw() returns.

@@ -16,6 +16,7 @@
 #include <fuhglgraphics/io/image.hpp>
 #include <fuhglgraphics/io/inflate.hpp>
 #include <fuhglgraphics/io/jpeg.hpp>
+#include <fuhglgraphics/io/json.hpp>
 #include <fuhglgraphics/io/png.hpp>
 
 #include <cmath>
@@ -350,6 +351,28 @@ void testPngMatrix() {
     checkPngDecode("rgba16", rampedImage(3, 2, 6, 16));
 }
 
+/// @brief encodePng and base64Encode: what goes in comes out again.
+void testEncoders() {
+    for (const int alpha : {255, 128}) {
+        std::vector<unsigned char> rgba;
+        for (int y = 0; y < 37; ++y)
+            for (int x = 0; x < 53; ++x) for (const int c : {x * 5, y * 7, (x * y) % 251, alpha}) rgba.push_back(static_cast<unsigned char>(c));
+        const std::vector<unsigned char> png = encodePng(rgba.data(), 53, 37);
+        PngDecoder decoder;
+        CHECK(decoder.decode(png.data(), png.size()) && decoder.image().width == 53 && decoder.image().height == 37);
+        const unsigned char* last = decoder.image().pixel(52, 36);
+        CHECK(last && last[0] == 260 % 256 && last[1] == 252 && last[3] == alpha);
+        CHECK(encodePng(rgba.data(), 53, 37, true) != png);
+    }
+    CHECK(encodePng(nullptr, 1, 1).empty());
+    for (std::size_t n = 0; n < 7; ++n) {
+        std::vector<unsigned char> in, out;
+        for (std::size_t i = 0; i < n; ++i) in.push_back(static_cast<unsigned char>(250 + i));
+        CHECK(base64Encode(in).size() == (n + 2) / 3 * 4 && base64Decode(base64Encode(in), out) && out == in);
+    }
+    CHECK(base64Encode({'M', 'a'}) == "TWE=");
+}
+
 /// @brief PngDecoder: palette with and without tRNS, at 8 and 4 bit.
 void testPngPalette() {
     PngSampleImage indexed;
@@ -582,6 +605,7 @@ void testImageDispatch() {
 void runImageDecoderTests() {
     testInflateZlibWrapped();
     testPngMatrix();
+    testEncoders();
     testPngPalette();
     testPngColorKey();
     testPngZlibCompressed();

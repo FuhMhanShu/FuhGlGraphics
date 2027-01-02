@@ -11,6 +11,12 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - `character::HumanBase` loads one fixed human (vertex order, UVs, skeleton) whose levels of detail are index lists into the
   same vertices; `shapeHuman()` adds body shapes once per figure. The model itself ships with FuhGameEngine.
+- `character::buildHumanFigure()` dresses it (hair, clothes, shoes; covered skin is left out), `paintHumanSkin()` and
+  `paintHumanEyes()` paint skin and eyes from a few parameters. Model files of the first version must be baked anew.
+- `render::SkinnedPart`: `alphaCutoff`, `bump`, `twoSided`.
+- `io::encodePng()`: the PNG writer of the examples, now part of the library; `io::base64Encode()`.
+- `io::writeJson()` writes the shortest number that reads back the same (`0.3`, not `0.29999999999999999`). Values do not
+  change, but files written anew can differ in text.
 - `render::SkinnedForwardPass` draws GPU-skinned figures into forward pictures from OpenGL 3.1 on (one light, no shadows yet).
 - glTF: morph targets, sparse accessors, `asset.extras`. Primitives with joint indices above 255 are skipped instead of
   being deformed by the wrong bone.

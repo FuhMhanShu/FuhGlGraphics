@@ -282,6 +282,7 @@ void parseImages(LoadContext& ctx) {
     for (std::size_t i = 0; i < images.size(); ++i) {
         const Json& im = images[i];
         GltfImage out;
+        out.name = im.at("name").asString();
         out.mimeType = im.at("mimeType").asString();
         const Json* uri = im.find("uri");
         if (uri && uri->isString()) out.uri = percentDecode(uri->str);
@@ -542,7 +543,8 @@ void parseMeshes(LoadContext& ctx) {
             for (std::size_t p = 0; p < prims.size(); ++p) parseMeshPrimitive(ctx, prims[p], mesh);
         std::size_t targetCount = 0;
         for (const auto& t : mesh.primitiveTargets) targetCount = std::max(targetCount, t.size());
-        const Json& names = m.at("extras").at("targetNames");
+        mesh.extras = m.at("extras");
+        const Json& names = mesh.extras.at("targetNames");
         const Json& weights = m.at("weights");
         for (std::size_t t = 0; t < targetCount; ++t) {
             mesh.targetNames.push_back(names.isArray() && t < names.arr.size() ? names.arr[t].asString() : "target" + std::to_string(t));
