@@ -30,6 +30,16 @@ void runMaterialBlockTests() {
     CHECK(rb.flags[0] == 0 && rb.flags[2] == 0 && rb.flags[3] == 1 && rb.pbr[3] == 0.f); // no height map
     CHECK(rb != def);
 
+    { // maps of imported models: flags and cutoff travel in the free optics slots
+        fuhgl::Texture map;
+        fuhgl::render::Material m = fuhgl::render::materials::pbr({1.f, 1.f, 1.f}, 0.f, 0.5f);
+        m.emissiveMap = &map;
+        m.alphaCutoff = 0.4f;
+        CHECK(materialBlockFrom(&m).optics[3] == 1.f && materialBlockFrom(&m).optics[2] == 0.f); // no texture, nothing to cut
+        m.albedoTexture = &map;
+        m.surfaceMap = &map;
+        CHECK(materialBlockFrom(&m).optics[3] == 3.f && materialBlockFrom(&m).optics[2] == 0.4f);
+    }
     // instance overrides only what is set
     MaterialInstance inst;
     inst.base = &red;

@@ -31,7 +31,7 @@ The web build fetches FuhGLCore at `FUHGLGRAPHICS_FUHGLCORE_WEB_GIT_TAG` (a test
 the web SDK). Native builds keep using `FUHGLGRAPHICS_FUHGLCORE_GIT_TAG`. To move the pin forward:
 build and run the smoke test against the new commit, then change the cache default in
 `CMakeLists.txt`. Override it for one build with `-DFUHGLGRAPHICS_FUHGLCORE_WEB_GIT_TAG=<sha>`.
-The current pin is `2e5f0ab`, the merge of the web SDK (FuhGLCore PR #67) into `main`.
+The current pin is `a7428f9` (FuhGLCore PR #88: maps and cut-out of `Material`).
 
 ## What the page checks
 

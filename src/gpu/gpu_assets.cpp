@@ -231,20 +231,38 @@ int GpuAssets::update() {
             asset->derivedKey = key;
             asset->primitiveMaterials = extras.primitiveMaterials;
             std::vector<const fuhgl::Texture*> texPtr;
-            for (const assets::PackedImage& im : extras.images) {
-                fuhgl::render::procedural::Image pimg;
-                pimg.width = im.width;
-                pimg.height = im.height;
-                pimg.rgba = im.rgba;
-                auto tex = std::make_unique<fuhgl::Texture>(fuhgl::render::procedural::makeTexture(pimg, true));
+            const auto upload = [&](const fuhgl::render::procedural::Image& im) {
+                auto tex = std::make_unique<fuhgl::Texture>(fuhgl::render::procedural::makeTexture(im, true));
                 if (registry_)
                     asset->tracked.push_back(trackTexture(*registry_, *tex, "FGG.gpu.material.texture",
                                                           ResourceCategory::Texture, fuhgl::gl::GL_RGBA8,
                                                           im.width, im.height));
                 asset->textureBytes += im.rgba.size();
-                texPtr.push_back(tex.get());
                 asset->textures.push_back(std::move(tex));
+                return static_cast<const fuhgl::Texture*>(asset->textures.back().get());
+            };
+            // occlusion and metallic-roughness images are combined into one map per material below
+            std::vector<char> sampled(extras.images.size(), 0), surfaceOnly(extras.images.size(), 0);
+            const auto mark = [](std::vector<char>& list, int i) {
+                if (i >= 0 && i < static_cast<int>(list.size())) list[static_cast<std::size_t>(i)] = 1;
+            };
+            for (const assets::PackedMaterial& pm : extras.materials) {
+                for (const int i : {pm.baseColorImage, pm.normalImage, pm.emissiveImage}) mark(sampled, i);
+                for (const int i : {pm.occlusionImage, pm.metallicRoughnessImage}) mark(surfaceOnly, i);
             }
+            for (std::size_t i = 0; i < extras.images.size(); ++i) {
+                const assets::PackedImage& im = extras.images[i];
+                fuhgl::render::procedural::Image pimg;
+                pimg.width = im.width;
+                pimg.height = im.height;
+                pimg.rgba = im.rgba;
+                texPtr.push_back(surfaceOnly[i] && !sampled[i] ? nullptr : upload(pimg));
+            }
+            const auto pixels = [&](int i) -> io::PixelView {
+                if (i < 0 || i >= static_cast<int>(extras.images.size())) return {};
+                const assets::PackedImage& im = extras.images[static_cast<std::size_t>(i)];
+                return {im.width, im.height, im.rgba.data()};
+            };
             const auto tex = [&](int idx) -> const fuhgl::Texture* {
                 return idx >= 0 && idx < static_cast<int>(texPtr.size()) ? texPtr[static_cast<std::size_t>(idx)] : nullptr;
             };
@@ -257,9 +275,14 @@ int GpuAssets::update() {
                 m.emissive = pm.emissive;
                 m.metallic = pm.metallic;
                 m.roughness = pm.roughness;
-                m.ao = 1.f; // occlusion texture not wired into the G-buffer pass yet
+                m.ao = 1.f;
                 m.albedoTexture = tex(pm.baseColorImage);
                 m.normalMap = tex(pm.normalImage);
+                m.emissiveMap = tex(pm.emissiveImage);
+                m.alphaCutoff = pm.alphaMode == 1 ? pm.alphaCutoff : 0.f;
+                fuhgl::render::procedural::Image surface;
+                surface.rgba = io::surfaceMapPixels(pixels(pm.occlusionImage), pixels(pm.metallicRoughnessImage), surface.width, surface.height);
+                if (!surface.rgba.empty()) m.surfaceMap = upload(surface);
             }
             impl_->stats.textureBytes += asset->textureBytes;
             if (key != 0) impl_->materialByKey[key] = p.id;

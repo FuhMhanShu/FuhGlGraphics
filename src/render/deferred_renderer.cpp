@@ -1142,6 +1142,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         p.setUniform("uDetailGlow", std::max(detailGlow, 0.f));
         p.setUniform(p.uniformLocation("uScanItem"), 0); // P8: per item below
         p.setUniform(p.uniformLocation("uScanOrmTex"), kTextureUnitScanOrm);
+        p.setUniform(p.uniformLocation("uEmissiveTex"), fuhgl::render::kTextureUnitEmissiveMap);
         p.setUniform(p.uniformLocation("uScanDetailNormal"), kTextureUnitScanDetailNormal);
         p.setUniform(p.uniformLocation("uScanDetailAlbedo"), kTextureUnitScanDetailAlbedo);
         return ItemLocs{p.uniformLocation("uModel"), p.uniformLocation("uInstanced"), p.uniformLocation("uMaterialId"),
@@ -1209,7 +1210,7 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         if (m && m->builtinShader) mask |= (m->albedoTexture ? 1u : 0u) | (m->normalMap ? 2u : 0u) | (m->heightMap ? 4u : 0u);
         return mask;
     };
-    fuhgl::gl::GLuint boundTex[6] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u}; // albedo, normal, height, P8 orm/detail N/detail A
+    fuhgl::gl::GLuint boundTex[7] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u}; // albedo, normal, height, P8 orm/detail N/detail A, emissive
     auto bindTex = [&](int k, int unit, const fuhgl::Texture* t) {
         if (!t || boundTex[k] == t->id()) return;
         fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + unit);
@@ -1274,6 +1275,8 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
             bindTex(0, fuhgl::render::kTextureUnitAlbedo, item.material->albedoTexture);
             bindTex(1, fuhgl::render::kTextureUnitNormalMap, item.material->normalMap);
             bindTex(2, fuhgl::render::kTextureUnitHeightMap, item.material->heightMap);
+            bindTex(3, kTextureUnitScanOrm, item.material->surfaceMap); // a scan material below may replace it
+            bindTex(6, fuhgl::render::kTextureUnitEmissiveMap, item.material->emissiveMap);
         }
         applyScan(p, l, item.material); // P8
     };
@@ -1385,6 +1388,8 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
                 bindTex(0, fuhgl::render::kTextureUnitAlbedo, batch->material->albedoTexture);
                 bindTex(1, fuhgl::render::kTextureUnitNormalMap, batch->material->normalMap);
                 bindTex(2, fuhgl::render::kTextureUnitHeightMap, batch->material->heightMap);
+                bindTex(3, kTextureUnitScanOrm, batch->material->surfaceMap);
+                bindTex(6, fuhgl::render::kTextureUnitEmissiveMap, batch->material->emissiveMap);
             }
             applyScan(bp, *bl, batch->material); // P8
             batch->draw();
@@ -1482,9 +1487,10 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
         if (!im.vxgi.hasRadiance() || moved || im.vxFrame % interval == 0) {
             fuhgl::Program& vp = im.vxgi.beginVoxelize(grid);
             vp.setUniform(vp.uniformLocation("uMatTex"), fuhgl::render::kTextureUnitAlbedo);
+            vp.setUniform(vp.uniformLocation("uEmissiveTex"), fuhgl::render::kTextureUnitEmissiveMap);
             vp.setUniform(vp.uniformLocation("uSrgbAlbedo"), lighting.srgbAlbedo ? 1 : 0);
             const fuhgl::gl::GLint lModel = vp.uniformLocation("uModel"), lInst = vp.uniformLocation("uInstanced");
-            boundTex[0] = ~0u;
+            boundTex[0] = boundTex[6] = ~0u;
             for (int axis = 0; axis < 3; ++axis) {
                 im.vxgi.setAxis(axis);
                 for (std::size_t i = 0; i < scene.items.size(); ++i) {
@@ -1497,8 +1503,10 @@ void DeferredRenderer::renderGBuffer(const fuhgl::render::SceneView& scene,
                     vp.setUniform(lModel, item.model);
                     vp.setUniform(lInst, mesh->instanceCount() > 0 ? 1 : 0);
                     mats.bind(itemSlot[i]);
-                    if (item.material && item.material->builtinShader)
+                    if (item.material && item.material->builtinShader) {
                         bindTex(0, fuhgl::render::kTextureUnitAlbedo, item.material->albedoTexture);
+                        bindTex(6, fuhgl::render::kTextureUnitEmissiveMap, item.material->emissiveMap);
+                    }
                     mesh->draw();
                 }
             }
@@ -1772,6 +1780,7 @@ void DeferredRenderer::renderReflection(const fuhgl::render::SceneView& s,
         if (preset) {
             prog.setUniform("uAlbedo", preset->albedo);
             prog.setUniform(prog.uniformLocation("uUseTex"), preset->albedoTexture ? 1 : 0);
+            prog.setUniform("uAlphaCutoff", preset->alphaCutoff);
             if (preset->albedoTexture) {
                 fuhgl::gl::activeTexture(fuhgl::gl::GL_TEXTURE0 + fuhgl::render::kTextureUnitAlbedo);
                 f.glBindTexture(static_cast<fuhgl::gl::GLenum>(preset->albedoTexture->target()),
