@@ -86,8 +86,7 @@ int main() {
     if (!headlessContext(window)) return kSkip;
 
     // capability gate: GpuSkinning runs wherever the renderer does
-    if (!render::effectSupported(render::Effect::GpuSkinning, fuhgl::gl::version().major,
-                                 fuhgl::gl::version().minor)) {
+    if (!render::effectSupported(render::Effect::GpuSkinning, fuhgl::gl::queryDeviceInfo())) {
         std::fprintf(stderr, "gl_smoke_gpu_skin: GpuSkinning unsupported, SKIP\n");
         return kSkip;
     }
