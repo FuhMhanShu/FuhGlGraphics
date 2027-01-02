@@ -38,7 +38,7 @@ jobs:
           -DFUHGLGRAPHICS_BUILD_TESTS=ON
           -DFUHGLGRAPHICS_BUILD_EXAMPLES=OFF
           -DFUHGLGRAPHICS_BUILD_TOOLS=OFF
-          -DFUHGLGRAPHICS_FUHGLCORE_GIT_TAG=2dea2539a518769685e093e6f28e35844b8e7ff4
+          -DFUHGLGRAPHICS_FUHGLCORE_GIT_TAG=a7428f9b7cf1cc8dcf412f45c2d5363f4de193c7
 
       - name: Build unit tests and benchmark
         run: cmake --build build-pi5 --parallel 2 --target fuhglgraphics_tests fuhglgraphics_bench_worldgen

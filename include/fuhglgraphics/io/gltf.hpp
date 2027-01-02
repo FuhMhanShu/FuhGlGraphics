@@ -151,6 +151,18 @@ struct GltfAsset {
 /// no GL context needed. Returns false + err on malformed input (bool + log convention).
 bool loadGltf(const std::string& path, GltfAsset& out, std::string* err = nullptr);
 
+/// @brief Borrowed RGBA8 pixels (null = no image).
+struct PixelView {
+    int width = 0, height = 0;
+    const unsigned char* rgba = nullptr;
+};
+/// @brief Pixels for fuhgl::render::Material::surfaceMap: R from the occlusion image, G roughness and
+/// B metallic from the metallic-roughness image. glTF leaves the unused channels undefined, so a missing
+/// image counts as 1. Images of different size are brought to the larger one (nearest pixel).
+/// Pure CPU; empty when both are missing.
+std::vector<unsigned char> surfaceMapPixels(const PixelView& occlusion, const PixelView& metallicRoughness, int& width,
+                                            int& height);
+
 /// @brief Owned GL resources of an instantiated glTF scene (G9 mapping).
 struct GltfGpuResources {
     std::vector<fuhgl::render::Mesh> meshes;        ///< one Mesh per (glTF mesh, primitive)

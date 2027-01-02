@@ -8,6 +8,7 @@
 
 #include <fuhgl/render/procedural.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstddef>
@@ -724,6 +725,31 @@ bool loadGltf(const std::string& path, GltfAsset& out, std::string* err) {
     return true;
 }
 
+std::vector<unsigned char> surfaceMapPixels(const PixelView& occlusion, const PixelView& metallicRoughness, int& width,
+                                            int& height) {
+    const auto usable = [](const PixelView& v) { return v.rgba && v.width > 0 && v.height > 0; };
+    const bool occ = usable(occlusion), mr = usable(metallicRoughness);
+    width = std::max(occ ? occlusion.width : 0, mr ? metallicRoughness.width : 0);
+    height = std::max(occ ? occlusion.height : 0, mr ? metallicRoughness.height : 0);
+    std::vector<unsigned char> out(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u, 255);
+    const auto texel = [&](const PixelView& v, int x, int y) {
+        const auto sx = static_cast<std::size_t>(x) * static_cast<std::size_t>(v.width) / static_cast<std::size_t>(width);
+        const auto sy = static_cast<std::size_t>(y) * static_cast<std::size_t>(v.height) / static_cast<std::size_t>(height);
+        return v.rgba + (sy * static_cast<std::size_t>(v.width) + sx) * 4u;
+    };
+    std::size_t at = 0;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x, at += 4) {
+            if (occ) out[at] = texel(occlusion, x, y)[0];
+            if (mr) {
+                const unsigned char* from = texel(metallicRoughness, x, y);
+                out[at + 1] = from[1];
+                out[at + 2] = from[2];
+            }
+        }
+    return out;
+}
+
 bool instantiateGltf(const GltfAsset& asset, fuhglgraphics::scene::Scene& scene, GltfGpuResources& gpu,
                      fuhglgraphics::scene::Node* parent, std::string* err) {
     using fuhglgraphics::scene::MeshComponent;
@@ -736,11 +762,23 @@ bool instantiateGltf(const GltfAsset& asset, fuhglgraphics::scene::Scene& scene,
     gpu.textures.clear();
 
     // --- textures (decoded images -> GL textures) ---
-    gpu.textures.reserve(asset.images.size());
+    gpu.textures.reserve(asset.images.size() + asset.materials.size()); // one combined surface map per material
+    const auto imageOf = [&](int texIdx) -> int {
+        if (texIdx < 0 || texIdx >= static_cast<int>(asset.textures.size())) return -1;
+        const int src = asset.textures[static_cast<std::size_t>(texIdx)].source;
+        return src >= 0 && src < static_cast<int>(asset.images.size()) ? src : -1;
+    };
+    std::vector<char> surfaceOnly(asset.images.size(), 0); // read on the CPU only, combined below
+    for (const GltfMaterial& gm : asset.materials)
+        for (const int i : {imageOf(gm.occlusionTexture), imageOf(gm.metallicRoughnessTexture)})
+            if (i >= 0) surfaceOnly[static_cast<std::size_t>(i)] = 1;
+    for (const GltfMaterial& gm : asset.materials)
+        for (const int i : {imageOf(gm.baseColorTexture), imageOf(gm.normalTexture), imageOf(gm.emissiveTexture)})
+            if (i >= 0) surfaceOnly[static_cast<std::size_t>(i)] = 0;
     std::vector<const fuhgl::Texture*> texPtr(asset.images.size(), nullptr);
     for (std::size_t i = 0; i < asset.images.size(); ++i) {
         const GltfImage& img = asset.images[i];
-        if (!img.decoded) continue;
+        if (!img.decoded || surfaceOnly[i]) continue;
         gpu.textures.emplace_back();
         fuhgl::render::procedural::Image pimg;
         pimg.width = img.width;
@@ -750,10 +788,8 @@ bool instantiateGltf(const GltfAsset& asset, fuhglgraphics::scene::Scene& scene,
         texPtr[i] = &gpu.textures.back();
     }
     const auto texturePtrOf = [&](int texIdx) -> const fuhgl::Texture* {
-        if (texIdx < 0 || texIdx >= static_cast<int>(asset.textures.size())) return nullptr;
-        const int src = asset.textures[static_cast<std::size_t>(texIdx)].source;
-        if (src < 0 || src >= static_cast<int>(texPtr.size())) return nullptr;
-        return texPtr[static_cast<std::size_t>(src)];
+        const int src = imageOf(texIdx);
+        return src < 0 ? nullptr : texPtr[static_cast<std::size_t>(src)];
     };
 
     // --- materials (preset materials for the G3 G-buffer pass) ---
@@ -768,9 +804,23 @@ bool instantiateGltf(const GltfAsset& asset, fuhglgraphics::scene::Scene& scene,
         m.emissive = gm.emissiveFactor;
         m.metallic = gm.metallicFactor;
         m.roughness = gm.roughnessFactor;
-        m.ao = 1.f; // occlusion texture not wired into the G-buffer pass yet
+        m.ao = 1.f;
         m.albedoTexture = texturePtrOf(gm.baseColorTexture);
         m.normalMap = texturePtrOf(gm.normalTexture);
+        m.emissiveMap = texturePtrOf(gm.emissiveTexture);
+        m.alphaCutoff = gm.alphaMode == 1 ? gm.alphaCutoff : 0.f;
+        const auto pixelsOf = [&](int texIdx) -> PixelView {
+            const int src = imageOf(texIdx);
+            if (src < 0 || !asset.images[static_cast<std::size_t>(src)].decoded) return {};
+            const GltfImage& img = asset.images[static_cast<std::size_t>(src)];
+            return {img.width, img.height, img.rgba.data()};
+        };
+        fuhgl::render::procedural::Image surface;
+        surface.rgba = surfaceMapPixels(pixelsOf(gm.occlusionTexture), pixelsOf(gm.metallicRoughnessTexture), surface.width, surface.height);
+        if (!surface.rgba.empty()) {
+            gpu.textures.push_back(fuhgl::render::procedural::makeTexture(surface, true));
+            m.surfaceMap = &gpu.textures.back();
+        }
         if (gm.alphaMode == 2 && err && err->empty())
             *err = "glTF alphaMode BLEND is rendered opaque (no alpha blending in the G-buffer pass)";
         matPtr[i] = &m;

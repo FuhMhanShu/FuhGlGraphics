@@ -38,7 +38,7 @@ struct MaterialBlock {
     float emissive[4] = {0.f, 0.f, 0.f, 0.f};    ///< rgb emission, a unused
     float pbr[4] = {0.f, 0.5f, 1.f, 0.03f};      ///< metallic, roughness, ao, parallaxScale
     std::int32_t flags[4] = {0, 0, 0, 12};       ///< useAlbedoTex, useNormalMap, useHeightMap, parallaxLayers
-    float optics[4] = {0.f, 1.5f, 0.f, 0.f};     ///< transmission, ior, reserved, reserved
+    float optics[4] = {0.f, 1.5f, 0.f, 0.f};     ///< transmission, ior, alpha cutoff (0 = off), maps (1 emissive, 2 surface)
     float custom[4] = {0.f, 0.f, 0.f, 0.f};      ///< free per-material parameters
 };
 static_assert(sizeof(MaterialBlock) == 96, "MaterialBlock must match the std140 GLSL block");

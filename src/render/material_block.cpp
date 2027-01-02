@@ -14,7 +14,7 @@ layout(std140) uniform MaterialBlock {
     vec4 mEmissive;   // rgb emission
     vec4 mPbr;        // metallic, roughness, ao, parallaxScale
     ivec4 mFlags;     // useAlbedoTex, useNormalMap, useHeightMap, parallaxLayers
-    vec4 mOptics;     // transmission, ior
+    vec4 mOptics;     // transmission, ior, alpha cutoff, maps (1 emissive, 2 ao/roughness/metallic)
     vec4 mCustom;     // free parameters
 };
 #define uAlbedo mBaseColor.rgb
@@ -27,6 +27,8 @@ layout(std140) uniform MaterialBlock {
 #define uUseNormalMap mFlags.y
 #define uUseHeightMap mFlags.z
 #define uParallaxLayers mFlags.w
+#define uAlphaCutoff mOptics.z
+#define uMaterialMaps int(mOptics.w + 0.5)
 )GLSL";
 
 MaterialBlock materialBlockFrom(const fuhgl::render::Material* m) {
@@ -46,6 +48,8 @@ MaterialBlock materialBlockFrom(const fuhgl::render::Material* m) {
     b.flags[1] = m->normalMap ? 1 : 0;
     b.flags[2] = m->heightMap ? 1 : 0;
     b.flags[3] = m->heightMap ? m->parallaxLayers : 1;
+    b.optics[2] = m->albedoTexture ? m->alphaCutoff : 0.f;
+    b.optics[3] = (m->emissiveMap ? 1.f : 0.f) + (m->surfaceMap ? 2.f : 0.f);
     return b;
 }
 

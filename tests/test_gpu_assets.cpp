@@ -41,6 +41,15 @@ const char kPng2x2[] = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48
 } // namespace
 
 void runGpuAssetsTests() {
+    { // one surface map from two images of different size; unused glTF channels count as 1
+        const unsigned char occ[] = {10, 1, 2, 3}, mr[] = {7, 20, 30, 0, 7, 40, 50, 0};
+        int w = 0, h = 0;
+        const auto both = fuhglgraphics::io::surfaceMapPixels({1, 1, occ}, {2, 1, mr}, w, h);
+        CHECK(w == 2 && h == 1 && both == (std::vector<unsigned char>{10, 20, 30, 255, 10, 40, 50, 255}));
+        const auto one = fuhglgraphics::io::surfaceMapPixels({}, {2, 1, mr}, w, h);
+        CHECK(one.size() == 8 && one[0] == 255 && one[1] == 20);
+        CHECK(fuhglgraphics::io::surfaceMapPixels({}, {}, w, h).empty() && w == 0);
+    }
     // --- B4e: glTF extras trailer (GLB-embedded image, material, animation) ---
     {
         const fs::path proj = fs::temp_directory_path() / "fgg_gltf_extras_test";

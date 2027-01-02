@@ -11,6 +11,13 @@ All notable changes to FuhGlGraphics are documented here. The format follows
 
 - Reuse the WG1 source-copy path on all GL dialects, including resolved MSAA; never sample attached draw textures. Allocate and account for the three source textures only on the first enabled decal draw per renderer allocation, omit decals when copy targets are incomplete, and reconstruct positions with the actual jittered projection. No new decal technique or asset format.
 
+### Added (maps of imported models)
+
+- The G-buffer and voxel passes use `Material::surfaceMap` (occlusion, roughness, metallic), `emissiveMap` and `alphaCutoff`
+  (also in the water reflection). Both glTF paths fill them; `io::surfaceMapPixels()` combines the two glTF images on the CPU,
+  the sources are no longer uploaded on their own. glTF BLEND stays opaque, shadows ignore the cut-out.
+- Models with such images look different than before: until now only their factors counted.
+
 ### Added (optional ribbon textures)
 
 - Borrowed RGBA8 textures modulate existing ribbon UVs in Forward and Deferred. Null retains the sampler-free Forward path; color unit zero and caller state are restored, with scene depth on unit one. No geometry or history change.

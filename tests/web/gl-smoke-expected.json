@@ -75,6 +75,9 @@
     "gl_smoke_lighting": {
       "outcome": "pass"
     },
+    "gl_smoke_material_maps": {
+      "outcome": "pass"
+    },
     "gl_smoke_material_permutations": {
       "outcome": "pass"
     },

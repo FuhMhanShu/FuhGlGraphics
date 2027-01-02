@@ -32,7 +32,8 @@ uniform vec2 uClothWeave;       // weave strength, threads per metre
 uniform int uScanItem;          // per item: 1 ORM, 2 detail normal, 4 detail albedo (0 = off)
 uniform vec4 uScanDetail;       // tiling per metre, detail normal strength, fade start, fade end
 uniform vec4 uScanOrm;          // AO strength, roughness scale, metallic scale, detail albedo strength
-uniform sampler2D uScanOrmTex;       // unit 6
+uniform sampler2D uScanOrmTex;       // unit 6 (also Material::surfaceMap)
+uniform sampler2D uEmissiveTex;      // unit 9: Material::emissiveMap
 uniform sampler2D uScanDetailNormal; // unit 7
 uniform sampler2D uScanDetailAlbedo; // unit 8
 uniform float uDetailGlow;           // emission of the atlas material "glow" (13)
@@ -155,7 +156,11 @@ void main() {
         if (!leafCardCovers(vUV, max(length(duv1), length(duv2)), leaf)) discard;
         albedo *= leaf;
     } else if (!USE_TEX && isBark(vUV)) albedo *= barkShade(vUV, max(length(duv1), length(duv2)));
-    if (USE_TEX) albedo *= materialTexel(uMatTex, uv).rgb;
+    if (USE_TEX) {
+        vec4 texel = materialTexel(uMatTex, uv);
+        if (texel.a < uAlphaCutoff) discard; // cut-out materials (glTF MASK)
+        albedo *= texel.rgb;
+    }
     // P8: close-range detail weight (CPU twin scanDetailFade) + triplanar weights of the
     // geometric normal (scanTriplanarWeights); the textures are sampled whenever the item
     // has the map (uniform control flow keeps the implicit derivatives valid)
@@ -252,6 +257,12 @@ void main() {
         rough = clamp(orm.g * uScanOrm.y, 0.02, 1.0);
         metal = clamp(orm.b * uScanOrm.z, 0.0, 1.0);
         aoOut = uAo * (1.0 + (orm.r - 1.0) * uScanOrm.x);
+    } else if ((uMaterialMaps & 2) != 0) {
+        // the map of an imported model multiplies the factors (glTF)
+        vec3 orm = texture(uScanOrmTex, uv).rgb;
+        rough = clamp(orm.g * uRoughness, 0.02, 1.0);
+        metal = clamp(orm.b * uMetallic, 0.0, 1.0);
+        aoOut = uAo * orm.r;
     }
     if (uSpecularAA == 1) {
         vec3 dndx = dFdx(N), dndy = dFdy(N);
@@ -262,6 +273,10 @@ void main() {
     }
     oPbr = vec4(metal, rough, aoOut, uSss); // .a = subsurface factor (G33)
     oEmissive = vec4(uEmissive, 1.0);
+    if ((uMaterialMaps & 1) != 0) {
+        vec3 glow = texture(uEmissiveTex, uv).rgb;
+        oEmissive.rgb *= uSrgbAlbedo == 1 ? pow(glow, vec3(2.2)) : glow;
+    }
     if (uDetailAtlas > 0 && floor(vUV.x / 64.0 + 0.5) == 13.0) oEmissive.rgb += albedo * uDetailGlow;
     if (model == 1) {
         // strand direction = the iso-u line in the triangle plane (u runs across the ribbon and

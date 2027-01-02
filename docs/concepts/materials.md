@@ -19,6 +19,10 @@ There is a PBR core and several special-purpose models around it.
   `emissive`, `subsurface` (G33), `albedoTexture`, `normalMap`, `heightMap` (+ `parallaxScale`,
   `parallaxLayers` → parallax occlusion mapping), `materialId` and `simTint`. An explicit
   `fuhgl::render::Material` (FuhGLCore preset) wins over these fields.
+- Such a `Material` may also carry the maps of an imported model: `surfaceMap` (R occlusion, G roughness, B metallic,
+  multiplied with the factors), `emissiveMap` (multiplied with `emissive`, decoded from sRGB) and `alphaCutoff` (pixels of the
+  albedo texture below it are cut out). glTF loading fills them. A registered `ScanMaterial` with its own ORM map wins over
+  `surfaceMap`. Shadows keep the full shape; glTF `BLEND` is drawn opaque.
 - `render::MaterialBlock` (Milestone B2a) is the GPU-side form: one 96-byte std140 block per
   material — base colour + opacity, emission, metallic / roughness / AO / parallax scale, texture
   flags, **transmission + IOR**, and four free `custom` floats. All materials of a frame go to the

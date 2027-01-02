@@ -16,7 +16,8 @@ bool same(const Vec3& a, const Vec3& b) { return a.x == b.x && a.y == b.y && a.z
 bool sameLook(const Material& a, const Material& b) {
     return same(a.albedo, b.albedo) && same(a.emissive, b.emissive) && a.albedoTexture == b.albedoTexture && a.normalMap == b.normalMap &&
            a.heightMap == b.heightMap && a.parallaxScale == b.parallaxScale && a.parallaxLayers == b.parallaxLayers && a.metallic == b.metallic &&
-           a.roughness == b.roughness && a.ao == b.ao;
+           a.roughness == b.roughness && a.ao == b.ao && a.surfaceMap == b.surfaceMap && a.emissiveMap == b.emissiveMap &&
+           a.alphaCutoff == b.alphaCutoff;
 }
 /// Value of a parallel array that may be shorter than the items.
 template <class List, class Value> Value at(const List& list, std::size_t i, Value none) { return i < list.size() ? Value(list[i]) : none; }

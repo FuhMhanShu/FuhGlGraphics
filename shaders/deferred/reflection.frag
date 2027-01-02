@@ -6,6 +6,7 @@ in vec2 vUV;
 uniform vec3 uAlbedo;
 uniform int uUseTex;
 uniform sampler2D uMatTex;   // unit kTextureUnitAlbedo (3)
+uniform float uAlphaCutoff;  // cut-out materials, 0 = off
 uniform vec3 uCamPos;        // mirrored eye
 uniform vec3 uAmbient;
 uniform vec3 uSunDir;        // direction TO the sun
@@ -18,7 +19,11 @@ uniform float uSkyScale;
 out vec4 FragColor;
 void main() {
     vec3 albedo = uAlbedo * vColor;
-    if (uUseTex == 1) albedo *= texture(uMatTex, vUV).rgb;
+    if (uUseTex == 1) {
+        vec4 texel = texture(uMatTex, vUV);
+        if (texel.a < uAlphaCutoff) discard;
+        albedo *= texel.rgb;
+    }
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCamPos - vWorldPos);
     vec3 L = normalize(uSunDir);
